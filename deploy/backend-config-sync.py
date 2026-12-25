@@ -57,6 +57,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -155,6 +156,64 @@ DEFAULT_HYSTERIA_CONF = "/etc/hysteria/config.yaml"
 
 def warn(msg: str) -> None:
     print(f"[{ME}] WARN: {msg}", file=sys.stderr)
+
+
+# --- the stop lines of the deploy gate (check --stops) -----------------------------
+# A field whose value never appears in a report: the report reaches the deploy log and
+# Telegram. The names, not the values: a REALITY key looks like any other identifier.
+SECRET_FIELD_RE = re.compile(
+    r"(?i)(password|passwd|secret|token|auth|private_?key|preshared_?key|shortids)$"
+)
+STOP_SIDE_LINES = 3
+STOP_LINE_CHARS = 160
+
+
+def shown(path: str, value: Any) -> str:
+    """*value* as a report may print it: masked under a secret-named field or an item of one."""
+    if SECRET_FIELD_RE.search(re.sub(r"(\[[^\]]*\])+$", "", path)):
+        return "'***'"
+    return repr(value)
+
+
+class Stop:
+    """One backend that differs, as deploy.sh reads it: a line `code|hash|file|host|repo`."""
+
+    def __init__(self, code: str, path: Path, findings: list[str], live: Any, repo: Any) -> None:
+        self.code, self.path, self.findings = code, path, findings
+        # The structures the check compared: the bot's own regions (clients, shortIds, peers)
+        # are already out of them, so a key issued since does not change the hash.
+        both = json.dumps([live, repo], sort_keys=True, ensure_ascii=False, default=str)
+        self.hash = hashlib.sha256(f"{code}\n{path}\n{both}".encode()).hexdigest()[:16]
+
+    def sides(self) -> tuple[list[str], list[str]]:
+        host: list[str] = []
+        repo: list[str] = []
+        for finding in self.findings:
+            kind, _, rest = finding.partition(" ")
+            rest = re.sub(r"^on host\s+", "", rest.strip())
+            if kind == "MISSING":
+                host.append(f"{rest}: —")
+                repo.append(f"{rest}: +")
+            elif kind == "EXTRA":
+                host.append(f"{rest}: +")
+                repo.append(f"{rest}: —")
+            else:
+                m = re.match(r"(?P<path>.+?): skeleton (?:has )?(?P<repo>.*?)(?:, host has | vs host )(?P<host>.*)$", rest)
+                host.append(f"{m['path']}: {m['host']}" if m else rest)
+                repo.append(f"{m['path']}: {m['repo']}" if m else rest)
+        return [x[:STOP_LINE_CHARS] for x in host[:STOP_SIDE_LINES]], [x[:STOP_LINE_CHARS] for x in repo[:STOP_SIDE_LINES]]
+
+    def line(self) -> str:
+        sides = (json.dumps(x, ensure_ascii=False).replace("|", "\\u007c") for x in self.sides())
+        return "|".join((self.code, self.hash, str(self.path), *sides))
+
+
+STOPS: list[Stop] = []
+
+
+def note_stop(code: str, path: Path, findings: list[str], live: Any, repo: Any) -> None:
+    if findings:
+        STOPS.append(Stop(code, path, findings, live, repo))
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -312,7 +371,7 @@ def compare(expected: Any, actual: Any, path: str, findings: list[str]) -> None:
         return
 
     if type(expected) is not type(actual) or expected != actual:
-        findings.append(f"DIFFERS           {path}: skeleton {expected!r} vs host {actual!r}")
+        findings.append(f"DIFFERS           {path}: skeleton {shown(path, expected)} vs host {shown(path, actual)}")
 
 
 def check_xray(skeleton_path: Path, live_path: Path) -> tuple[int, list[str]]:
@@ -379,6 +438,7 @@ def check_xray(skeleton_path: Path, live_path: Path) -> tuple[int, list[str]]:
         + (", ".join(census) if census else "none")
     )
     lines.extend(f"    {f}" for f in findings)
+    note_stop("config_xray", live_path, findings, live_clean, skel_clean)
     return len(findings), lines
 
 
@@ -458,7 +518,7 @@ def check_awg(example_path: Path, live_path: Path) -> tuple[int, list[str]]:
                 )
         elif expected[key] != actual[key]:
             findings.append(
-                f"DIFFERS           [Interface].{key}: skeleton {expected[key]!r} vs host {actual[key]!r}"
+                f"DIFFERS           [Interface].{key}: skeleton {shown(key, expected[key])} vs host {shown(key, actual[key])}"
             )
     for key in actual:
         if key not in expected:
@@ -471,6 +531,7 @@ def check_awg(example_path: Path, live_path: Path) -> tuple[int, list[str]]:
         f"{managed} bot-managed, {unmanaged} hand-added"
     )
     lines.extend(f"    {f}" for f in findings)
+    note_stop("config_awg", live_path, findings, actual, expected)
     if unmanaged:
         # Not drift — but a peer with no marker is invisible to the bot while still
         # holding an address out of AWG_NETWORK, so it must never pass silently.
@@ -527,6 +588,7 @@ def check_hysteria(repo_path: Path, live_path: Path) -> tuple[int, list[str]]:
     masq_type = masq.get("type") if isinstance(masq, dict) else None
     lines.append(f"  hy2:   {len(findings)} structural finding(s); masquerade type: {masq_type!r}")
     lines.extend(f"    {f}" for f in findings)
+    note_stop("config_hysteria", live_path, findings, actual, expected)
     return len(findings), lines
 
 
@@ -836,6 +898,8 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("--xray-config", type=Path, default=Path(DEFAULT_XRAY_CONF))
     p_check.add_argument("--awg-config", type=Path, default=Path(DEFAULT_AWG_CONF))
     p_check.add_argument("--hysteria-config", type=Path, default=Path(DEFAULT_HYSTERIA_CONF))
+    p_check.add_argument("--stops", type=Path, default=None,
+                         help="also write one `code|hash|file|host|repo` line per backend that differs (deploy.sh)")
 
     p_inst = sub.add_parser("install-xray", help="merge the repo structure into the live config")
     p_inst.add_argument("--repo-root", type=Path, default=repo_default)
@@ -862,6 +926,8 @@ def main(argv: list[str] | None = None) -> int:
         h_count, h_lines = check_hysteria(hy2_repo, args.hysteria_config)
         for line in x_lines + a_lines + h_lines:
             print(line)
+        if args.stops is not None:
+            args.stops.write_text("".join(stop.line() + "\n" for stop in STOPS), encoding="utf-8")
         total = x_count + a_count + h_count
         if total:
             print(

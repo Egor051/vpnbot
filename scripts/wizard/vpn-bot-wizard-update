@@ -10,7 +10,12 @@ operator would and reads its verdict.
             CURRENT_SCHEMA_VERSION of HEAD and of origin/main and the live
             schema_version; then `CHECK=1 redeploy.sh` (deploy.sh PHASE1_ONLY=1: the
             whole read-only Phase 1, tests included). HEAD already at origin/main
-            and force=0: a no-op plan, the CHECK is skipped.
+            and force=0: a no-op plan, the CHECK is skipped. What a real deploy would stop on
+            (the [deploy:stop …] lines, deploy.sh «Stops») fails the plan: nothing changed,
+            the `plan` event carries the `stops`, the differences go into an artifact.
+  accept    «Оставить как есть и обновить»: the findings (code:hash) this one run leaves as
+            they are — KEEP_KNOBS' knob plus DRIFT_ACCEPTED, for the plan's CHECK and for the
+            deploy: one that changed since it was shown, or a new one, stops it again.
   apply     only the revision the plan showed: `git fetch origin main` again, and when
             origin/main moved since the plan (other commits, maybe another migration
             than the superadmin confirmed) nothing is deployed — the run fails with
@@ -82,6 +87,21 @@ PHASE1_REPORT = "===== PHASE 1 REPORT"
 # deploy_verdict of the apply step, for verify/rollback (they run as later steps).
 VERDICT_FILE = "deploy-verdict.json"
 NOTHING_TO_DEPLOY = "nothing to deploy"
+# «Оставить как есть и обновить»: which knob of deploy.sh lets a finding through, by the code
+# of its stop line. The run's `accept` names the findings (code:hash) and DRIFT_ACCEPTED
+# narrows the knob to exactly them. A code that is not here cannot be kept.
+KEEP_KNOBS = {
+    "config_xray": "ALLOW_BACKEND_CONFIG_DRIFT", "config_awg": "ALLOW_BACKEND_CONFIG_DRIFT",
+    "config_hysteria": "ALLOW_BACKEND_CONFIG_DRIFT",
+    "unit_drift": "ALLOW_UNIT_DRIFT", "host_file_legacy": "ALLOW_UNIT_DRIFT",
+}
+# How long a plan's green tests are relied on by the next look at the same commit (deploy.sh
+# PHASE1_STAMP_TTL): the owner fixes what differs in between, which may take an evening.
+STAMP_TTL = 6 * 3600
+DIFF_FILE = "differences.txt"
+_DIFF_BEGIN = re.compile(r"^\[deploy:diff (?P<code>[a-z0-9_]{2,32}) (?P<hash>[0-9a-f]{16})\] (?P<file>.*)$")
+_DIFF_END = "[deploy:diff end]"
+MAX_DIFF_BYTES = 512 * 1024
 _SCHEMA_RE = re.compile(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", re.MULTILINE)
 
 
@@ -120,6 +140,12 @@ _DV_HC_ROW = re.compile(
 )
 _DV_AT_PATH = re.compile(r"^(/\S{1,300}?):[0-9]{1,6} = ")
 DV_FINDINGS_MAX = 8
+# What stopped it (deploy.sh «Stops»): «[deploy:stop <code>] {"file", "hash", "text", "host",
+# "repo"}», one line per finding; PHASE1_ONLY=1 prints every one of them and exits 0.
+_DV_STOP = re.compile(r"^\[deploy:stop (?P<code>[a-z][a-z0-9_]{1,31})\] (?P<body>\{.*\})$")
+DV_STOPS_MAX = 12
+DV_STOP_LINES = 3
+DV_STOP_CHARS = 160
 
 
 def _dv_guess(lines: list[str], rc: int) -> str:
@@ -189,16 +215,41 @@ def _dv_findings(lines: list[str]) -> list[dict[str, str]]:
     return found[-DV_FINDINGS_MAX:]
 
 
+def _dv_stops(lines: list[str]) -> list[dict[str, Any]]:
+    """deploy.sh's stop lines as {code, file, hash, text, host, repo}; a line that does not
+    parse is left out (its FAIL line is in the excerpt)."""
+    found: list[dict[str, Any]] = []
+    for line in lines:
+        m = _DV_STOP.match(line.strip())
+        if m is None:
+            continue
+        try:
+            body = json.loads(m.group("body"))
+        except ValueError:
+            continue
+        item: dict[str, Any] = {"code": m.group("code")}
+        for key in ("file", "hash", "text"):
+            item[key] = str(body.get(key) or "")[:DV_EXCERPT_CHARS]
+        for key in ("host", "repo"):
+            side = body.get(key)
+            item[key] = [str(x)[:DV_STOP_CHARS] for x in side[:DV_STOP_LINES]] if isinstance(side, list) else []
+        if item not in found:
+            found.append(item)
+    return found[:DV_STOPS_MAX]
+
+
 def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
     """Why a deploy (redeploy.sh -> deploy.sh) ended as it did, for the bot.
 
-    ``{"reason", "step", "excerpt", "findings", "warnings", "log"}``: reason is one of
+    ``{"reason", "step", "excerpt", "findings", "stops", "warnings", "log"}``: reason is one of
     DEPLOY_REASONS, or "" when the deploy did not fail (ok, noop); step is deploy.sh's
     step it failed in ("" when unknown); excerpt the significant lines; findings the
-    host invariants' FAIL rows of a failed deploy (_dv_findings); warnings the
-    ``[deploy:warn]`` findings of a deploy that succeeded ({"code", "text"}); log the
-    deploy log redeploy.sh named. deploy.sh's own result line decides when there is
-    one; without it the text does (a deploy.sh that predates the markers).
+    host invariants' FAIL rows of a failed deploy (_dv_findings); stops what stopped it
+    before any change (_dv_stops) — of a PHASE1_ONLY run too, which reports them and exits
+    0: a real deploy would stop there; warnings the ``[deploy:warn]`` findings of a deploy
+    that succeeded ({"code", "text"}); log the deploy log redeploy.sh named. deploy.sh's own
+    result line decides when there is one; without it the text does (a deploy.sh that
+    predates the markers).
     """
     lines = [ln.rstrip() for ln in output.splitlines() if ln.strip()]
     found = None
@@ -224,6 +275,7 @@ def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
         "step": step,
         "excerpt": _dv_excerpt(lines) if reason else [],
         "findings": _dv_findings(lines) if reason else [],
+        "stops": _dv_stops(lines),
         "warnings": [
             {"code": m.group("code"), "text": m.group("text").strip()[:DV_EXCERPT_CHARS]}
             for m in _DV_WARN.finditer(output)
@@ -473,8 +525,19 @@ def run_verdict(ctx: Any, out: str, rc: int, since: float) -> dict[str, Any]:
     return verdict
 
 
+def keep_env(accept: str) -> dict[str, str]:
+    """deploy.sh's knobs for the findings of the run's `accept` (code:hash,…)."""
+    codes = [item.partition(":")[0] for item in accept.split(",") if item]
+    unknown = [code for code in codes if code not in KEEP_KNOBS]
+    if unknown:
+        raise lib.WizardError(phrase("finding_cannot_be_kept", "{code} cannot be left as it is: it has to be fixed first", code=unknown[0]), 2)
+    env = {KEEP_KNOBS[code]: "1" for code in codes}
+    return {**env, "DRIFT_ACCEPTED": accept} if env else {}
+
+
 def redeploy(ctx: Any, *, check: bool) -> tuple[int, str]:
-    env = {"REDEPLOY_ATTACH": "pipe"}
+    env = {"REDEPLOY_ATTACH": "pipe", "PHASE1_REUSE_STAMP": "1", "PHASE1_STAMP_TTL": str(STAMP_TTL),
+           **keep_env(ctx.params.get("accept", ""))}
     if check:
         env["CHECK"] = "1"
     if ctx.params.get("force") == "1":
@@ -485,6 +548,31 @@ def redeploy(ctx: Any, *, check: bool) -> tuple[int, str]:
 
 def save(ctx: Any, name: str, text: str) -> None:
     lib.write_private(lib.artifact_path(ctx.run_id, name), lib.redact_text(text).encode("utf-8"))
+
+
+def differences(output: str) -> str:
+    """The diffs deploy.sh printed for its stops, one after another (already without secrets)."""
+    out: list[str] = []
+    inside = False
+    for line in output.splitlines():
+        begin = _DIFF_BEGIN.match(line)
+        if begin is not None:
+            inside = True
+            out += [*([""] if out else []), f"=== {begin.group('file')}  ({begin.group('code')})"]
+        elif line == _DIFF_END:
+            inside = False
+        elif inside and line.startswith("| "):
+            out.append(line[2:])
+    return "\n".join(out)
+
+
+def save_differences(ctx: Any, output: str) -> None:
+    """The run's document «differences.txt», when anything differs line by line."""
+    text = differences(output)
+    if not text:
+        return
+    save(ctx, DIFF_FILE, text[:MAX_DIFF_BYTES] + "\n")
+    ctx.event("artifact", path=str(lib.artifact_path(ctx.run_id, DIFF_FILE)), name=DIFF_FILE)
 
 
 def read_artifact(ctx: Any, name: str) -> str:
@@ -555,12 +643,18 @@ def step_plan(ctx: Any) -> int:
     since = time.time()
     rc, out = redeploy(ctx, check=True)
     save(ctx, CHECK_LOG, out)
-    phase1_ok = rc == 0 and PHASE1_REPORT in out
-    cause: dict[str, Any] = {}
     verdict = run_verdict(ctx, out, rc, since)
+    # PHASE1_ONLY=1 reports what a real deploy stops on and exits 0: here it fails the plan.
+    phase1_ok = rc == 0 and PHASE1_REPORT in out and not verdict["stops"]
+    cause: dict[str, Any] = {}
     if phase1_ok:
         lines.append(phrase("check_deploy_sh_phase_1_ok", "CHECK (deploy.sh Phase 1): OK — the full report is in the run log"))
+    elif rc == 0 and verdict["stops"]:
+        lines.append(phrase("check_deploy_sh_phase_1_stops", "CHECK (deploy.sh Phase 1): a deploy would stop here — findings: {n}", n=len(verdict["stops"])))
+        cause = {**_failure_fields(verdict, "checks"), "fail_step": "checks"}
+        save_differences(ctx, out)
     else:
+        save_differences(ctx, out)
         tail = [line[:DV_EXCERPT_CHARS] for line in out.strip().splitlines()[-8:]]
         lines.append(phrase("check_deploy_sh_phase_1_failed", "CHECK (deploy.sh Phase 1): FAILED (exit {rc})", rc=rc))
         cause = _failure_fields(verdict, "failed")
@@ -585,6 +679,7 @@ def _failure_fields(verdict: dict[str, Any], default: str) -> dict[str, Any]:
         "fail_step": verdict["step"],
         "excerpt": verdict["excerpt"],
         "findings": verdict.get("findings") or [],
+        "stops": verdict.get("stops") or [],
         "deploy_log": verdict["log"],
     }
 
@@ -629,6 +724,8 @@ def step_apply(ctx: Any) -> int:
     rc, out = redeploy(ctx, check=False)
     save(ctx, DEPLOY_LOG, out)
     save(ctx, VERDICT_FILE, json.dumps(run_verdict(ctx, out, rc, since)))
+    if DEPLOY_OK not in out:
+        save_differences(ctx, out)
     if DEPLOY_OK in out or NOTHING_TO_DEPLOY in out:
         return 0
     print(phrase("redeploy_did_not_report_deploy_ok", "redeploy did not report DEPLOY OK (exit {rc})", rc=rc), file=sys.stderr)
@@ -643,7 +740,7 @@ def saved_verdict(ctx: Any) -> dict[str, Any]:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    blank: dict[str, Any] = {"reason": "", "step": "", "excerpt": [], "findings": [], "warnings": [], "log": ""}
+    blank: dict[str, Any] = {"reason": "", "step": "", "excerpt": [], "findings": [], "stops": [], "warnings": [], "log": ""}
     return {**blank, **{k: v for k, v in data.items() if k in blank}}
 
 

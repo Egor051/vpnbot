@@ -100,6 +100,7 @@ English
 # Имена пакетов, служб, хелперов, файлов и ключей конфигов
 vpn-bot
 vpn-bot-deploy
+systemd-networkd
 vpn-bot-wizard
 vpn-bot-cert
 vpn-bot-site
@@ -251,6 +252,7 @@ spx
 gid
 
 # Значения и ключи настроек — целиком, как их пишут в файле
+PYTHONOPTIMIZE
 allowtcpforwarding
 disableforwarding
 allowstreamlocalforwarding

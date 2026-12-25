@@ -214,7 +214,7 @@ def test_launch_starts_the_phase_only_through_systemd_run(host: Host) -> None:
 def test_launch_fills_in_parameter_defaults(host: Host) -> None:
     assert host.launcher("launch", "--mode", "update", "--run", "3", "--phase", "plan").returncode == 0
     (call,) = host.calls_of("systemd-run")
-    assert call.endswith("--phase plan --param force=0")
+    assert call.endswith("--phase plan --param accept= --param force=0")
 
 
 @pytest.mark.parametrize(
@@ -930,6 +930,67 @@ def test_update_plan_is_a_noop_when_already_at_origin_main(host: Host) -> None:
     assert host.calls_of("bash") == []  # the CHECK is skipped
 
 
+STOPPED = """#!/bin/bash
+printf 'env:%s\n' " ACCEPTED=${DRIFT_ACCEPTED:-} UNIT=${ALLOW_UNIT_DRIFT:-} CONF=${ALLOW_BACKEND_CONFIG_DRIFT:-} REUSE=${PHASE1_REUSE_STAMP:-}" >> "$CALLS"
+echo '[deploy:stop unit_drift] {"file":"/etc/systemd/system/x.service","hash":"0123456789abcdef","text":"unit drift","host":["ExecStart=/a"],"repo":["ExecStart=/b"]}'
+echo '[deploy:diff unit_drift 0123456789abcdef] /etc/systemd/system/x.service'
+echo '| -ExecStart=/a'
+echo '| +ExecStart=/b'
+echo '[deploy:diff end]'
+echo '[deploy:stop ssh_config] {"file":"/etc/ssh/sshd_config.d/00.conf","hash":"fedcba9876543210","text":"ssh drift","host":[],"repo":[]}'
+echo "===== PHASE 1 REPORT (PHASE1_ONLY=1 — no mutations performed) ====="
+"""
+
+
+def _env_lines(host: Host) -> list[str]:
+    return [line for line in host.calls.read_text(encoding="utf-8").splitlines() if line.startswith("env:")]
+
+
+def test_update_plan_hands_on_everything_that_stops_a_deploy(host: Host) -> None:
+    """A CHECK=1 run exits 0 and names what a real deploy would stop on: the plan fails with
+    all of it, the differences are a file, and nothing goes on to the deploy."""
+    _git_stub(host)
+    host.stub("bash", STOPPED)
+    assert host.launcher("run", "--mode", "update", "--run", "27", "--phase", "plan").returncode == 1
+    events = host.events(27)
+    assert finished(events)["outcome"] == "failed"
+    [plan] = [e for e in events if e["event"] == "plan"]
+    assert (plan["reason"], plan["fail_step"]) == ("checks", "checks")
+    assert [(s["code"], s["hash"]) for s in plan["stops"]] == [("unit_drift", "0123456789abcdef"), ("ssh_config", "fedcba9876543210")]
+    assert [e["name"] for e in events if e["event"] == "artifact"] == ["differences.txt"]
+    text = host.file("/var/lib/vpn-bot-wizard/27.differences.txt").read_text(encoding="utf-8")
+    assert "=== /etc/systemd/system/x.service" in text and "+ExecStart=/b" in text and "[deploy:" not in text
+    assert _env_lines(host) == ["env: ACCEPTED= UNIT= CONF= REUSE=1"]
+
+
+@pytest.mark.parametrize(
+    ("accept", "env"),
+    [
+        ("unit_drift:0123456789abcdef", "ACCEPTED=unit_drift:0123456789abcdef UNIT=1 CONF= REUSE=1"),
+        ("config_awg:0123456789abcdef", "ACCEPTED=config_awg:0123456789abcdef UNIT= CONF=1 REUSE=1"),
+        ("config_awg:0123456789abcdef,host_file_legacy:fedcba9876543210",
+         "ACCEPTED=config_awg:0123456789abcdef,host_file_legacy:fedcba9876543210 UNIT=1 CONF=1 REUSE=1"),
+    ],
+    ids=["unit", "config", "both"],
+)
+def test_update_leaves_exactly_the_shown_findings(host: Host, accept: str, env: str) -> None:
+    """The knob of the finding's kind and no other one, with the finding's hash, for the CHECK
+    and for the deploy alike."""
+    _git_stub(host)
+    host.stub("bash", STOPPED.replace("echo '[deploy:stop", "true '[deploy:stop"))
+    host.launcher("run", "--mode", "update", "--run", "28", "--phase", "plan", "--param", f"accept={accept}")
+    host.launcher("run", "--mode", "update", "--run", "28", "--phase", "execute", "--param", f"accept={accept}")
+    assert _env_lines(host) == [f"env: {env}"] * 2
+
+
+@pytest.mark.parametrize("accept", ["ssh_config:0123456789abcdef", "config_unreadable:0123456789abcdef", "host_beaten:0123456789abcdef"])
+def test_update_never_leaves_what_deploy_sh_has_no_knob_for(host: Host, accept: str) -> None:
+    _git_stub(host)
+    host.stub("bash", STOPPED)
+    assert host.launcher("run", "--mode", "update", "--run", "29", "--phase", "plan", "--param", f"accept={accept}").returncode != 0
+    assert _env_lines(host) == [] and finished(host.events(29))["outcome"] == "failed"
+
+
 def test_update_deploy_ok_succeeds(host: Host) -> None:
     _redeploy_stub(host, "ok")
     _git_stub(host)
@@ -1454,7 +1515,7 @@ def test_validate_params_types(lib: ModuleType) -> None:
     for bad in (["lines=1001"], ["lines=-1"], ["lines"], ["x=1"]):
         with pytest.raises(lib.WizardError):
             lib.validate_params("dump", bad)
-    assert lib.validate_params("update", ["force=1"]) == {"force": "1"}
+    assert lib.validate_params("update", ["force=1"]) == {"accept": "", "force": "1"}
     assert lib.validate_params("selfcheck", []) == {}
 
 

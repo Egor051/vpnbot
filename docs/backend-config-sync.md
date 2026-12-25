@@ -148,7 +148,11 @@ sudo systemctl restart xray                                    # pick the window
 #   update deploy/xray/config.skeleton.json or deploy/awg/awg0.conf.example
 ```
 
-`ALLOW_BACKEND_CONFIG_DRIFT=1` continues past the gate. Set it on the wrapper's command line —
+From the bot the buttons of «⚠️ Что разошлось» do the same: «🔧 Привести к репозиторию» (Xray, Hysteria2) and
+«➡️ Оставить как есть и обновить» ([drift.md](drift.md)).
+
+`ALLOW_BACKEND_CONFIG_DRIFT=1` continues past the gate (with `DRIFT_ACCEPTED=<code>:<hash>` — for that difference
+only). Set it on the wrapper's command line —
 `sudo ALLOW_BACKEND_CONFIG_DRIFT=1 bash scripts/redeploy.sh` — which forwards it to `deploy.sh`
 (the Deploy section of the [README](../README.md) has the list of forwarded knobs and the
 no-wrapper fallback). Apply it consciously only — the drift is known and safe, or you are

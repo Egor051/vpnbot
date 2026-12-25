@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«⚠️ Что разошлось»: an update stopped by a check is settled from the bot** (docs/drift.md). `deploy.sh` stops
+  before any change when the server differs from the repository; the bot used to say only that a check had failed, and
+  the way out was in the console. Now «⬆️ Обновить бота» shows every stop at once, before «apply»: the file, what the
+  server has, what the repository has, what each choice costs; the whole difference as a file, without secrets.
+- **«🔧 Привести к репозиторию»** (TOTP): the Xray and Hysteria2 configurations, a unit file, the SSH settings, a
+  foreign file that beats a value, files of the bot edited by hand and a few more are brought to the version of the
+  target commit — a backup, a check, the restart, a check of the ports and the clients, an automatic rollback.
+  Nothing is deleted: a file that has to go moves to `/root/attic`. After a change of the SSH settings the owner has
+  ten minutes to log in and press «✅ SSH работает», otherwise the previous ones come back.
+- **«➡️ Оставить как есть и обновить»** (TOTP) for the protocol configurations and the unit files: for one run and only
+  for the difference that was shown — its hash is compared again before the install (`DRIFT_ACCEPTED`).
+- **The alert about the host state has the same buttons** and the whole list as a file, instead of a path on the
+  server. A relay's failed update names its stops in the same words (agent 21).
+
 - **«⚙️ Параметры» on «🛠 Обслуживание»** (docs/parameters.md): 46 thresholds, intervals, terms and limits of `.env`
   are changed from the bot — what each does, its value now and by default, the allowed range, what restarts. Changes
   gather in a draft and are applied in one run (TOTP): the new file is checked by the real `load_settings` before it

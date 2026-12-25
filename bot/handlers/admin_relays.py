@@ -1277,6 +1277,8 @@ async def _failed_notice(services: Services, view: ProgressMessage, poller: Upda
     notice = t("relay_agent_update_failed_cause") + "\n" + deploy_failure_text(exc.failure)
     rows: list[list[InlineKeyboardButton]] = []
     paths = exc.failure.sshd_overrides
+    if exc.failure.stops and not paths:
+        notice += "\n\n" + t("stops_relay_note")
     if paths:
         monitor = getattr(services, "sshd_override", None)
         if monitor is not None:
@@ -1284,6 +1286,8 @@ async def _failed_notice(services: Services, view: ProgressMessage, poller: Upda
         manual = _override_manual(relay, paths)
         notice += "\n\n" + (manual or t("relay_sshd_override_hint"))
         rows = _override_rows(relay, paths)
+    if exc.failure.log:
+        rows = [*rows, *_update_log_keyboard(relay.id).inline_keyboard]
     return notice, shown, rows
 
 

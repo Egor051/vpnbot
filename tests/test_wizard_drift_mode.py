@@ -1,0 +1,520 @@
+"""The wizard's «drift» mode (scripts/wizard/vpn-bot-wizard-drift, docs/drift.md) on a fake host.
+
+One finding of a stopped update is brought to the version of origin/main. `git` is real, over a
+small repository made here: the installed checkout stands on an OLD commit, origin/main has the
+new one — what lands on the host must come from the new. The Xray case runs the real
+deploy/backend-config-sync.py; the host check, the SSH helper and systemd are stubs on a state
+directory, and VPN_BOT_WIZARD_SELFTEST keeps everything under tmp_path.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_wizard_helpers import LAUNCHER, Host
+
+pytestmark = pytest.mark.timeout(120)
+
+ROOT = Path(__file__).resolve().parents[1]
+SECRET = "Zx9-very-secret-value-of-the-host"
+UNIT = "/etc/systemd/system/vpn-bot-ip2asn.service"
+WARP_UNIT = "/etc/systemd/system/danted.service.d/vpn-bot-warp.conf"
+WARP_OLD = "/etc/systemd/system/danted.service.d/warp.conf"
+SSH_FILE = "/etc/ssh/sshd_config.d/00-root-key-only.conf"
+FOREIGN_SSH = "/etc/ssh/sshd_config.d/50-cloud-init.conf"
+FOREIGN_SYSCTL = "/etc/sysctl.d/99-zz.conf"
+MASKED = "/etc/systemd/system/xray@.service"
+XRAY = "/usr/local/etc/xray/config.json"
+HYSTERIA = "/etc/hysteria/config.yaml"
+APP = "/opt/vpn-service"
+OUTSIDE = "/etc/passwd"
+
+REGISTRY = """#!/bin/bash
+MANAGED_HOST_FILES=(
+  # a comment
+  "deploy/ssh.conf|/etc/ssh/sshd_config.d/00-root-key-only.conf|0644|root:root|ssh|main"
+  "deploy/danted.conf|/etc/systemd/system/danted.service.d/vpn-bot-warp.conf|0644|root:root|unit|main|gate=X;legacy=/etc/systemd/system/danted.service.d/warp.conf"
+  "-|/etc/systemd/system/xray@.service|-|-|masked|main"
+  "deploy/relay.conf|/etc/relay.conf|0644|root:root|ssh|relay"
+)
+"""
+HOST_CHECK = 'cat "$SD/rows" 2>/dev/null; [ -s "$SD/rows" ] && exit 1; exit 0\n'
+SSH_PORT = """import os, sys
+print("personal_keys=" + open(os.environ["SD"] + "/personal").read().strip())
+"""
+SYSTEMCTL = r'''
+case "$*" in
+  "is-active "*) f="$SD/state-$2"; [ -f "$f" ] && cat "$f" || echo inactive ;;
+  "restart "*) [ -f "$SD/falls-$2" ] && { rm -f "$SD/falls-$2"; echo failed > "$SD/state-$2"; exit 0; }
+               echo active > "$SD/state-$2" ;;
+  "daemon-reload"|"reload "*|"stop "*|"enable "*|"disable "*|"try-reload"*|"reset-failed "*|"show "*) : ;;
+  *) echo "unexpected: $*"; exit 1 ;;
+esac
+'''
+
+
+def git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.net", "-c",
+                           "commit.gpgsign=false", *args], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, f"git {args}: {done.stdout}{done.stderr}"
+    return done.stdout
+
+
+@pytest.fixture(scope="module")
+def origin(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """origin: an OLD commit and, on top, the one the update goes to."""
+    tree = tmp_path_factory.mktemp("origin")
+    git(tree, "init", "-q", "-b", "main")
+    for name in ("deploy/drift-report.py", "deploy/backend-config-sync.py", "deploy/xray/config.skeleton.json",
+                 "deploy/hysteria/config.yaml", "utils/redact.py"):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, tree / name)
+    files = {
+        ".gitignore": ".env*\ndata/\nlogs/\n",
+        "bot.py": "print('the bot')\n",
+        "scripts/deploy.sh": REGISTRY,
+        "scripts/vpn-bot-host-check": HOST_CHECK,
+        "scripts/vpn-bot-ssh-port": SSH_PORT,
+        "deploy/hysteria/install-config.sh": 'echo "install-config $*" >> "$CALLS"; echo "the new hysteria" > "$4"\n',
+        "deploy/vpn-bot-ip2asn.service": "[Service]\nExecStart=/old\n",
+        "deploy/danted.conf": "[Service]\nMark=old\n",
+        "deploy/ssh.conf": "PasswordAuthentication no\n",
+    }
+    for name, text in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text, encoding="utf-8")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-qm", "old")
+    git(tree, "tag", "old")
+    (tree / "deploy/vpn-bot-ip2asn.service").write_text("[Service]\nExecStart=/new\n", encoding="utf-8")
+    (tree / "deploy/danted.conf").write_text("[Service]\nMark=new\n", encoding="utf-8")
+    git(tree, "commit", "-qam", "new")
+    return tree
+
+
+class DriftHost(Host):
+    def __init__(self, tmp: Path, origin: Path) -> None:
+        super().__init__(tmp)
+        self.sd = self.bin.parent
+        self.app = self.file(APP)
+        shutil.rmtree(self.app / "scripts")
+        shutil.rmtree(self.app / "db")
+        git(self.app, "init", "-q", "-b", "main")
+        git(self.app, "remote", "add", "origin", str(origin))
+        git(self.app, "fetch", "-q", "--tags", "origin", "main")
+        git(self.app, "reset", "-q", "--hard", "old")
+        self.stub("git", 'exec /usr/bin/git "$@"\n')
+        self.stub("bash", 'exec /bin/bash "$@"\n')
+        self.stub("python3", f'exec {sys.executable} "$@"\n')
+        self.stub("systemctl", SYSTEMCTL)
+        self.stub("systemd-analyze", 'cat "$SD/verify" 2>/dev/null; [ ! -f "$SD/verify" ]\n')
+        # As the real one: a Netid column only when both protocols are asked for.
+        self.stub("ss", 'case "$*" in *u*) cat "$SD/ports" ;; *) sed -n "s/^tcp //p" "$SD/ports" ;; esac 2>/dev/null || true\n')
+        self.stub("sshd", 'cat "$SD/sshd" 2>/dev/null; [ ! -f "$SD/sshd" ]\n')
+        self.stub("ssh-keyscan", 'echo "[127.0.0.1]:22 ssh-ed25519 AAAA"\n')
+        self.stub("sysctl", ":\n")
+        self.stub("xray", 'cat "$SD/xray" 2>/dev/null; [ ! -f "$SD/xray" ]\n')
+        self.put("/etc/systemd/system/vpn-bot-ip2asn.service", "[Service]\nExecStart=/host\nEnvironment=API_TOKEN=" + SECRET + "\n")
+        self.say("personal", "1")
+        self.say("ports", "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n")
+
+    def say(self, name: str, text: str) -> None:
+        (self.sd / name).write_text(text, encoding="utf-8")
+
+    def put(self, path: str, text: str) -> Path:
+        real = self.file(path)
+        real.parent.mkdir(parents=True, exist_ok=True)
+        real.write_text(text, encoding="utf-8")
+        return real
+
+    def text(self, path: str) -> str:
+        return self.file(path).read_text(encoding="utf-8")
+
+    def attic(self) -> list[Path]:
+        directory = self.file("/root/attic")
+        return sorted(directory.iterdir()) if directory.is_dir() else []
+
+    def phase(self, phase: str, code: str, path: str, **extra: str) -> dict[str, Any]:
+        self.run([str(LAUNCHER), "run", "--mode", "drift", "--run", "5", "--phase", phase,
+                  "--param", f"code={code}", "--param", f"path={path}"], **extra)
+        return self.last("finished")
+
+    def plan(self, code: str, path: str) -> str:
+        done = self.phase("plan", code, path)
+        assert done["outcome"] == "planned", self.events(5)
+        return str(self.last("plan")["text"])
+
+    def go(self, code: str, path: str, **extra: str) -> dict[str, Any]:
+        self.plan(code, path)
+        return self.phase("execute", code, path, **extra)
+
+    def last(self, kind: str) -> dict[str, Any]:
+        found = [e for e in self.events(5) if e["event"] == kind]
+        assert found, self.events(5)
+        return found[-1]
+
+    def said(self) -> str:
+        """Everything the run wrote where a person reads it."""
+        logs = self.file("/var/log/vpn-bot-wizard")
+        return "\n".join([json.dumps(self.events(5), ensure_ascii=False),
+                          *(p.read_text(encoding="utf-8") for p in logs.glob("*.log"))])
+
+
+@pytest.fixture
+def host(tmp_path: Path, origin: Path) -> DriftHost:
+    return DriftHost(tmp_path, origin)
+
+
+def texts(events: list[dict[str, Any]]) -> str:
+    return "\n".join(str(e.get("text") or "") for e in events)
+
+
+# --------------------------------------------------------------------------- #
+# A unit
+# --------------------------------------------------------------------------- #
+def test_a_unit_comes_from_the_target_commit_not_from_the_checkout(host: DriftHost) -> None:
+    host.say("state-vpn-bot-ip2asn.service", "active")
+    shown = host.plan("unit_drift", UNIT)
+    assert "ExecStart=/host" in shown and "ExecStart=/new" in shown and SECRET not in shown
+    assert "ExecStart=/host" in host.text(UNIT), "a plan changes nothing"
+    done = host.phase("execute", "unit_drift", UNIT)
+    assert done["outcome"] == "succeeded", host.events(5)
+    assert host.text(UNIT) == "[Service]\nExecStart=/new\n"
+    assert "ExecStart=/old" in (host.app / "deploy/vpn-bot-ip2asn.service").read_text(encoding="utf-8")
+    calls = host.calls_of("systemctl")
+    assert calls.index("systemctl daemon-reload") < calls.index("systemctl restart vpn-bot-ip2asn.service")
+    assert set(host.last("steps")["steps"].values()) == {"ok"}
+    assert host.calls_of("systemd-run") and "--deadman" in host.calls_of("systemd-run")[0]
+    assert not list(host.file("/var/lib/vpn-bot-wizard").glob(".drift*")), "the exported tree is gone"
+
+
+def test_a_stopped_unit_is_installed_and_not_started(host: DriftHost) -> None:
+    assert host.go("unit_drift", UNIT)["outcome"] == "succeeded"
+    assert not [c for c in host.calls_of("systemctl") if " restart " in c]
+
+
+def test_a_unit_that_does_not_come_up_is_put_back(host: DriftHost) -> None:
+    before = host.text(UNIT)
+    host.say("state-vpn-bot-ip2asn.service", "active")
+    host.say("falls-vpn-bot-ip2asn.service", "")
+    done = host.go("unit_drift", UNIT)
+    assert done["outcome"] == "rolled_back", host.events(5)
+    assert host.text(UNIT) == before
+    assert len([c for c in host.calls_of("systemctl") if c.endswith("restart vpn-bot-ip2asn.service")]) == 2
+    assert host.text("/../state-vpn-bot-ip2asn.service").strip() == "active"
+
+
+def test_what_changed_after_the_plan_is_not_touched(host: DriftHost) -> None:
+    host.plan("unit_drift", UNIT)
+    host.put(UNIT, "[Service]\nExecStart=/edited-since\n")
+    assert host.phase("execute", "unit_drift", UNIT)["outcome"] != "succeeded"
+    assert host.text(UNIT) == "[Service]\nExecStart=/edited-since\n"
+    assert "nothing was changed" in texts(host.events(5))
+
+
+def test_a_unit_systemd_refuses_is_refused_in_the_plan(host: DriftHost) -> None:
+    host.say("verify", "Unknown lvalue 'X' in section 'Service'")
+    assert host.phase("plan", "unit_drift", UNIT)["outcome"] == "failed"
+    assert "Unknown lvalue" in texts(host.events(5))
+
+
+def test_no_secret_of_the_host_is_shown_or_logged(host: DriftHost) -> None:
+    assert host.go("unit_drift", UNIT)["outcome"] == "succeeded"
+    artifact = host.file("/var/lib/vpn-bot-wizard/5.differences.txt")
+    assert "ExecStart=/host" in artifact.read_text(encoding="utf-8")
+    assert SECRET not in host.said() + artifact.read_text(encoding="utf-8")
+    assert stat.S_IMODE(artifact.stat().st_mode) & 0o007 == 0
+
+
+# --------------------------------------------------------------------------- #
+# Only what the target's registries name
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("code", "path"),
+    [
+        ("unit_drift", OUTSIDE), ("unit_drift", "/etc/systemd/system/vpn-bot.service"),
+        ("unit_drift", "/etc/systemd/system/sshd.service"), ("host_file_legacy", OUTSIDE), ("host_mask", UNIT),
+        ("hy2_auth_unit", UNIT), ("ssh_config", "/etc/relay.conf"), ("ssh_config", FOREIGN_SSH),
+        ("host_beaten", OUTSIDE), ("host_beaten", SSH_FILE), ("host_mismatch", OUTSIDE), ("dirty_tree", "/etc"),
+        ("branch_held", "/etc"), ("config_xray", OUTSIDE), ("config_hysteria", XRAY),
+    ],
+)
+def test_a_path_out_of_the_list_is_refused(host: DriftHost, code: str, path: str) -> None:
+    for name in (OUTSIDE, "/etc/relay.conf", FOREIGN_SSH, SSH_FILE, XRAY, "/etc/systemd/system/sshd.service"):
+        host.put(name, "{}")
+    assert host.phase("plan", code, path)["outcome"] == "failed", host.events(5)
+    assert "Nothing was changed" in texts(host.events(5)), host.events(5)
+    assert host.text(OUTSIDE) == "{}" and not host.attic()
+
+
+def test_the_launcher_refuses_another_code_or_a_relative_path(host: DriftHost) -> None:
+    for params in (["code=rm", "path=/x"], ["code=unit_drift", "path=../x"], ["code=unit_drift", "path=/a/../b"]):
+        proc = host.launcher("run", "--mode", "drift", "--run", "6", "--phase", "plan",
+                             *(x for p in params for x in ("--param", p)))
+        assert proc.returncode == 2, proc.stdout + proc.stderr
+
+
+# --------------------------------------------------------------------------- #
+# Files that are in the way: to /root/attic
+# --------------------------------------------------------------------------- #
+def test_a_file_with_the_old_name_gives_way(host: DriftHost) -> None:
+    host.put(WARP_OLD, "[Service]\nMark=host\n")
+    host.say("state-danted.service", "active")
+    assert host.go("host_file_legacy", WARP_OLD)["outcome"] == "succeeded", host.events(5)
+    assert not host.file(WARP_OLD).exists() and host.text(WARP_UNIT) == "[Service]\nMark=new\n"
+    [kept] = host.attic()
+    assert kept.read_text(encoding="utf-8") == "[Service]\nMark=host\n"
+    assert kept.name in str(host.last("result")["text"])
+
+
+def test_the_old_name_comes_back_when_the_service_does_not(host: DriftHost) -> None:
+    host.put(WARP_OLD, "[Service]\nMark=host\n")
+    host.say("state-danted.service", "active")
+    host.say("falls-danted.service", "")
+    assert host.go("host_file_legacy", WARP_OLD)["outcome"] == "rolled_back", host.events(5)
+    assert host.text(WARP_OLD) == "[Service]\nMark=host\n" and not host.file(WARP_UNIT).exists() and not host.attic()
+
+
+def test_a_file_where_the_switch_goes_moves_away(host: DriftHost) -> None:
+    host.put(MASKED, "[Service]\n")
+    assert host.go("host_mask", MASKED)["outcome"] == "succeeded", host.events(5)
+    assert not host.file(MASKED).exists() and len(host.attic()) == 1
+
+
+HY2_AUTH = "/etc/systemd/system/vpnbot-hy2-auth.service"
+
+
+def test_the_linked_hy2_auth_unit_becomes_a_file(host: DriftHost) -> None:
+    host.put("/etc/systemd/system/real.unit", "[Service]\nExecStart=/hy2\n")
+    link = host.file(HY2_AUTH)
+    link.symlink_to("real.unit")
+    assert host.go("hy2_auth_unit", HY2_AUTH)["outcome"] == "succeeded", host.events(5)
+    assert not link.is_symlink() and "ExecStart=/hy2" in link.read_text(encoding="utf-8")
+
+
+def test_the_masked_hy2_auth_unit_is_unmasked(host: DriftHost) -> None:
+    host.file(HY2_AUTH).symlink_to("/dev/null")
+    assert host.go("hy2_auth_unit", HY2_AUTH)["outcome"] == "succeeded", host.events(5)
+    assert not os.path.lexists(host.file(HY2_AUTH))
+    assert os.readlink(host.attic()[0]) == "/dev/null"
+
+
+BEATEN = f"BEATEN|sysctl|vm.swappiness|{FOREIGN_SYSCTL}|{FOREIGN_SYSCTL}:1 = 60 wins over the repo value 10 of /etc/sysctl.d/99-swap-tuning.conf (last)\n"
+
+
+def test_a_foreign_file_that_wins_goes_to_the_attic(host: DriftHost) -> None:
+    host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n")
+    host.say("rows", BEATEN)
+    host.stub("sysctl", 'case "$*" in *99-swap-tuning.conf) : > "$SD/rows" ;; esac\n')
+    shown = host.plan("host_beaten", FOREIGN_SYSCTL)
+    assert "vm.swappiness" in shown and "/root/attic" in shown
+    assert host.phase("execute", "host_beaten", FOREIGN_SYSCTL)["outcome"] == "succeeded", host.events(5)
+    assert not host.file(FOREIGN_SYSCTL).exists() and len(host.attic()) == 1
+    assert host.calls_of("sysctl")[0].endswith("/etc/sysctl.d/99-swap-tuning.conf")
+
+
+def test_a_value_still_beaten_puts_the_file_back(host: DriftHost) -> None:
+    host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n")
+    host.say("rows", BEATEN)
+    assert host.go("host_beaten", FOREIGN_SYSCTL)["outcome"] == "rolled_back", host.events(5)
+    assert host.text(FOREIGN_SYSCTL) == "vm.swappiness=60\n" and not host.attic()
+    assert host.calls_of("sysctl")[-1].endswith(FOREIGN_SYSCTL), "the old value applies again"
+
+
+def test_a_new_finding_after_the_move_puts_the_file_back(host: DriftHost) -> None:
+    host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n")
+    host.say("rows", BEATEN)
+    host.stub("sysctl", 'echo "MISMATCH|sysctl|net.x|/etc/sysctl.d/99-bbr.conf|live 0, repo 1" > "$SD/rows"\n')
+    assert host.go("host_beaten", FOREIGN_SYSCTL)["outcome"] == "rolled_back", host.events(5)
+    assert "net.x" in texts(host.events(5))
+
+
+def test_a_setting_that_does_not_apply_is_applied_again(host: DriftHost) -> None:
+    ours = "/etc/sysctl.d/99-bbr.conf"
+    host.put(ours, "net.core.default_qdisc=fq\n")
+    host.say("rows", f"MISMATCH|sysctl|net.core.default_qdisc|{ours}|live pfifo_fast, repo fq\n")
+    host.stub("sysctl", ': > "$SD/rows"\n')
+    assert host.go("host_mismatch", ours)["outcome"] == "succeeded", host.events(5)
+    assert host.text(ours) == "net.core.default_qdisc=fq\n"
+
+
+# --------------------------------------------------------------------------- #
+# SSH: the owner's key, the owner's word
+# --------------------------------------------------------------------------- #
+def test_without_a_key_of_your_own_ssh_is_not_touched(host: DriftHost) -> None:
+    host.put(SSH_FILE, "PasswordAuthentication yes\n")
+    host.say("personal", "0")
+    assert host.phase("plan", "ssh_config", SSH_FILE)["outcome"] == "failed"
+    assert "no key of your own" in texts(host.events(5))
+
+
+def test_ssh_that_nobody_confirmed_goes_back(host: DriftHost) -> None:
+    host.put(SSH_FILE, "PasswordAuthentication yes\n")
+    host.say("state-ssh.service", "active")
+    done = host.go("ssh_config", SSH_FILE, VPN_BOT_WIZARD_SELFTEST_ASK_TIMEOUT="0.3")
+    assert done["outcome"] == "rolled_back", host.events(5)
+    assert host.text(SSH_FILE) == "PasswordAuthentication yes\n"
+    assert host.calls_of("systemctl").count("systemctl reload ssh.service") == 2
+    assert "nobody confirmed" in texts(host.events(5))
+
+
+@pytest.mark.parametrize(("ok", "outcome"), [(True, "succeeded"), (False, "rolled_back")])
+def test_the_owners_answer_decides(host: DriftHost, ok: bool, outcome: str) -> None:
+    host.put(SSH_FILE, "PasswordAuthentication yes\n")
+    shown = host.plan("ssh_config", SSH_FILE)
+    assert "10 minutes" in shown
+
+    def answer() -> None:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            asks = [e for e in host.events(5) if e["event"] == "ask"]
+            if asks:
+                path = host.file(f"/run/vpn-bot/wizard/5.{asks[0]['nonce']}.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"run": 5, "nonce": asks[0]["nonce"], "ok": ok}), encoding="utf-8")
+                tmp.chmod(0o600)
+                tmp.replace(path)
+                return
+            time.sleep(0.05)
+
+    bot = threading.Thread(target=answer)
+    bot.start()
+    done = host.phase("execute", "ssh_config", SSH_FILE, VPN_BOT_WIZARD_SELFTEST_ASK_TIMEOUT="20")
+    bot.join()
+    assert done["outcome"] == outcome, host.events(5)
+    assert host.text(SSH_FILE) == f"PasswordAuthentication {'no' if ok else 'yes'}\n"
+
+
+def test_settings_sshd_refuses_never_load(host: DriftHost) -> None:
+    host.put(SSH_FILE, "PasswordAuthentication yes\n")
+    host.say("state-ssh.service", "active")
+    host.plan("ssh_config", SSH_FILE)
+    # Only the first `sshd -t` refuses: the previous settings are fine.
+    host.stub("sshd", 'if [ ! -f "$SD/once" ]; then : > "$SD/once"; echo "Bad configuration option"; exit 255; fi\n')
+    assert host.phase("execute", "ssh_config", SSH_FILE)["outcome"] == "rolled_back", host.events(5)
+    assert host.text(SSH_FILE) == "PasswordAuthentication yes\n"
+
+
+# --------------------------------------------------------------------------- #
+# The checkout
+# --------------------------------------------------------------------------- #
+def test_local_changes_are_saved_and_the_tree_is_clean(host: DriftHost) -> None:
+    (host.app / "bot.py").write_text("print('patched')\n", encoding="utf-8")
+    host.put(f"{APP}/extra/new.txt", "mine\n")
+    host.put(f"{APP}/data/keep", "x")
+    shown = host.plan("dirty_tree", APP)
+    assert "bot.py" in shown and "extra/new.txt" in shown
+    assert host.phase("execute", "dirty_tree", APP)["outcome"] == "succeeded", host.events(5)
+    assert git(host.app, "status", "--porcelain") == ""
+    assert (host.app / "bot.py").read_text(encoding="utf-8") == "print('the bot')\n"
+    assert not (host.app / "extra").exists()
+    assert (host.app / ".env").is_file() and (host.app / "data/keep").is_file()
+    archive, patch = sorted(host.attic(), key=lambda p: ".patch" in p.name)
+    assert "print('patched')" in patch.read_text(encoding="utf-8") and archive.name.startswith("vpn-service-new-files.tar.gz")
+    assert {stat.S_IMODE(p.stat().st_mode) for p in (archive, patch)} == {0o600}
+
+
+def test_a_rollback_brings_the_local_changes_back(host: DriftHost) -> None:
+    (host.app / "bot.py").write_text("print('patched')\n", encoding="utf-8")
+    host.put(f"{APP}/extra/new.txt", "mine\n")
+    host.plan("dirty_tree", APP)
+    for phase in ("apply", "rollback"):
+        proc = host.helper("vpn-bot-wizard-drift", phase, "--run", "5", "--param", "code=dirty_tree", "--param", f"path={APP}")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (host.app / "bot.py").read_text(encoding="utf-8") == "print('patched')\n"
+    assert host.text(f"{APP}/extra/new.txt") == "mine\n"
+
+
+def test_a_file_changed_since_stops_the_cleaning(host: DriftHost) -> None:
+    (host.app / "bot.py").write_text("print('patched')\n", encoding="utf-8")
+    host.plan("dirty_tree", APP)
+    host.put(f"{APP}/another.txt", "came later\n")
+    assert host.phase("execute", "dirty_tree", APP)["outcome"] != "succeeded"
+    assert host.text(f"{APP}/another.txt") == "came later\n" and not host.attic()
+
+
+def test_the_other_working_copy_lets_main_go(host: DriftHost) -> None:
+    git(host.app, "checkout", "-q", "--detach")
+    other = host.file("/root/copy")
+    other.parent.mkdir(parents=True, exist_ok=True)
+    git(host.app, "worktree", "add", "-q", str(other), "main")
+    assert host.go("branch_held", "/root/copy")["outcome"] == "succeeded", host.events(5)
+    assert git(other, "rev-parse", "--abbrev-ref", "HEAD").strip() == "HEAD" and (other / "bot.py").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# The backends
+# --------------------------------------------------------------------------- #
+def _live_xray(host: DriftHost) -> list[dict[str, str]]:
+    skeleton = (ROOT / "deploy/xray/config.skeleton.json").read_text(encoding="utf-8")
+    live = json.loads(re.sub(r"<([A-Z0-9_]+)>", lambda m: "live-" + m.group(1).lower(), skeleton))
+    clients = [{"id": f"00000000-0000-4000-8000-00000000000{n}", "email": f"user-{n}"} for n in range(3)]
+    ports = []
+    for inbound in live["inbounds"]:
+        if isinstance(inbound.get("port"), int):
+            ports.append(f"tcp LISTEN 0 1 0.0.0.0:{inbound['port']} 0.0.0.0:*\n")
+        reality = (inbound.get("streamSettings") or {}).get("realitySettings")
+        if reality:
+            reality["privateKey"] = SECRET
+        if "clients" in (inbound.get("settings") or {}):
+            inbound["settings"]["clients"] = [{**c, "flow": "xtls-rprx-vision"} for c in clients]
+    live["log"] = {**(live.get("log") or {}), "loglevel": "debug"}
+    host.put(XRAY, json.dumps(live)).chmod(0o600)
+    host.say("ports", "".join(ports))
+    return clients
+
+
+def test_xray_gets_the_structure_and_keeps_its_clients(host: DriftHost) -> None:
+    clients = _live_xray(host)
+    shown = host.plan("config_xray", XRAY)
+    assert "The clients' keys stay: 3" in shown and '"loglevel": "debug"' in shown and SECRET not in shown
+    done = host.phase("execute", "config_xray", XRAY)
+    assert done["outcome"] == "succeeded", host.events(5)
+    now = json.loads(host.text(XRAY))
+    assert now["log"].get("loglevel") != "debug"
+    kept = [c["id"] for i in now["inbounds"] for c in (i.get("settings") or {}).get("clients") or []]
+    assert set(kept) == {c["id"] for c in clients}
+    assert SECRET in host.text(XRAY) and SECRET not in host.said()
+    assert not [c for c in clients if c["id"] in host.said()], "no client's id in the log"
+    assert "systemctl restart xray.service" in host.calls_of("systemctl")
+
+
+def test_xray_that_does_not_listen_gets_its_configuration_back(host: DriftHost) -> None:
+    _live_xray(host)
+    before = host.text(XRAY)
+    host.plan("config_xray", XRAY)
+    host.stub("ss", ":\n")
+    assert host.phase("execute", "config_xray", XRAY)["outcome"] == "rolled_back", host.events(5)
+    assert host.text(XRAY) == before
+
+
+def test_a_configuration_xray_refuses_is_refused_in_the_plan(host: DriftHost) -> None:
+    _live_xray(host)
+    host.say("xray", "Failed to start: main: bad config")
+    assert host.phase("plan", "config_xray", XRAY)["outcome"] == "failed"
+    assert "bad config" in texts(host.events(5))
+
+
+def test_hysteria_is_installed_by_its_own_installer(host: DriftHost) -> None:
+    host.put(HYSTERIA, "listen: :443\n")
+    host.say("ports", "udp UNCONN 0 0 *:443 *:*\n")
+    assert host.go("config_hysteria", HYSTERIA)["outcome"] == "succeeded", host.events(5)
+    assert host.text(HYSTERIA) == "the new hysteria\n"
+
+
+def test_hysteria_that_does_not_listen_gets_its_configuration_back(host: DriftHost) -> None:
+    host.put(HYSTERIA, "listen: :443\n")
+    assert host.go("config_hysteria", HYSTERIA)["outcome"] == "rolled_back", host.events(5)
+    assert host.text(HYSTERIA) == "listen: :443\n"

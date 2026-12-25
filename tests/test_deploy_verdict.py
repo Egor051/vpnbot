@@ -206,7 +206,8 @@ def test_the_failure_block_escapes_and_names_cause_step_lines_and_log() -> None:
         "reason": "upstream", "step": "verify", "excerpt": ["FAIL: <TCP> & co"], "log": "/root/deploy-1.log",
     }))
     assert t("deploy_reason_upstream") in text and t("deploy_step_verify") in text
-    assert "FAIL: &lt;TCP&gt; &amp; co" in text and "/root/deploy-1.log" in text
+    assert "FAIL: &lt;TCP&gt; &amp; co" in text and t("deploy_fail_log") in text
+    assert "/root/deploy-1.log" not in text, "the log is behind «📄 Лог», not on the server"
     with use_locale("en"):
         assert "<pre>FAIL: &lt;TCP&gt; &amp; co</pre>" in deploy_failure_text(DeployFailure("tests", excerpt=("FAIL: <TCP> & co",)))
     assert "⚠️" in deploy_warnings_text((DeployWarning("upstream_preexisting", "a<b"),))
@@ -280,7 +281,8 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "version_rollback_resolve": ("preflight", "fetch"),
     "version_rollback_phase1": ("preflight", "fetch"),
 }
-_EXPECTED_BY_TEXT: tuple[tuple[str, str, tuple[str, str]], ...] = (
+_EXPECTED_BY_TEXT: tuple[tuple[str | None, str, tuple[str, str]], ...] = (
+    (None, "cannot create a temporary file", ("checks", "checks")),   # the backend config check
     ("relay_fetch_target", "git fetch failed", ("fetch", "fetch")),
     ("run_checkout_tests", "Phase 1 gate:", ("tests", "tests")),
     ("relay_phase2", "the unit set is not known", ("checks", "checks")),  # before `step backup`

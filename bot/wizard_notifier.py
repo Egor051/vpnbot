@@ -74,7 +74,7 @@ class TelegramWizardNotifier:
     async def progress(self, run: WizardRun, snap: StatusSnapshot) -> None:
         if run.message_id is None:
             return  # the handler that started it attaches the message right after
-        await self._show(run, progress_text(run, snap), progress_keyboard(run))
+        await self._show(run, progress_text(run, snap), progress_keyboard(run, snap))
 
     async def plan_ready(self, run: WizardRun, snap: StatusSnapshot) -> bool:
         return await self._show(run, plan_text(run, snap), plan_keyboard(run))
@@ -83,7 +83,8 @@ class TelegramWizardNotifier:
         ok = await self._show(run, final_text(run, snap), final_keyboard(
             run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap))
         chat = self._chat(run)
-        if ok and chat is not None and snap.artifact and run.state == "succeeded":
+        # The differences of a stopped update and of a fix have a button of their own.
+        if ok and chat is not None and snap.artifact and run.state == "succeeded" and run.mode != "drift":
             try:
                 await self.send_artifact(chat, run, snap.artifact)
             except Exception as exc:

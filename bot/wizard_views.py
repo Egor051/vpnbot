@@ -11,11 +11,13 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
 from bot.param_views import run_changes, run_end
+from bot.drift_views import drift_end, drift_end_rows, ssh_rows, stopped_rows, stopped_text
 from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
 from services.deploy_result import DEPLOY_STEPS
+from services.drift import ssh_question
 from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
@@ -150,7 +152,9 @@ def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.helper_steps and run.phase == "execute":
         # The helper's steps, the activity line moving with every new event.
         head = "\n".join([header(run, snap), *run_changes(snap.settings)])
-        return render_steps(head, helper_steps_view(snap), tick=snap.events)
+        body = render_steps(head, helper_steps_view(snap), tick=snap.events)
+        minutes = ssh_question(snap)
+        return body if minutes is None else body + "\n\n" + t("drift_ssh_ask", minutes=minutes)
     if run.mode in DEPLOY_MODES and (run.mode == "update" or snap.deploy_progress is not None):
         # The deploy's own steps (all of them: the plan's CHECK is the run's first
         # half), the activity line moving with every new event. «↩️ Откатить версию»: once
@@ -229,7 +233,15 @@ def items_block(items: list[Item]) -> str:
     )
 
 
+def stopped_by_check(run: WizardRun, snap: StatusSnapshot | None) -> bool:
+    """«⬆️ Обновить бота» that a check stopped before any change: «⚠️ Что разошлось»."""
+    return (run.mode == "update" and run.state in ("failed", "rolled_back") and snap is not None
+            and snap.deploy_failure is not None and bool(snap.deploy_failure.stops))
+
+
 def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
+    if stopped_by_check(run, snap):
+        return stopped_text(run, snap)
     if run.mode == "rollback" and snap.backups and run.state == "succeeded" and not snap.deploy_progress:
         # The listing plan of «↩️ Откатить версию»: the backups to pick from.
         return rollback_list_text(run, snap)
@@ -242,7 +254,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift") and snap.helper_steps:
         lines += run_changes(snap.settings)
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items:
@@ -276,7 +288,8 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.notes:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
-        lines += ["", *(run_end(run, snap) if run.mode == "settings" else [t("wizard_failed_hint")])]
+        end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)]}.get(run.mode)
+        lines += ["", *(end() if end is not None else [t("wizard_failed_hint")])]
     return "\n".join(lines)
 
 
@@ -348,10 +361,12 @@ def menu_keyboard(*, active: WizardRun | None, daily: bool, postboot: str = "dev
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def progress_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
+def progress_keyboard(run: WizardRun, snap: StatusSnapshot | None = None) -> InlineKeyboardMarkup:
     """While a run moves: only «📄 Лог» — the message updates itself, a second «Обновить»
-    or «Применить» would only start nothing or the same run again."""
-    return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_wizard_log"), f"wiz:log:{run.id}")])
+    or «Применить» would only start nothing or the same run again. A change of the SSH settings
+    also waits for the owner's word on the login."""
+    asked = ssh_rows(run.id) if ssh_question(snap) is not None else []
+    return InlineKeyboardMarkup(inline_keyboard=[*asked, _row(t("btn_wizard_log"), f"wiz:log:{run.id}")])
 
 
 # The screen a mode is started from: what is left to do after a run is there («🏁 Завершить», «📣
@@ -402,9 +417,14 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         _row(t("btn_wizard_rollback_pick", n=i + 1, when=when(b.created), version=b.version), f"wiz:rb:{run.id}:{i}")
         for i, b in enumerate(backups or []) if b.eligible
     ]
+    stopped = snap is not None and stopped_by_check(run, snap)
+    if snap is not None and stopped:
+        rows += stopped_rows(run, snap)
+    if run.mode == "drift":
+        rows += drift_end_rows(run)
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
-    if artifact:
-        rows.append(_row(t("btn_wizard_artifact"), f"wiz:art:{run.id}"))
+    if artifact and not stopped:
+        rows.append(_row(t("btn_drift_diff" if run.mode == "drift" else "btn_wizard_artifact"), f"wiz:art:{run.id}"))
     if run.mode in RUN_SCREENS:
         # A protocol switched on in .env: that was the protocols' screen.
         flag = run.mode == "settings" and has_flag(run.params.get("changes", ""))
@@ -448,7 +468,7 @@ def run_view(run: WizardRun, snap: StatusSnapshot) -> tuple[str, InlineKeyboardM
     if run.active and run.state == "planned" and run.plan_ready:
         return plan_text(run, snap), plan_keyboard(run)
     if run.active:
-        return progress_text(run, snap), progress_keyboard(run)
+        return progress_text(run, snap), progress_keyboard(run, snap)
     return final_text(run, snap), final_keyboard(run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap)
 
 

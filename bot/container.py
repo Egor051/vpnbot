@@ -45,6 +45,7 @@ from services.packages import PackagesService
 from services.reality_rotation import RealityRotationService
 from services.servers import ServerService
 from services.settings_params import SettingsParamsService
+from services.drift import DriftService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
@@ -200,6 +201,8 @@ class Services:
     # «⚙️ Параметры» (services/settings_params.py): .env's catalogued settings, the draft and
     # the run that applies it. None in test doubles.
     settings_params: SettingsParamsService | None = None
+    # «⚠️ Что разошлось» (services/drift.py): the choices under an update a check stopped.
+    drift: DriftService | None = None
     # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»
     # runs and the migration counter. None in test doubles.
     domain_change: DomainChangeService | None = None

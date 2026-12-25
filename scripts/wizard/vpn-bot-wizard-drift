@@ -1,0 +1,1079 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-drift — «🔧 Привести к репозиторию» of the setup wizard (docs/drift.md).
+
+An update stops before any change when the host is not what the repo says; deploy.sh names each
+finding by a code (``[deploy:stop <code>]``, docs/deployment.md «Stops»). This mode brings ONE
+finding — `code`, about the file `path` — to the version of origin/main. What it may touch is a
+closed set worked out here from the target commit (its registries, its shipped units) and the
+known drop-in directories; the parameters only pick from it.
+
+  plan      git fetch; the target commit (origin/main as fetched) unpacked into a private
+            directory — files AND tools come from there, never from the checkout, which is still
+            the old version; what differs, what will be done, what the restart breaks. Recorded
+            with the state of every file it is about.
+  apply     the files are still the planned ones (else: refused, nothing changed); a dead-man; a
+            backup; the change; a check of the new configuration by the service's own validator;
+            the reload or restart.
+  verify    the finding is gone, the services run and listen, no client was lost. A change of the
+            SSH settings also waits ten minutes for the owner's «✅ SSH работает»: no answer →
+            the previous configuration is back.
+  rollback  everything back where it was, the same reload or restart.
+
+A file that beats the repo's or sits in the way is never deleted: it goes to /root/attic.
+Stdlib only, every command an argv list. TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under
+VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
+MODE = "drift"
+HELPER = "vpn-bot-wizard-drift"
+ENV_FILE = f"{lib.APP_DIR}/.env"
+ATTIC = "/root/attic"
+UNIT_DIR = "/etc/systemd/system"
+# The live configurations deploy.sh compares (its XRAY_CONF, HYSTERIA_CONF).
+XRAY_CONF = "/usr/local/etc/xray/config.json"
+HYSTERIA_CONF = "/etc/hysteria/config.yaml"
+PLAN_ARTIFACT = "drift-plan.json"
+JOURNAL_ARTIFACT = "drift-journal.json"
+DIFF_ARTIFACT = "differences.txt"
+# The parts of the target commit this mode reads or runs.
+EXPORT_DIRS = ("deploy", "scripts", "utils")
+STEPS = ("drift_backup", "drift_change", "drift_restart", "drift_check")
+SSH_STEP = "drift_ssh"
+FAST = bool(lib.SELFTEST)
+# How long the owner has to press «✅ SSH работает» after a change of the SSH settings.
+SSH_OK_SECONDS = 600
+# Longer than apply + verify of a slow run: the runner rolls back, the timer is for a run that died.
+DEADMAN_SECONDS = 1800
+SERVICE_WAIT = 3.0 if FAST else 60.0
+POLL = 0.05 if FAST else 1.0
+MAX_UNTRACKED_BYTES = 256 * 1024 * 1024
+MAX_DIFF_BYTES = 512 * 1024
+MAX_SHOWN = 12
+# deploy.sh's SA_VERIFY_FATAL_RE: what makes a unit invalid rather than merely warned about.
+SA_FATAL = re.compile(r"Unknown lvalue|Invalid|Failed to parse|not a valid", re.IGNORECASE)
+# The drop-in directories a foreign file may be moved out of, and what applies the change.
+DROPINS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "ssh"),
+    (re.compile(r"/etc/sysctl\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "sysctl"),
+    (re.compile(r"/etc/systemd/journald\.conf\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "journald"),
+    (re.compile(r"/etc/systemd/resolved\.conf\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "resolved"),
+    (re.compile(r"/etc/systemd/networkd\.conf\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "networkd"),
+    (re.compile(r"/etc/systemd/system/[A-Za-z0-9@_.-]{1,99}\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"), "unit"),
+)
+_REPO_OF = re.compile(r" wins over the repo value .*? of (/etc/sysctl\.d/\S+)")
+_TARGET_RE = re.compile(r"[0-9a-f]{40,64}")
+
+
+class Refused(Exception):
+    """This finding cannot be fixed here; the text says why. Nothing was changed."""
+
+
+# --------------------------------------------------------------------------- #
+# Small things
+# --------------------------------------------------------------------------- #
+def hp(path: str) -> Path:
+    out: Path = lib.host_path(path)
+    return out
+
+
+def app() -> str:
+    return str(hp(lib.APP_DIR))
+
+
+def git(ctx: Any, *args: str, cwd: str = "", timeout: int = 120) -> tuple[int, str]:
+    rc, out = ctx.run(["git", "-C", cwd or app(), *args], timeout=timeout)
+    return int(rc), str(out)
+
+
+def state_of(path: str) -> str:
+    """What is at *path* now, for «is it still the file the plan showed»."""
+    real = hp(path)
+    try:
+        st = os.lstat(real)
+    except FileNotFoundError:
+        return "absent"
+    if stat.S_ISLNK(st.st_mode):
+        return f"link:{os.readlink(real)}"
+    if stat.S_ISREG(st.st_mode):
+        return hashlib.sha256(real.read_bytes()).hexdigest()
+    return f"other:{stat.S_IFMT(st.st_mode)}"
+
+
+def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o600)
+
+
+def steps_event(ctx: Any, states: dict[str, str]) -> None:
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def fail(ctx: Any, states: dict[str, str], step: str, text: str) -> int:
+    states[step] = "fail"
+    steps_event(ctx, states)
+    ctx.event("result", text=text, verdict="failed")
+    return 1
+
+
+def install_file(path: str, data: bytes, mode: int = 0o644) -> None:
+    """*data* at *path*, atomically, root's."""
+    real = hp(path)
+    lib.fence(real)
+    real.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(real.parent), prefix=f".{real.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            os.fchmod(fh.fileno(), mode)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, real)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def attic_name(path: str) -> str:
+    """A free name in /root/attic for *path*."""
+    directory = hp(ATTIC)
+    lib.fence(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    base = f"{Path(path).name}.{int(time.time())}"
+    name, n = base, 1
+    while os.path.lexists(directory / name):
+        name = f"{base}.{n}"
+        n += 1
+    return f"{ATTIC}/{name}"
+
+
+# --------------------------------------------------------------------------- #
+# The target commit
+# --------------------------------------------------------------------------- #
+@contextlib.contextmanager
+def exported(ctx: Any, target: str) -> Iterator[str]:
+    """EXPORT_DIRS of commit *target* in a private directory, gone afterwards."""
+    if not _TARGET_RE.fullmatch(target):
+        raise lib.WizardError(phrase("drift_no_target", "the commit to take the files from is not known"))
+    work = Path(tempfile.mkdtemp(prefix=".drift.", dir=str(hp(lib.STATE_DIR))))
+    try:
+        archive = work / "tree.tar"
+        rc, out = git(ctx, "archive", "--format=tar", f"--output={archive}", target, *EXPORT_DIRS)
+        if rc != 0:
+            raise lib.WizardError(phrase("drift_export_failed", "the files of commit {target} could not be taken: {out}",
+                                         target=target[:7], out=out.strip()[-200:]))
+        root = work / "tree"
+        root.mkdir(mode=0o700)
+        with tarfile.open(archive) as tar:
+            tar.extractall(root, filter="data")
+        archive.unlink()
+        yield str(root)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def bash_array(root: str, name: str) -> list[str]:
+    """The quoted entries of a registry of the target's deploy.sh."""
+    text = (Path(root) / "scripts" / "deploy.sh").read_text(encoding="utf-8", errors="replace")
+    start = text.find(f"\n{name}=(\n")
+    if start < 0:
+        return []
+    out: list[str] = []
+    for line in text[start + 1:].splitlines()[1:]:
+        if line.rstrip() == ")":
+            break
+        m = re.match(r'^\s*"([^"]+)"', line)
+        if m is not None:
+            out.append(m.group(1))
+    return out
+
+
+def registry(root: str) -> list[dict[str, str]]:
+    """MANAGED_HOST_FILES of the main server: src, dst, class, opts."""
+    out = []
+    for entry in bash_array(root, "MANAGED_HOST_FILES"):
+        parts = [*entry.split("|"), "", ""][:7]
+        if parts[5] == "main":
+            out.append({"src": parts[0], "dst": parts[1], "class": parts[4], "opts": parts[6]})
+    return out
+
+
+def entry_of(root: str, **want: str) -> dict[str, str] | None:
+    for entry in registry(root):
+        if all(entry[key] == value for key, value in want.items()):
+            return entry
+    return None
+
+
+def opt(entry: dict[str, str], name: str) -> str:
+    for item in entry["opts"].split(";"):
+        key, _, value = item.partition("=")
+        if key == name:
+            return value
+    return ""
+
+
+def repo_bytes(root: str, src: str) -> bytes:
+    path = Path(root) / src
+    if ".." in Path(src).parts or path.is_symlink() or not path.is_file():
+        raise lib.WizardError(phrase("drift_no_repo_file", "{src} is not in the new version", src=src))
+    return path.read_bytes()
+
+
+def differences(ctx: Any, root: str, path: str, host: Path, repo: Path) -> tuple[list[str], list[str], str]:
+    """(on the host, in the repo, the diff) without secrets — the target's deploy/drift-report.py."""
+    rc, out = ctx.run(["python3", "-I", f"{root}/deploy/drift-report.py", "files", str(host), str(repo)])
+    lines = out.split("\n", 2)
+    if rc != 0 or len(lines) < 2:
+        return [], [], ""
+    try:
+        have, want = json.loads(lines[0]), json.loads(lines[1])
+    except ValueError:
+        return [], [], ""
+    return have, want, f"=== {path}\n{lines[2] if len(lines) > 2 else ''}"
+
+
+# --------------------------------------------------------------------------- #
+# Units, ports, the host check
+# --------------------------------------------------------------------------- #
+def unit_state(ctx: Any, unit: str) -> str:
+    _, out = lib.run_cmd(["systemctl", "is-active", unit])
+    return str(out).strip() or "unknown"
+
+
+def wait_active(ctx: Any, unit: str) -> str:
+    """"" once *unit* is active, else its state."""
+    deadline = time.monotonic() + SERVICE_WAIT
+    while True:
+        state = unit_state(ctx, unit)
+        if state == "active":
+            return ""
+        if state == "failed" or time.monotonic() >= deadline:
+            return state
+        time.sleep(POLL)
+
+
+def listening(ctx: Any) -> set[str]:
+    """«tcp/443», «udp/443» … of the host now."""
+    rc, out = lib.run_cmd(["ss", "-Hltun"])
+    if rc != 0:
+        return set()
+    found = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5:
+            found.add(f"{parts[0]}/{parts[4].rsplit(':', 1)[-1]}")
+    return found
+
+
+def wait_ports(ctx: Any, ports: list[str]) -> list[str]:
+    """The ports of *ports* nothing listens on after the wait."""
+    deadline = time.monotonic() + SERVICE_WAIT
+    while True:
+        missing = sorted(set(ports) - listening(ctx))
+        if not missing or time.monotonic() >= deadline:
+            return missing
+        time.sleep(POLL)
+
+
+def host_check(ctx: Any, root: str) -> list[dict[str, str]]:
+    """The BEATEN / MISMATCH rows of the target's host check, as a deploy reads them."""
+    rc, out = ctx.run(["bash", f"{root}/scripts/vpn-bot-host-check", "--repo", root, "--env", str(hp(ENV_FILE)),
+                       "--no-state", "--pre-install"], timeout=240)
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("|", 4)
+        if len(parts) == 5 and parts[0] in ("BEATEN", "MISMATCH"):
+            rows.append(dict(zip(("verdict", "family", "key", "path", "text"), parts, strict=True)))
+    if rc not in (0, 1):
+        raise lib.WizardError(phrase("drift_check_not_run", "the host check could not run (exit {rc})", rc=rc))
+    return rows
+
+
+def row_key(row: dict[str, str]) -> str:
+    return "|".join((row["verdict"], row["family"], row["key"], row["path"]))
+
+
+def personal_keys(ctx: Any, root: str) -> int:
+    """root's keys in authorized_keys without command= (-1: the file cannot be read)."""
+    rc, out = ctx.run(["python3", "-I", f"{root}/scripts/vpn-bot-ssh-port", "--env", str(hp(ENV_FILE)), "--repo", root,
+                       "--role", "main", "personal-keys"])
+    m = re.search(r"\b([0-9]+)\b", out) if rc == 0 else None
+    return int(m.group(1)) if m else -1
+
+
+def need_personal_key(ctx: Any, root: str) -> None:
+    if personal_keys(ctx, root) < 1:
+        raise Refused(phrase("drift_no_personal_key", "root's authorized_keys has no key of your own (only the bot's): after this change you could not log in over SSH. Add your key first"))
+
+
+# --------------------------------------------------------------------------- #
+# The kinds of finding: each works out its plan from the target and the host
+# --------------------------------------------------------------------------- #
+# A plan: `guard` the files it is about (path → state_of), `backup` the files that change in
+# place, `do` the changes, `activate` / `activate_back` what applies them and what applies the
+# old ones, `units` that must be active afterwards, `ports` that must listen, `ssh` when the owner
+# has to confirm that the login works, `rows` the host check's rows that must be gone.
+def base_plan(**fields: Any) -> dict[str, Any]:
+    plan: dict[str, Any] = {"guard": {}, "backup": [], "do": [], "activate": [], "activate_back": [], "units": [],
+                            "ports": [], "ssh": False, "rows": [], "baseline": [], "lines": [], "diff": ""}
+    plan.update(fields)
+    if not plan["activate_back"]:
+        plan["activate_back"] = list(plan["activate"])
+    return plan
+
+
+def file_lines(path: str, have: list[str], want: list[str]) -> list[str]:
+    lines = [phrase("drift_file", "File: {path}", path=path)]
+    if have:
+        lines += [phrase("drift_on_host", "On the server:"), *(f"  {line}" for line in have)]
+    if want:
+        lines += [phrase("drift_in_repo", "In the repository:"), *(f"  {line}" for line in want)]
+    return lines
+
+
+def xray_ports(config: dict[str, Any]) -> list[str]:
+    """The inbounds' ports that are plain numbers (a unix socket or a range is not checked)."""
+    ports = [inbound.get("port") for inbound in config.get("inbounds") or [] if isinstance(inbound, dict)]
+    return sorted({str(port) for port in ports if isinstance(port, int) or (isinstance(port, str) and port.isdigit())})
+
+
+def client_ids(config: dict[str, Any]) -> set[tuple[str, str]]:
+    """(the inbound, a digest of the client): what tells one client from another, never shown."""
+    found = set()
+    for inbound in config.get("inbounds") or []:
+        settings = inbound.get("settings") if isinstance(inbound, dict) else None
+        for client in (settings.get("clients") or []) if isinstance(settings, dict) else []:
+            if isinstance(client, dict):
+                raw = str(client.get("id") or client.get("password"))
+                found.add((str(inbound.get("tag")), hashlib.sha256(raw.encode()).hexdigest()[:24]))
+    return found
+
+
+def read_config(path: str) -> dict[str, Any]:
+    try:
+        data = json.loads(hp(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Refused(phrase("drift_config_unreadable", "{path} cannot be read: {exc}", path=path, exc=type(exc).__name__)) from None
+    if not isinstance(data, dict):
+        raise Refused(phrase("drift_config_unreadable", "{path} cannot be read: {exc}", path=path, exc="not an object"))
+    return data
+
+
+def env_value(key: str, default: str) -> str:
+    value: str = lib.env_file_values(hp(ENV_FILE)).get(key, "").strip()
+    return value or default
+
+
+def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    if path != XRAY_CONF:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    unit = env_value("XRAY_SERVICE_NAME", "xray").removesuffix(".service") + ".service"
+    # No log: the merged configuration carries the keys of every client.
+    rc, out = lib.run_cmd(xray_install_argv(root, path, dry_run=True), timeout=90)
+    if rc != 0:
+        raise Refused(phrase("drift_xray_no_merge", "the new structure does not fit this server's Xray configuration: {out}", out=out.strip().splitlines()[-1][:300] if out.strip() else rc))
+    try:
+        merged = json.loads(out[:out.rindex("}") + 1])
+    except ValueError:
+        raise Refused(phrase("drift_xray_no_merge", "the new structure does not fit this server's Xray configuration: {out}", out="?")) from None
+    live = read_config(path)
+    work = Path(tempfile.mkdtemp(prefix=".drift-xray.", dir=str(hp(lib.STATE_DIR))))
+    try:
+        # Both written the same way, so that the difference is the values and not the layout.
+        old, new = work / "live.json", work / "config.json"
+        for target, config in ((old, live), (new, merged)):
+            with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+                fh.write(json.dumps(config, ensure_ascii=False, indent=2).encode() + b"\n")
+        rc, tested = lib.run_cmd(["xray", "run", "-test", "-config", str(new)], timeout=90)
+        if rc != 0:
+            raise Refused(phrase("drift_xray_refuses", "Xray refuses the new configuration: {out}", out=lib.redact_text(tested.strip()[-300:])))
+        have, want, diff = differences(ctx, root, path, old, new)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    clients = len({client for _, client in client_ids(live)})
+    lines = file_lines(path, have, want)
+    lines += [phrase("drift_xray_clients", "The clients' keys stay: {n}", n=clients),
+              phrase("drift_xray_restart", "Xray restarts: open connections break for a few seconds and come back by themselves")]
+    return base_plan(guard={path: "live"}, backup=[path], do=[["xray", path]], activate=[f"restart:{unit}"], units=[unit],
+                     ports=[f"*/{port}" for port in xray_ports(merged)], lines=lines, diff=diff)
+
+
+def xray_install_argv(root: str, path: str, *, dry_run: bool) -> list[str]:
+    argv = ["python3", "-I", f"{root}/deploy/backend-config-sync.py", "install-xray", "--repo-root", root,
+            "--xray-config", str(hp(path)), "--env", str(hp(ENV_FILE))]
+    return [*argv, "--dry-run"] if dry_run else argv
+
+
+def plan_hysteria(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    if path != HYSTERIA_CONF:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    unit = env_value("HYSTERIA2_SERVICE_NAME", "hysteria-server").removesuffix(".service") + ".service"
+    have, want, diff = differences(ctx, root, path, hp(path), Path(root) / "deploy/hysteria/config.yaml")
+    listen = re.search(r"(?m)^listen:\s*[\"']?[^\s\"'#]*:([0-9]{1,5})", repo_bytes(root, "deploy/hysteria/config.yaml").decode())
+    return base_plan(
+        guard={path: state_of(path)}, backup=[path], do=[["hysteria", path]], activate=[f"restart:{unit}"], units=[unit],
+        ports=[f"udp/{listen.group(1)}"] if listen else [],
+        lines=[*file_lines(path, have, want),
+               phrase("drift_hysteria_restart", "Hysteria2 restarts: open connections break for a few seconds and come back by themselves. The secret of its statistics stays")],
+        diff=diff,
+    )
+
+
+def verify_unit(ctx: Any, root: str, src: str) -> None:
+    rc, out = ctx.run(["systemd-analyze", "verify", f"{root}/{src}"], timeout=60)
+    if rc not in (0, 127) and SA_FATAL.search(out):
+        raise Refused(phrase("drift_unit_invalid", "systemd refuses the new unit: {out}", out=out.strip()[-300:]))
+
+
+def plan_unit(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    name = Path(path).name
+    src = f"deploy/{name}"
+    if (path != f"{UNIT_DIR}/{name}" or not name.endswith(".service") or name.endswith(".example.service")
+            or name == "vpn-bot.service" or not (Path(root) / src).is_file()):
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    verify_unit(ctx, root, src)
+    have, want, diff = differences(ctx, root, path, hp(path), Path(root) / src)
+    runs = unit_state(ctx, name) == "active"
+    lines = file_lines(path, have, want)
+    lines.append(phrase("drift_unit_restart", "{unit} restarts with the new unit", unit=name) if runs
+                 else phrase("drift_unit_no_restart", "{unit} does not run now and is not started", unit=name))
+    return base_plan(guard={path: state_of(path)}, backup=[path], do=[["install", src, path]],
+                     activate=["daemon-reload", *([f"restart:{name}"] if runs else [])], units=[name] if runs else [],
+                     lines=lines, diff=diff)
+
+
+def plan_legacy(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    entry = next((e for e in registry(root) if opt(e, "legacy") == path), None)
+    if entry is None:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    unit = Path(entry["dst"]).parent.name.removesuffix(".d")
+    runs = unit_state(ctx, unit) == "active"
+    have, want, diff = differences(ctx, root, path, hp(path), Path(root) / entry["src"])
+    lines = file_lines(path, have, want)
+    lines.append(phrase("drift_legacy_move", "The file with the old name goes to {attic}, the repository's {dst} takes its place", attic=ATTIC, dst=entry["dst"]))
+    if runs:
+        lines.append(phrase("drift_unit_restart_breaks", "{unit} restarts: open connections through it break for a few seconds", unit=unit))
+    return base_plan(guard={path: state_of(path), entry["dst"]: state_of(entry["dst"])}, backup=[entry["dst"]],
+                     do=[["attic", path], ["install", entry["src"], entry["dst"]]],
+                     activate=["daemon-reload", *([f"restart:{unit}"] if runs else [])], units=[unit] if runs else [],
+                     lines=lines, diff=diff)
+
+
+def plan_mask(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    if entry_of(root, dst=path, **{"class": "masked"}) is None:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    lines = [phrase("drift_file", "File: {path}", path=path),
+             phrase("drift_mask", "The repository keeps {unit} switched off; this file stands where the switch goes. It moves to {attic}, the update switches the unit off", unit=Path(path).name, attic=ATTIC)]
+    return base_plan(guard={path: state_of(path)}, do=[["attic", path]], activate=["daemon-reload"], lines=lines)
+
+
+def plan_hy2_auth(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    name = env_value("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth").removesuffix(".service") + ".service"
+    state = state_of(path)
+    if path != f"{UNIT_DIR}/{name}" or not state.startswith("link:"):
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    link = state.removeprefix("link:")
+    lines = [phrase("drift_file", "File: {path}", path=path)]
+    if link == "/dev/null":
+        lines.append(phrase("drift_hy2_masked", "The unit is switched off with «systemctl mask». The switch goes to {attic}, the update installs the repository's unit", attic=ATTIC))
+        return base_plan(guard={path: state}, do=[["attic", path]], activate=["daemon-reload"], lines=lines)
+    lines.append(phrase("drift_hy2_link", "It is a link to {link}. A plain file with the same content takes its place — nothing changes for the service, and the update can install the repository's unit", link=link))
+    return base_plan(guard={path: state}, do=[["deref", path]], activate=["daemon-reload"], lines=lines)
+
+
+def ssh_activation(path: str) -> list[str]:
+    return ["daemon-reload", "ssh-socket"] if ".socket.d/" in path else ["ssh-reload"]
+
+
+def ssh_ports(ctx: Any) -> list[str]:
+    """The TCP ports sshd (or its socket) listens on now."""
+    rc, out = lib.run_cmd(["ss", "-Hltnp"])
+    ports = set()
+    for line in out.splitlines() if rc == 0 else []:
+        parts = line.split()
+        if len(parts) >= 4 and ("sshd" in line or '"systemd"' in line):
+            port = parts[3].rsplit(":", 1)[-1]
+            if "sshd" in line or port in socket_ports(ctx):
+                ports.add(port)
+    return sorted(ports, key=int)
+
+
+def socket_ports(ctx: Any) -> set[str]:
+    _, out = lib.run_cmd(["systemctl", "show", "-p", "Listen", "ssh.socket"])
+    return set(re.findall(r":([0-9]{1,5}) \(Stream\)", out))
+
+
+def plan_ssh(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    entry = entry_of(root, dst=path, **{"class": "ssh"})
+    if entry is None:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    need_personal_key(ctx, root)
+    if opt(entry, "render") == "ssh-port":
+        rc, out = ctx.run(["python3", "-I", f"{root}/scripts/vpn-bot-ssh-port", "--env", str(hp(ENV_FILE)), "--repo", root,
+                           "--role", "main", "plan"])
+        found = re.search(r"(?m)^listen=([0-9]+(?:,[0-9]+)*)$", out)
+        if rc != 0 or found is None:
+            raise Refused(phrase("drift_ssh_no_ports", "the SSH port cannot be worked out: {out}", out=out.strip().splitlines()[-1][:300] if out.strip() else rc))
+        ports = found.group(1)
+        change = ["render", entry["src"], ports, path]
+        want_ports = ports.split(",")
+    else:
+        change = ["install", entry["src"], path]
+        want_ports = ssh_ports(ctx)
+    new = Path(root) / ".new"
+    new.write_bytes(wanted_bytes(ctx, root, change))
+    have, want, diff = differences(ctx, root, path, hp(path), new)
+    lines = [*file_lines(path, have, want), *ssh_lines()]
+    return base_plan(guard={path: state_of(path)}, backup=[path], do=[change], activate=ssh_activation(path),
+                     ports=[f"tcp/{port}" for port in want_ports], ssh=True, lines=lines, diff=diff)
+
+
+def ssh_lines() -> list[str]:
+    return [phrase("drift_ssh_key", "Your own key is in root's authorized_keys: checked"),
+            phrase("drift_ssh_wait", "After the change log in over SSH in a NEW window and press «✅ SSH works» within {minutes} minutes — without it the previous settings come back by themselves", minutes=SSH_OK_SECONDS // 60)]
+
+
+def plan_beaten(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    family = next((name for pattern, name in DROPINS if pattern.fullmatch(path)), "")
+    ours = any(entry["dst"] == path for entry in registry(root) if entry["class"] != "absent")
+    if not family or ours or not hp(path).is_file() or hp(path).is_symlink():
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    rows = host_check(ctx, root)
+    mine = [row for row in rows if row["verdict"] == "BEATEN" and row["path"] == path]
+    if not mine:
+        raise Refused(phrase("drift_gone", "the server no longer has this difference: {path}", path=path))
+    if family == "ssh":
+        need_personal_key(ctx, root)
+    repo_files = sorted({m.group(1) for row in mine if (m := _REPO_OF.search(row["text"]))})
+    activate, back = {
+        "ssh": (["ssh-reload"], ["ssh-reload"]),
+        "sysctl": ([f"sysctl:{name}" for name in repo_files], [f"sysctl:{path}"]),
+        "journald": (["restart:systemd-journald.service"], ["restart:systemd-journald.service"]),
+        "resolved": (["reload:systemd-resolved.service"], ["reload:systemd-resolved.service"]),
+        "networkd": ([], []),
+        "unit": (["daemon-reload"], ["daemon-reload"]),
+    }[family]
+    lines = [phrase("drift_file", "File: {path}", path=path),
+             phrase("drift_beaten", "It is not from the repository and wins over it:"),
+             *(f"  {row['key']}: {row['text']}"[:300] for row in mine[:MAX_SHOWN]),
+             phrase("drift_beaten_move", "The file goes to {attic}, the values of the repository take effect", attic=ATTIC)]
+    if family == "networkd":
+        lines.append(phrase("drift_networkd_later", "systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot"))
+    if family == "ssh":
+        lines += ssh_lines()
+    return base_plan(guard={path: state_of(path)}, do=[["attic", path]], activate=activate, activate_back=back,
+                     ports=[f"tcp/{port}" for port in ssh_ports(ctx)] if family == "ssh" else [], ssh=family == "ssh",
+                     rows=[row_key(row) for row in mine], baseline=[row_key(row) for row in rows], lines=lines)
+
+
+def plan_mismatch(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    rows = host_check(ctx, root)
+    mine = [row for row in rows if row["verdict"] == "MISMATCH" and row["path"] == path
+            and row["family"] in ("sysctl", "unit", "masked")]
+    if not mine:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    activate: list[str] = []
+    undo: list[str] = []
+    for row in mine:
+        unit = row["key"]
+        if row["family"] == "sysctl":
+            activate.append(f"sysctl:{path}")
+        elif not re.fullmatch(r"[A-Za-z0-9@_.-]{1,99}\.(?:service|timer|socket|path|mount)", unit):
+            continue
+        else:
+            activate.append("daemon-reload")
+            if row["family"] == "masked":
+                activate.append(f"stop:{unit}")
+            elif unit.endswith(".timer"):
+                activate.append(f"enable:{unit}")
+                undo.append(f"disable:{unit}")
+    activate = list(dict.fromkeys(activate))
+    lines = [phrase("drift_file", "File: {path}", path=path),
+             phrase("drift_mismatch", "The file is right, but the running system does not follow it:"),
+             *(f"  {row['key']}: {row['text']}"[:300] for row in mine[:MAX_SHOWN]),
+             phrase("drift_mismatch_apply", "The settings are applied again; no file changes")]
+    return base_plan(guard={path: state_of(path)} if hp(path).is_file() else {}, activate=activate,
+                     activate_back=undo or ["none"], rows=[row_key(row) for row in mine],
+                     baseline=[row_key(row) for row in rows], lines=lines)
+
+
+def changed_files(ctx: Any) -> list[tuple[str, str]]:
+    """(status, path) of `git status`: the changed and the untracked files of the checkout."""
+    rc, out = git(ctx, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+    if rc != 0:
+        raise lib.WizardError(phrase("drift_git_status", "git status failed: {out}", out=out.strip()[-200:]))
+    return [(item[:2], item[3:]) for item in out.split("\0") if len(item) > 3]
+
+
+def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    if path != lib.APP_DIR:
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    files = changed_files(ctx)
+    if not files:
+        raise Refused(phrase("drift_gone", "the server no longer has this difference: {path}", path=path))
+    untracked = [name for status, name in files if status == "??"]
+    # The operator's own state is ignored by git and never listed; were it listed, hands off.
+    if any(name == ".env" or name.startswith(("data/", ".env.", "logs/")) for name in untracked):
+        raise Refused(phrase("drift_dirty_state", "git lists the bot's own data among the changed files — this is not a tree to clean"))
+    size = sum(os.lstat(hp(lib.APP_DIR) / name).st_size for name in untracked)
+    if size > MAX_UNTRACKED_BYTES:
+        raise Refused(phrase("drift_dirty_big", "the new files in {path} are too big to put aside: {mib} MiB", path=path, mib=size // (1024 * 1024)))
+    lines = [phrase("drift_dirty", "Changed in {path}, not by an update: {n} file(s)", path=path, n=len(files)),
+             *(f"  {name}" for _, name in files[:MAX_SHOWN])]
+    if len(files) > MAX_SHOWN:
+        lines.append(phrase("more_6", "  … and {n} more", n=len(files) - MAX_SHOWN))
+    lines.append(phrase("drift_dirty_save", "The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched", attic=ATTIC))
+    # Through a file: the size of a change is not known beforehand.
+    shown = lib.artifact_path(ctx.run_id, "dirty.diff")
+    git(ctx, "diff", "--no-color", f"--output={shown}", "HEAD")
+    diff = ""
+    with contextlib.suppress(OSError):
+        with shown.open("rb") as fh:
+            diff = fh.read(MAX_DIFF_BYTES).decode("utf-8", errors="replace")
+        shown.unlink()
+    return base_plan(guard={}, do=[["dirty"]], files=[list(item) for item in files], lines=lines, diff=diff)
+
+
+def worktree_on_main(ctx: Any, path: str) -> bool:
+    _, out = git(ctx, "worktree", "list", "--porcelain")
+    blocks = [block.splitlines() for block in out.split("\n\n")]
+    return any(f"worktree {hp(path)}" in block and "branch refs/heads/main" in block for block in blocks)
+
+
+def plan_branch(ctx: Any, root: str, path: str) -> dict[str, Any]:
+    if path == lib.APP_DIR or not worktree_on_main(ctx, path):
+        raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    lines = [phrase("drift_branch", "The second working copy {path} holds the branch main, and the update needs it", path=path),
+             phrase("drift_branch_free", "The copy lets the branch go; its files stay as they are")]
+    return base_plan(do=[["detach", path]], lines=lines)
+
+
+PLANNERS: dict[str, Callable[[Any, str, str], dict[str, Any]]] = {
+    "config_xray": plan_xray, "config_hysteria": plan_hysteria, "unit_drift": plan_unit, "host_file_legacy": plan_legacy,
+    "host_mask": plan_mask, "hy2_auth_unit": plan_hy2_auth, "ssh_config": plan_ssh, "host_beaten": plan_beaten,
+    "host_mismatch": plan_mismatch, "dirty_tree": plan_dirty, "branch_held": plan_branch,
+}
+
+
+# --------------------------------------------------------------------------- #
+# plan
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    ctx.say(phrase("git_fetch_origin_main", "git fetch origin main"))
+    rc, out = git(ctx, "fetch", "origin", "main", timeout=300)
+    if rc != 0:
+        ctx.event("result", text=phrase("git_fetch_origin_main_failed_exit", "git fetch origin main failed (exit {rc}):\n{out}", rc=rc, out=out[-800:]), verdict="failed")
+        return 1
+    _, target = git(ctx, "rev-parse", "origin/main")
+    target = target.strip()
+    code, path = ctx.params["code"], ctx.params["path"]
+    with exported(ctx, target) as root:
+        try:
+            plan = PLANNERS[code](ctx, root, path)
+        except Refused as exc:
+            ctx.event("result", text=phrase("drift_refused", "{why}. Nothing was changed", why=exc.args[0]), verdict="refused")
+            return 1
+    diff = str(plan.pop("diff"))
+    lines = plan.pop("lines")
+    plan.update(code=code, path=path, target=target)
+    save_json(ctx, PLAN_ARTIFACT, plan)
+    if diff.strip():
+        lib.write_private(lib.artifact_path(ctx.run_id, DIFF_ARTIFACT), lib.redact_text(diff[:MAX_DIFF_BYTES] + "\n").encode())
+        ctx.event("artifact", path=str(lib.artifact_path(ctx.run_id, DIFF_ARTIFACT)), name=DIFF_ARTIFACT)
+    steps_event(ctx, dict.fromkeys(step_names(plan), "wait"))
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 0
+
+
+def step_names(plan: dict[str, Any]) -> tuple[str, ...]:
+    return (*STEPS, SSH_STEP) if plan["ssh"] else STEPS
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is None or (plan.get("code"), plan.get("path")) != (ctx.params["code"], ctx.params["path"]):
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
+    return plan
+
+
+def moved_on(ctx: Any, plan: dict[str, Any]) -> bool:
+    """The host is not what the plan showed any more."""
+    if any(have != "live" and state_of(path) != have for path, have in plan["guard"].items()):
+        return True
+    if plan["code"] == "dirty_tree":
+        return bool([list(item) for item in changed_files(ctx)] != plan["files"])
+    return False
+
+
+# --------------------------------------------------------------------------- #
+# apply
+# --------------------------------------------------------------------------- #
+def wanted_bytes(ctx: Any, root: str, change: list[str]) -> bytes:
+    if change[0] == "install":
+        return repo_bytes(root, change[1])
+    rc, out = ctx.run(["python3", "-I", f"{root}/scripts/vpn-bot-ssh-port", "--env", str(hp(ENV_FILE)), "--repo", root,
+                       "--role", "main", "render", "--template", f"{root}/{change[1]}", "--ports", change[2]])
+    if rc != 0:
+        raise lib.WizardError(phrase("drift_render_failed", "{path} could not be written for the SSH port: {out}", path=change[3], out=out.strip()[-200:]))
+    data: bytes = out.encode()
+    return data
+
+
+def save_dirty(ctx: Any, journal: dict[str, Any], files: list[list[str]]) -> None:
+    """The changes into /root/attic (a binary patch, the untracked files), then the tree clean."""
+    patch = attic_name("vpn-service-changes.patch")
+    rc, out = git(ctx, "diff", "--binary", "--no-color", f"--output={hp(patch)}", "HEAD")
+    if rc != 0 or not hp(patch).is_file():
+        raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=out.strip()[-200:]))
+    os.chmod(hp(patch), 0o600)
+    untracked = [name for status, name in files if status == "??"]
+    extra = ""
+    if untracked:
+        extra = attic_name("vpn-service-new-files.tar.gz")
+        fd = os.open(hp(extra), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as fh, tarfile.open(fileobj=fh, mode="w:gz") as tar:
+            for name in untracked:
+                tar.add(hp(lib.APP_DIR) / name, arcname=name, recursive=False)
+        with tarfile.open(hp(extra)) as tar:
+            if sorted(tar.getnames()) != sorted(untracked):
+                raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=extra))
+    journal["undo"].append(["dirty", patch, extra])
+    journal["saved"] = [name for name in (patch, extra) if name]
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    rc, out = git(ctx, "reset", "--hard", "HEAD")
+    if rc != 0:
+        raise lib.WizardError(phrase("drift_dirty_not_clean", "the changed files could not be put back: {out}", out=out.strip()[-200:]))
+    for name in untracked:   # exactly the saved ones — a file that appeared since stays
+        real = hp(lib.APP_DIR) / name
+        lib.fence(real)
+        real.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):   # directories they leave empty
+            os.removedirs(real.parent)
+
+
+def do_change(ctx: Any, root: str, journal: dict[str, Any], plan: dict[str, Any], change: list[str]) -> None:
+    """One change; what takes it back is in the journal BEFORE it is made."""
+    def undo(*entry: str) -> None:
+        journal["undo"].append(list(entry))
+        save_json(ctx, JOURNAL_ARTIFACT, journal)
+
+    kind = change[0]
+    if kind in ("install", "render"):
+        dst = change[-1]
+        data = wanted_bytes(ctx, root, change)
+        if not hp(dst).exists():
+            undo("remove", dst)
+        install_file(dst, data)
+    elif kind == "attic":
+        path, moved = change[1], attic_name(change[1])
+        undo("moveback", moved, path)
+        lib.fence(hp(path))
+        shutil.move(str(hp(path)), str(hp(moved)))
+        journal["saved"] = [*journal.get("saved", []), moved]
+    elif kind == "deref":
+        path = change[1]
+        link = os.readlink(hp(path))
+        data = hp(os.path.join(os.path.dirname(path), link)).read_bytes()
+        undo("relink", path, link)
+        install_file(path, data)
+    elif kind == "xray":
+        before = client_ids(read_config(change[1]))
+        rc, out = ctx.run(xray_install_argv(root, change[1], dry_run=False), timeout=120)
+        if rc != 0:
+            raise lib.WizardError(phrase("drift_xray_not_installed", "the new Xray configuration was not installed: {out}", out=out.strip()[-300:]))
+        lost = before - client_ids(read_config(change[1]))
+        if lost:
+            raise lib.WizardError(phrase("drift_clients_lost", "the new configuration lacks {n} client(s) of the old one", n=len(lost)))
+    elif kind == "hysteria":
+        rc, out = ctx.run(["bash", f"{root}/deploy/hysteria/install-config.sh", "--env", str(hp(ENV_FILE)), "--target", str(hp(change[1]))], timeout=120)
+        if rc != 0:
+            raise lib.WizardError(phrase("drift_hysteria_not_installed", "the new Hysteria2 configuration was not installed: {out}", out=out.strip()[-300:]))
+    elif kind == "dirty":
+        save_dirty(ctx, journal, plan["files"])
+    elif kind == "detach":
+        undo("attach", change[1])
+        rc, out = git(ctx, "checkout", "--detach", cwd=str(hp(change[1])))
+        if rc != 0:
+            raise lib.WizardError(phrase("drift_branch_not_free", "the second working copy did not let the branch go: {out}", out=out.strip()[-200:]))
+    else:
+        raise lib.WizardError(f"unknown change {kind!r}")
+
+
+def activate(ctx: Any, actions: list[str]) -> str:
+    """Apply the files: "" or why it failed."""
+    if any(action.startswith("ssh-") for action in actions):
+        # sshd -t needs its privilege separation directory; behind an idle ssh.socket it is not there.
+        lib.fence(hp("/run/sshd"))
+        hp("/run/sshd").mkdir(mode=0o755, parents=True, exist_ok=True)
+        rc, out = ctx.run(["sshd", "-t"], timeout=30)
+        if rc != 0:
+            refused: str = phrase("drift_sshd_refuses", "sshd refuses the new settings: {out}", out=out.strip()[-300:])
+            return refused
+    for action in actions:
+        verb, _, arg = action.partition(":")
+        for argv in activation_argv(ctx, verb, arg):
+            rc, out = ctx.run(argv, timeout=150)
+            if rc != 0:
+                broken: str = phrase("drift_command_failed", "the server refused «{command}»: {out}", command=" ".join(argv), out=out.strip()[-300:])
+                return broken
+    return ""
+
+
+def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
+    if verb == "none":
+        return []
+    if verb == "daemon-reload":
+        return [["systemctl", "daemon-reload"]]
+    if verb == "restart":
+        return [["systemctl", "restart", arg]]
+    if verb == "reload":
+        return [["systemctl", "try-reload-or-restart", arg]]
+    if verb == "stop":
+        return [["systemctl", "stop", arg]]
+    if verb == "enable":
+        return [["systemctl", "enable", "--now", arg]]
+    if verb == "disable":
+        return [["systemctl", "disable", "--now", arg]]
+    if verb == "sysctl":
+        return [["sysctl", "-e", "-p", str(hp(arg))]]
+    if verb == "ssh-reload":
+        # Not running (socket activation): the next connection reads the new settings.
+        return [["systemctl", "reload", "ssh.service"]] if unit_state(ctx, "ssh.service") == "active" else []
+    if verb == "ssh-socket":
+        # A running sshd keeps the sockets it was handed at its start: it restarts too (open
+        # sessions live on, KillMode=process).
+        running = unit_state(ctx, "ssh.service") == "active"
+        return [["systemctl", "restart", "ssh.socket"], *([["systemctl", "restart", "ssh.service"]] if running else [])]
+    raise lib.WizardError(f"unknown action {verb!r}")
+
+
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    states = dict.fromkeys(step_names(plan), "wait")
+    if moved_on(ctx, plan):
+        ctx.event("result", text=phrase("drift_moved_on", "the server changed since the plan was shown: nothing was changed — start again"), verdict="failed")
+        return 1
+    # What listened before must listen afterwards (a moved SSH port has its own list).
+    tcp = [] if plan["ssh"] else sorted(port for port in listening(ctx) if port.startswith("tcp/"))
+    journal: dict[str, Any] = {"backup": None, "undo": [], "deadman": True, "activated": False, "saved": [], "tcp": tcp}
+    lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    states["drift_backup"] = "run"
+    steps_event(ctx, states)
+    if plan["backup"]:
+        journal["backup"] = str(lib.backup_paths(ctx.run_id, plan["backup"], log=ctx.log))
+        save_json(ctx, JOURNAL_ARTIFACT, journal)
+    states.update(drift_backup="ok", drift_change="run")
+    steps_event(ctx, states)
+    try:
+        with exported(ctx, plan["target"]) as root:
+            for change in plan["do"]:
+                do_change(ctx, root, journal, plan, change)
+    except (OSError, lib.WizardError, Refused) as exc:
+        return fail(ctx, states, "drift_change", exc.args[0] if isinstance(exc, (lib.WizardError, Refused)) else str(exc))
+    states.update(drift_change="ok", drift_restart="run")
+    steps_event(ctx, states)
+    journal["activated"] = True
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    why = activate(ctx, plan["activate"])
+    if why:
+        return fail(ctx, states, "drift_restart", why)
+    states["drift_restart"] = "ok"
+    steps_event(ctx, states)
+    ctx.event("result", text=phrase("drift_applied", "changed; checking"), verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# verify / rollback
+# --------------------------------------------------------------------------- #
+def missing_ports(ctx: Any, ports: list[str]) -> list[str]:
+    """«*/443» = tcp or udp."""
+    exact = [port for port in ports if not port.startswith("*/")]
+    missing = wait_ports(ctx, exact) if exact else []
+    deadline = time.monotonic() + SERVICE_WAIT
+    either = {port[2:] for port in ports if port.startswith("*/")}
+    while either:
+        either -= {port.split("/", 1)[1] for port in listening(ctx)}
+        if not either or time.monotonic() >= deadline:
+            break
+        time.sleep(POLL)
+    return [*missing, *sorted(either)]
+
+
+def ssh_answers(ctx: Any, ports: list[str]) -> bool:
+    """Every port answers as an SSH server (its host key), over loopback."""
+    for port in ports:
+        rc, out = lib.run_cmd(["ssh-keyscan", "-T", "5", "-p", port.split("/", 1)[1], "127.0.0.1"], timeout=20)
+        if rc != 0 or "ssh-" not in out:
+            return False
+    return True
+
+
+def still_there(ctx: Any, plan: dict[str, Any]) -> str:
+    """"" when the finding is gone and nothing new came, else what is left."""
+    if plan["code"] == "dirty_tree":
+        left = changed_files(ctx)
+        text: str = phrase("drift_dirty_left", "the files are still changed: {names}", names=", ".join(name for _, name in left[:5])) if left else ""
+        return text
+    if not plan["rows"]:
+        return ""
+    with exported(ctx, plan["target"]) as root:
+        rows = host_check(ctx, root)
+    keys = {row_key(row): row for row in rows}
+    left_rows = [keys[key] for key in plan["rows"] if key in keys] + [row for key, row in keys.items() if key not in plan["baseline"]]
+    if not left_rows:
+        return ""
+    row = left_rows[0]
+    remains: str = phrase("drift_rows_left", "the check still says: {what}", what=f"{row['key']}: {row['text']}"[:300])
+    return remains
+
+
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
+    states = {**dict.fromkeys(step_names(plan), "ok"), "drift_check": "run"}
+    if plan["ssh"]:
+        states[SSH_STEP] = "wait"
+    steps_event(ctx, states)
+    for unit in plan["units"]:
+        state = wait_active(ctx, unit)
+        if state:
+            return fail(ctx, states, "drift_check", phrase("drift_unit_down", "{unit} does not run after the change ({state})", unit=unit, state=state))
+    missing = missing_ports(ctx, sorted({*plan["ports"], *(journal.get("tcp") or [])}))
+    if missing:
+        return fail(ctx, states, "drift_check", phrase("drift_ports_down", "nothing listens on {ports} after the change", ports=", ".join(missing)))
+    if plan["ssh"] and not ssh_answers(ctx, plan["ports"]):
+        return fail(ctx, states, "drift_check", phrase("drift_ssh_silent", "SSH does not answer after the change"))
+    left = still_there(ctx, plan)
+    if left:
+        return fail(ctx, states, "drift_check", left)
+    if plan["ssh"]:
+        states.update(drift_check="ok", drift_ssh="run")
+        steps_event(ctx, states)
+        answer = lib.ask_bot(ctx, "ssh_ok", timeout=SSH_OK_SECONDS, minutes=SSH_OK_SECONDS // 60)
+        if not answer or not answer.get("ok"):
+            return fail(ctx, states, SSH_STEP, phrase("drift_ssh_not_confirmed", "nobody confirmed that SSH works") if not answer
+                        else phrase("drift_ssh_refused", "you asked for the previous SSH settings"))
+    if journal.get("deadman") and not lib.deadman_disarm(ctx.run_id, log=ctx.log):
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
+        return 1
+    states = dict.fromkeys(step_names(plan), "ok")
+    steps_event(ctx, states)
+    lines = [phrase("drift_done", "Done: {path} is as the repository says", path=plan["path"])]
+    if journal.get("saved"):
+        lines.append(phrase("drift_saved", "What was there is kept: {files}", files=", ".join(journal["saved"])))
+    ctx.event("result", text="\n".join(lines), verdict="ok")
+    return 0
+
+
+def take_back(ctx: Any, entry: list[str]) -> None:
+    kind = entry[0]
+    if kind == "remove":
+        lib.fence(hp(entry[1]))
+        hp(entry[1]).unlink(missing_ok=True)
+    elif kind == "moveback":
+        moved, path = hp(entry[1]), hp(entry[2])
+        lib.fence(path)
+        if os.path.lexists(moved):
+            shutil.move(str(moved), str(path))
+    elif kind == "relink":
+        real = hp(entry[1])
+        lib.fence(real)
+        tmp = real.with_name(f".{real.name}.link")
+        tmp.unlink(missing_ok=True)
+        os.symlink(entry[2], tmp)
+        os.replace(tmp, real)
+    elif kind == "attach":
+        rc, out = git(ctx, "symbolic-ref", "HEAD", "refs/heads/main", cwd=str(hp(entry[1])))
+        if rc != 0:
+            raise lib.WizardError(out.strip()[-200:])
+    elif kind == "dirty":
+        if hp(entry[1]).stat().st_size:
+            rc, out = git(ctx, "apply", "--binary", str(hp(entry[1])))
+            if rc != 0:
+                raise lib.WizardError(out.strip()[-200:])
+        if entry[2]:
+            with tarfile.open(hp(entry[2])) as tar:
+                tar.extractall(hp(lib.APP_DIR), filter="tar")
+
+
+def step_rollback(ctx: Any) -> int:
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    if journal is None or journal.get("rolled_back"):
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
+                  verdict="ok")
+        return 0
+    plan = load_plan(ctx)
+    why = ""
+    try:
+        if journal.get("backup"):
+            lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+        for entry in reversed(journal.get("undo") or []):
+            take_back(ctx, entry)
+    except (OSError, lib.WizardError, ValueError, tarfile.TarError) as exc:
+        why = phrase("drift_not_restored", "the previous files could not all be put back: {exc}", exc=exc)
+    if not why and journal.get("activated"):
+        why = activate(ctx, plan["activate_back"])
+        down = [unit for unit in plan["units"] if wait_active(ctx, unit)]
+        if not why and down:
+            why = phrase("drift_unit_down", "{unit} does not run after the change ({state})", unit=down[0], state=unit_state(ctx, down[0]))
+    if journal.get("deadman") and not ctx.deadman:
+        lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["rolled_back"] = not why
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if why:
+        ctx.event("result", text=why, verdict="failed")
+        return 1
+    ctx.event("result", text=phrase("drift_rolled_back", "everything is as it was before the change"), verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

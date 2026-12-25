@@ -1115,7 +1115,8 @@ async def test_a_failed_update_shows_the_cause_step_lines_and_log(prod: Env) -> 
     assert t("relay_agent_update_failed_cause") in text
     assert "❌ " + t("deploy_step_tests") in text, "the failing step is marked"
     assert t("deploy_reason_no_venv") in text and t("deploy_step_tests") in text
-    assert "apt install python3.12-venv" in text and "/root/deploy-20261118T120000Z.log" in text
+    assert "apt install python3.12-venv" in text and t("deploy_fail_log") in text
+    assert "/root/" not in text, "the log is behind «📄 Лог»"
     assert t("relay_agent_refused", error="").split(":")[0] not in text
 
 

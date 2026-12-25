@@ -213,6 +213,7 @@ SECURITY_SCOPES = ("security-nored", "security-green")
 AGENT_UPDATE_UNIT = 12
 # 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
 AGENT_PACKAGES_REPAIR = 16
+# 21 — `stops` in update.json: what stopped the deploy, by codes (docs/drift.md).
 # 19 — the packages' labels: pkg-plan, the scopes nored / green, risk= (scripts/vpn-pkg-update).
 AGENT_PACKAGES_RISK = 19
 # 20 — who installs the security updates: pkg-security, `security` in the packages' summary, the
@@ -735,8 +736,8 @@ def unit_gone_update(update: Mapping[str, Any]) -> dict[str, Any]:
     """update.json still "running" though its unit is gone: the failure ``update`` itself
     reports in that case (scripts/vpn-relay-agent cmd_update)."""
     return {**update, "state": "failed", "reason": "failed",
-            "message": "the update unit ended without a result — see journalctl -u vpn-relay-update on the relay",
-            "msg": "update_unit_ended_without_result_see", "args": {}}
+            "message": "the update unit ended without a result — the update's log has the cause",
+            "msg": "update_unit_ended_without_result_update", "args": {}}
 
 
 def unknown_request(reply: AgentReply) -> bool:

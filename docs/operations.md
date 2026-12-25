@@ -88,7 +88,8 @@ sudo CHECK=1 SCHEMA_WAIT_TIMEOUT=180 bash scripts/redeploy.sh
 ```
 
 The wrapper forwards an explicit allowlist (`DEPLOY_ENV_PASSTHROUGH` in `scripts/redeploy.sh`):
-every `ALLOW_*` gate bypass `deploy.sh` reads, plus `SCHEMA_WAIT_TIMEOUT`,
+every `ALLOW_*` gate bypass `deploy.sh` reads, plus `DRIFT_ACCEPTED` and `PHASE1_REUSE_STAMP`
+([drift.md](drift.md)), `SCHEMA_WAIT_TIMEOUT`,
 `HY2_AUTH_BIND_TIMEOUT` and `DEPLOY_REF` (the revision a relay deploys), each only when set and
 non-empty — never the whole environment. The
 `deploy.sh env:` line of the output lists what was forwarded (`deploy.sh env: PHASE1_ONLY=1

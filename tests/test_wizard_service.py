@@ -256,7 +256,7 @@ async def test_update_plan_confirm_execute_and_a_restart_in_the_middle(world: Wo
 
     confirmed = await svc.confirm(ADMIN, run.id)
     assert confirmed.state == "running" and confirmed.phase == "execute"
-    assert world.runner.calls[-1][-3:] == ["execute", "--param", "force=0"]
+    assert world.runner.calls[-1][-5:] == ["execute", "--param", "accept=", "--param", "force=0"]
     world.alive(run.id)
     world.emit(run.id, "launched", phase="execute")
     world.emit(run.id, "step", step="apply", state="start")
