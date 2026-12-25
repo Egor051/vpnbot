@@ -47,6 +47,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
+from services.notices import with_ok
 from services.service_text import say
 from services.errors import InvalidOperation
 from utils.display_time import when
@@ -317,11 +318,11 @@ class SshPortMonitor:
             await self._send(render_started(m), confirm_keyboard(m))
             now["started"] = m.since
         elif m.phase == 2 and told.get("done") != m.since:
-            await self._send(render_done(m), None)
+            await self._send(render_done(m), with_ok())
             now["started"] = now["done"] = m.since
         elif m.phase == 0 and told.get("cancelled") != m.since:
             if told.get("started") == m.since:
-                await self._send(render_cancelled(m), None)
+                await self._send(render_cancelled(m), with_ok())
             now["cancelled"] = m.since
         if now != told:
             await self._store.set_meta(META_KEY, json.dumps(now, sort_keys=True))
@@ -354,6 +355,12 @@ class SshPortMonitor:
             await self._send(render_relay_started(str(name), m), relay_confirm_keyboard(relay_id, m))
             told[str(relay_id)] = m.since
             await self._store.set_meta(RELAY_META_KEY, json.dumps(told, sort_keys=True))
+
+    async def outdated(self, port: int, since: int) -> bool:
+        """The migration a «Подтвердить» button names is over, or another one took its place.
+        A state that cannot be read says nothing: the button stays."""
+        m = await self.read()
+        return m is not None and (m.phase != 1 or m.to != port or m.since != since)
 
     async def confirm(self, admin_id: int, port: int, since: int) -> str:
         """Proof (c): the superadmin connected on the new port. Returns the helper's line."""

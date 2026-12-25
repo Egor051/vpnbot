@@ -26,6 +26,7 @@ from i18n import t
 from models.dto import KeyTrafficStatsView, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.notices import with_ok
 from services.relay import ServerRefuses, single_routes
 from services.service_text import said_params, say
 from utils.formatting import h
@@ -275,7 +276,7 @@ async def answer_callback_error(callback: CallbackQuery, exc: Exception) -> None
     if message is None or isinstance(message, InaccessibleMessage) or not hasattr(message, "answer"):
         return
     try:
-        await message.answer(h(text))
+        await message.answer(h(text), reply_markup=with_ok())
     except TelegramAPIError as error:
         logger.warning("The reason of a failed callback was not delivered: %s", error)
 

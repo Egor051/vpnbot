@@ -49,6 +49,7 @@ from services.full_backup import (
     SnapshotInfo,
     valid_key,
 )
+from services.notices import with_ok
 from services.wizard import WizardService
 from utils.display_time import when
 from utils.formatting import code, h
@@ -315,7 +316,7 @@ async def restore_key_input(message: Message, state: FSMContext, services: Servi
         await message.delete()
     except Exception:
         logger.warning("Restore: the message with the backup key could not be deleted — delete it by hand")
-        input_prompt.keep(await message.answer(t("bkp_restore_key_delete_by_hand")))
+        input_prompt.keep(await message.answer(t("bkp_restore_key_delete_by_hand"), reply_markup=with_ok()))
     try:
         if not await _guard_message(message, services):
             return

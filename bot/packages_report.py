@@ -16,6 +16,7 @@ from contextlib import suppress
 from aiogram import Bot
 
 from bot.packages_views import ended_text, report_keyboard, report_text
+from services.notices import with_ok
 from services.packages_notices import RelayRunReport
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class PackagesReporter:
                 with suppress(Exception):
                     await self.bot.edit_message_text(text, chat_id=chat, message_id=message)
             return None
+        markup = with_ok(markup)
         if report.kind == "corrected" and message is not None:
             try:
                 await self.bot.edit_message_text(text, chat_id=chat, message_id=message, reply_markup=markup)
@@ -46,6 +48,6 @@ class PackagesReporter:
         sent = await self.bot.send_message(chat, text, reply_markup=markup)
         if message is not None and report.last_here and not report.waiting and report.kind != "corrected":
             with suppress(Exception):
-                await self.bot.edit_message_text(ended_text(report), chat_id=chat, message_id=message)
+                await self.bot.edit_message_text(ended_text(report), chat_id=chat, message_id=message, reply_markup=with_ok())
         sent_id = getattr(sent, "message_id", None)
         return (chat, sent_id) if isinstance(sent_id, int) else None

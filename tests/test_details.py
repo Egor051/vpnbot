@@ -117,7 +117,7 @@ class _Callback:
     async def answer(self, text: str | None = None, **_: Any) -> None:
         self.alerts.append(text)
 
-    async def send_message(self, chat_id: int, text: str) -> None:
+    async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
         self.messages.append((chat_id, text))
 
 

@@ -50,6 +50,7 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
+from services.notices import with_ok
 from services.wizard import Ask, WizardService
 from services.wizard_asks import AskResponder, item, load_json
 
@@ -368,7 +369,7 @@ class CompromiseService:
                 continue
             user = await self._recipient(owner)
             with i18n.use_locale(getattr(user, "language", None)):
-                text, markup = notice_text(what), notice_keyboard(what)
+                text, markup = notice_text(what), with_ok(notice_keyboard(what))
             try:
                 await self.bot.send_message(owner, text, reply_markup=markup)
                 sent += 1

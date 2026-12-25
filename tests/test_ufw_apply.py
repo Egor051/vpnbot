@@ -33,6 +33,8 @@ from typing import Any
 
 import pytest
 
+from services.notices import with_ok
+
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "vpn-bot-ufw-apply"
 SSH_HELPER = ROOT / "scripts" / "vpn-bot-ssh-port"
@@ -1349,7 +1351,7 @@ def test_the_bot_tells_a_pending_change_once_and_confirms_through_the_helper(tmp
                          encoding="utf-8")
         await mon.check_once()
         await mon.check_once()
-        assert len(sent) == 2 and sent[1][1] is None
+        assert len(sent) == 2 and sent[1][1] == with_ok()
 
     asyncio.run(scenario())
 
@@ -1398,15 +1400,22 @@ def test_the_deadman_button_works_in_a_private_chat_only(monkeypatch: pytest.Mon
             calls.append(("confirm", *args))
             return "confirmed"
 
+        async def outdated(self, *_: Any) -> bool:
+            return False
+
     class _Cb:
         def __init__(self, chat_type: str) -> None:
             self.data = "ufw:ok:1700000000"
             self.from_user = SimpleNamespace(id=42)
-            self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1)
+            self.edits: list[tuple[str, Any]] = []
+            self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1, edit_text=self._edit_text)
             self.alerts: list[tuple[str | None, bool | None]] = []
 
         async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
             self.alerts.append((text, show_alert))
+
+        async def _edit_text(self, text: str, reply_markup: Any = None) -> None:
+            self.edits.append((text, reply_markup))
 
     seen = _Seen()
     services = SimpleNamespace(users=seen, ufw_deadman=seen, totp=None)
@@ -1419,9 +1428,11 @@ def test_the_deadman_button_works_in_a_private_chat_only(monkeypatch: pytest.Mon
         checked.append(callback.message.chat.type)
         return True
 
-    monkeypatch.setattr(handlers, "ensure_private_callback", private)
-    asyncio.run(handlers.ufw_deadman_confirm(_Cb("private"), services, None))  # type: ignore[arg-type]
+    monkeypatch.setattr(handlers, "ensure_private_chat", private)
+    cb = _Cb("private")
+    asyncio.run(handlers.ufw_deadman_confirm(cb, services, None))  # type: ignore[arg-type]
     assert checked == ["private"] and ("confirm", 42, 1700000000) in calls, calls
+    assert cb.edits == [(t("ufw_confirmed", line="confirmed"), with_ok())], "the card is the result"
 
 
 def test_the_sudoers_grant_is_apply_and_confirm_only() -> None:

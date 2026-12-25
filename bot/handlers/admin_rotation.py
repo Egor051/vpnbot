@@ -58,6 +58,7 @@ from models.dto import WizardRun
 from services.compromise import CATEGORIES, CompromiseService
 from services.core_update import KEEP_CHOICES, CoreUpdateService
 from services.errors import ServiceError
+from services.notices import with_ok
 from services.reality_rotation import RealityRotationService
 from services.wizard import WizardService
 from utils.formatting import h
@@ -123,7 +124,7 @@ async def _report_failure(bot: Bot, chat_id: int, exc: Exception) -> None:
     """The broadcast's failure to the admin — a refusal in its own words; never raised out of
     the background task (the admin may be unreachable too)."""
     try:
-        await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))))
+        await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as again:
         logger.warning("Rotation notice failure not reported (%s)", type(again).__name__)
 
@@ -134,7 +135,7 @@ def _in_background(bot: Bot, chat_id: int, *, job: Coroutine[Any, Any, str]) -> 
 
     async def run() -> None:
         try:
-            await bot.send_message(chat_id, await job)
+            await bot.send_message(chat_id, await job, reply_markup=with_ok())
         except Exception as exc:
             logger.warning("Rotation notice failed (%s: %s)", type(exc).__name__, exc)
             await _report_failure(bot, chat_id, exc)

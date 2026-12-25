@@ -4,7 +4,7 @@ level it is said at — texts and keyboards.
   pkg:ntf            the four levels and what each one tells
   pkg:ntf:<level>    choose one (no TOTP: it installs nothing and opens nothing; audited)
 
-Under every notice: what can be done about it, then «✅ Понял» and «🔔 Настроить».
+Under every notice: what can be done about it, «🔔 Настроить» and «✅ Ок» (services/notices.py).
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import packages_security_views as security_views
-from bot.notice_buttons import dismiss_button
 from bot.packages_plan_views import package_text, risks_text, scope_rows
 from bot.packages_views import blocked_text, reasons_text, report_keyboard, report_text, skip_reasons, window_text
 from bot.wizard_views import items_block
 from i18n import t
+from services.notices import with_ok
 from services.package_security import BOT
 from services.packages import ALL_SCOPES, PackagesSettings
 from services.packages_notices import DIGEST_HOUR, LEVELS, DigestHost, PackagesDigest, PackagesEvent, PackagesNotice, Told
@@ -131,8 +131,7 @@ def notice_keyboard(told: Told) -> InlineKeyboardMarkup:
         rows = _event_rows(told)
     else:
         rows = _state_rows(told)
-    return InlineKeyboardMarkup(inline_keyboard=[
-        *rows, [dismiss_button(), InlineKeyboardButton(text=t("btn_packages_notices_tune"), callback_data="pkg:ntf")]])
+    return with_ok(InlineKeyboardMarkup(inline_keyboard=[*rows, _row(t("btn_packages_notices_tune"), "pkg:ntf")]))
 
 
 def _state_rows(notice: PackagesNotice) -> list[list[InlineKeyboardButton]]:

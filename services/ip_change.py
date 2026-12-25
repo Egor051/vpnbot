@@ -80,6 +80,7 @@ from services.audit import AuditService
 from services.dns import DnsService
 from services.errors import InvalidOperation, ServiceError
 from services.fallback import FallbackService, check_reaches
+from services.notices import with_ok
 from services.relay_failover import main_seen
 from services.relay_pairing import valid_dns_name
 from services.relays import RelayService, agent_uninstalled
@@ -1067,7 +1068,7 @@ class IpChangeService:
             user = await self._recipient(owner)
             with i18n.use_locale(getattr(user, "language", None)):
                 text = notice_text(spec, owned)
-                markup = notice_keyboard(owned)
+                markup = with_ok(notice_keyboard(owned))
             try:
                 await self.bot.send_message(owner, text, reply_markup=markup)
                 sent += 1

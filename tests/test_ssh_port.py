@@ -44,6 +44,8 @@ from typing import Any
 
 import pytest
 
+from services.notices import with_ok
+
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts" / "vpn-bot-ssh-port"
 DEPLOY_SH = ROOT / "scripts" / "deploy.sh"
@@ -1349,7 +1351,7 @@ def test_bot_tells_each_step_once_and_confirms_through_the_helper(tmp_path: Path
                                      "proof": {"kind": "bot", "detail": "superadmin 5 pressed it"}}))
         await mon.check_once()
         await mon.check_once()
-        assert len(sent) == 2 and "superadmin 5 pressed it" in sent[1][0] and sent[1][1] is None
+        assert len(sent) == 2 and "superadmin 5 pressed it" in sent[1][0] and sent[1][1] == with_ok()
         with pytest.raises(SshPortConfirmError):
             await mon.confirm(5, 60022, 1700000000)          # done: nothing waits any more
 
@@ -1401,16 +1403,26 @@ class _Cb:
 
         self.data = data
         self.from_user = SimpleNamespace(id=5)
-        self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1)
+        self.edits: list[tuple[str, Any]] = []
+        self.message = SimpleNamespace(chat=SimpleNamespace(id=-100, type=chat_type), message_id=1, edit_text=self._edit_text)
         self.alerts: list[tuple[str | None, bool | None]] = []
 
     async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
         self.alerts.append((text, show_alert))
 
+    async def _edit_text(self, text: str, reply_markup: Any = None) -> None:
+        self.edits.append((text, reply_markup))
+
 
 class _Calls:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
+
+    async def outdated(self, *_: Any) -> bool:
+        return False
+
+    async def get(self, *_: Any) -> Any:
+        raise RuntimeError("the relay's status is not needed here")
 
     async def require_superadmin(self, user_id: int) -> None:
         self.calls.append(("require_superadmin", user_id))
@@ -1449,9 +1461,11 @@ def test_the_ssh_port_buttons_work_in_a_private_chat_only(data: str, monkeypatch
             checked.append(callback.message.chat.type)
             return True
 
-        monkeypatch.setattr(handlers, "ensure_private_callback", private)
-        run(_Cb(data, "private"))
+        monkeypatch.setattr(handlers, "ensure_private_chat", private)
+        cb = _Cb(data, "private")
+        run(cb)
         assert checked == ["private"] and ("confirm", 5, 60022, 1700000000) in seen.calls, seen.calls
+        assert cb.edits == [(t("ssh_port_confirmed", port=60022, line="confirmed"), with_ok())], "the card is the result"
 
 
 def test_a_relay_confirm_that_fails_before_its_steps_still_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1476,17 +1490,21 @@ def test_a_relay_confirm_that_fails_before_its_steps_still_says_why(monkeypatch:
 
     shown: list[str] = []
 
-    async def screen(_services: Any, _actor: int, _relay_id: int, notice: str | None = None) -> tuple[str, None]:
-        return notice or "", None
+    async def screen(_services: Any, _actor: int, _relay_id: int, notice: str | None = None) -> tuple[str, Any]:
+        return notice or "", with_ok()
 
     async def edit(_message: Any, text: str, **_: Any) -> bool:
         shown.append(text)
         return True
 
-    monkeypatch.setattr(handlers, "ensure_private_callback", ok)
+    async def waiting(*_: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(handlers, "ensure_private_chat", ok)
+    monkeypatch.setattr(handlers, "_outdated", waiting)
     monkeypatch.setattr(handlers, "ProgressMessage", _Broken)
     monkeypatch.setattr(handlers, "_relay_screen", screen)
-    monkeypatch.setattr(handlers, "safe_edit_message_text", edit)
+    monkeypatch.setattr("bot.messages.safe_edit_message_text", edit)
     seen = _Calls()
     cb = _Cb("sshport:r:ok:1:54321:1763460000", "private")
     asyncio.run(handlers.relay_ssh_port_button(cb, None, SimpleNamespace(users=seen, relays=seen, totp=None)))  # type: ignore[arg-type]

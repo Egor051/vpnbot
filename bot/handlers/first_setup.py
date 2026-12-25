@@ -28,6 +28,7 @@ from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
 from services.first_setup import FirstSetupService, SetupView
+from services.notices import with_ok
 from utils.formatting import h
 
 router = Router()
@@ -128,7 +129,7 @@ async def _typed(message: Message, state: FSMContext, services: Services, what: 
             await message.delete()
         except Exception:
             logger.warning("First setup: the message with the Cloudflare token could not be deleted — delete it by hand")
-            input_prompt.keep(await message.answer(t("cert_token_delete_by_hand")))
+            input_prompt.keep(await message.answer(t("cert_token_delete_by_hand"), reply_markup=with_ok()))
     try:
         if message.from_user is None or not await ensure_private_message(message, t("admin_private_only_text")):
             return
@@ -149,7 +150,7 @@ async def _typed(message: Message, state: FSMContext, services: Services, what: 
             else:
                 view = await setup.submit_token(message.from_user.id, run_id, raw)
         except InvalidOperation as exc:
-            await message.answer(f"{h(service_error_text(exc))}\n{t('setup_try_again')}")
+            await message.answer(f"{h(service_error_text(exc))}\n{t('setup_try_again')}", reply_markup=with_ok())
             return
         await state.clear()
         sent = await message.answer(setup_text(view), reply_markup=setup_keyboard(view))

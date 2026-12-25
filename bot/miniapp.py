@@ -26,6 +26,7 @@ from services.miniapp import (
     MiniAppState,
     Wizard,
 )
+from services.notices import with_ok
 from utils.display_time import when
 from utils.formatting import code, h
 
@@ -145,9 +146,10 @@ class MiniAppNotifier:
             if ended == "over":
                 text, markup = wizard_screen(MiniAppState(wizard=wizard))
             elif ended == "done":
-                text, markup = t("mapp_done", name=h(wizard.name)), kb.done_keyboard()
+                text, markup = t("mapp_done", name=h(wizard.name)), with_ok(kb.done_keyboard())
             else:
-                text, markup = t("mapp_back"), kb.back_keyboard()
+                text, markup = t("mapp_back"), with_ok(kb.back_keyboard())
             if ended != "over" and wizard.message_id:
-                await StoredMessage(bot=self.bot, chat_id=chat, message_id=wizard.message_id).edit(None, t("mapp_wait_ended", name=h(wizard.name)))
+                await StoredMessage(bot=self.bot, chat_id=chat, message_id=wizard.message_id).edit(
+                    None, t("mapp_wait_ended", name=h(wizard.name)), reply_markup=with_ok())
         await self.bot.send_message(chat, text, reply_markup=markup)

@@ -30,6 +30,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from models.dto import Relay
+from services.notices import with_ok
 from services.relays import HARDEN_SSH_PORT, RelayHardening, agent_uninstalled, hardening_of, hardening_of_status
 from utils.formatting import h
 
@@ -109,6 +110,7 @@ class RelayHardeningMonitor:
         self._send_override = send
 
     async def _send(self, text: str, markup: InlineKeyboardMarkup | None) -> None:
+        markup = with_ok(markup)
         if self._send_override is not None:
             await self._send_override(text, markup)
             return

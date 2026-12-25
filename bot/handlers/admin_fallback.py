@@ -55,7 +55,7 @@ from bot.keyboards.admin_fallback import (
     result_keyboard,
     token_keyboard,
 )
-from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.messages import add_ok, safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import ProgressMessage, steps_of
 from bot.totp_gate import require_totp, still_elevated
@@ -63,6 +63,7 @@ from i18n import t
 from services.errors import InvalidOperation, NotFound, ServiceError
 from models.dto import RecipientFilter
 from services.fallback import FallbackOverview, FallbackService
+from services.notices import with_ok
 from services.proxy_endpoint import PROXY_KINDS
 from services.relay_failover import RelayFailoverService
 from services.relays import host_is_ipv4
@@ -303,6 +304,10 @@ async def fallback_proxy_notice_send(callback: CallbackQuery, state: FSMContext,
             message_id=source.message_id, recipient_filter=_proxy_filter(kinds),
         )
         await fallback.clear_proxy_notice(callback.from_user.id)
+        if not result.failed:
+            # Only now: «✅ Ок» would delete what is still to be copied, to the rest of the recipients
+            # and by «Повторить» to those it failed for (bot/handlers/admin.py adds the button then).
+            await add_ok(bot, callback.message.chat.id, source.message_id)
         await _show(callback, services, t("fb_proxy_notice_sent", total=result.total, success=result.success,
                                           failed=result.failed))
     except Exception as exc:
@@ -775,7 +780,7 @@ async def fallback_token_input(message: Message, state: FSMContext, services: Se
         await message.delete()
     except Exception:
         logger.warning("Fallback: the message with the DNS API token could not be deleted — delete it by hand")
-        input_prompt.keep(await message.answer(t("fb_token_delete_by_hand")))
+        input_prompt.keep(await message.answer(t("fb_token_delete_by_hand"), reply_markup=with_ok()))
     try:
         actor = await _typed(message, state, services)
         if actor is None:

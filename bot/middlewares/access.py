@@ -12,6 +12,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineQuery, Message, TelegramObject
 
 from bot.messages import safe_callback_answer
+from bot.private_chat import ok_in_private
 from i18n import t
 from models.access import is_blocked_user
 from services.errors import NotFound
@@ -47,7 +48,7 @@ class BlockedUserMiddleware(BaseMiddleware):
         # Rendered in the user's active locale: the locale middleware runs ahead
         # of this gate (see bot/app.py), so t() resolves to their language.
         if isinstance(event, Message):
-            await event.answer(t("blocked_message"))
+            await event.answer(t("blocked_message"), reply_markup=ok_in_private(event))
         elif isinstance(event, CallbackQuery):
             await safe_callback_answer(event, t("blocked_callback"), show_alert=True)
         elif isinstance(event, InlineQuery):

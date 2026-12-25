@@ -21,6 +21,7 @@ import ipaddress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import aiosqlite
 import pytest
@@ -29,6 +30,7 @@ from relay_fakes import pair
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from test_relay import ADMIN, _settings
 from test_relay_admin import MODERATOR, _Audit, _Users
 from test_relay_agents import HOST_KEY, SHA, TARGET, FakeClient, _hello
@@ -48,6 +50,7 @@ from models.enums import AuditEntityType
 from repositories.key_bundles import KeyBundleRepository
 from repositories.relays import RelayRepository
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.notices import OK_CALLBACK
 from services.relay import RelayCatalog, RelaySnapshot
 from services.relay_health import (
     LEVEL_DOWN,
@@ -557,7 +560,7 @@ async def test_one_alert_per_change_never_two(prod: Env) -> None:
     sent: list[tuple[int, str]] = []
 
     class _Bot:
-        async def send_message(self, chat_id: int, text: str) -> None:
+        async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
             sent.append((chat_id, text))
 
     async def probe(host: str, port: int, sni: str) -> bool:
@@ -644,6 +647,7 @@ class Msg:
         self.edits: list[str] = []
         self.answers: list[Msg] = []
         self.markups: list[Any] = []
+        self.reply_markup: Any = None
         self.body = ""
         self.edited = asyncio.Event()  # set by every edit (the _patch fixture)
 
@@ -677,6 +681,7 @@ class Callback:
         self.data = data
         self.from_user = SimpleNamespace(id=ADMIN)
         self.message = Msg()
+        self.bot = AsyncMock()  # what goes by the message's ids (bot/decision_card.py)
         self.alerts: list[tuple[str | None, bool | None]] = []
 
     async def answer(self, text: str | None = None, show_alert: bool | None = None, **_: Any) -> None:
@@ -1447,6 +1452,7 @@ def sshp(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(handlers, "ensure_private_callback", ok)
     monkeypatch.setattr(handlers, "ensure_private_message", ok)
     monkeypatch.setattr(handlers, "safe_edit_message_text", edit)
+    monkeypatch.setattr("bot.messages.safe_edit_message_text", edit)  # the card's own way
     return handlers
 
 
@@ -1485,11 +1491,15 @@ async def test_confirm_is_totp_gated_then_closes_over_the_new_port(prod: Env, ss
     assert await state.get_state() == TotpStates.gate_code.state
     assert not [c for c in prod.client.calls if c["request"].startswith("ssh-port")]
     totp.elevated = True
+    # What the relay says once the old port is closed.
+    prod.client.replies["status"] = AgentReply(0, {"ok": True, "agent": "3", "check": {"rc": 0},
+                                                   "ssh_migration": {"ssh_port": "54321", "state": "steady"}})
     cb = Callback("sshport:r:ok:1:54321:1763460000")
     await sshp.relay_ssh_port_button(cb, fsm(), _services(prod, totp))
     finish = [c for c in prod.client.calls if c["request"].startswith("ssh-port-finish")]
     assert [(c["port"], c["request"]) for c in finish] == [(54321, "ssh-port-finish port=54321 since=1763460000")]
     assert t("relay_ssh_port_finished", port=54321) in cb.message.edits[-1]
+    assert not cb.message.answers and _buttons(cb.message.markups[-1])[-1] == OK_CALLBACK, "the card is the result"
     assert (await prod.relay()).agent.ssh_port == 54321  # type: ignore[union-attr]
 
 
@@ -1511,6 +1521,9 @@ async def test_keep_holds_it_on_the_relay(prod: Env, sshp: Any) -> None:
         "ssh-port-keep since=1763460000"
     ]
     assert t("relay_ssh_port_kept") in cb.message.edits[-1]
+    # The status the relay keeps still says phase 1: «Подтвердить» is offered, «✅ Ок» would take it away.
+    assert "sshport:r:ok:1:54321:1763460000" in _buttons(cb.message.markups[-1])
+    assert OK_CALLBACK not in _buttons(cb.message.markups[-1])
 
 
 async def test_change_the_port_asks_it_and_runs_set(prod: Env, sshp: Any) -> None:
@@ -1546,6 +1559,11 @@ async def test_cancelling_the_port_prompt_forgets_it(prod: Env, sshp: Any) -> No
 async def test_a_stale_relay_button_changes_nothing(prod: Env, sshp: Any) -> None:
     await _relay_in_phase1(prod)
     cb = Callback("sshport:r:ok:1:0:5")
+    row = [InlineKeyboardButton(text="x", callback_data=cb.data)]
+    home = [InlineKeyboardButton(text="x", callback_data="admin:relay:1")]
+    cb.message.reply_markup = InlineKeyboardMarkup(inline_keyboard=[row, home])
     await sshp.relay_ssh_port_button(cb, fsm(), _services(prod))
-    assert cb.alerts and cb.alerts[-1][1] is True
+    assert cb.alerts == [(t("ssh_port_confirm_stale"), True)]
+    left = cb.bot.edit_message_reply_markup.await_args.kwargs
+    assert left["message_id"] == 10 and _buttons(left["reply_markup"]) == ["admin:relay:1", OK_CALLBACK]
     assert not [c for c in prod.client.calls if c["request"].startswith("ssh-port")]

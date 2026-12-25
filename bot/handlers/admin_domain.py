@@ -45,6 +45,7 @@ from i18n import t
 from services.domain_change import DomainChangeService
 from services.errors import InvalidOperation, ServiceError
 from services.ip_change import NoticeResult
+from services.notices import with_ok
 from services.relay_pairing import valid_dns_name
 from services.wizard import WizardService
 from utils.formatting import code, h
@@ -213,13 +214,13 @@ def _send_in_background(bot: Bot, chat_id: int, service: DomainChangeService, ac
         try:
             result: NoticeResult = await service.send_notice(actor)
             await bot.send_message(chat_id, t("ipc_notice_sent", owners=result.owners, keys=result.keys, sent=result.sent,
-                                              failed=result.failed))
+                                              failed=result.failed), reply_markup=with_ok())
         except Exception as exc:
             logger.warning("Domain notice failed (%s: %s)", type(exc).__name__, exc)
             try:
                 # A refusal in its own words; never raised out of the task (the admin may be
                 # unreachable too).
-                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))))
+                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))), reply_markup=with_ok())
             except Exception as again:
                 logger.warning("Domain notice failure not reported (%s)", type(again).__name__)
 

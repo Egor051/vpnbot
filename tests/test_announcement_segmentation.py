@@ -28,7 +28,7 @@ class _Bot:
     def __init__(self) -> None:
         self.copied: list[int] = []
 
-    async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+    async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
         self.copied.append(chat_id)
 
 

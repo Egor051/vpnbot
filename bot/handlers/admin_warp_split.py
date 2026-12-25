@@ -32,6 +32,7 @@ from bot.private_chat import ensure_private_message
 from bot.totp_gate import require_totp_message
 from i18n import t
 from services.errors import InvalidOperation
+from services.notices import with_ok
 from utils.formatting import code, h
 from warp.split_manager import CidrResult, WarpSplitError, filtered_note, parse_cidr_tokens
 
@@ -78,7 +79,7 @@ async def warp_split_list_cmd(message: Message, services: Services) -> None:
         mgr = services.warp_split
         entries = mgr.read_list()
         if not entries:
-            await message.answer(t("warp_split_list_empty"))
+            await message.answer(t("warp_split_list_empty"), reply_markup=with_ok())
             return
         lines = [t("warp_split_list_header", count=len(entries))]
         lines.extend(f"  {code(e)}" for e in entries)
@@ -92,7 +93,7 @@ async def warp_split_list_cmd(message: Message, services: Services) -> None:
                 caption=t("warp_split_list_file_caption", count=len(entries)),
             )
             return
-        await message.answer(text)
+        await message.answer(text, reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -117,12 +118,12 @@ async def warp_split_add_cmd(message: Message, services: Services, state: FSMCon
 
         raw_args = _extract_args(message.text or "", "/warp_split_add")
         if not raw_args.strip():
-            await message.answer(t("warp_split_add_usage"))
+            await message.answer(t("warp_split_add_usage"), reply_markup=with_ok())
             return
 
         tokens = parse_cidr_tokens(raw_args)
         if not tokens:
-            await message.answer(t("warp_split_no_tokens"))
+            await message.answer(t("warp_split_no_tokens"), reply_markup=with_ok())
             return
         if not await require_totp_message(message, state, services, action="warp_split"):
             return
@@ -135,12 +136,12 @@ async def warp_split_add_cmd(message: Message, services: Services, state: FSMCon
             tokens, actor_user_id=message.from_user.id
         )
         changed = outcome is not None and outcome.changed
-        await message.answer(_format_add_report(results, changed=changed))
+        await message.answer(_format_add_report(results, changed=changed), reply_markup=with_ok())
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_apply_error", error=h(service_error_text(exc))))
+        await message.answer(t("warp_split_apply_error", error=h(service_error_text(exc))), reply_markup=with_ok())
     except InvalidOperation as exc:
-        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -164,12 +165,12 @@ async def warp_split_del_cmd(message: Message, services: Services, state: FSMCon
 
         raw_args = _extract_args(message.text or "", "/warp_split_del")
         if not raw_args.strip():
-            await message.answer(t("warp_split_del_usage"))
+            await message.answer(t("warp_split_del_usage"), reply_markup=with_ok())
             return
 
         tokens = parse_cidr_tokens(raw_args)
         if not tokens:
-            await message.answer(t("warp_split_no_tokens"))
+            await message.answer(t("warp_split_no_tokens"), reply_markup=with_ok())
             return
         if not await require_totp_message(message, state, services, action="warp_split"):
             return
@@ -197,18 +198,18 @@ async def warp_split_del_cmd(message: Message, services: Services, state: FSMCon
                 manual.append(r.canonical)
 
         if not manual:
-            await message.answer(_format_del_report(results, changed=False))
+            await message.answer(_format_del_report(results, changed=False), reply_markup=with_ok())
             return
 
         outcome = await services.warp_split_feeds.remove_manual_many(
             manual, actor_user_id=message.from_user.id
         )
-        await message.answer(_format_del_report(results, changed=outcome.changed))
+        await message.answer(_format_del_report(results, changed=outcome.changed), reply_markup=with_ok())
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
     except InvalidOperation as exc:
-        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))))
+        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -229,7 +230,7 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
         mgr = services.warp_split
         current_list = mgr.read_list()
         if not current_list:
-            await message.answer(t("warp_split_reload_empty"))
+            await message.answer(t("warp_split_reload_empty"), reply_markup=with_ok())
             return
         if not await require_totp_message(message, state, services, action="warp_split"):
             return
@@ -241,10 +242,10 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
         note = t("warp_split_reloaded", count=outcome.count)
         if outcome.filtered:
             note += "\n" + filtered_note(outcome.filtered)
-        await message.answer(note)
+        await message.answer(note, reply_markup=with_ok())
 
     except WarpSplitError as exc:
-        await message.answer(t("warp_split_reload_error", error=h(service_error_text(exc))))
+        await message.answer(t("warp_split_reload_error", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 
