@@ -327,11 +327,12 @@ def test_from_the_wizard_every_button_of_the_section_keeps_the_origin(factory: A
         base, origin = nav.split(data)
         assert base is not None
         if nav.in_section(base):
-            assert origin == nav.WIZARD, f"{data}: the origin is lost"
+            assert origin.startswith(nav.WIZARD), f"{data}: the origin is lost"
         else:
             assert origin == nav.ROUTING and base in {"wiz:menu", "cert:wild"}, f"{data}: leaves the section with the origin"
-    # From the admin panel nothing changes: no button carries a suffix.
-    assert not any(data.endswith(nav.SUFFIX) for data in _callbacks(factory()))
+    # From the admin panel no button of the relay section carries a suffix («🖥 Серверы» says that
+    # it was opened from here).
+    assert not any(nav.MARK in data for data in _callbacks(factory()) if not data.startswith("srv:"))
 
 
 def test_the_list_leads_back_to_its_entry() -> None:

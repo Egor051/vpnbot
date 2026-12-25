@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from services.package_security import BOT, UBUNTU, HostSecurity, HostState, SecurityChoice, host_state_text
 from services.packages import HostPackages, PackagesNotice, PackagesSettings
@@ -81,7 +82,7 @@ def security_keyboard(choice: SecurityChoice, hosts: Sequence[HostState]) -> Inl
         if any(host.facts is not None and host.facts.owner == BOT for host in hosts):
             # A bot restored from a backup made before the choice, or a host that is still to be told.
             rows.append(_row(t("btn_packages_security_ubuntu"), "pkg:sec:ubuntu"))
-    rows.append(_row(t("btn_packages_window"), "pkg:win"))
+    rows.append(_row(t("btn_packages_window"), nav.enter(nav.SECURITY, "pkg:win")))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

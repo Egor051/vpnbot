@@ -350,6 +350,22 @@ def progress_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_wizard_log"), f"wiz:log:{run.id}")])
 
 
+# The screen a mode is started from: what is left to do after a run is there («🏁 Завершить», «📣
+# Разослать «обновите ключ»», the counters), and «⬅️ Назад» leads to the wizard, not to it.
+RUN_SCREENS = {
+    "cert": ("btn_wizard_cert", "cert:menu"),
+    "protocol": ("btn_modules", "admin:modules"),
+    "site": ("btn_wizard_site", "site:menu"),
+    "backup": ("btn_wizard_backup", "bkp:menu"),
+    "restore": ("btn_wizard_backup", "bkp:menu"),
+    "ipchange": ("btn_wizard_ipchange", "ipc:menu"),
+    "domain": ("btn_wizard_domain", "dom:menu"),
+    "reality": ("btn_wizard_reality", "rea:menu"),
+    "compromise": ("btn_wizard_compromise", "cmp:menu"),
+    "core": ("btn_wizard_core", "core:menu"),
+}
+
+
 def plan_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -370,27 +386,17 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact:
         rows.append(_row(t("btn_wizard_artifact"), f"wiz:art:{run.id}"))
-    if run.mode == "ipchange":
-        # «📣 Разослать «обновите ключ»» lives on the mode's screen (it says how many).
-        rows.append(_row(t("btn_wizard_ipchange"), "ipc:menu"))
-    if run.mode == "domain":
-        # The counter, «Завершить» and «обновите ключ» live on the mode's screen.
-        rows.append(_row(t("btn_wizard_domain"), "dom:menu"))
-    if run.mode == "reality":
-        # «Завершить переходный период» and «📣 Разослать «обновите ключ»» live on the mode's screen.
-        rows.append(_row(t("btn_wizard_reality"), "rea:menu"))
-    if run.mode == "compromise":
-        # The ONE broadcast («📣 Разослать») lives on the mode's screen.
-        rows.append(_row(t("btn_wizard_compromise"), "cmp:menu"))
-    if run.mode == "core":
-        rows.append(_row(t("btn_wizard_core"), "core:menu"))
+    if run.mode in RUN_SCREENS:
+        label, data = RUN_SCREENS[run.mode]
+        rows.append(_row(t(label), data))
     if run.mode == "packages":
         if run.state == "failed" and run.phase == "execute" and run.params.get("owner", "none") == "none":
             scope = run.params.get("scope") if run.params.get("scope") in ALL_SCOPES else "security"
             rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope}"))
         # The reboot it may have left required («🔁 Безопасный ребут») is on that screen.
         rows.append(_row(t("btn_wizard_packages"), "pkg:menu"))
-    rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
+    # The wizard — or its history, when the run was opened from there.
+    rows.append(_row(t("btn_wizard_back"), nav.way_out(nav.RUN)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -405,15 +411,15 @@ def history_text(runs: list[WizardRun], page: int, total: int) -> str:
 
 def history_keyboard(runs: list[WizardRun], page: int, has_next: bool) -> InlineKeyboardMarkup:
     rows = [
-        _row(f"{STATE_ICONS.get(r.state, '•')} #{r.id} {mode_title(r.mode)}", f"wiz:run:{r.id}") for r in runs
+        _row(f"{STATE_ICONS.get(r.state, '•')} #{r.id} {mode_title(r.mode)}", nav.enter(nav.HISTORY, f"wiz:run:{r.id}")) for r in runs
     ]
-    nav: list[InlineKeyboardButton] = []
+    pager: list[InlineKeyboardButton] = []
     if page > 0:
-        nav.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"wiz:hist:{page - 1}"))
+        pager.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"wiz:hist:{page - 1}"))
     if has_next:
-        nav.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"wiz:hist:{page + 1}"))
-    if nav:
-        rows.append(nav)
+        pager.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"wiz:hist:{page + 1}"))
+    if pager:
+        rows.append(pager)
     rows.append(_row(t("btn_wizard_menu"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

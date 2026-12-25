@@ -30,6 +30,7 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from bot import packages_security_views as security_views
 from bot.packages_plan_views import names_text, package_text, page_row, pages, risks_text, scope_rows
 from i18n import t
@@ -145,8 +146,8 @@ def packages_keyboard(main: HostPackages | None, relays: Sequence[tuple[Relay, H
     rows.append(_row(t("btn_packages_labels"), "pkg:lab"))
     rows.append(_row(t("btn_packages_owner", who=security_views.owner_name(settings.security.owner)), "pkg:sec"))
     rows.append(_row(t("btn_packages_mode", mode=mode_label(settings.mode)), "pkg:mode"))
-    rows.append([InlineKeyboardButton(text=t("btn_packages_window"), callback_data="pkg:win"),
-                 InlineKeyboardButton(text=t("btn_schedule_screen"), callback_data="sched:menu")])
+    rows.append([InlineKeyboardButton(text=t("btn_packages_window"), callback_data=nav.enter(nav.PACKAGES, "pkg:win")),
+                 InlineKeyboardButton(text=t("btn_schedule_screen"), callback_data=nav.enter(nav.PACKAGES, "sched:menu"))])
     rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

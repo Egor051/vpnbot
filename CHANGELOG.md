@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   A wrong input still leaves the prompt with «Отмена».
 - **Answers that ended a typed step without any button have one**: an expired TOTP confirmation, «Уже идёт
   запуск», an added WARP source.
+- **«⬅️ Назад» leads to where the screen was opened from** (bot/nav.py). «📦 Пакеты ОС» → «🗓 Расписание» →
+  «⬅️ Назад» opened «🛠 Обслуживание». The way in now travels in the buttons of the message, through the
+  maintenance window, the time zone, a typed zone, «🛠 Исправить» and the TOTP code; the button says
+  «⬅️ Пакеты ОС» or «⬅️ Назад». The same for the other screens with more than one way in: the window opened
+  from «🔒 Кто ставит security», «💾 Бэкап», «📋 Заявки», «🧪 Пробные», «🔍 Диагностика», «📜 Логи действий»,
+  «🖥 Серверы» and a server's page, the Cloudflare token, a run opened from the wizard's history. The result of
+  a certificate, protocol, site, backup or restore run offers the screen it was started from. A button from
+  before leads where it led.
 
 ## [3.7.0](https://github.com/Egor051/vpnbot/releases/tag/v3.7.0) — 2026-12-25
 

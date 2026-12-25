@@ -3822,6 +3822,7 @@ STRINGS: dict[str, str] = {
     "btn_packages_all": "⬆️ Всё",
     "btn_packages_reboot": "🔁 Безопасный ребут",
     "btn_packages_back": "⬅️ К пакетам",
+    "btn_packages_exit": "⬅️ Пакеты ОС",
     "btn_packages_open": "📦 Открыть",
     "packages_host_title": "<b>📦 Пакеты ОС: {name}</b>",
     "packages_checked": "Проверено: {when}",

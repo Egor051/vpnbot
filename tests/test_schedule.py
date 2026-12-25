@@ -22,6 +22,7 @@ from test_admin_wizard_handlers import FakeTotp, fsm
 from test_packages_service import ADMIN, Users, World, managed
 from test_relay_reboot import _facts
 
+from bot import nav
 from bot.fsm.states import DisplayZoneStates, TotpStates
 from bot.handlers import admin_schedule as screen
 from bot.schedule_views import backup_line
@@ -171,7 +172,7 @@ def _services(world: World, *, code: bool = False) -> Any:
 
 def _shown(callback: Callback) -> tuple[str, dict[str, str]]:
     text, markup = callback.message.edits[-1]
-    return text, {b.callback_data: b.text for row in markup.inline_keyboard for b in row}
+    return text, {nav.split(b.callback_data)[0]: b.text for row in markup.inline_keyboard for b in row}
 
 
 @pytest.mark.parametrize("lang", ["ru", "en"])

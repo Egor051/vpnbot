@@ -23,6 +23,7 @@ from test_admin_wizard_handlers import wizard_run
 from test_full_backup_service import World
 from test_relay import ADMIN
 
+from bot import nav
 from bot.keyboards import admin as kb
 from services import full_backup as fb
 
@@ -70,7 +71,7 @@ def test_no_runtime_code_makes_the_old_artifacts() -> None:
 def test_the_panels_backup_button_opens_the_full_backup_screen() -> None:
     markup = kb.admin_group_keyboard("ops")
     data = [b.callback_data for row in markup.inline_keyboard for b in row]
-    assert "bkp:menu" in data
+    assert nav.split(next(d for d in data if d.startswith("bkp:")))[0] == "bkp:menu"
     assert "admin:backup" not in data
 
 

@@ -10,6 +10,7 @@ from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from bot import nav
 from bot.commands import clear_moderator_commands, publish_moderator_commands
 from bot.container import Services
 from bot.formatters import (
@@ -1441,13 +1442,13 @@ async def admin_audit(callback: CallbackQuery, services: Services) -> None:
         audit_users = await services.users.users.list_by_ids(actor_ids)
         rows = []
         if page > 0:
-            rows.append((t("btn_prev"), f"admin:audit:{page - 1}"))
+            rows.append((t("btn_prev"), nav.cb(f"admin:audit:{page - 1}")))
         if has_next:
-            rows.append((t("btn_next"), f"admin:audit:{page + 1}"))
+            rows.append((t("btn_next"), nav.cb(f"admin:audit:{page + 1}")))
         await safe_edit_message_text(
             callback.message,
             audit_page_text(audit_items, page, audit_users),
-            reply_markup=_simple_nav(rows, "admin:grp:mon", page=page, total_pages=total_pages),
+            reply_markup=_simple_nav(rows, nav.way_out(nav.MONITORING), page=page, total_pages=total_pages),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1569,7 +1570,7 @@ async def admin_backend_diagnostics(callback: CallbackQuery, services: Services)
         await safe_edit_message_text(
             callback.message,
             system_diagnostics_text(result, disabled_modules=disabled_modules),
-            reply_markup=_simple_nav([], "admin:grp:mon"),
+            reply_markup=_simple_nav([], nav.way_out(nav.MONITORING)),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -2238,7 +2239,7 @@ async def admin_trial_list(callback: CallbackQuery, services: Services) -> None:
             await safe_edit_message_text(
                 callback.message,
                 t("trial_no_pending"),
-                reply_markup=_simple_nav([], "admin:grp:people"),
+                reply_markup=_simple_nav([], nav.way_out(nav.QUEUES)),
             )
             return
         lines = [t("trial_list_title")]
@@ -2247,18 +2248,18 @@ async def admin_trial_list(callback: CallbackQuery, services: Services) -> None:
         keyboard: list[list[InlineKeyboardButton]] = []
         for req in requests:
             keyboard.append([
-                InlineKeyboardButton(text=f"{t('btn_approve')} #{req.id}", callback_data=f"admin:trial:approve:{req.id}"),
-                InlineKeyboardButton(text=f"{t('btn_reject')} #{req.id}", callback_data=f"admin:trial:reject:{req.id}"),
+                InlineKeyboardButton(text=f"{t('btn_approve')} #{req.id}", callback_data=nav.cb(f"admin:trial:approve:{req.id}")),
+                InlineKeyboardButton(text=f"{t('btn_reject')} #{req.id}", callback_data=nav.cb(f"admin:trial:reject:{req.id}")),
             ])
         if page > 0 or has_next:
-            nav: list[InlineKeyboardButton] = []
+            pager: list[InlineKeyboardButton] = []
             if page > 0:
-                nav.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"admin:trial:{page - 1}"))
-            nav.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
+                pager.append(nav.button(t("btn_prev"), f"admin:trial:{page - 1}"))
+            pager.append(InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop"))
             if has_next:
-                nav.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"admin:trial:{page + 1}"))
-            keyboard.append(nav)
-        keyboard.append([InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:people")])
+                pager.append(nav.button(t("btn_next"), f"admin:trial:{page + 1}"))
+            keyboard.append(pager)
+        keyboard.append([InlineKeyboardButton(text=t("btn_back"), callback_data=nav.way_out(nav.QUEUES))])
         await safe_edit_message_text(
             callback.message,
             "\n".join(lines),
@@ -2283,7 +2284,7 @@ async def admin_trial_approve(callback: CallbackQuery, services: Services) -> No
         await safe_edit_message_text(
             callback.message,
             t("trial_approved_msg"),
-            reply_markup=_simple_nav([], "admin:trial"),
+            reply_markup=_simple_nav([], nav.cb("admin:trial")),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -2304,7 +2305,7 @@ async def admin_trial_reject(callback: CallbackQuery, services: Services) -> Non
         await safe_edit_message_text(
             callback.message,
             t("trial_rejected_msg"),
-            reply_markup=_simple_nav([], "admin:trial"),
+            reply_markup=_simple_nav([], nav.cb("admin:trial")),
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -2472,11 +2473,11 @@ def _simple_nav(
 ) -> InlineKeyboardMarkup:
     keyboard = []
     if rows:
-        nav = [InlineKeyboardButton(text=text, callback_data=data) for text, data in rows]
+        pager = [InlineKeyboardButton(text=text, callback_data=data) for text, data in rows]
         if page is not None and total_pages is not None:
             counter = InlineKeyboardButton(text=f"{page + 1} / {total_pages}", callback_data="noop")
             insert_pos = 1 if page > 0 else 0
-            nav.insert(insert_pos, counter)
-        keyboard.append(nav)
+            pager.insert(insert_pos, counter)
+        keyboard.append(pager)
     keyboard.append([InlineKeyboardButton(text=t("btn_back"), callback_data=back_data)])
     return InlineKeyboardMarkup(inline_keyboard=keyboard)

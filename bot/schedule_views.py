@@ -1,6 +1,9 @@
 """«🗓 Расписание», the maintenance window's list and «🕒 Часовой пояс» (docs/timezone.md): texts
 and keyboards. Every time here is shown in the display zone with UTC beside it — these are the
-times somebody plans by; the timers themselves are in UTC (utils/display_time.py)."""
+times somebody plans by; the timers themselves are in UTC (utils/display_time.py).
+
+The section is opened from «🛠 Обслуживание», the packages or «🔒 Кто ставит security»: every
+button keeps which (bot/nav.py), and the way out of all three screens leads there."""
 
 from __future__ import annotations
 
@@ -9,6 +12,7 @@ from datetime import UTC, datetime
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from bot.packages_views import window_text
 from i18n import t
 from services.packages import WINDOW_HOURS, PackagesSettings
@@ -34,7 +38,13 @@ STARTS_IN_ROW = 4
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
+
+
+def _exit() -> list[InlineKeyboardButton]:
+    """Back where the section was opened from, and it says where that is."""
+    from_packages = nav.opened_from(nav.SCHEDULE, nav.PACKAGES)
+    return _row(t("btn_packages_exit" if from_packages else "btn_back"), nav.way_out(nav.SCHEDULE))
 
 
 def _rows(buttons: Sequence[InlineKeyboardButton], width: int) -> list[list[InlineKeyboardButton]]:
@@ -66,17 +76,17 @@ def window_screen(settings: PackagesSettings, hours: int, slots: Sequence[Reboot
     lines += ["", t("window_hint", zone=zone_label())]
     if notice:
         lines += ["", notice]
-    lengths = [InlineKeyboardButton(text=("• " if x == hours else "") + t("btn_window_hours", hours=x),
-                                    callback_data=f"pkg:wl:{x}") for x in WINDOW_HOURS]
+    lengths = [nav.button(("• " if x == hours else "") + t("btn_window_hours", hours=x), f"pkg:wl:{x}")
+               for x in WINDOW_HOURS]
     starts = []
     for start in sorted(range(24), key=lambda s: local_minute(s * 60)):
         mark = "✅ " if (start, hours) == (settings.window_start, settings.window_hours) else ""
         if window_conflicts(start, hours, slots):
             mark = "⛔ "
-        starts.append(InlineKeyboardButton(text=mark + clock(start * 60, label=False), callback_data=f"pkg:ws:{start}:{hours}"))
+        starts.append(nav.button(mark + clock(start * 60, label=False), f"pkg:ws:{start}:{hours}"))
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=[
         lengths, *_rows(starts, STARTS_IN_ROW),
-        _row(t("btn_schedule_screen"), "sched:menu"), _row(t("btn_packages_back"), "pkg:menu")])
+        _row(t("btn_schedule_screen"), "sched:menu"), _exit()])
 
 
 # ── «🗓 Расписание» ──────────────────────────────────────────────────────────
@@ -107,7 +117,7 @@ def schedule_screen(settings: PackagesSettings, mode: str, slots: Sequence[Reboo
         lines += ["", notice]
     rows = [_row(t("btn_schedule_fix"), "sched:fix")] if conflict else []
     rows += [_row(t("btn_packages_window"), "pkg:win"), _row(t("btn_timezone"), "tz:menu"),
-             _row(t("btn_schedule_reload"), "sched:menu"), _row(t("btn_back"), "admin:grp:ops")]
+             _row(t("btn_schedule_reload"), "sched:menu"), _exit()]
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -137,10 +147,9 @@ def zone_screen(notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
         choice = offset_zone(minutes)
         mark = "✅ " if choice.key == zone().key else ""
         text = f"{mark}{choice.key} · {now.astimezone(choice.tz).strftime(TIME)}"
-        buttons.append(InlineKeyboardButton(text=text, callback_data=f"tz:set:{minutes}"))
+        buttons.append(nav.button(text, f"tz:set:{minutes}"))
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=[
-        *_rows(buttons, 2), _row(t("btn_timezone_other"), "tz:other"), _row(t("btn_schedule_screen"), "sched:menu"),
-        _row(t("btn_back"), "admin:grp:ops")])
+        *_rows(buttons, 2), _row(t("btn_timezone_other"), "tz:other"), _row(t("btn_schedule_screen"), "sched:menu"), _exit()])
 
 
 def zone_cancel_keyboard() -> InlineKeyboardMarkup:

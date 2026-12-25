@@ -12,6 +12,7 @@ from typing import Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from adapters.cloudflare_dns import AUTO_TTL, EDITABLE_TYPES, PROXIABLE_TYPES, DnsRecord, DnsZone, Page, RecordSpec
+from bot import nav
 from i18n import t
 from services.dns import RecordChange, RecordPlan
 from services.dns_impact import ImpactIndex, RecordImpact
@@ -85,7 +86,7 @@ def zones_keyboard(page: Page[DnsZone] | None, *, token_set: bool) -> InlineKeyb
             rows.append(_row(f"🌐 {zone.name}{status}", f"dns:z:{i}"))
         rows += _pager(page, "dns:zp")
     if not token_set:
-        rows.append(_row(t("btn_cert_token"), "cert:token"))
+        rows.append(_row(t("btn_cert_token"), nav.enter(nav.DNS, "cert:token")))
     rows.append(_row(t("btn_dns_refresh"), "dns:zones"))
     rows.append(_row(t("btn_cert_back"), "cert:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)

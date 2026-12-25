@@ -3575,6 +3575,7 @@ STRINGS: dict[str, str] = {
     "btn_packages_all": "⬆️ Everything",
     "btn_packages_reboot": "🔁 Safe reboot",
     "btn_packages_back": "⬅️ To the packages",
+    "btn_packages_exit": "⬅️ OS packages",
     "btn_packages_open": "📦 Open",
     "packages_host_title": "<b>📦 OS packages: {name}</b>",
     "packages_checked": "Checked: {when}",
