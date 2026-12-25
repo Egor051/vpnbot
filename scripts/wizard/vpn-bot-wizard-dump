@@ -164,12 +164,16 @@ def xray_error_log() -> Path:
     return cast(Path, lib.host_path(XRAY_ERROR_LOG))
 
 
+STAGES = ("dump_versions", "dump_checkout", "dump_units", "dump_logs")
+
+
 def build(ctx: Any) -> str:
     n = int(ctx.params["lines"])
     env = lib.env_file_values(lib.host_path(f"{lib.APP_DIR}/.env"))
     app = str(lib.host_path(lib.APP_DIR))
+    stages = lib.Stages(ctx, STAGES)
     parts = [f"vpn-bot diagnostic dump — run {ctx.run_id}, {lib.iso_now()} (redacted)\n"]
-    ctx.say(phrase("versions", "versions"))
+    stages.start("dump_versions")
     os_release = ""
     try:
         for line in lib.host_path("/etc/os-release").read_text(encoding="utf-8").splitlines():
@@ -186,7 +190,7 @@ def build(ctx: Any) -> str:
         f"systemd: {first_line(ctx, ['systemctl', '--version'])}",
         f"node role: {env.get('NODE_ROLE', '') or 'main'}",
     ])))
-    ctx.say(phrase("checkout_schema", "checkout and schema"))
+    stages.start("dump_checkout")
     parts.append(section("checkout", "\n".join([
         # 12 hex digits: a full 40-digit SHA reads as a secret to redact_text and would show as ***.
         f"HEAD: {cmd(ctx, ['git', '-C', app, 'rev-parse', '--short=12', 'HEAD']).strip()}",
@@ -194,7 +198,7 @@ def build(ctx: Any) -> str:
         f"dirty: {'yes' if cmd(ctx, ['git', '-C', app, 'status', '--porcelain']).strip() else 'no'}",
     ])))
     parts.append(section("schema", schema_versions(env)))
-    ctx.say(phrase("units_listeners_ip_rules", "units, listeners, ip rules"))
+    stages.start("dump_units")
     parts.append(section("units", cmd(ctx, [
         "systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager",
         "vpn-bot*", "vpnbot*", "xray*", "hysteria*", "awg-quick@*", "warp*", "danted*", "mtproxy*", "nginx*",
@@ -203,7 +207,7 @@ def build(ctx: Any) -> str:
     parts.append(section("listeners", cmd(ctx, ["ss", "-Hltnu"])))
     parts.append(section("ip rule", cmd(ctx, ["ip", "rule", "show"])))
     parts.append(section("ip -6 rule", cmd(ctx, ["ip", "-6", "rule", "show"])))
-    ctx.say(phrase("log_tails", "log tails"))
+    stages.start("dump_logs")
     log_dir = lib.host_path(env.get("LOG_DIR", "").strip() or f"{lib.APP_DIR}/logs")
     bot_lines = tail(log_dir / "bot.log", n)
     parts.append(section(
@@ -216,6 +220,7 @@ def build(ctx: Any) -> str:
         f"xray error.log (last {len(x_lines)} lines) — {last_error_line(x_lines, _XRAY_ERROR_RE, xray_log_epoch)}",
         "\n".join(x_lines) or f"(no {xlog})",
     ))
+    stages.end()
     return cast(str, lib.redact_text("".join(parts)))
 
 

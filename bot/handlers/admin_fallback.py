@@ -216,7 +216,7 @@ async def _run_switch(callback: CallbackQuery, services: Services, action: str) 
 
     run = {"go": fallback.enable, "back": fallback.disable, "retry": fallback.repeat}[action]
     view.start("preflight")
-    await view.push(force=True)
+    await view.open()
     try:
         report = await view.run(run(actor, on_progress=on_progress))
     except ServiceError as exc:

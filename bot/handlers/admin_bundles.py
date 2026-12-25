@@ -50,7 +50,7 @@ from bot.keyboards.admin_bundles import (
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
 from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL
-from bot.progress import Edit, ProgressMessage, Timer, current_timer, steps_of
+from bot.progress import ProgressMessage, Timer, current_timer, steps_of
 from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
 from i18n import t
@@ -248,11 +248,12 @@ class ProgressReporter:
         *,
         interval: float = PROGRESS_EDIT_INTERVAL_SECONDS,
         timer: Timer | None = None,
-        edit: Edit | None = None,
+        screen: StoredMessage | None = None,
     ) -> None:
         self.view = ProgressMessage(
             message, f"<b>{h(title)}</b>",
-            steps_of(reconcile_steps(), plan="ok"), interval=interval, timer=timer or current_timer(), edit=edit,
+            steps_of(reconcile_steps(), plan="ok"), interval=interval, timer=timer or current_timer(),
+            edit=screen.edit if screen is not None else None, frame=screen.frame if screen is not None else None,
         )
 
     @property
@@ -261,7 +262,7 @@ class ProgressReporter:
 
     async def start(self) -> None:
         self.view.start("apply")
-        await self.view.push(force=True)
+        await self.view.open()
 
     async def __call__(self, done: int, total: int) -> None:
         self.view.set("apply", "run", done=done, total=total)
@@ -344,7 +345,7 @@ async def run_bulk[Result: BulkResult](
     Never raises — a background task's exception would only surface as an
     «exception was never retrieved» log line; the admin gets the error instead.
     """
-    progress = ProgressReporter(screen.message, title, timer=timer, edit=screen.edit)
+    progress = ProgressReporter(screen.message, title, timer=timer, screen=screen)
     try:
         await _keep_run(services, screen, actor_user_id, data)
         await progress.start()

@@ -269,10 +269,20 @@ async def wizard_run_card(callback: CallbackQuery, services: Services) -> None:
             return
         assert callback.data is not None
         wizard = _wizard(services)
-        run = await wizard.get(_run_id(callback.data))
-        text, markup = run_view(run, await wizard.snapshot(run.id))
-        await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, text, reply_markup=markup)
+        assert callback.message is not None
+        chat = callback.message.chat.id
+        # The monitor waits: it must not report the run between this look and the edit.
+        async with wizard.exclusive():
+            run = await wizard.get(_run_id(callback.data))
+            # Opened again by whom it reports to: the run goes on in THIS message (the animation
+            # and the report move here). Another admin gets a still picture of it.
+            moving = run.active and not run.plan_ready and run.origin != "scheduled"
+            own = moving and chat == (run.chat_id if run.chat_id is not None else run.started_by)
+            if own:
+                await wizard.attach_message(run.id, chat, callback.message.message_id)
+            text, markup = run_view(run, await wizard.snapshot(run.id), live=own)
+            await safe_callback_answer(callback)
+            await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

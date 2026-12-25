@@ -42,9 +42,10 @@ def run(**over: Any) -> WizardRun:
 
 
 def test_helper_text_is_escaped_everywhere() -> None:
-    snap = StatusSnapshot(progress=["<b>bold</b> & co"], plan_text="a <script>", result_text="x < y")
+    snap = StatusSnapshot(step_states={"apply": "start"}, note="<b>bold</b> & co", plan_text="a <script>", result_text="x < y")
     snap.items = [Item("red", "perms", "<.env> is 0644")]
-    assert "&lt;b&gt;bold&lt;/b&gt; &amp; co" in progress_text(run(), snap)
+    with use_locale("en"):  # in Russian a line without a phrase of its own is left out
+        assert "&lt;b&gt;bold&lt;/b&gt; &amp; co" in progress_text(run(), snap)
     assert "a &lt;script&gt;" in plan_text(run(mode="update", state="planned", plan_ready=True), snap)
     assert "&lt;.env&gt;" in final_text(run(state="succeeded", active=False), snap)
     assert "x &lt; y" in final_text(run(mode="update", state="succeeded", active=False), snap)
@@ -246,10 +247,11 @@ def _status_lines(*records: dict[str, Any]) -> str:
 
 
 def _state_line(text: str) -> str:
+    """«Состояние: …» of a run ("" — it has none: it moves, its steps say where it is)."""
     from i18n import t
 
     prefix = t("wizard_run_header", mode="M", id=1, state="S").split("S")[0].split("\n")[-1]
-    return next(line for line in text.splitlines() if line.startswith(prefix))
+    return next((line for line in text.splitlines() if line.startswith(prefix)), "")
 
 
 def test_after_the_first_step_marker_the_state_is_not_plan() -> None:
@@ -262,11 +264,9 @@ def test_after_the_first_step_marker_the_state_is_not_plan() -> None:
         {"event": "launched", "phase": "plan"},
         {"event": "deploy", "progress": {"step": "tests", "steps": {"preflight": "ok", "fetch": "ok", "tests": "run"}}},
     ))
-    first = _state_line(progress_text(planning, launched))
-    assert t("wizard_state_planned") not in first, "a confirmed run is running from its start"
-    line = _state_line(progress_text(planning, moving))
-    assert t("wizard_state_planned") not in line and t("wizard_state_running") in line
-    assert t("wizard_state_step", step=t("deploy_step_tests")) in line
+    assert _state_line(progress_text(planning, launched)) == "", "a confirmed run is running from its start"
+    text = progress_text(planning, moving)
+    assert _state_line(text) == "" and "⏳" not in text and "🔄 " + t("deploy_step_tests") in text
     # The execute phase: the plan's steps stay ✅, the deploy's own steps move on.
     execute = parse_status(_status_lines(
         {"event": "launched", "phase": "plan"},

@@ -92,7 +92,7 @@ async def _run(message: Message, actor: int, relay: Relay, path: str, services: 
     view = ProgressMessage(message, t("relay_sshd_override_title", name=h(relay.name)),
                            steps_of([("move", t("relay_sshd_override_step", path=path))]), edit=_progress_edit)
     view.start("move")
-    await view.push(force=True)
+    await view.open()
     try:
         result = await view.run(services.relays.remove_sshd_override(actor, relay.id, path))
     except ServiceError as exc:

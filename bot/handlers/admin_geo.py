@@ -216,7 +216,8 @@ async def run_update(services: Services, op: TrackedOp, screen: StoredMessage) -
     switch_on = op.data.get("on") is True
     if geo.busy:  # before its place among the stored ones is taken
         raise InvalidOperation("an update is running", key="geo_err_busy")
-    view = ProgressMessage(None, t("geo_run_title"), [Step(step, t(f"geo_step_{step}")) for step in STEPS], edit=screen.edit)
+    view = ProgressMessage(None, t("geo_run_title"), [Step(step, t(f"geo_step_{step}")) for step in STEPS],
+                           edit=screen.edit, frame=screen.frame)
 
     async def store() -> None:
         if ops is not None:
@@ -224,13 +225,13 @@ async def run_update(services: Services, op: TrackedOp, screen: StoredMessage) -
                                     chat_id=screen.chat_id, message_id=screen.message_id, data=op.data))
 
     async def on_progress(step: str, step_state: str, percent: int | None) -> None:
-        view.set(step, step_state, note=f"{percent}%" if percent is not None else "")
+        view.set(step, step_state, share=percent)
         await view.push()
 
     screen.on_move = store
     await store()
     try:
-        await view.push(force=True)
+        await view.open()
         report = await view.run(geo.update(op.initiator, switch_on=switch_on, on_progress=on_progress))
         await screen.edit(None, _report_text(report, switch_on=switch_on), reply_markup=kb.back_keyboard())
     except Exception:

@@ -1366,7 +1366,7 @@ async def _follow_deploy(
         raise asyncio.CancelledError  # the bot's own stop cut the session: nothing is drawn
     legacy_marker = "__legacy__"
     view.footer = footer or t("relay_update_detached" if confirmed else "relay_update_detached_checking")
-    await view.push(force=True)
+    await view.open()
 
     if run is not None:
         poller.run_seen = run
@@ -1487,7 +1487,7 @@ async def _relay_update_run(
             rollback = update_kind(attach) == "rollback"
             pinned = update_run(attach)
         view = _update_view(None, relay, rollback=rollback)
-        view.edit = screen.edit
+        view.edit, view.frame = screen.edit, screen.frame
         view.markup = _update_log_keyboard(relay_id)
         command = "rollback" if rollback else "update"
         started = int(time.time())
@@ -1519,7 +1519,7 @@ async def _relay_update_run(
                 poller.legacy_view()
             else:
                 view.start("preflight")
-            await view.push(force=True)
+            await view.open()
             polling = asyncio.create_task(poller.run()) if not poller.legacy else None
             try:
                 result = await _run_update(actor, services, view, poller, relay, rollback=rollback,

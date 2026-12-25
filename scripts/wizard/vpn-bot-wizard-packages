@@ -193,6 +193,39 @@ def verify_owner(ctx: Any) -> int:
 
 
 # --------------------------------------------------------------------------- #
+class Shown:
+    """The engine's steps as the bot's list, with the counter of the packages set up."""
+
+    ORDER = ("preflight", "repair", "update", "upgrade", "restart", "after", "recheck")
+
+    def __init__(self, ctx: Any) -> None:
+        repair = ctx.params.get("repair") == "1"
+        self.stages = lib.Stages(ctx, [f"pkg_{name}" for name in self.ORDER if repair or name != "repair"])
+        self.at: tuple[str, int] = ("", 0)
+
+    def watch(self, state: dict[str, Any]) -> None:
+        """run.json was saved: the list follows its step, and never goes back — the second
+        pre-checks, after a repair, belong to the repair."""
+        name = str(state.get("step") or "")
+        now = (name, int(state.get("done") or 0))
+        if now == self.at or name not in self.ORDER or (self.at[0] and self.ORDER.index(name) < self.ORDER.index(self.at[0])):
+            return
+        self.at = now
+        counted = (now[1], int(state.get("planned") or 0)) if name == "upgrade" else (None, None)
+        self.stages.start(f"pkg_{name}", *counted)
+
+    def close(self, state: dict[str, Any]) -> None:
+        """How it ended: the step the engine names as failed is ❌, one that never ran ⏭."""
+        self.stages.end(emit=False)
+        failed = f"pkg_{state.get('failed_step') or ''}"
+        for key, was in self.stages.states.items():
+            if key == failed:
+                self.stages.states[key] = "fail"
+            elif was == "wait":
+                self.stages.states[key] = "skip"
+        self.stages.emit()
+
+
 def step_plan(ctx: Any) -> int:
     if ctx.params.get("owner", "none") != "none":
         return plan_owner(ctx)
@@ -281,6 +314,8 @@ def step_plan(ctx: Any) -> int:
     lines += [package_line(engine, p) for p in shown]
     if count > len(shown):
         lines.append(phrase("more_3", "  … and {count} more", count=count - len(shown)))
+    if not blocked and not noop:
+        Shown(ctx).stages.emit()
     ctx.event("plan", text="\n".join(lines), blocked=blocked, noop=noop, count=count, scope=scope)
     return 1 if blocked else 0
 
@@ -291,9 +326,11 @@ def step_apply(ctx: Any) -> int:
     if ctx.params.get("check") == "1":
         raise lib.WizardError(phrase("check_never_applies", "this run only checks — it installs nothing"), 3)
     engine, host = host_of(ctx)
-    rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), say=ctx.say,
+    shown = Shown(ctx)
+    rc = engine.run_upgrade(host, ctx.params["scope"], started=int(time.time()), watch=shown.watch,
                             repair=ctx.params.get("repair") == "1")
     state = engine.read_json(host.path(engine.RUN_FILE))
+    shown.close(state)
     if rc != 0:
         why = str(state.get("message") or phrase("exit_3", "exit {rc}", rc=rc))
         ctx.event("result", text=phrase("upgrade_failed", "the upgrade failed ({reason}): {why}",

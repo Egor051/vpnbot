@@ -656,6 +656,11 @@ class Msg:
             self.edited.clear()
             await self.edited.wait()
 
+    async def edit_text(self, text: str, reply_markup: Any = None, **_: Any) -> None:
+        self.edits.append(text)
+        self.markups.append(reply_markup)
+        self.edited.set()
+
     async def answer(self, text: str, reply_markup: Any = None, **_: Any) -> Msg:
         reply = Msg()
         reply.body = text

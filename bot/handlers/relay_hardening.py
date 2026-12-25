@@ -148,7 +148,7 @@ async def relay_harden_run(callback: CallbackQuery, state: FSMContext, services:
         await safe_callback_answer(callback, t("relay_harden_working"))
         title = t("relay_harden_title", name=h(relay.name))
         view = ProgressMessage(callback.message, title, steps_of(harden_steps(hardening)), edit=_progress_edit)
-        await view.push(force=True)
+        await view.open()
 
         async def on_progress(step: str, step_state: str) -> None:
             view.set(step, step_state)

@@ -1,9 +1,10 @@
 """bot/progress.py — the progress of a long operation in one Telegram message (D).
 
-The step icons (⚪ 🔄 ✅ ❌ ⏭), the activity line (stars 1 → 6, then 1; a percentage
-for a measurable step), at most one edit per PROGRESS_EDIT_INTERVAL_SECONDS, no edit
-for an unchanged text, a 429 waited out, a failing edit never failing the operation,
-the plan first (all ⚪) and the result always sent.
+The step icons (⚪ 🔄 ✅ ❌ ⏭), the activity line (stars 1 → 6, then 1; the percentage of a
+measurable step beside them), at most one edit per PROGRESS_EDIT_INTERVAL_SECONDS, the plan
+first (all ⚪) and the result always sent. A frame never sends a message, a 429 is waited out
+in full, no late frame lands on the result, a failing edit never fails the operation. A short
+operation (``working``) shows nothing in its first second.
 
 Time is the fake one of tests/fake_timer.py (the autouse ``fake_timer`` fixture): the
 throttle and the animation move only when a test advances it — nothing here sleeps.
@@ -15,27 +16,53 @@ import asyncio
 from typing import Any
 
 import pytest
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.methods import EditMessageText
 
 from bot.handlers.admin_bundles import PROGRESS_EDIT_INTERVAL_SECONDS
 from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as INTERVAL
-from bot.progress import ProgressMessage, Step, Timer, render_steps, stars, steps_of
+from bot.progress import SHOW_AFTER_SECONDS, ProgressMessage, Step, Timer, render_steps, stars, steps_of, working
 from fake_timer import FakeTimer
 
 pytestmark = pytest.mark.timeout(30)
 
 
 class _Message:
-    def __init__(self, *, flood: int = 0) -> None:
+    """*raises*: what the next edits answer with, in turn (None: the edit goes through)."""
+
+    def __init__(self, *raises: Exception | None, html_text: str = "") -> None:
         self.edits: list[tuple[str, Any]] = []
-        self.flood = flood
+        self.answers: list[_Message] = []
+        self.tried = 0
+        self.raises = list(raises)
+        self.html_text = html_text
+        self.reply_markup = "BUTTONS"
 
     async def edit_text(self, text: str, reply_markup: Any = None, **_: Any) -> None:
-        if self.flood:
-            self.flood -= 1
-            raise TelegramRetryAfter(method=EditMessageText(text=text), message="flood", retry_after=2)
+        self.tried += 1
+        if self.raises and (exc := self.raises.pop(0)) is not None:
+            raise exc
         self.edits.append((text, reply_markup))
+
+    async def answer(self, text: str, reply_markup: Any = None, **_: Any) -> _Message:
+        sent = _Message()
+        self.answers.append(sent)
+        if self.raises and (exc := self.raises.pop(0)) is not None:
+            raise exc
+        sent.edits.append((text, reply_markup))
+        return sent
+
+
+def _flood(seconds: int) -> TelegramRetryAfter:
+    return TelegramRetryAfter(method=EditMessageText(text="x"), message="flood", retry_after=seconds)
+
+
+def _gone() -> TelegramBadRequest:
+    return TelegramBadRequest(method=EditMessageText(text="x"), message="Bad Request: message to edit not found")
+
+
+def _no_network() -> TelegramNetworkError:
+    return TelegramNetworkError(method=EditMessageText(text="x"), message="timed out")
 
 
 def test_one_interval_everywhere() -> None:
@@ -52,9 +79,13 @@ def test_render_icons_counts_and_activity() -> None:
              Step("d", "D", "skip"), Step("e", "E", "fail", note="boom")]
     text = render_steps("<b>T</b>", steps, tick=3)
     assert text.splitlines()[:7] == ["<b>T</b>", "", "✅ Alpha", "🔄 &lt;B&gt; — 42/100", "⚪ C", "⏭ D", "❌ E — boom"]
-    assert text.endswith("42%"), "a measurable step: its percentage instead of the stars"
+    assert text.endswith("\n\n**** 42%"), "a measurable step: its percentage beside the stars"
     steps[1].total = None
-    assert render_steps("T", steps, tick=3).endswith("****")
+    assert render_steps("T", steps, tick=3).endswith("\n\n****")
+    steps[1].share = 7  # a download: only its percentage is known
+    assert "🔄 &lt;B&gt;\n" in render_steps("T", steps, tick=0) and render_steps("T", steps, tick=0).endswith("* 7%")
+    steps[1].state = "ok"
+    assert render_steps("T", steps, tick=1).endswith("\n\n**"), "between two steps the work goes on: so do the stars"
     assert "*" not in render_steps("T", steps, tick=None), "the plan and the result have no activity line"
 
 
@@ -74,8 +105,8 @@ async def test_edits_at_most_every_three_seconds_and_never_the_same_text(fake_ti
     assert message.edits[-1][0].startswith("T\n\n✅ A\n✅ B") and message.edits[-1][0].endswith("done")
 
 
-async def test_a_flood_is_waited_out_not_fatal() -> None:
-    message = _Message(flood=1)
+async def test_the_first_screen_waits_out_a_flood() -> None:
+    message = _Message(_flood(2))
     slept: list[float] = []
 
     async def edit(msg: Any, text: str, *, reply_markup: Any = None) -> bool:
@@ -87,16 +118,196 @@ async def test_a_flood_is_waited_out_not_fatal() -> None:
         return await safe_edit_message_text(msg, text, reply_markup=reply_markup, sleep=sleep)
 
     view = ProgressMessage(message, "T", steps_of([("a", "A")]), edit=edit)  # type: ignore[arg-type]
-    assert await view.push(force=True)
+    assert await view.open()
     assert slept == [2] and len(message.edits) == 1
+
+
+def _animated(message: _Message) -> ProgressMessage:
+    view = ProgressMessage(message, "T", steps_of([("a", "A")]))  # type: ignore[arg-type]
+    view.start("a")
+    return view
+
+
+async def test_a_long_step_without_news_keeps_moving(fake_timer: FakeTimer) -> None:
+    message = _Message()
+    view = _animated(message)
+    view.begin()
+    await fake_timer.parked(1)
+    for _ in range(7):
+        await fake_timer.advance(view.interval)
+    assert [text.rsplit("\n", 1)[1] for text, _ in message.edits] == [stars(i) for i in range(8)]
+    await view.end()
+    assert message.answers == []
+
+
+async def test_a_flooded_frame_sends_nothing_and_waits_as_long_as_asked(fake_timer: FakeTimer) -> None:
+    message = _Message(None, _flood(10))
+    view = _animated(message)
+    view.begin()
+    await fake_timer.parked(1)
+    for _ in range(4):  # t = 3 (429), 6, 9, 12
+        await fake_timer.advance(view.interval)
+    assert message.tried == 2, "nothing is sent for the 10 s Telegram named"
+    await fake_timer.advance(view.interval)
+    assert message.tried == 3 and len(message.edits) == 2 and message.answers == []
+    await view.end()
+
+
+async def test_the_result_waits_out_the_flood_its_frames_ran_into(fake_timer: FakeTimer) -> None:
+    message = _Message(_flood(40))
+    view = _animated(message)
+    view.begin()
+    await fake_timer.parked(1)
+    ending = asyncio.create_task(view.finish("done"))
+    await fake_timer.parked(2)
+    assert message.tried == 1 and not ending.done()
+    await fake_timer.advance(39.0)
+    assert not ending.done()
+    await fake_timer.advance(1.0, settle=False)
+    assert await ending and message.edits[-1][0].endswith("done")
+
+
+async def test_a_message_that_is_gone_ends_the_frames_and_the_result_is_sent_anew(fake_timer: FakeTimer) -> None:
+    message = _Message(_gone(), _gone())
+    view = _animated(message)
+    view.begin()
+    await fake_timer.parked(1)
+    for _ in range(5):
+        await fake_timer.advance(view.interval)
+    assert message.tried == 1 and message.answers == [], "no frame brings a deleted message back"
+    await view.finish("done")
+    assert len(message.answers) == 1 and message.answers[0].edits[0][0].endswith("done")
+
+
+async def test_a_lost_network_skips_the_frame_only(fake_timer: FakeTimer) -> None:
+    message = _Message(None, _no_network(), None)
+    view = _animated(message)
+    view.begin()
+    await fake_timer.parked(1)
+    await fake_timer.advance(view.interval)
+    await fake_timer.advance(view.interval)
+    assert message.tried == 3 and len(message.edits) == 2 and message.answers == []
+    await view.end()
+
+
+async def test_a_late_frame_never_lands_on_the_result(fake_timer: FakeTimer) -> None:
+    """The frame is on its way to Telegram when the work ends: the result waits for it."""
+    order: list[str] = []
+    sending, arrived = asyncio.Event(), asyncio.Event()
+
+    async def slow_frame(text: str, _markup: Any) -> bool:
+        sending.set()
+        await arrived.wait()
+        order.append("frame")
+        return True
+
+    async def edit(_message: Any, text: str, *, reply_markup: Any = None) -> bool:
+        order.append(text.rsplit("\n", 1)[1])
+        return True
+
+    view = ProgressMessage(None, "T", steps_of([("a", "A")]), edit=edit, frame=slow_frame)
+    view.begin()
+    await sending.wait()
+    ending = asyncio.create_task(view.finish("result"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert order == [], "nothing is written over a frame that has not landed"
+    arrived.set()
+    await ending
+    assert order == ["frame", "result"]
+    assert not await view.push(force=True), "and nothing is drawn after the result"
+
+
+async def test_quick_work_shows_nothing(fake_timer: FakeTimer) -> None:
+    message = _Message()
+    async with working(message, "T", "A"):  # type: ignore[arg-type]
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS - 0.01)
+    assert message.tried == 0 and fake_timer.waiting == 0
+
+
+async def test_work_longer_than_a_second_is_shown_with_its_stages(fake_timer: FakeTimer) -> None:
+    message = _Message()
+    async with working(message, "T", [("a", "A"), ("b", "B")]) as view:  # type: ignore[arg-type]
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS)
+        assert message.edits == [("T\n\n🔄 A\n⚪ B\n\n*", None)]
+        view.start("b")
+        await fake_timer.advance(view.interval)
+        assert message.edits[-1][0] == "T\n\n✅ A\n🔄 B\n\n**"
+    assert len(message.edits) == 2, "the result is the caller's"
+
+
+class _Refused(Exception):
+    pass
+
+
+@pytest.mark.parametrize("shown", [True, False])
+async def test_a_failure_gives_the_screen_back(fake_timer: FakeTimer, shown: bool) -> None:
+    message = _Message(html_text="<b>the screen</b>")
+    with pytest.raises(_Refused):
+        async with working(message, "T", "A"):  # type: ignore[arg-type]
+            await fake_timer.parked(1)
+            if shown:
+                await fake_timer.advance(SHOW_AFTER_SECONDS)
+            raise _Refused
+    assert message.edits[1:] == ([("<b>the screen</b>", "BUTTONS")] if shown else [])
+
+
+async def test_a_failure_the_caller_shows_itself_is_left_to_it(fake_timer: FakeTimer) -> None:
+    message = _Message(html_text="the screen")
+    with pytest.raises(_Refused):
+        async with working(message, "T", "A", handled=(_Refused,)):  # type: ignore[arg-type]
+            await fake_timer.parked(1)
+            await fake_timer.advance(SHOW_AFTER_SECONDS)
+            raise _Refused
+    assert len(message.edits) == 1
+
+
+async def test_typed_input_gets_one_message_for_the_progress_and_the_result(fake_timer: FakeTimer) -> None:
+    typed = _Message()
+    async with working(typed, "T", "A", reply=True) as view:  # type: ignore[arg-type]
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS)
+        await fake_timer.advance(view.interval)
+    await view.result("done", "BACK")  # type: ignore[arg-type]
+    assert typed.edits == [] and len(typed.answers) == 1
+    assert [text for text, _ in typed.answers[0].edits] == ["T\n\n🔄 A\n\n*", "T\n\n🔄 A\n\n**", "done"]
+
+
+async def test_a_progress_message_that_was_not_sent_is_not_tried_again(fake_timer: FakeTimer) -> None:
+    """Its answer may have been lost on the way back: a second try would leave two of them."""
+    typed = _Message(_no_network())
+    async with working(typed, "T", "A", reply=True) as view:  # type: ignore[arg-type]
+        await fake_timer.parked(1)
+        await fake_timer.advance(SHOW_AFTER_SECONDS)
+        for _ in range(3):
+            await fake_timer.advance(view.interval)
+        assert len(typed.answers) == 1
+    await view.result("done")
+    assert len(typed.answers) == 2 and typed.answers[1].edits == [("done", None)]
+
+
+async def test_the_bots_stop_waits_for_nothing(fake_timer: FakeTimer) -> None:
+    async def hangs(*_: Any) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    view = ProgressMessage(None, "T", steps_of([("a", "A")]), frame=hangs)
+    running = asyncio.create_task(view.run(asyncio.Event().wait()))
+    for _ in range(3):
+        await asyncio.sleep(0)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
 
 
 async def test_an_edit_that_fails_never_fails_the_operation() -> None:
     async def broken(*_: Any, **__: Any) -> bool:
         raise RuntimeError("telegram is down")
 
-    view = ProgressMessage(None, "T", steps_of([("a", "A")]), edit=broken)
-    assert not await view.push(force=True)
+    view = ProgressMessage(None, "T", steps_of([("a", "A")]), edit=broken, frame=broken)
+    assert not await view.open() and not await view.push(force=True)
     assert await view.run(asyncio.sleep(0, result=7)) == 7
 
 

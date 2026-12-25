@@ -311,9 +311,22 @@ async def edit_message_for_refresh(
     """
     if message is None or isinstance(message, InaccessibleMessage):
         return False
-    text = cap_telegram_html(text)
+    return await _refresh_edit(message.edit_text(cap_telegram_html(text), reply_markup=reply_markup))
+
+
+async def edit_by_id_for_refresh(
+    bot: Any, chat_id: int, message_id: int, text: str, *, reply_markup: InlineKeyboardMarkup | None = None,
+) -> bool:
+    """:func:`edit_message_for_refresh` of a message known by its ids only (a run the bot
+    follows on after its restart)."""
+    return await _refresh_edit(
+        bot.edit_message_text(cap_telegram_html(text), chat_id=chat_id, message_id=message_id, reply_markup=reply_markup)
+    )
+
+
+async def _refresh_edit(edit: Awaitable[Any]) -> bool:
     try:
-        await message.edit_text(text, reply_markup=reply_markup)
+        await edit
     except TelegramRetryAfter as exc:
         raise RefreshBackoff(exc.retry_after) from exc
     except TelegramBadRequest as exc:

@@ -305,7 +305,7 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
             if verb == "ok":
                 view = ProgressMessage(callback.message, t("relay_ssh_port_progress", port=port),
                                        steps_of(ssh_port_steps()), edit=_progress_edit)
-                await view.push(force=True)
+                await view.open()
 
                 # step_state, not state: the handler's FSMContext is `state`.
                 async def on_progress(step: str, step_state: str) -> None:

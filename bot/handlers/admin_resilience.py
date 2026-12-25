@@ -274,7 +274,7 @@ async def failover_switch(callback: CallbackQuery, state: FSMContext, services: 
                 view.set(relay, step_state)
                 await view.push(force=True)
 
-        await view.push(force=True)
+        await view.open()
         run = service.enable if on else service.disable
         outcomes = await view.run(run(_actor(callback), on_progress=on_progress))
         await _show(callback, services, outcomes_text(outcomes))
@@ -434,7 +434,7 @@ async def proxy_switch(callback: CallbackQuery, state: FSMContext, services: Ser
             view.set(step, step_state)
             await view.push(force=True)
 
-        await view.push(force=True)
+        await view.open()
         try:
             name = await view.run(service.proxy_on(_actor(callback), on_progress=on_progress))
         except ServiceError as exc:
@@ -576,7 +576,7 @@ async def run_drill(services: Services, actor: int, run: DrillRun, screen: Store
     drills, ops = _drills(services), getattr(services, "tracked_ops", None)
     relays = {r.id: r.name for r in await _service(services).relays_repo.list_all()}
     view = ProgressMessage(None, t("drill_title"), steps_of(drill_steps(relays.get(run.relay_id, "?"), relays.get(run.spare_id, "?"))),
-                           edit=screen.edit)
+                           edit=screen.edit, frame=screen.frame)
 
     async def store() -> None:
         if ops is not None:
@@ -587,7 +587,7 @@ async def run_drill(services: Services, actor: int, run: DrillRun, screen: Store
 
     async def on_progress(step: str, step_state: str, percent: int | None) -> None:
         nonlocal seen
-        view.set(step, step_state, done=percent, total=100 if percent is not None else None)
+        view.set(step, step_state, share=percent)
         if run.data != seen:
             seen = dict(run.data)
             await store()
@@ -595,7 +595,7 @@ async def run_drill(services: Services, actor: int, run: DrillRun, screen: Store
 
     await store()
     try:
-        await view.push(force=True)
+        await view.open()
         report = await view.run(drills.run(actor, run, timer=current_timer(), stop=ops.stop_event if ops is not None else None,
                                            on_progress=on_progress, resumed=resumed))
         await screen.edit(None, drill_report_text(report), reply_markup=back_keyboard())
