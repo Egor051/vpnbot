@@ -45,7 +45,7 @@ from bot.ipchange_views import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import working
+from bot.progress import working, reading
 from bot.totp_gate import require_totp, still_elevated
 from bot.wizard_start import run_title, start_run
 from bot.wizard_views import mode_title
@@ -107,8 +107,9 @@ async def ipchange_menu(callback: CallbackQuery, state: FSMContext, services: Se
             return
         assert callback.from_user is not None
         await state.clear()
-        text, markup = await ipchange_view(services, callback.from_user.id)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("ipchange")):
+            text, markup = await ipchange_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)

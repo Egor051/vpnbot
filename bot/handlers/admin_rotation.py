@@ -35,6 +35,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
+from bot.progress import reading
 from bot.rotation_views import (
     categories_of_mask,
     compromise_keyboard,
@@ -364,9 +365,10 @@ async def core_menu(callback: CallbackQuery, state: FSMContext, services: Servic
         assert callback.from_user is not None
         await state.clear()
         service = _core(services)
-        states = await service.states(callback.from_user.id)
-        settings = await service.settings()
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            states = await service.states(callback.from_user.id)
+        settings = await service.settings()
         await safe_edit_message_text(callback.message, core_text(states, settings), reply_markup=core_keyboard(states, settings))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -379,8 +381,9 @@ async def core_component(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         assert callback.data is not None and callback.from_user is not None
-        overview = await _core(services).overview(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            overview = await _core(services).overview(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
         await safe_edit_message_text(callback.message, core_component_text(overview),
                                      reply_markup=core_component_keyboard(overview))
     except Exception as exc:
@@ -395,9 +398,10 @@ async def core_versions(callback: CallbackQuery, services: Services) -> None:
         assert callback.data is not None and callback.from_user is not None
         _c, _l, component, raw_page = callback.data.split(":")
         service = _core(services)
-        page = await service.release_page(callback.from_user.id, component, int(raw_page))
-        installed = next((s.version for s in await service.states(callback.from_user.id) if s.component == component), "")
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            page = await service.release_page(callback.from_user.id, component, int(raw_page))
+            installed = next((s.version for s in await service.states(callback.from_user.id) if s.component == component), "")
         await safe_edit_message_text(callback.message, core_versions_text(page, installed),
                                      reply_markup=core_versions_keyboard(page, installed))
     except Exception as exc:

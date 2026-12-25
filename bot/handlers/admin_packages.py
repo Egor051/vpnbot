@@ -58,7 +58,7 @@ from bot.packages_views import (
     relays_keyboard,
 )
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import working
+from bot.progress import working, reading
 from bot.totp_gate import require_totp
 from bot.wizard_views import mode_title, run_view
 from i18n import t
@@ -151,7 +151,8 @@ async def packages_host(callback: CallbackQuery, services: Services) -> None:
         service = _service(services)
         await _host(service, target)  # still there: a refusal after the answer below would not be seen
         await safe_callback_answer(callback)
-        host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
+        async with reading(callback.message, t("packages_title")):
+            host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
         trouble = (await service.troubles()).get(host.key) if host is not None else None
         await safe_edit_message_text(callback.message, host_text(host, name, page=page, trouble=trouble),
                                      reply_markup=host_keyboard(host, target, page))

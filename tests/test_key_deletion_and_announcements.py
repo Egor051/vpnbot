@@ -1058,7 +1058,7 @@ def test_create_key_confirm_keeps_fsm_data_when_rate_limited(monkeypatch: pytest
         # exactly as the AWG .conf file has always been tracked here.
         assert "key_type" not in state.data
         assert "note" not in state.data
-        assert callback.answers[-1] == ("Создаю ключ...", None)
+        assert callback.answers[-1] == ("", None)
         assert xray.created_notes == ["work laptop"]
         assert edits and edits[-1][0] == "xray config"
         assert len(callback.photos) == 1

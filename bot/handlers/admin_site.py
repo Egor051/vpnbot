@@ -32,7 +32,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import working
+from bot.progress import working, reading
 from bot.site_views import (
     PAGES_PER_SCREEN,
     pages_keyboard,
@@ -107,8 +107,9 @@ async def site_menu(callback: CallbackQuery, state: FSMContext, services: Servic
             return
         assert callback.from_user is not None
         await state.clear()
-        text, markup = await site_view(services, callback.from_user.id)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("site")):
+            text, markup = await site_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -146,9 +147,10 @@ async def site_upload(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         if not await require_totp(callback, state, services, action="wizard_site"):
             return
-        status, _ = await _status(services, callback.from_user.id)
-        await state.set_state(SiteStates.archive)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("site")):
+            status, _ = await _status(services, callback.from_user.id)
+        await state.set_state(SiteStates.archive)
         await safe_edit_message_text(callback.message, upload_text(status), reply_markup=upload_keyboard())
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -222,7 +224,8 @@ async def site_revert(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         if not await require_totp(callback, state, services, action="wizard_site"):
             return
-        status, _ = await _status(services, callback.from_user.id)
+        async with reading(callback.message, run_title("site")):
+            status, _ = await _status(services, callback.from_user.id)
         if status is None or not status.revert_to:
             await safe_callback_answer(callback, t("site_nothing_to_revert"), show_alert=True)
             return

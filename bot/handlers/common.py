@@ -19,6 +19,7 @@ from bot.messages import (
     safe_edit_message_text,
 )
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import reading
 from bot.protocol_texts import faq_answer, faq_topics
 from bot.rate_limit import RateLimiter, RateLimitExceeded
 from config.settings import SettingsError
@@ -175,8 +176,11 @@ async def stats_views_for_screen(
     rate_limiter: RateLimiter,
     actor_user_id: int,
     keys: list[VpnKey],
+    *,
+    message: Message | InaccessibleMessage | None = None,
 ) -> list[KeyTrafficStatsView] | None:
-    """Traffic for the keys of one screen — live when allowed, cached otherwise.
+    """Traffic for the keys of one screen — live when allowed, cached otherwise. *message*: the
+    screen's, which says so while a slow backend is asked.
 
     Returns ``None`` only when nothing at all could be read, which the callers
     render as "no figures yet" instead of as zeroes. A screen must never fail to
@@ -190,7 +194,10 @@ async def stats_views_for_screen(
     except RateLimitExceeded:
         return await _cached_stats_views(services, keys)
     try:
-        return await services.traffic_stats.refresh_views(keys)
+        if message is None:
+            return await services.traffic_stats.refresh_views(keys)
+        async with reading(message, t("read_title_traffic")):
+            return await services.traffic_stats.refresh_views(keys)
     except Exception:
         logger.warning("Live traffic sample failed; falling back to cached figures", exc_info=True)
         return await _cached_stats_views(services, keys)

@@ -29,6 +29,7 @@ from bot.handlers.common import answer_callback_error, answer_message_error, ser
 from bot.keyboards import miniapp as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.miniapp import EDITOR_OPEN, dns_text, github_text, leave_text, menu_text, put_away, wizard_screen
+from bot.progress import working
 from bot.totp_gate import require_totp
 from i18n import resolve_locale, t
 from services.errors import InvalidOperation, ServiceError
@@ -203,7 +204,11 @@ async def address_menu(callback: CallbackQuery, state: FSMContext, services: Ser
         if svc is None:
             return
         await safe_callback_answer(callback)
-        now = await svc.recheck(callback.from_user.id) if callback.data == "mapp:check" else await svc.state()
+        if callback.data == "mapp:check":
+            async with working(callback.message, t("mapp_title"), t("mapp_step_check")):
+                now = await svc.recheck(callback.from_user.id)
+        else:
+            now = await svc.state()
         await safe_edit_message_text(callback.message, menu_text(now), reply_markup=kb.menu_keyboard(now))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -240,14 +245,15 @@ async def domain_name(message: Message, state: FSMContext, services: Services) -
         if await enter_message(message, state, services) is None or message.from_user is None:
             return
         svc = _service(services)
-        try:
-            checked = await svc.check_name(message.from_user.id, message.text or "")
-            await svc.begin(message.from_user.id, checked.name)
-        except ServiceError as exc:
-            await message.answer(h(service_error_text(exc)), reply_markup=kb.name_keyboard())
-            return
+        async with working(message, t("mapp_title"), t("mapp_step_name"), reply=True) as view:
+            try:
+                checked = await svc.check_name(message.from_user.id, message.text or "")
+                await svc.begin(message.from_user.id, checked.name)
+            except ServiceError as exc:
+                await view.result(h(service_error_text(exc)), kb.name_keyboard())
+                return
         await state.set_state(None)
-        await message.answer(github_text(checked.name, checked.related), reply_markup=kb.github_keyboard())
+        await view.result(github_text(checked.name, checked.related), kb.github_keyboard())
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -268,7 +274,8 @@ async def domain_github(callback: CallbackQuery, state: FSMContext, services: Se
             await _wait(message, svc, await svc.state())
             return
         try:
-            step = await svc.github_done(callback.from_user.id, sure=callback.data == "mapp:ghs")
+            async with working(message, t("mapp_title"), t("mapp_step_github"), handled=(ServiceError,)):
+                step = await svc.github_done(callback.from_user.id, sure=callback.data == "mapp:ghs")
         except ServiceError as exc:
             text, github = h(service_error_text(exc)), exc.key == "mapp_err_github"
             await safe_edit_message_text(
@@ -296,7 +303,8 @@ async def domain_record(callback: CallbackQuery, state: FSMContext, services: Se
             return
         await safe_callback_answer(callback)
         try:
-            now = await svc.write_record(callback.from_user.id)
+            async with working(callback.message, t("mapp_title"), t("fb_step_dns"), handled=(ServiceError,)):
+                now = await svc.write_record(callback.from_user.id)
         except ServiceError as exc:
             # The press is answered already: the refusal takes the place of the plan.
             await show_callback_error(callback, exc, kb.dns_keyboard(write=False))
@@ -346,12 +354,13 @@ async def domain_leave_plan(callback: CallbackQuery, state: FSMContext, services
             leaving = now.wizard is not None and now.wizard.step == LEAVE
             await safe_edit_message_text(message, t("mapp_stopped" if leaving else "mapp_cancelled"), reply_markup=kb.done_keyboard())
             return
-        try:
-            plan = await svc.leave_plan(callback.from_user.id)
-        except ServiceError as exc:
-            await message.answer("❌ " + h(service_error_text(exc)), reply_markup=kb.back_keyboard())
-            return
-        await message.answer(leave_text(now.name, plan), reply_markup=kb.leave_keyboard(record=plan is not None))
+        async with working(message, t("mapp_title"), t("progress_step_read"), reply=True) as view:
+            try:
+                plan = await svc.leave_plan(callback.from_user.id)
+            except ServiceError as exc:
+                await view.result("❌ " + h(service_error_text(exc)), kb.back_keyboard())
+                return
+        await view.result(leave_text(now.name, plan), kb.leave_keyboard(record=plan is not None))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -369,7 +378,8 @@ async def domain_leave(callback: CallbackQuery, state: FSMContext, services: Ser
             return
         await safe_callback_answer(callback)
         try:
-            now = await svc.leave(callback.from_user.id)
+            async with working(callback.message, t("mapp_title"), t("mapp_step_leave"), handled=(ServiceError,)):
+                now = await svc.leave(callback.from_user.id)
         except ServiceError as exc:
             await show_callback_error(callback, exc, kb.leave_keyboard(record=True))
             return

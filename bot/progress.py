@@ -49,6 +49,7 @@ from typing import Any, TypeVar, cast
 from aiogram.types import InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from bot import messages
+from i18n import t
 from services.auto_refresh import RefreshBackoff
 from utils.formatting import h
 
@@ -462,3 +463,11 @@ async def working(
             await view.give_back()
         raise
     await view.end()
+
+
+def reading(
+    message: Message | InaccessibleMessage | None, title: str,
+) -> contextlib.AbstractAsyncContextManager[ProgressMessage]:
+    """:func:`working` of a screen whose data is asked for first — a helper on the host, a relay,
+    Cloudflare, GitHub: the message says so when the answer takes long."""
+    return working(message, title, t("progress_step_read"))

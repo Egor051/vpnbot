@@ -39,7 +39,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import working
+from bot.progress import working, reading
 from bot.totp_gate import require_totp, still_elevated
 from bot.wizard_start import run_title, start_run
 from bot.wizard_views import mode_title
@@ -104,7 +104,8 @@ async def domain_menu(callback: CallbackQuery, state: FSMContext, services: Serv
         # which can take longer than Telegram waits for the answer.
         await safe_callback_answer(callback)
         await state.clear()
-        text, markup = await domain_view(services, callback.from_user.id)
+        async with reading(callback.message, run_title("domain")):
+            text, markup = await domain_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -182,7 +183,8 @@ async def domain_finish(callback: CallbackQuery, services: Services) -> None:
             await safe_callback_answer(callback, t("dom_err_no_grace"), show_alert=True)
             return
         await safe_callback_answer(callback)
-        overview = await service.overview(callback.from_user.id)
+        async with reading(callback.message, run_title("domain")):
+            overview = await service.overview(callback.from_user.id)
         if overview.state is None:
             # Finished in between: the screen says so, the answer is spent.
             text, markup = await domain_view(services, callback.from_user.id, notice=t("dom_err_no_grace"))

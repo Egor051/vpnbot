@@ -144,7 +144,7 @@ def test_cancel_with_a_key_target_returns_to_the_key_card_not_the_main_menu(monk
         )
         monkeypatch.setattr(callbacks_mod, "key_actions_keyboard", lambda key, **kw: rendered.append(key) or "KB", raising=False)
 
-        async def no_views(services_, limiter, user_id, keys):  # type: ignore[no-untyped-def]
+        async def no_views(services_, limiter, user_id, keys, **_kwargs):  # type: ignore[no-untyped-def]
             return []
 
         monkeypatch.setattr(callbacks_mod, "stats_views_for_screen", no_views, raising=False)
@@ -181,7 +181,7 @@ def test_cancel_with_a_bundle_target_returns_to_the_bundle_card(monkeypatch) -> 
         monkeypatch.setattr(callbacks_mod, "bundle_actions_keyboard", lambda bundle, has_vless, personal: "KB", raising=False)
         monkeypatch.setattr(callbacks_mod, "bundle_has_vless", lambda keys: False, raising=False)
 
-        async def no_views(services_, limiter, user_id, keys):  # type: ignore[no-untyped-def]
+        async def no_views(services_, limiter, user_id, keys, **_kwargs):  # type: ignore[no-untyped-def]
             return []
 
         monkeypatch.setattr(callbacks_mod, "stats_views_for_screen", no_views, raising=False)
