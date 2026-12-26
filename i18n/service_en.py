@@ -1356,6 +1356,7 @@ PHRASES: dict[str, str] = {
     "svc_zip": "the zip: {exc}",
     "svc_zip_holds_no_xray_binary": "the zip holds no xray binary",
     "svc_larger_than_bytes_refused": "{name}: larger than {limit} bytes — refused",
+    "svc_larger_than_mib": "larger than {limit} MiB",
     "svc_new_binary_says_plan": "the new binary says {got}, the plan is for {want}",
     "svc_no_version": "no version",
     "svc_xray_run_test_live_config_2": "xray run -test with the live config: {out}",

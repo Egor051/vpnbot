@@ -1359,6 +1359,7 @@ PHRASES: dict[str, str] = {
     "svc_zip": "архив zip не читается: {exc}",
     "svc_zip_holds_no_xray_binary": "в архиве нет программы xray",
     "svc_larger_than_bytes_refused": "{name}: больше {limit} байт, файл отклонён",
+    "svc_larger_than_mib": "больше {limit} МиБ",
     "svc_new_binary_says_plan": "новая программа называет версию {got}, а в плане {want}",
     "svc_no_version": "нет версии",
     "svc_xray_run_test_live_config_2": "Xray не принял ваши настройки. {out}",

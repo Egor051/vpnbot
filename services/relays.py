@@ -1943,14 +1943,19 @@ class RelayService:
         else:
             relay, added = await self._complete_attach(actor_user_id, pairing, target, agent, found, now)
             mismatch = None
-        if probe.via and not relay.via_hub:
-            # Main does not reach its SSH: every later call goes the way this one went.
-            await self.relays.set_via_hub(relay.id, True, now=now, updated_by=actor_user_id)
-            relay = await self._require(relay.id)
-        if probe.via:
-            self._hops[relay.id] = probe.via
+        relay = await self._keep_way(actor_user_id, relay, probe.via)
         await self.refresh_catalog()
         return reply, checks, relay, added, mismatch
+
+    async def _keep_way(self, actor_user_id: int, relay: Relay, through: int | None) -> Relay:
+        """Main does not reach its SSH (*through*: the relay that does): every later call
+        goes the way the pairing went."""
+        if through and not relay.via_hub:
+            await self.relays.set_via_hub(relay.id, True, now=self.clock.now(), updated_by=actor_user_id)
+            relay = await self._require(relay.id)
+        if through:
+            self._hops[relay.id] = through
+        return relay
 
     async def _paired(
         self, actor_user_id: int, pairing: RelayPairing, probe: HostKeyProbe, target: Relay | None, via: JumpHost | None,
@@ -2127,11 +2132,14 @@ class RelayService:
             paired = await self._pair(client, actor_user_id, pairing, probe, None, via, on_stage, partial=True)
         return await self._paired(actor_user_id, pairing, probe, None, via, paired, keys)
 
-    async def finish_setup(self, actor_user_id: int, relay: Relay, keys: Sequence[str]) -> None:
+    async def finish_setup(self, actor_user_id: int, relay: Relay, keys: Sequence[str], *, through: int) -> None:
         """What :meth:`complete_setup` does after the relay's row, once more for a bot that stopped in between:
-        the personal keys of the confirmed plan that are still kept, and the slot of the scheduled reboot. A
-        key that is there already stays as it is."""
+        the way to it (*through*, as in :meth:`setup_route`), the personal keys of the confirmed plan that are
+        still kept, and the slot of the scheduled reboot. A key that is there already stays as it is."""
         await self.users.require_superadmin(actor_user_id)
+        async with self._lock:
+            relay = await self._keep_way(actor_user_id, relay, through)
+            await self.refresh_catalog()
         kept = set(await self.relays.operator_ssh_keys())
         await self._push_operator_keys(actor_user_id, relay, [line for line in keys if line in kept])
         await self._push_reboot_slots(actor_user_id, relay)
