@@ -215,14 +215,17 @@ def test_without_a_button_the_screen_says_so(world: World) -> None:
     assert _buttons(run, snap)[0] == "wiz:start:update"
 
 
-def test_a_long_list_fits_a_message(world: World) -> None:
-    many = [{**UNIT, "file": f"/etc/systemd/system/unit-{n}.service", "hash": f"{n:016x}", "host": ["x" * 160] * 3, "repo": ["y" * 160] * 3}
-            for n in range(12)]
+@pytest.mark.parametrize("language", ["ru", "en"])
+@pytest.mark.parametrize("width", [pytest.param(160, id="cut_lines"), pytest.param(68, id="the_list_as_full_as_it_gets")])
+def test_a_long_list_fits_a_message(world: World, language: str, width: int) -> None:
+    many = [{**UNIT, "file": f"/etc/systemd/system/{'u' * 78}-{n:02}.service", "hash": f"{n:016x}", "text": "unit drift: " + "z" * 160,
+             "host": ["x" * width] * 3, "repo": ["y" * width] * 3} for n in range(12)]
     run, snap = world.update(*many)
-    text = final_text(run, snap)
+    with use_locale(language):
+        text = final_text(run, snap)
+        assert t("drift_more", n="#").partition("#")[0] in text
     from services.service_text import shown_length
     assert shown_length(text) < 4096
-    assert "… и ещё" in text
 
 
 def test_deploy_shs_english_words_are_details_in_russian_only() -> None:

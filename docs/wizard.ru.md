@@ -81,6 +81,9 @@ namespace PID 1 (`nsenter --mount=/proc/1/ns/mnt`), так же как `vpn-bot-
    | `plan` | `<helper> plan` — dry-run, печатает, что изменится | `planned` (ждёт «✅ Применить» / «✖️ Отменить», 30 мин) или `failed` |
    | `execute` | `<helper> apply`, затем `<helper> verify`; при любом сбое `<helper> rollback` | `succeeded`, `rolled_back` или `failed` |
 
+   Запуск, подтверждённый *до* начала, после плана не ждёт, если только событие плана не говорит
+   `ask`: он делает больше, чем назвал экран перед стартом.
+
    Режим только для чтения не ждёт подтверждения и сразу идёт в `execute`; его
    `rollback` удаляет только собственный артефакт, запуск остаётся `failed`.
 4. Прогресс — JSON-строки в `/var/lib/vpn-bot-wizard/<id>.status` (root:vpn-bot, 0640). Бот
