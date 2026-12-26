@@ -94,6 +94,7 @@ def relay_card_keyboard(
         else:
             rows.append(_row(t("btn_relay_attach"), f"{base}:ag:attach"))
     elif not agent_uninstalled(agent):
+        rows.append(_row(t("btn_relay_access"), f"{base}:access"))
         rows.append(
             [
                 nav.button(t("btn_relay_agent_update"), f"{base}:ag:up"),

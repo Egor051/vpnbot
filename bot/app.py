@@ -142,6 +142,7 @@ from services.rescue import RescueService
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
+from services.relay_access import RelayAccess
 from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
 from services.cert_coverage import CertCoverage, WildcardOffer
@@ -908,6 +909,9 @@ async def _build_app(
         admin_ids=settings.admin_ids, settings=settings, subscription_host=subscription_host(settings),
     )
     relay_health_supervisor.pass_listeners.append(ru_checks.observe)
+    # «🔎 Проверить доступ»: which own server reaches a relay's SSH (services/relay_access.py).
+    relay_access = RelayAccess(relays=relay_service, users=user_service, health=relay_health_supervisor, ssh_port=settings.ssh_port,
+                               ru_report=lambda: ru_checks.last)
     # «🧪 Учебная проверка»: a relay in Russia through a spare for two minutes, on purpose.
     relay_drill_service = RelayDrillService(relays=relay_service, fallback=fallback_service, users=user_service, store=db, settings=settings)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
@@ -1451,6 +1455,7 @@ async def _build_app(
         relay_failover=relay_failover_service,
         ru_checks=ru_checks,
         relay_drill=relay_drill_service,
+        relay_access=relay_access,
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,

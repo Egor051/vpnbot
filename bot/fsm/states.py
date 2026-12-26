@@ -94,6 +94,8 @@ class AdminRelayStates(StatesGroup):
     attach_target = State()
     # «🔌 Подключить»: the relay's SSH address.
     pair_address = State()
+    # «🔢 Другой порт» when nobody reached that address: the port alone.
+    pair_port = State()
     # «⚙️ Порты / цель» of a relay with an agent.
     forward = State()
     # «🔑 Добавить мой SSH-ключ»: one public key line.

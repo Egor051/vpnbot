@@ -159,6 +159,7 @@ from services.relay_ssh import (
     RelayAgentClient,
     RelayKeyStore,
     RelaySshError,
+    SSH_REASON_KEYS,
     host_key_fingerprint,
     jump_request,
 )
@@ -230,6 +231,8 @@ AGENT_PIN = 17
 AGENT_DRILL = 18
 # …`main-watch-set` / `main-watch-off` (services/main_watch.py).
 AGENT_MAIN_WATCH = 22
+# 23 — tcp-probe: does an SSH server answer at an address (services/relay_access.py).
+AGENT_TCP_PROBE = 23
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -252,7 +255,8 @@ CHECK_OK_CODES = frozenset({0, 16, 17, 18})
 _JUMP_RESYNC_KEYS = frozenset({"relay_ssh_jump_refused", "relay_ssh_jump_denied"})
 # An ssh that did not get to the relay through one external relay (nothing was asked of it):
 # the next one is tried.
-_JUMP_NEXT_KEYS = _JUMP_RESYNC_KEYS | {"relay_ssh_jump_connect", "relay_ssh_failed", "relay_agent_refused"}
+_JUMP_NEXT_KEYS = _JUMP_RESYNC_KEYS | SSH_REASON_KEYS | {
+    "relay_ssh_jump_connect", "relay_ssh_hub_down", "relay_ssh_failed", "relay_agent_refused"}
 # External relays one call through another relay tries.
 JUMP_TRIES = 2
 _ADDRESS = re.compile(r"(?P<host>[A-Za-z0-9.-]{1,253})(?::(?P<port>[0-9]{1,5}))?")
@@ -1069,6 +1073,9 @@ class HostKeyProbe:
     # The agent's AGENT_VERSION from the probe's answer ("" from an agent before v8,
     # whose refusal carries none): how the hello passes the token (hello_request).
     agent_version: str = ""
+    # The way the access check found (services/relay_access.py): the relay abroad the calls go
+    # through, 0 — directly; None: nobody looked, the bot chooses as for any relay.
+    via: int | None = None
 
     @property
     def tag(self) -> str:
@@ -1759,20 +1766,24 @@ class RelayService:
 
     @contextlib.asynccontextmanager
     async def _pairing_route(
-        self, ssh_host: str, ssh_port: int, target: Relay | None
+        self, ssh_host: str, ssh_port: int, target: Relay | None, through: int | None = None,
     ) -> AsyncIterator[JumpHost | None]:
         """Behind the hub (the DNS names are at a spare and the relay is not known to stand
         abroad, or an attach to a relay «через hub»): the jump line opens this address too,
         for as long as the step runs — kept in the set every sync builds, so a health poll
         syncing the line meanwhile does not close it under the call. Yields the external
-        relay to go through (None: directly)."""
+        relay to go through (None: directly). *through*: what the access check found."""
         opened: tuple[str, int] | None = None
-        if (target is not None and target.via_hub) or (
-                await self.relays.fallback_mode_on() and not (target is not None and target.external)):
+        if through or (through is None and ((target is not None and target.via_hub) or (
+                await self.relays.fallback_mode_on() and not (target is not None and target.external)))):
             opened = (ssh_host.lower(), ssh_port)
             self._jump_pairing.add(opened)
         try:
-            yield (await self._jump_to((await self._jump_hosts())[0])) if opened is not None else None
+            if opened is None:
+                yield None
+            else:
+                hosts = await self._jump_hosts(target)
+                yield await self._jump_to(next((r for r in hosts if r.id == through), hosts[0]))
         finally:
             if opened is not None:
                 # Paired: the relay itself is behind the hub now (the same set, nothing
@@ -1780,20 +1791,23 @@ class RelayService:
                 self._jump_pairing.discard(opened)
                 await self.sync_jumps_quietly()
 
-    async def probe_host_key(self, actor_user_id: int, pairing_id: int, address: str) -> HostKeyProbe:
+    async def probe_host_key(
+        self, actor_user_id: int, pairing_id: int, address: str, *, through: int | None = None,
+    ) -> HostKeyProbe:
         """Step 1 of completing a pairing: the operator sent the relay's SSH address.
         ONE trust-on-first-use ssh learns the relay's host key — its request is a
         ``status`` the unpaired agent refuses, so the pairing token does NOT go to a host
         nobody has vouched for yet. Nothing is pinned or written: the key waits here for
         the operator to compare its fingerprint with the one scripts/install.sh printed
-        on the relay (:meth:`complete` on «Совпадает», :meth:`reject_host_key` on «Нет»)."""
+        on the relay (:meth:`complete` on «Совпадает», :meth:`reject_host_key` on «Нет»).
+        *through*: :attr:`HostKeyProbe.via`, kept for the second step."""
         await self.users.require_superadmin(actor_user_id)
         client = self._require_client()
         ssh_host, ssh_port = parse_address(address)
         async with self._lock:
             pairing = await self._pending(pairing_id)
             target = await self._pairing_target(actor_user_id, pairing, ssh_host)
-            async with self._pairing_route(ssh_host, ssh_port, target) as via:
+            async with self._pairing_route(ssh_host, ssh_port, target, through) as via:
                 reply = await _agent_call(
                     client, ssh_host, ssh_port, HOST_KEY_PROBE_REQUEST,
                     alias=f"vpn-relay-pairing-{pairing.id}", host_key=None, via=via,
@@ -1804,6 +1818,7 @@ class RelayService:
                 pairing_id=pairing.id, ssh_host=ssh_host, ssh_port=ssh_port, host_key=reply.learned_host_key,
                 fingerprint=host_key_fingerprint(reply.learned_host_key),
                 agent_version=str(reply.payload.get("agent", ""))[:16],
+                via=through,
             )
             self._probes[pairing.id] = probe
         await self._audit(
@@ -1852,7 +1867,7 @@ class RelayService:
             del self._probes[pairing.id]
             ssh_host, ssh_port, host_key = probe.ssh_host, probe.ssh_port, probe.host_key
             target = await self._pairing_target(actor_user_id, pairing, ssh_host)
-            async with self._pairing_route(ssh_host, ssh_port, target) as via:
+            async with self._pairing_route(ssh_host, ssh_port, target, probe.via) as via:
                 alias = f"vpn-relay-pairing-{pairing.id}"
                 request, stdin = hello_request(pairing.token, probe.agent_version)
                 on_stage("hello")
@@ -1903,6 +1918,10 @@ class RelayService:
                 else:
                     relay, added = await self._complete_attach(actor_user_id, pairing, target, agent, found, now)
                     mismatch = None
+                if probe.via and not relay.via_hub:
+                    # Main does not reach its SSH: every later call goes the way this one went.
+                    await self.relays.set_via_hub(relay.id, True, now=now, updated_by=actor_user_id)
+                    relay = await self._require(relay.id)
                 await self.refresh_catalog()
         fingerprint = {"fingerprint": probe.fingerprint}
         if target is None:
@@ -2418,6 +2437,18 @@ class RelayService:
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
         self._require_ok(reply)
         found = reply.payload.get("probe")
+        return found if isinstance(found, dict) else {}
+
+    async def tcp_probe_from(self, relay_id: int, targets: Sequence[str]) -> dict[str, Any] | None:
+        """``tcp-probe targets=<ipv4>:<port>,…`` — does an SSH server answer there, as THIS relay
+        sees it (:meth:`probe_from`'s rules: no claim, no audit, None while the agent is busy)."""
+        relay = await self._require_managed(relay_id)
+        if relay.id in self._busy:
+            return None
+        if relay.agent is not None and agent_older_than(relay.agent, AGENT_TCP_PROBE):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        reply = await self._reach(relay, "tcp-probe targets=" + ",".join(targets), timeout=40.0)
+        found = self._require_ok(reply).payload.get("tcp_probe")
         return found if isinstance(found, dict) else {}
 
     async def traffic_passes(self, relay: Relay, probe: Callable[[str, int, str], Awaitable[bool]]) -> bool:
@@ -3405,6 +3436,10 @@ class RelayService:
             return RouteInfo(via_hub=False)
         hosts = await self._jump_hosts(relay, need=False)
         return RouteInfo(via_hub=True, reason="flag" if relay.via_hub else "mode", hub=hosts[0] if hosts else None)
+
+    async def jump_hosts(self) -> list[Relay]:
+        """The external relays the bot can go through to another one, the one to try first."""
+        return await self._jump_hosts(need=False)
 
     async def _jump_hosts(self, relay: Relay | None = None, *, need: bool = True) -> list[Relay]:
         """The external relays a call to *relay* can go through, the one to try first: the

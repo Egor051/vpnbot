@@ -133,6 +133,15 @@ SAME_REQUESTS = [
     # The relay's input filter (docs/relay.md «Входной фильтр relay»), agent 4.
     ("input-filter on", True),
     ("input-filter off", True),
+    # Which server reaches an address (services/relay_access.py), agent 23.
+    ("tcp-probe targets=203.0.113.70:22", True),
+    ("tcp-probe targets=203.0.113.70:22,203.0.113.70:54321,203.0.113.71:22,203.0.113.72:22", True),
+    ("tcp-probe targets=" + ",".join(f"203.0.113.{i}:22" for i in range(5)), False),
+    ("tcp-probe targets=new.example.net:22", False),
+    ("tcp-probe targets=[2001:db8::1]:22", False),
+    ("tcp-probe targets=203.0.113.70", False),
+    ("tcp-probe targets=203.0.113.70:22;id", False),
+    ("tcp-probe", False),
     # The OS packages' labels (docs/packages.md), agent 19.
     ("pkg-plan scope=green", True),
     ("pkg-plan scope=nored risk=curl:r,libssl3:y,g++:g", True),
