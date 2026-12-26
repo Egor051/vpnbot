@@ -1,7 +1,8 @@
 """The bot's own releases on GitHub (services/fleet.py, docs/fleet-update.md).
 
-The release a relay moves to is the highest tag vX.Y.Z; it is made together with its release, so the
-list of releases names it. Drafts and prereleases are left out. `compare` says how many commits
+The list of releases names the last one; drafts and prereleases are left out. A relay does not read
+that list: it moves to the highest tag there is, made with a release or without one, so the tags are
+read too (``tags``, ``relay_takes``). `compare` says how many commits
 ``main`` is ahead: the main server moves to ``origin/main``, not to the tag. No token: 60 requests an
 hour for this address, the answers are kept for a while.
 """
@@ -10,13 +11,16 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from adapters.github_releases import API, GithubError, Transport, aiohttp_transport
 
 TAG_RE = re.compile(r"v(\d{1,4})\.(\d{1,4})\.(\d{1,4})")
+# The relay's rule: scripts/vpn-relay-agent RELEASE_TAG_RE and latest_release (tests/test_relay_release_tag.py).
+RELAY_TAG_RE = re.compile(r"v[0-9]+(?:\.[0-9]+){1,3}")
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 CACHE_SECONDS = 600.0
 CACHE_MAX = 16
 # Releases of GitHub's first page that are looked at.
@@ -42,6 +46,12 @@ def version_of(text: str) -> tuple[int, int, int] | None:
     return (int(found[1]), int(found[2]), int(found[3])) if found else None
 
 
+def relay_takes(tags: Iterable[str]) -> str:
+    """The tag that a relay picks out of these ("": none is a release's)."""
+    found = sorted(tag for tag in tags if RELAY_TAG_RE.fullmatch(tag))   # as `git tag --sort=refname`: of equal ones the first
+    return max(found, key=lambda tag: tuple(map(int, tag[1:].split("."))), default="")
+
+
 def newest(body: object) -> BotRelease | None:
     if not isinstance(body, list):
         raise GithubError("GitHub answered something that is not a release list")
@@ -55,6 +65,13 @@ def newest(body: object) -> BotRelease | None:
         found.append(BotRelease(tag, published[:10] if isinstance(published, str) else "", notes.partition(INSTALL_HEADING)[0][:BODY_MAX] if isinstance(notes, str) else "",
                                 url if isinstance(url, str) and url.startswith("https://github.com/") else ""))
     return max(found, key=lambda release: version_of(release.tag) or (0, 0, 0), default=None)
+
+
+def _sha(ref: object) -> str:
+    """What a ref of GitHub's points at ("": it did not say)."""
+    found = ref.get("object") if isinstance(ref, dict) else None
+    sha = found.get("sha") if isinstance(found, dict) else None
+    return sha if isinstance(sha, str) and SHA_RE.fullmatch(sha) else ""
 
 
 class BotReleases:
@@ -89,20 +106,18 @@ class BotReleases:
 
     async def head(self, *, fresh: bool = False) -> str:
         """The commit `main` is at: what every update runs, a relay's too (its redeploy.sh)."""
-        return await self._ref("heads/main", fresh=fresh)
-
-    async def tag(self, name: str, *, fresh: bool = False) -> str:
-        """What the tag points at (a commit or, for an annotated tag, its object): another answer
-        for the same name — somebody moved the tag."""
-        return await self._ref(f"tags/{name}", fresh=fresh)
-
-    async def _ref(self, ref: str, *, fresh: bool) -> str:
-        body = await self._cached(ref, f"git/ref/{ref}", {}, fresh=fresh)
-        found = body.get("object") if isinstance(body, dict) else None
-        sha = found.get("sha") if isinstance(found, dict) else None
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise GithubError(f"GitHub did not name the commit of {ref}")
+        sha = _sha(await self._cached("main", "git/ref/heads/main", {}, fresh=fresh))
+        if not sha:
+            raise GithubError("GitHub did not name the commit of main")
         return sha
+
+    async def tags(self, *, fresh: bool = False) -> dict[str, str]:
+        """Every tag v… and what it points at (a commit or, for an annotated tag, its object): another
+        answer for the same name — somebody moved the tag. GitHub gives them all at once."""
+        body = await self._cached("tags", "git/matching-refs/tags/v", {}, fresh=fresh)
+        if not isinstance(body, list):
+            raise GithubError("GitHub answered something that is not a list of tags", status=200)
+        return {str(one.get("ref")).removeprefix("refs/tags/"): _sha(one) for one in body if isinstance(one, dict)}
 
     async def ahead(self, base: str, head: str = "main", *, fresh: bool = False) -> int:
         """How many commits *head* has that *base* has not."""

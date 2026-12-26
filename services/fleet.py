@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from adapters.bot_releases import BotRelease, BotReleases, version_of
+from adapters.bot_releases import BotRelease, BotReleases, relay_takes, version_of
 from adapters.github_releases import GithubError
 from i18n import use_locale
 from models.dto import Relay, WizardRun
@@ -235,7 +235,7 @@ class Plan:
 GONE = "gone"
 
 # A server that was left alone because this is not what was confirmed: only a new plan helps.
-NOT_CONFIRMED = ("release", "branch", "tag")
+NOT_CONFIRMED = ("release", "branch", "tag", "newtag")
 
 
 def code_of(head: str, tag: str) -> str:
@@ -363,12 +363,13 @@ class FleetService:
             logger.info("The commit of main is not known: %s", exc)
             return GONE if exc.status == 404 else ""
 
-    async def _tag(self, name: str, *, fresh: bool = False) -> str:
+    async def _tags(self, *, fresh: bool = False) -> dict[str, str] | None:
+        """None: GitHub is silent. An answer that cannot be read has no tag that was confirmed."""
         try:
-            return await self.releases.tag(name, fresh=fresh)
+            return await self.releases.tags(fresh=fresh)
         except GithubError as exc:
-            logger.info("The commit of %s is not known: %s", name, exc)
-            return GONE if exc.status == 404 else ""
+            logger.info("The tags are not known: %s", exc)
+            return {} if exc.status == 200 else None
 
     async def _ahead(self, base: str, *, fresh: bool = False) -> int | None:
         try:
@@ -383,7 +384,8 @@ class FleetService:
         release = await self.latest(fresh=fresh)
         # The commit first: when main moves right after it, what follows sees the newer one and the run
         # stops before its first server. The other way round the main server would pass for up to date.
-        head, tag = await self._head(fresh=fresh), await self._tag(release.tag, fresh=fresh)
+        head, tags = await self._head(fresh=fresh), await self._tags(fresh=fresh)
+        tag = "" if tags is None else tags.get(release.tag, GONE)
         after = await self._ahead(release.tag, fresh=fresh)
         try:
             commit = (await asyncio.to_thread(checkout_of, self.root))[2]
@@ -398,6 +400,9 @@ class FleetService:
             if there and (server.main or "-" not in server.now):
                 server.state = NOOP
             rows.append(server)
+        taken = relay_takes(tags or ())
+        if tag != GONE and taken not in ("", release.tag) and any(not row.main and row.state == WAIT for row in rows):
+            raise FleetError("relay взял бы другой тег", key="fleet_err_tag", params={"tag": taken, "release": release.tag})
         return Plan(release.tag, tuple(rows), after, head, tag)
 
     # ---------------------------------------------------------------- «Выбрать серверы»
@@ -579,7 +584,7 @@ class FleetService:
             # The bot stopped before the update began: the relay's turn comes anew, with its checks.
             server.state = WAIT
         if server.state == WAIT:
-            if moved := await self._moved(run):
+            if moved := await self._moved(run, server):
                 await self._failed(server, moved)
                 return
             # Tried again: what passed before its first update is still owed.
@@ -623,19 +628,22 @@ class FleetService:
         server.detail = ""
         await self._failed(server, "traffic")
 
-    async def _moved(self, run: FleetRun) -> str:
+    async def _moved(self, run: FleetRun, server: Server) -> str:
         """What came out after the confirmation: "release", "branch", "tag" (moved to another commit, or
-        deleted) or nothing. A run takes hours; a relay takes the newest tag there is when its turn comes, wherever
-        it points then, and its redeploy.sh, like all of the main server's update, is main's. GitHub that does not answer stops nothing: the servers ask
-        it themselves."""
+        deleted), "newtag" (a relay would take another one, with a release or without) or nothing. A run
+        takes hours; a relay takes the newest tag there is when its turn comes, wherever it points then,
+        and its redeploy.sh, like all of the main server's update, is main's. GitHub that does not answer
+        stops nothing: the servers ask it themselves."""
         try:
             if (await self.latest(fresh=True)).tag != run.target:
                 return "release"
         except FleetError:
             pass   # what it does say about the code still counts
-        tag = await self._tag(run.target, fresh=True) if run.tag else ""
-        if tag and tag != run.tag:
+        tags = await self._tags(fresh=True)
+        if tags is not None and run.tag and tags.get(run.target, GONE) != run.tag:
             return "tag"
+        if not server.main and relay_takes(tags or ()) not in ("", run.target):
+            return "newtag"
         head = await self._head(fresh=True) if run.head else ""
         return "branch" if head and head != run.head else ""
 
@@ -666,7 +674,7 @@ class FleetService:
                     waited += WIZARD_INTERVAL
                     active = await self.wizard.active()
                 # Right before the start, not before the wait.
-                if moved := await self._moved(run):
+                if moved := await self._moved(run, server):
                     await self._failed(server, moved)
                     return True
                 try:
