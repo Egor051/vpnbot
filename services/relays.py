@@ -1228,6 +1228,11 @@ class RelayService:
         return self.catalog.snapshot
 
     @property
+    def working(self) -> bool:
+        """An agent of some relay is being told to change something right now."""
+        return bool(self._busy)
+
+    @property
     def agents_available(self) -> bool:
         """The bot can install and manage relays (its SSH client and key store are wired)."""
         return self.client is not None and self.keys is not None and self.settings is not None
