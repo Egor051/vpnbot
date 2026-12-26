@@ -574,7 +574,7 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
       for param in CATALOG],
     ("params_ask", lambda: prv.ask_keyboard(CATALOG[0]), ParamStates.value.state),
     ("params_draft", lambda: prv.draft_keyboard(_params(drafted=True)), None),
-    ("params_history", lambda: prv.history_keyboard(_params()), None),
+    ("params_history", lambda: prv.history_screen(_params())[1], None),
     ("modules_env_on", lambda: kb_mod.module_env_on_keyboard("socks5"), None),
     ("wizard_progress", lambda: wv.progress_keyboard(_wrun()), None),
     ("wizard_plan", lambda: wv.plan_keyboard(_wrun()), None),

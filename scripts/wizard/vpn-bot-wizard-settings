@@ -217,8 +217,7 @@ def load_plan(ctx: Any) -> dict[str, Any]:
 # The restarts and the proof that they worked
 # --------------------------------------------------------------------------- #
 def bot_log() -> Path:
-    directory = lib.env_file_values(env_path()).get("LOG_DIR", "").strip() or f"{lib.APP_DIR}/logs"
-    path: Path = lib.host_path(f"{directory}/bot.log")
+    path: Path = lib.bot_log_path(lib.env_file_values(env_path()))
     return path
 
 

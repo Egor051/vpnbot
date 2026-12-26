@@ -208,8 +208,7 @@ def build(ctx: Any) -> str:
     parts.append(section("ip rule", cmd(ctx, ["ip", "rule", "show"])))
     parts.append(section("ip -6 rule", cmd(ctx, ["ip", "-6", "rule", "show"])))
     stages.start("dump_logs")
-    log_dir = lib.host_path(env.get("LOG_DIR", "").strip() or f"{lib.APP_DIR}/logs")
-    bot_lines = tail(log_dir / "bot.log", n)
+    bot_lines = tail(lib.bot_log_path(env), n)
     parts.append(section(
         f"bot.log (last {len(bot_lines)} lines) — {last_error_line(bot_lines, _BOT_ERROR_RE, bot_log_epoch)}",
         "\n".join(bot_lines) or "(no bot.log)",
