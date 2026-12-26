@@ -356,7 +356,6 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_relay_setup.setup_address_other": "view: the question about the address again",
     "admin_relay_setup.setup_look": "view: the new server's host key, nobody logs in",
     "admin_relay_setup.setup_trust": "step: the fingerprint is confirmed; the installation itself is gated (relay_setup)",
-    "admin_relay_setup.setup_end": "safe: the installation is given up — the bot takes its own line off the server",
     "admin_relay_setup.setup_log": "view: the end of the installation's log, redacted",
     "admin_relays.stale_relay_callback": "view: an old button leads to the relay list",
     "relay_hardening.relay_harden_later": "safe: the «довести до нормы» reminder is postponed; the relay stays as it is",

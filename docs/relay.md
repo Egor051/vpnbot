@@ -865,7 +865,7 @@ offers «➕ Добавить в подписки»: a relay never gets there by
 paired»), and gives «🔁 Повторить», which goes on from the same step; «📄 Лог» is the installer's log as a file. «⏹ Закончить»
 takes the bot's restricted line and its files off the server. When ufw was switched off for the installation it is switched
 on first. When that does not work the installation is not closed and the bot's access stays, for «🔁 Повторить» or «⏹
-Закончить без ufw»: the bot leaves the server then and says plainly that the firewall is off.
+Закончить без ufw» (with the TOTP code): the bot leaves the server then and says plainly that the firewall is off.
 
 ### The password
 
