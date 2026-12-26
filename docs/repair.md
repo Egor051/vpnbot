@@ -29,7 +29,7 @@ programs: both repairs are safe and, when both are needed, go with one button.
 |---|---|---|---|
 | `failed_units`, a service of the bot | «▶️ Запустить …» | the failed mark goes, the service starts; if it does not come up — the last lines of its journal | not needed |
 | `failed_units`, somebody else's | «ℹ️ Почему упал …» → «🧹 Снять пометку о сбое» | the mark only, nothing starts | not needed |
-| `perms` | «🔧 Исправить права файлов» | the database — `vpn-bot-db-perms`; `.env` loses the spare bits, belongs to root, its group follows the current model. The contents do not change | the previous permissions |
+| `perms` | «🔧 Исправить права файлов» | the database — `vpn-bot-db-perms` (one outside `/opt/vpn-service/data` is named in the plan, and the file there has to be a database); `.env` loses the spare bits, belongs to root, its group follows the current model. The contents do not change | the previous permissions |
 | `helpers` | «🔧 Переустановить программы бота» | the copies of the registry `OUT_OF_REPO_HELPERS` that differ or are missing are installed from the bot's version on the server. Files of the bot edited by hand — refused: [«⚠️ Что разошлось»](drift.md) first | the previous copies |
 | `listeners` | «🧱 Привести файрвол в порядок» | `vpn-bot-ufw-apply` with its own dead-man: the SSH port stays open, a change of the policy without a confirmation is taken back by itself ([host-state.md](host-state.md)) | the helper's dead-man |
 | `warp*`, `egress` | «📡 Поднять WARP заново» | the tunnel and its rules, through `warp-routes.service` only | WARP is stopped if it took the server's own traffic |

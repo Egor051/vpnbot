@@ -39,7 +39,7 @@ from services.relay_operator_keys import OperatorKey, kept_keys, keys_tag
 from services.relay_pairing import SETUP_TTL_SECONDS
 from services.relay_setup_ssh import RelaySetupClient, SetupReply, valid_password
 from services.relay_ssh import JumpHost, host_key_fingerprint
-from services.relays import HostKeyProbe, RelayService, agent_uninstalled, host_is_ipv4, parse_address, parse_relay_host
+from services.relays import CheckResult, HostKeyProbe, RelayService, agent_uninstalled, host_is_ipv4, parse_address, parse_relay_host
 from services.service_text import said_error
 from services.tracked_ops import TrackedOps, Waiter
 from utils.stages import OnStage, nobody
@@ -529,7 +529,7 @@ class RelaySetup:
 
     def _go(self) -> None:
         if self._task is None or self._task.done():
-            self._task = self.tracked.spawn(self._work(), name="relay-setup")
+            self._task = self.tracked.spawn(self._runs(), name="relay-setup")
 
     async def resume(self) -> None:
         """After the bot's start: the run it was in the middle of. The password is gone with the
@@ -546,6 +546,12 @@ class RelaySetup:
             self.tracked.spawn(self.relays.close_routes(), name="relay-setup-route")
         if setup.stage == RUN:
             await self._stopped(setup, _Stop("password", self._left(setup)))
+
+    async def _runs(self) -> None:
+        """The button of a stop is there while the stop is still being written: a run it started
+        meanwhile found this task busy (:meth:`_go`), so it goes on here."""
+        while self._setup is not None and self._setup.stage == RUN:
+            await self._work()
 
     async def _work(self) -> None:
         setup = self._setup
@@ -759,13 +765,18 @@ class RelaySetup:
             probe = HostKeyProbe(pairing_id=setup.pairing, ssh_host=setup.ssh_host, ssh_port=setup.ssh_port, host_key=setup.host_key,
                                  fingerprint=setup.fingerprint, agent_version=str(await self._agent_version(setup, via)), via=setup.via)
             outcome = await self.relays.complete_setup(setup.actor, probe, via, keys=setup.keys, on_stage=self._stage)
-            relay, setup.tcp, setup.udp = outcome.relay, outcome.checks.tcp, outcome.checks.udp
-            await self._names(setup, outcome.host_mismatch)
+            relay, checks, mismatch = outcome.relay, outcome.checks, outcome.host_mismatch
+        elif setup.relay_id is None:
+            # The bot stopped between the relay's row and the end of the pairing: the rest of it, and
+            # anew what the report says of it.
+            await self.relays.finish_setup(setup.actor, relay, setup.keys, through=setup.via)
+            checks = CheckResult(tcp=None, udp=None) if setup.via else await self.relays.checks(setup.ssh_host)
+            mismatch = await self.relays.host_mismatch(relay)
+        if setup.relay_id is None:
+            setup.tcp, setup.udp = checks.tcp, checks.udp
+            await self._names(setup, mismatch)
             with contextlib.suppress(ServiceError):
                 setup.shell = await self.ssh.opens_shell(setup.ssh_host, setup.ssh_port, alias=self._alias(setup), host_key=setup.host_key, via=via)
-        elif setup.relay_id is None:
-            # The bot stopped between the relay's row and the end of the pairing: the rest of it.
-            await self.relays.finish_setup(setup.actor, relay, setup.keys, through=setup.via)
         setup.relay_id = relay.id
         await self._save()
         if relay.location != setup.location:
