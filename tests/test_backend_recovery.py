@@ -732,6 +732,58 @@ def test_the_diagnostics_say_what_the_bot_does_about_each_fault() -> None:
 # ── what a fault left undone ──────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("refused", [True, False], ids=["degraded", "the_removal_failed"])
+@pytest.mark.parametrize("backend", [XRAY, AWG], ids=["xray", "awg"])
+async def test_a_key_of_a_blocked_user_does_not_come_back_with_the_backend(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: VpnKeyType, refused: bool) -> None:
+    """The check brings back what an ACTIVE key lacks: one that was to go with its owner is none by then."""
+    db, repo = await _repo(tmp_path)
+    try:
+        lab, audit = Lab(tmp_path), _Audit()
+        config = tmp_path / "live.conf"
+        service: Any
+        if backend == XRAY:
+            key = await _xray_key(repo, VpnKeyStatus.ACTIVE)
+            _write_xray_config(config, clients=[{"id": key.uuid, "email": key.email_label, "flow": "xtls-rprx-vision"}], short_ids=["abcd"])
+            service = _xray_service(tmp_path, repo, _xray_adapter(config), audit, lab.health)
+            revoke, remove = service.revoke_xray_key_system, "_remove_xray_access"
+        else:
+            key = await _awg_key(repo, VpnKeyStatus.ACTIVE)
+            _write_awg_config(config, "")
+            service = _awg_service(tmp_path, repo, _awg_adapter(config, _AwgShell({})), audit, lab.health)
+            assert (await service.startup_reconcile())["failed"] == 0, "an ACTIVE key without its peer gets it back"
+            revoke, remove = service.revoke_awg_key_system, "_remove_awg_access"
+        lab.service._targets = {backend: RecoveryTarget(backend.value, backend.value, service.startup_reconcile)}
+        mine = str(key.uuid if backend == XRAY else key.public_key)
+        assert mine in config.read_text(encoding="utf-8")
+
+        async def broken(*_: Any) -> None:
+            raise RuntimeError("the reload failed")
+
+        async def status() -> VpnKeyStatus:
+            now = await repo.get_by_id(key.id)
+            assert now is not None
+            return now.status
+
+        if refused:
+            lab.fail(backend)
+        real = getattr(service, remove)
+        if not refused:
+            monkeypatch.setattr(service, remove, broken)
+        for owed, left in ((False, VpnKeyStatus.ACTIVE), (True, VpnKeyStatus.PENDING_REVOKE)):
+            with pytest.raises((InvalidOperation, RuntimeError)):
+                await revoke(key.id, actor_user_id=ADMIN, owed=owed)
+            assert await status() == left
+        monkeypatch.setattr(service, remove, real)
+        lab.fail(backend)
+        await lab.after(0)
+        await lab.after(60)
+        assert lab.health.mark_of(backend) is None and await status() == VpnKeyStatus.REVOKED
+        assert mine not in config.read_text(encoding="utf-8")
+    finally:
+        await db.close()
+
+
 async def test_the_rest_of_a_block_is_revoked_by_the_button(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from adapters.clock import ClockProvider
     from bot.handlers import admin

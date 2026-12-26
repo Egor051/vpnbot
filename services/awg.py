@@ -290,6 +290,7 @@ class AwgService:
         *,
         actor_user_id: int | None = None,
         action: str = "awg_key_expired",
+        owed: bool = False,
     ) -> VpnKey:
         """Revoke without an interactive role check — for trusted callers.
 
@@ -297,11 +298,23 @@ class AwgService:
         of which authorise the operation themselves. When *actor_user_id* is given
         it is recorded as the revoker and used for audit attribution; otherwise
         the key's creator is recorded (system-initiated expiry).
+
+        *owed* (the owner is blocked): a key that cannot be taken off now is
+        PENDING_REVOKE from here on, and the backend's next reconcile takes it off
+        instead of bringing it back as an ACTIVE one.
         """
-        self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+        if not owed:
+            self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
         async with self._lock:
             # Re-check under the lock (degraded may have been set while we waited).
-            self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+            try:
+                self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+            except InvalidOperation:
+                if owed:
+                    late = await self._get_key(key_id)
+                    if late.key_type == VpnKeyType.AWG and late.status in {VpnKeyStatus.ACTIVE, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED}:
+                        await self.vpn_keys.set_status(key_id, VpnKeyStatus.PENDING_REVOKE, self.clock.now())
+                raise
             key = await self._get_key(key_id)
             if key.key_type != VpnKeyType.AWG:
                 raise InvalidOperation("Это не AWG-ключ", key="err_not_awg_key")
@@ -314,7 +327,8 @@ class AwgService:
             try:
                 await self._remove_awg_access(key)
             except Exception:
-                await self.vpn_keys.set_status(key_id, previous_status, self.clock.now())
+                if not owed:
+                    await self.vpn_keys.set_status(key_id, previous_status, self.clock.now())
                 raise
             revoked_by = actor_user_id if actor_user_id is not None else key.created_by
             await self.vpn_keys.mark_revoked(key_id, revoked_by, self.clock.now())
