@@ -2476,7 +2476,8 @@ async def _reach_new_relay(
                     await view.result(access_text(report), pairing_access_keyboard(report, pairing_id))
                     return
             view.stage("host_key")
-            probe = await services.relays.probe_host_key(actor, pairing_id, address, through=report.way if report is not None else None)
+            probe = await services.relays.probe_host_key(
+                actor, pairing_id, f"{report.target}:{port}" if report is not None else address, through=report.way if report is not None else None)
         except ServiceError as exc:
             await view.result(t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id))
             return

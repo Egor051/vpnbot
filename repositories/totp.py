@@ -191,6 +191,13 @@ class TotpRepository:
             )
             return failures, False
 
+    async def lock(self, user_id: int, until: int) -> None:
+        """No code is taken before *until*: the rescue bot closed both (services/totp.py)."""
+        await self.db.conn.execute(
+            "UPDATE totp_credentials SET failed_attempts = 0, locked_until = ? WHERE telegram_user_id = ?", (until, user_id)
+        )
+        await self.db.commit()
+
     async def delete_pending(self, user_id: int) -> bool:
         """Drop a not-yet-enabled enrollment; an enabled credential is never touched."""
         cursor = await self.db.conn.execute(

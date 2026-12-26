@@ -35,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
@@ -60,6 +61,16 @@ _MAX_KEY_FILE_BYTES = 1024
 # sender gets the renderer and calls it under each recipient's locale (the active
 # one is the locked-out admin's).
 AlertSender = Callable[[Callable[[], str]], Awaitable[None]]
+
+
+class SharedCodes(Protocol):
+    """The one list of used and wrong codes the rescue bot has with this one (services/rescue.py)."""
+
+    async def claim_step(self, user_id: int, step: int) -> tuple[bool, int]:
+        """(the code of this time step is this user's now, until when no code is taken). Step 0: a backup code."""
+
+    async def wrong_code(self, user_id: int) -> tuple[int, bool]:
+        """One more wrong code: (until when no code is taken, closed just now)."""
 
 
 class TotpError(InvalidOperation):
@@ -171,8 +182,7 @@ class TotpService:
     ) -> None:
         # Told when somebody's second factor went on or off (the rescue bot asks for it too).
         self.changed = changed
-        # The code of a time step is this user's: False when the rescue bot took it (services/rescue.py).
-        self.claim_step: Callable[[int, int], Awaitable[bool]] | None = None
+        self.shared: SharedCodes | None = None
         self.repo = repo
         self.audit = audit
         self.clock = clock
@@ -309,9 +319,7 @@ class TotpService:
             if otp.normalize_code(code) is not None:
                 key = await self._decrypt(cred.secret_enc)
                 step = otp.verify(key, code, self._now(), last_step=cred.last_used_step)
-                if step is not None and self.claim_step is not None and not await self.claim_step(user_id, step):
-                    step = None
-                if step is not None:
+                if step is not None and await self._claimed(user_id, step):
                     await self.repo.record_success(user_id, step)
                     self.changed()
                     result = VerifyResult("totp", await self.repo.count_unused_backup_codes(user_id))
@@ -319,13 +327,23 @@ class TotpService:
                     return result
             elif allow_backup and otp.normalize_backup_code(code) is not None:
                 code_id = await self._match_backup_code(user_id, code)
-                if code_id is not None and await self.repo.redeem_backup_code(code_id, self.clock.now()):
+                if code_id is not None and await self._claimed(user_id, 0) and await self.repo.redeem_backup_code(code_id, self.clock.now()):
                     await self.repo.record_success(user_id, None)
                     result = VerifyResult("backup", await self.repo.count_unused_backup_codes(user_id))
                     await self._succeeded(user_id, purpose, result)
                     return result
             await self._failure(user_id, purpose)
         raise TotpError("неверный код", key="totp_invalid_code")
+
+    async def _claimed(self, user_id: int, step: int) -> bool:
+        """Asked before a right code counts: the rescue bot may have taken it, or closed both bots."""
+        if self.shared is None:
+            return True
+        ok, until = await self.shared.claim_step(user_id, step)
+        if until > int(self._now()):
+            await self.repo.lock(user_id, until)
+            raise TotpLocked(until, self._now())
+        return ok
 
     async def _match_backup_code(self, user_id: int, code: str) -> int | None:
         rows = await self.repo.unused_backup_codes(user_id)
@@ -346,6 +364,12 @@ class TotpService:
         lock_until = int(self._now()) + LOCK_SECONDS
         failures, locked = await self.repo.record_failure(user_id, max_failures=MAX_FAILURES, lock_until=lock_until)
         self.drop_elevation(user_id)
+        elsewhere = False  # the rescue bot closed both and has told the superadmins
+        if self.shared is not None:
+            until, new = await self.shared.wrong_code(user_id)
+            if until > int(self._now()) and not locked:
+                await self.repo.lock(user_id, until)
+                locked, lock_until, elsewhere = True, until, not new
         await self.audit.write(
             actor_user_id=user_id,
             action="totp_locked" if locked else "totp_verify_failed",
@@ -353,8 +377,10 @@ class TotpService:
             entity_id=user_id,
             details={"purpose": purpose, "failures": failures, **({"locked_until": lock_until} if locked else {})},
         )
+        if elsewhere:
+            raise TotpLocked(lock_until, self._now())
         if locked:
-            logger.warning("TOTP: %d wrong codes in a row for user %d — locked for %ds", failures, user_id, LOCK_SECONDS)
+            logger.warning("TOTP: %d wrong codes in a row for user %d — locked for %ds", MAX_FAILURES, user_id, LOCK_SECONDS)
             if self.alert is not None:
                 try:
                     await self.alert(functools.partial(_lock_alert_text, user_id, lock_until))

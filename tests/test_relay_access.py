@@ -96,6 +96,19 @@ def test_a_hub_that_is_down_is_not_taken_for_the_relay_behind_it() -> None:
     assert error.key == "relay_ssh_hub_down" and error.params["hub"] == HUB_IP
 
 
+@pytest.mark.parametrize("said", [
+    f"Connection to {HUB_IP} closed by remote host.", f"Connection reset by {HUB_IP} port 22",
+    f"Timeout, server {HUB_IP} not responding.",
+])
+def test_a_hub_lost_in_the_middle_does_not_ask_for_another_one(said: str) -> None:
+    """The relay may be at work by then: through the next hub the command would run twice."""
+    via = JumpHost(host=HUB_IP, port=22, alias="a", host_key=RELAY_KEY, opens=frozenset({(NEW, 22)}))
+    assert _ssh_failure(f"{said}\n", via=via, target=AT).key == "relay_ssh_dropped"
+    # The relay said nothing at all: nothing has begun there.
+    before = _ssh_failure(f"{said}\nkex_exchange_identification: Connection closed by remote host\n", via=via, target=AT)
+    assert before.key == ("relay_ssh_dropped" if said.startswith("Timeout") else "relay_ssh_hub_down")
+
+
 # --------------------------------------------------------------------------- #
 # One look: from here and from the agent
 # --------------------------------------------------------------------------- #
@@ -346,6 +359,22 @@ async def test_every_address_of_a_name_is_looked_at(world: World, net: Net) -> N
     assert (report.kind, report.ip, report.other_port) == ("refused", NEW, 54321)
 
 
+async def test_the_address_that_answered_is_the_one_to_connect_to(world: World, net: Net) -> None:
+    net.main[AT] = TcpAnswer(True, True, ms=12)
+    assert (await net.service.who_reaches(ADMIN, "new.example.net", 22)).target == "new.example.net"
+    net.names["new.example.net"] = ["192.0.2.99", NEW]
+    assert (await net.service.who_reaches(ADMIN, "new.example.net", 22)).target == NEW
+    # Through a relay: its own look at the name could end elsewhere.
+    net.main.clear()
+    net.names["new.example.net"] = [NEW]
+    net.agents({AT: SSH})
+    report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
+    assert (report.kind, report.target) == ("through", NEW)
+    # Nobody answered: the name as it was typed.
+    net.agents({AT: NOTHING})
+    assert (await net.service.who_reaches(ADMIN, "new.example.net", 22)).target == "new.example.net"
+
+
 async def test_the_country_is_looked_up_beside_the_event_loop(world: World, net: Net) -> None:
     """The first look after an update of the base reads all of it."""
     threads: list[int] = []
@@ -424,6 +453,12 @@ async def test_a_relay_only_he1_reaches_is_paired_and_kept_through_it(world: Wor
     assert world.outside == []
 
 
+async def test_the_way_to_a_deleted_relay_is_forgotten(world: World) -> None:
+    world.service._hops |= {world.ru1.id: world.hub.id, 900: world.hub.id}
+    await world.service.refresh_catalog()
+    assert world.service._hops == {world.ru1.id: world.hub.id}
+
+
 async def test_a_relay_main_reaches_goes_directly_even_with_the_names_at_a_spare(world: World) -> None:
     await world.mode(True)
     _hello(world)
@@ -475,6 +510,17 @@ async def test_the_address_is_checked_and_the_way_is_said(world: World, net: Net
     assert "Подключаюсь через relay <b>he1</b>" in shown and "Ключ хоста relay" in shown and await state.get_state() is None
     kept = world.service.host_key_probe(pairing)
     assert kept is not None and kept.via == world.hub.id
+
+
+async def test_a_name_with_two_addresses_is_paired_at_the_one_that_answers(world: World, net: Net) -> None:
+    services, state, pairing = _services(world, net), fsm(), await _issue(world)
+    await ui.relay_connect(Callback(f"admin:rpair:{pairing}:go"), state, services)  # type: ignore[arg-type]
+    net.names["new.example.net"] = ["192.0.2.99", NEW]
+    net.main[AT] = TcpAnswer(True, True, ms=12)
+    _hello(world)
+    await ui.relay_connect_address(Msg("new.example.net"), state, services)  # type: ignore[arg-type]
+    kept = world.service.host_key_probe(pairing)
+    assert kept is not None and (kept.ssh_host, kept.via) == (NEW, 0)
 
 
 async def test_nobody_reaches_it_then_another_port_and_again(world: World, net: Net) -> None:

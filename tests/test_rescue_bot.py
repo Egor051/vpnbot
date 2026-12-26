@@ -459,7 +459,7 @@ def test_a_code_the_main_bot_took_does_not_work_here_and_the_other_way_round(gua
     capsys.readouterr()
     for step, free in ((now + 1, False), (now + 2, True), (now + 2, False)):
         assert lab.verb(f"claim {BOSS} {step}") == 0
-        assert json.loads(capsys.readouterr().out) == {"ok": free}
+        assert json.loads(capsys.readouterr().out) == {"ok": free, "until": 0}
     lab.clock.go(30)
     _ask_for_the_code(lab)
     lab.get(lab.message(_code(lab)))
@@ -500,6 +500,39 @@ def test_five_wrong_codes_close_the_rollback_also_after_a_restart(guarded: Lab) 
     _ask_for_the_code(lab)
     lab.get(lab.message(_code(lab)))
     assert lab.host.done == [f"rollback {BACKUP}"]
+
+
+def test_five_wrong_codes_in_all_close_both_bots(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    lab = guarded
+    now = int(lab.clock.wall) // 30
+    for _ in range(3):
+        assert lab.verb(f"wrong {BOSS}") == 0
+        assert json.loads(capsys.readouterr().out) == {"until": 0, "new": False}
+    _ask_for_the_code(lab)
+    for left in (1, 0):
+        lab.get(lab.message("000000" if _code(lab) != "000000" else "111111"))
+        assert left == 0 or "Осталось попыток: 1" in lab.api.last()[0]
+    assert "ни в основном боте" in dict(lab.api.shown())[BOSS]
+    until = int(lab.clock.wall) + 900
+    for args in (f"claim {BOSS} {now}", f"claim {BOSS} 0"):
+        assert lab.verb(args) == 0
+        assert json.loads(capsys.readouterr().out) == {"ok": False, "until": until}
+    assert lab.verb(f"wrong {BOSS}") == 0
+    assert json.loads(capsys.readouterr().out) == {"until": until, "new": False}
+    assert lab.verb(f"claim {SECOND} {now}") == 0, "the others are not locked"
+    assert json.loads(capsys.readouterr().out)["ok"]
+    assert lab.verb(f"forget {BOSS}") == 0 and lab.verb(f"claim {BOSS} {now}") == 0
+    assert json.loads(capsys.readouterr().out)["ok"], "a console reset takes the lock along"
+
+
+def test_a_code_right_in_one_bot_starts_the_count_anew_in_both(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    lab = guarded
+    for _ in range(4):
+        lab.verb(f"wrong {BOSS}")
+    lab.verb(f"claim {BOSS} {int(lab.clock.wall) // 30}")
+    capsys.readouterr()
+    lab.verb(f"wrong {BOSS}")
+    assert json.loads(capsys.readouterr().out) == {"until": 0, "new": False}
 
 
 def test_a_backup_code_and_a_secret_that_is_not_known_do_not_open_it(guarded: Lab) -> None:

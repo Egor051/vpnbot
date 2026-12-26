@@ -565,9 +565,18 @@ def ssh_reason_error(reason: str, target: str, said: str) -> RelaySshError:
 
 
 def _hub_failed(stderr: str, hub: str) -> str | None:
-    """What the hop TO the hub said, when it is that hop that failed: ssh names its host."""
-    named = re.compile(rf"(?:connect to host|resolve hostname|Connection to|closed by|reset by) {re.escape(hub)}\b")
+    """What the hop TO the hub said, when it is that hop that failed: ssh names its host. Only when
+    nothing can have started on the relay: a hub that was not connected to, or one that went away
+    before the relay said its banner. A hub lost later cut a session that was up (``_session_cut``):
+    asking again through another one could run the command twice."""
+    early = "kex_exchange_identification: " in stderr
+    named = re.compile(rf"(?:connect to host|resolve hostname{'|Connection to|closed by|reset by' if early else ''}) {re.escape(hub)}\b")
     return next((line.strip()[:300] for line in stderr.splitlines() if named.search(line)), None)
+
+
+def _hub_cut(stderr: str, hub: str) -> bool:
+    """A connection to the hub that ended when the relay could have begun its work."""
+    return re.search(rf"(?:Connection to|closed by|reset by) {re.escape(hub)}\b", stderr) is not None
 
 
 def _session_cut(stderr: str) -> bool:
@@ -603,7 +612,7 @@ def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str, password: bo
                 params={"hub": via.host},
             )
         return RelayHostKeyMismatch("ключ хоста relay не совпадает с закреплённым", key="relay_ssh_host_key_changed")
-    if _session_cut(stderr):
+    if _session_cut(stderr) or (via is not None and _hub_cut(stderr, via.host)):
         # ssh exited 255 without a reason of its own (the session was cut: a dropped
         # connection, the host or the network restarting, ssh killed by the bot's own
         # stop) — say that, not «SSH: —».

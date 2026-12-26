@@ -156,7 +156,7 @@ async def fleet_plan(callback: CallbackQuery, state: FSMContext, services: Servi
             return
         if plan.due and not await require_totp_in_place(
             callback, state, services, action="fleet_update", screen=plan_text(plan, needs_code=True),
-            resume=go_data(plan.target, ids), back="flt:menu", edit=safe_edit_message_text,
+            resume=go_data(plan.target, ids, plan.head), back="flt:menu", edit=safe_edit_message_text,
         ):
             return
         await _show(callback.message, plan_text(plan), plan_keyboard(plan, ids))
@@ -165,15 +165,16 @@ async def fleet_plan(callback: CallbackQuery, state: FSMContext, services: Servi
 
 
 async def _start(message: Message, actor: int, services: Services, data: str) -> None:
-    service, (_, _, target, choice) = _service(services), data.split(":")
+    service, (_, _, target, choice, head) = _service(services), data.split(":")
     try:
-        await service.start(actor, service.picked(actor) or {MAIN_ID}, target, (message.chat.id, message.message_id), choice=choice)
+        await service.start(actor, service.picked(actor) or {MAIN_ID}, target, (message.chat.id, message.message_id),
+                            choice=choice, head=head)
     except ServiceError as exc:
         await _show(message, h(service_error_text(exc)), InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_back"), callback_data="flt:menu")]]))
 
 
-GO = r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}:[0-9a-f]{12}"
+GO = r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}:[0-9a-f]{12}:(?:[0-9a-f]{12})?"
 
 
 @router.callback_query(F.data.regexp(f"^{GO}$"))
@@ -186,7 +187,8 @@ async def fleet_go(callback: CallbackQuery, state: FSMContext, services: Service
         if await _open_run(callback, service):
             return
         ids = service.picked(actor) or {MAIN_ID}
-        if data != go_data(data.split(":")[2], ids):
+        _, _, target, _, head = data.split(":")
+        if data != go_data(target, ids, head):
             await safe_callback_answer(callback, t("fleet_err_choice"), show_alert=True)
             return
         async with reading(callback.message, t("fleet_title")):

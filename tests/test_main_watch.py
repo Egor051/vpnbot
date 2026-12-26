@@ -237,6 +237,45 @@ async def test_a_relay_that_does_not_answer_is_left_alone_for_a_while(world: Wor
     assert config is not None and config["token"] == OTHER
 
 
+@pytest.mark.parametrize("away", ["disable", "sync"])
+async def test_a_relay_that_was_away_is_asked_again_without_a_status(world: World, monkeypatch: pytest.MonkeyPatch, away: str) -> None:
+    """RELAY_HEALTH_INTERVAL=0, or a relay switched off in the list: no status ever comes."""
+    timers: list[tuple[float, Any]] = []
+    monkeypatch.setattr(asyncio.get_running_loop(), "call_later", lambda delay, act: timers.append((delay, act)) or SimpleNamespace(cancel=lambda: None),
+                        raising=False)
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+    timers.clear()
+    world.host(HE2).down = True
+    if away == "disable":
+        with pytest.raises(ServiceError):
+            await world.watch.disable(ADMIN, he.id)
+    else:
+        world.rescue.token = OTHER
+        world.watch.poke()
+        assert world.watch._task is not None
+        await world.watch._task
+    [(delay, again)] = [timer for timer in timers if timer[0] == RETRY_SECONDS]
+    world.host(HE2).down = False
+    world.mono[0] += delay
+    again()
+    assert world.watch._task is not None
+    await world.watch._task
+    config = world.host(HE2).config
+    assert config is None if away == "disable" else config is not None and config["token"] == OTHER
+
+
+async def test_a_relay_that_is_gone_is_not_remembered(world: World) -> None:
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+    world.rescue.token, world.host(HE2).down = OTHER, True
+    await world.watch.sync()
+    assert set(world.watch._failed) == {he.id}
+    await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
+    await world.watch.sync()
+    assert world.watch._failed == {}
+
+
 async def test_a_relay_that_moved_to_russia_stops(world: World) -> None:
     he = await world.relay("he2", HE2)
     await world.watch.enable(ADMIN, he.id)
