@@ -272,6 +272,9 @@ async def main() -> None:
                         logger.info("Resumed the watch of %d long operation(s)", resumed)
                 except Exception:
                     logger.warning("Resuming the watched operations failed", exc_info=True)
+            # «🛡 Отказоустойчивость» switches itself on: a first look, once things are quiet.
+            if services.failover_start is not None:
+                services.failover_start.kick()
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:
@@ -297,7 +300,7 @@ async def main() -> None:
             # The relays' failover brought up to its settings, the DNS names' way back and a
             # check from Russia: the first is taken up again by the next status, the others by
             # the next pass. A switch cut short here is finished after the start.
-            for background in (getattr(services, name, None) for name in ("relay_failover", "fallback_auto", "ru_checks")):
+            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks")):
                 if background is not None:
                     try:
                         await background.shutdown()
