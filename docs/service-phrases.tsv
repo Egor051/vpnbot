@@ -1146,6 +1146,7 @@ scripts/wizard/vpn-bot-wizard-lib:939,975	larger_than_bytes_3	Мастер на�
 scripts/wizard/vpn-bot-wizard-lib:994	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
 scripts/wizard/vpn-bot-wizard-lib:1000	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
 scripts/wizard/vpn-bot-wizard-lib:1002	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1234	env_too_large	Мастер настройки: все режимы	{path} is larger than {limit} bytes: that is not a settings file	{path} больше {limit} байт: это не файл настроек
 scripts/wizard/vpn-bot-wizard-lib:1326	not_regular_file_3	Мастер настройки: все режимы	{env_file} is not a regular file	{env_file} — не обычный файл
 scripts/wizard/vpn-bot-wizard-lib:1371	service_env_failed	Мастер настройки: все режимы	{path} could not be rebuilt from .env (exit {rc})	не удалось пересобрать {path} из .env (код {rc})
 scripts/wizard/vpn-bot-wizard-lib:1126	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца

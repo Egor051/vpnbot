@@ -254,6 +254,13 @@ async def test_a_run_that_succeeded_is_remembered_once_and_can_be_undone(world: 
         await world.service.undo(ADMIN, 8)
 
 
+async def test_a_value_drafted_while_the_run_worked_stays_in_the_draft(world: World) -> None:
+    await world.service.pick(ADMIN, "ANOMALY_CHECK_INTERVAL", "1800")  # the run applied 60
+    world.wizard.snap = StatusSnapshot(settings=SettingsChanges((SettingsChange("ANOMALY_CHECK_INTERVAL", "900", "60", "60"),)))
+    await world.wizard.hook(_run(state="succeeded"))
+    assert [(s.param.name, s.draft) for s in (await world.service.view(ADMIN)).drafted] == [("ANOMALY_CHECK_INTERVAL", "1800")]
+
+
 async def test_a_protocol_switched_on_gets_its_module_and_the_firewall(world: World) -> None:
     await world.service.switch_on(ADMIN, "socks5", chat_id=1, message_id=2)
     assert decode(world.wizard.started[-1][1]["changes"]) == {"SOCKS5_ENABLED": "true"}

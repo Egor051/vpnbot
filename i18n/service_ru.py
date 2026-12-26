@@ -2671,6 +2671,8 @@ PHRASES: dict[str, str] = {
     "svc_settings_env_not_restored": "не удалось вернуть прежний .env: {exc}",
     "svc_settings_rollback_failed": "прежний .env вернулся, но работает не всё: {why}",
     "svc_settings_rolled_back": "прежний .env вернулся, бот с ним работает",
+    # a .env that is no .env
+    "svc_env_too_large": "{path} больше {limit} байт: это не файл настроек",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

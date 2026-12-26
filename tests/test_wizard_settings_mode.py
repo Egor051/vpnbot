@@ -13,13 +13,17 @@ the suite runs on.
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import stat
 import sys
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from dotenv import dotenv_values
 from test_wizard_helpers import Host
 
 pytestmark = pytest.mark.timeout(120)
@@ -49,7 +53,8 @@ case "$*" in
     if [ -f "$SD/bot_falls" ]; then rm -f "$SD/bot_falls"; echo "config.settings.SettingsError: boom" > "$SD/journal"; echo failed > "$SD/bot"
     else echo active > "$SD/bot"; echo "Run polling for bot @example_bot id=1" >> "$log"; fi ;;
   "restart vpn-bot-subscription.service")
-    [ -f "$SD/sub_falls" ] && { rm -f "$SD/sub_falls"; echo "Job for vpn-bot-subscription.service failed"; exit 1; }
+    [ -f "$SD/sub_falls" ] && { rm -f "$SD/sub_falls"; echo failed > "$SD/sub"; echo "Job for vpn-bot-subscription.service failed"; exit 1; }
+    echo active > "$SD/sub"
     cp "$VPN_BOT_WIZARD_ROOT/etc/vpn-bot/env/subscription.env" "$SD/sub-env" ;;
   "show -p ActiveState -p NRestarts vpn-bot.service") echo "ActiveState=$(cat "$SD/bot")"; echo NRestarts=0 ;;
   "show -p ActiveState -p NRestarts vpn-bot-subscription.service") echo "ActiveState=$(cat "$SD/sub")"; echo NRestarts=0 ;;
@@ -193,6 +198,51 @@ def test_a_neighbour_that_does_not_restart_rolls_back(host: SettingsHost) -> Non
     (host.sd / "sub_falls").touch()
     assert host.go("SUBSCRIPTION_RATE_LIMIT_SECONDS:30")["outcome"] == "rolled_back"
     assert host.env_file.read_text(encoding="utf-8") == ENV
+    # It worked before the run, so the rollback starts it again although it is `failed` now.
+    assert (host.sd / "sub").read_text(encoding="utf-8").strip() == "active"
+    assert any("reset-failed vpn-bot-subscription.service" in c for c in host.calls_of("systemctl"))
+
+
+@pytest.mark.parametrize(("flag", "outcome"), [
+    pytest.param("false", "succeeded", id="off_only_the_loopback_port"),
+    pytest.param("true", "rolled_back", id="on_the_public_port_too"),
+])
+def test_the_public_port_counts_only_while_the_endpoint_is_on(host: SettingsHost, flag: str, outcome: str) -> None:
+    """Switched off, subscription_server listens on its loopback port alone (the stub's `ss`)."""
+    host.env_file.write_text(ENV.replace("SUBSCRIPTION_ENABLED=false", f"SUBSCRIPTION_ENABLED={flag}\nSUBSCRIPTION_PUBLIC_PORT=2096"), encoding="utf-8")
+    host.stub("vpn-bot-settings-check", """echo '{"ok": true, "values": {}}'\n""")
+    host.stub("ss", '''echo "LISTEN 0 4096 127.0.0.1:8445 0.0.0.0:*"
+grep -q "SECONDS=30" "$SD/root/opt/vpn-service/.env" || echo "LISTEN 0 4096 *:2096 *:*"
+''')
+    assert host.go("SUBSCRIPTION_RATE_LIMIT_SECONDS:30")["outcome"] == outcome
+
+
+def test_an_env_larger_than_any_env_is_refused_unread(host: SettingsHost) -> None:
+    with host.env_file.open("r+b") as fh:
+        fh.truncate(1024 * 1024 + 1)
+    done = host.phase("plan", "ANOMALY_CHECK_INTERVAL:900")
+    assert done["outcome"] == "failed" and "larger than 1048576 bytes" in json.dumps(host.events(5))
+
+
+@pytest.mark.parametrize(("line", "gone"), [
+    pytest.param("SERVER_FLAG_EMOJI=Bob's", "SERVER_FLAG_EMOJI=Bob's\n", id="an_apostrophe_inside"),
+    pytest.param("SERVER_FLAG_EMOJI=x # it's a note", "SERVER_FLAG_EMOJI=x # it's a note\n", id="an_apostrophe_in_a_comment"),
+    pytest.param("SERVER_FLAG_EMOJI='open", "SERVER_FLAG_EMOJI='open\n", id="a_quote_nothing_closes"),
+    pytest.param("SERVER_FLAG_EMOJI='a\nMTPROTO_ENABLED=true' # note", "SERVER_FLAG_EMOJI='a\nMTPROTO_ENABLED=true' # note\n", id="two_lines_in_quotes"),
+    pytest.param('SERVER_FLAG_EMOJI="a\\"\nb"', 'SERVER_FLAG_EMOJI="a\\"\nb"\n', id="an_escaped_quote"),
+])
+def test_only_the_parameters_own_lines_change(monkeypatch: pytest.MonkeyPatch, line: str, gone: str) -> None:
+    """The lines of a value are those python-dotenv reads as the value: no neighbour goes with it."""
+    loader = importlib.machinery.SourceFileLoader("wizard_lib_edit_env", str(ROOT / "scripts" / "wizard" / "vpn-bot-wizard-lib"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    lib = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, loader.name, lib)  # dataclasses look their module up there
+    loader.exec_module(lib)
+    text = ENV.replace("# how often\n", f"# how often\n{line}\n")
+    assert dotenv_values(stream=StringIO(text)).keys() >= dotenv_values(stream=StringIO(ENV)).keys()
+    assert lib.edit_env(text, {"SERVER_FLAG_EMOJI": None}) == text.replace(gone, "")
+    assert lib.edit_env(text, {"SERVER_FLAG_EMOJI": "z"}) == text.replace(gone, "SERVER_FLAG_EMOJI=z\n")
 
 
 def test_a_neighbour_that_does_not_listen_rolls_back(host: SettingsHost) -> None:
