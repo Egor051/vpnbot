@@ -1380,7 +1380,7 @@ async def _build_app(
         bot_token=settings.bot_token, api_base=settings.telegram_api_base, probe=_rescue_probe, may_offer=_rescue_may_offer,
     )
     totp_service.changed = superadmins.changed = rescue_service.poke
-    totp_service.used_elsewhere = rescue_service.used_step
+    totp_service.claim_step = rescue_service.claim_step
     # «🛟 Следить за main» (services/main_watch.py): a relay abroad looks at this server from
     # outside and writes with the rescue bot's token.
     main_watch_service = MainWatchService(
