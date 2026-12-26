@@ -216,9 +216,9 @@ def test_without_a_button_the_screen_says_so(world: World) -> None:
 
 
 @pytest.mark.parametrize("language", ["ru", "en"])
-@pytest.mark.parametrize("width", [pytest.param(160, id="long_lines"), pytest.param(84, id="lines_just_under_the_cut")])
+@pytest.mark.parametrize("width", [pytest.param(160, id="cut_lines"), pytest.param(68, id="the_list_as_full_as_it_gets")])
 def test_a_long_list_fits_a_message(world: World, language: str, width: int) -> None:
-    many = [{**UNIT, "file": f"/etc/systemd/system/{'unit' * 10}-{n}.service", "hash": f"{n:016x}", "text": "unit drift: " + "z" * 160,
+    many = [{**UNIT, "file": f"/etc/systemd/system/{'u' * 78}-{n:02}.service", "hash": f"{n:016x}", "text": "unit drift: " + "z" * 160,
              "host": ["x" * width] * 3, "repo": ["y" * width] * 3} for n in range(12)]
     run, snap = world.update(*many)
     with use_locale(language):
