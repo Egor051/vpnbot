@@ -142,6 +142,7 @@ from services.relay_reboot import (
 from services.relay_pairing import (
     COMPLETION_GRACE_SECONDS,
     PAIRING_TTL_SECONDS,
+    SETUP_TTL_SECONDS,
     PairingCode,
     PairingCodeError,
     encode_pairing_code,
@@ -1648,6 +1649,9 @@ class RelayService:
     async def issue_new(self, actor_user_id: int, *, name: str, host: str, target_host: str) -> IssuedPairing:
         """A code for a NEW relay: its name, the public host its links point at, the
         main server's DNS name it forwards to."""
+        return self._render(await self._new_pairing(actor_user_id, name=name, host=host, target_host=target_host, ttl=PAIRING_TTL_SECONDS))
+
+    async def _new_pairing(self, actor_user_id: int, *, name: str, host: str, target_host: str, ttl: int) -> RelayPairing:
         await self.users.require_superadmin(actor_user_id)
         target = self._parse_target(target_host)
         clean_host = parse_relay_host(host)
@@ -1664,7 +1668,7 @@ class RelayService:
                 target_host=target,
                 tcp_ports=tcp,
                 udp_ports=udp,
-                expires_at=int(self._now()) + PAIRING_TTL_SECONDS,
+                expires_at=int(self._now()) + ttl,
                 created_by=actor_user_id,
                 now=self.clock.now(),
                 relay_host=clean_host,
@@ -1676,7 +1680,7 @@ class RelayService:
             {"pairing_id": pairing.id, "kind": "new", "name": clean_name, "host": clean_host,
              "target_host": target, "tcp": list(tcp), "udp": list(udp)},
         )
-        return self._render(pairing)
+        return pairing
 
     async def issue_attach(self, actor_user_id: int, relay_id: int, *, target_host: str) -> IssuedPairing:
         """A code that connects an agent to the EXISTING relay — no name asked, the
@@ -1865,64 +1869,81 @@ class RelayService:
                 raise InvalidOperation("отпечаток ключа relay не подтверждён", key="relay_host_key_unconfirmed")
             # One confirmation, one attempt: a retry probes (and asks) again.
             del self._probes[pairing.id]
-            ssh_host, ssh_port, host_key = probe.ssh_host, probe.ssh_port, probe.host_key
-            target = await self._pairing_target(actor_user_id, pairing, ssh_host)
-            async with self._pairing_route(ssh_host, ssh_port, target, probe.via) as via:
-                alias = f"vpn-relay-pairing-{pairing.id}"
-                request, stdin = hello_request(pairing.token, probe.agent_version)
-                on_stage("hello")
-                reply = await _agent_call(
-                    client,
-                    ssh_host,
-                    ssh_port,
-                    request,
-                    alias=alias,
-                    host_key=host_key,
-                    sensitive=(pairing.token,),
-                    via=via,
-                    stdin=stdin,
-                )
-                if not reply.ok:
-                    raise RelayAgentError(
-                        f"relay отказал: {reply.error}", key="relay_agent_refused", params={"error": reply.error[:300]}
-                    )
-                self._expect_pairing(reply.payload, pairing)
-                on_stage("checks")
-                if via is None:
-                    checks = await self.checks(target.host if target is not None else ssh_host)
-                else:
-                    checks = await self._checks_through(ssh_host, ssh_port, alias, host_key, via)
-                if not checks.passed:
-                    await self._audit(
-                        actor_user_id, "relay_pairing_check_failed", target.id if target else None,
-                        {"pairing_id": pairing.id, "host": ssh_host, "checks": checks.describe()},
-                    )
-                    raise PairingCheckFailed(checks)
-                on_stage("setup")
-                found = await self._source_ips(ssh_host, reply.payload)
-                now = self.clock.now()
-                agent = RelayAgent(
-                    ssh_host=ssh_host,
-                    ssh_port=ssh_port,
-                    host_key=host_key,
-                    target_host=pairing.target_host,
-                    tcp_ports=pairing.tcp_ports,
-                    udp_ports=pairing.udp_ports,
-                    agent_version=str(reply.payload.get("agent", "")),
-                    paired_at=now,
-                    last_status=_slim(reply.payload),
-                    last_status_at=now,
-                )
-                if target is None:
-                    relay, added, mismatch = await self._complete_new(actor_user_id, pairing, agent, found, now)
-                else:
-                    relay, added = await self._complete_attach(actor_user_id, pairing, target, agent, found, now)
-                    mismatch = None
-                if probe.via and not relay.via_hub:
-                    # Main does not reach its SSH: every later call goes the way this one went.
-                    await self.relays.set_via_hub(relay.id, True, now=now, updated_by=actor_user_id)
-                    relay = await self._require(relay.id)
-                await self.refresh_catalog()
+            target = await self._pairing_target(actor_user_id, pairing, probe.ssh_host)
+            async with self._pairing_route(probe.ssh_host, probe.ssh_port, target, probe.via) as via:
+                paired = await self._pair(client, actor_user_id, pairing, probe, target, via, on_stage)
+        return await self._paired(actor_user_id, pairing, probe, target, via, paired)
+
+    async def _pair(
+        self, client: RelayAgentClient, actor_user_id: int, pairing: RelayPairing, probe: HostKeyProbe, target: Relay | None,
+        via: JumpHost | None, on_stage: OnStage, *, partial: bool = False,
+    ) -> tuple[AgentReply, CheckResult, Relay, tuple[str, ...], tuple[str, ...] | None]:
+        """Under the lock: the hello, the checks, the rows. *partial*: one of TCP and UDP is enough."""
+        ssh_host, ssh_port, host_key = probe.ssh_host, probe.ssh_port, probe.host_key
+        alias = f"vpn-relay-pairing-{pairing.id}"
+        request, stdin = hello_request(pairing.token, probe.agent_version)
+        on_stage("hello")
+        reply = await _agent_call(
+            client,
+            ssh_host,
+            ssh_port,
+            request,
+            alias=alias,
+            host_key=host_key,
+            sensitive=(pairing.token,),
+            via=via,
+            stdin=stdin,
+        )
+        if not reply.ok:
+            raise RelayAgentError(
+                f"relay отказал: {reply.error}", key="relay_agent_refused", params={"error": reply.error[:300]}
+            )
+        self._expect_pairing(reply.payload, pairing)
+        on_stage("checks")
+        if via is None:
+            checks = await self.checks(target.host if target is not None else ssh_host)
+        else:
+            checks = await self._checks_through(ssh_host, ssh_port, alias, host_key, via)
+        if not (checks.passed or (partial and (checks.tcp or checks.udp))):
+            await self._audit(
+                actor_user_id, "relay_pairing_check_failed", target.id if target else None,
+                {"pairing_id": pairing.id, "host": ssh_host, "checks": checks.describe()},
+            )
+            raise PairingCheckFailed(checks)
+        on_stage("setup")
+        found = await self._source_ips(ssh_host, reply.payload)
+        now = self.clock.now()
+        agent = RelayAgent(
+            ssh_host=ssh_host,
+            ssh_port=ssh_port,
+            host_key=host_key,
+            target_host=pairing.target_host,
+            tcp_ports=pairing.tcp_ports,
+            udp_ports=pairing.udp_ports,
+            agent_version=str(reply.payload.get("agent", "")),
+            paired_at=now,
+            last_status=_slim(reply.payload),
+            last_status_at=now,
+        )
+        if target is None:
+            relay, added, mismatch = await self._complete_new(actor_user_id, pairing, agent, found, now)
+        else:
+            relay, added = await self._complete_attach(actor_user_id, pairing, target, agent, found, now)
+            mismatch = None
+        if probe.via and not relay.via_hub:
+            # Main does not reach its SSH: every later call goes the way this one went.
+            await self.relays.set_via_hub(relay.id, True, now=now, updated_by=actor_user_id)
+            relay = await self._require(relay.id)
+        await self.refresh_catalog()
+        return reply, checks, relay, added, mismatch
+
+    async def _paired(
+        self, actor_user_id: int, pairing: RelayPairing, probe: HostKeyProbe, target: Relay | None, via: JumpHost | None,
+        paired: tuple[AgentReply, CheckResult, Relay, tuple[str, ...], tuple[str, ...] | None],
+    ) -> PairingOutcome:
+        """After it: the audit, the operators' keys, the reboot slot, the listeners."""
+        reply, checks, relay, added, mismatch = paired
+        ssh_host, ssh_port = probe.ssh_host, probe.ssh_port
         fingerprint = {"fingerprint": probe.fingerprint}
         if target is None:
             await self._audit(
@@ -2024,6 +2045,85 @@ class RelayService:
                 raise InvalidOperation("у relay уже есть агент", key="relay_agent_already", params={"name": current.name})
             raise NotFound("pairing не найден или закрыт", key="relay_pair_not_pending")
         return relay, added
+
+    # ── a relay the bot installs itself (services/relay_setup.py) ─────────────
+
+    async def issue_setup(self, actor_user_id: int, *, name: str, host: str, target_host: str) -> RelayPairing:
+        """The pairing of such a relay: nobody carries its code, so it waits for as long as the
+        installation may be resumed. :meth:`setup_code` renders it for one start of the installer."""
+        return await self._new_pairing(actor_user_id, name=name, host=host, target_host=target_host, ttl=SETUP_TTL_SECONDS)
+
+    async def setup_code(self, pairing_id: int) -> str:
+        """The code with an expiry of its own: the installer takes none that is far off."""
+        pairing = await self._pending(pairing_id)
+        fresh = min(pairing.expires_at, int(self._now()) + PAIRING_TTL_SECONDS)
+        return self._render(replace(pairing, expires_at=fresh)).code
+
+    async def setup_relay(self, pairing_id: int) -> Relay | None:
+        """The relay this pairing has become."""
+        pairing = await self.relays.get_pairing(pairing_id)
+        return await self.relays.get_by_id(pairing.relay_id) if pairing is not None and pairing.relay_id is not None else None
+
+    def setup_request(self, target_host: str) -> dict[str, object]:
+        """What scripts/vpn-relay-setup is told: the bot's key, what the relay forwards, which
+        installer (this checkout's own commit)."""
+        if self.source_root is None:
+            raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
+        keys, source = self._require_keys(), installer_source(self.source_root)
+        keys.ensure()
+        tcp, udp = self.default_ports()
+        return {"blob": keys.public_key().split()[1], "target": self._parse_target(target_host), "tcp": list(tcp), "udp": list(udp),
+                "commit": source.commit, "sha256": source.installer_sha256, "installer_url": source.raw_url, "repo_url": source.repo_url}
+
+    def target(self, value: str) -> str:
+        """The main server's DNS name a new relay forwards to, checked."""
+        return self._parse_target(value)
+
+    def bot_key(self) -> str:
+        """The bot's public key for the hoster's «SSH key» field."""
+        keys = self._require_keys()
+        keys.ensure()
+        return keys.public_key()
+
+    def setup_route(self, ssh_host: str, ssh_port: int, through: int) -> contextlib.AbstractAsyncContextManager[JumpHost | None]:
+        """The way to a server that is no relay yet: *through* the relay the access check named (0:
+        directly). The jump line opens the address for as long as the context lasts."""
+        return self._pairing_route(ssh_host, ssh_port, None, through)
+
+    async def close_routes(self) -> None:
+        """After the bot's restart: every jump line opens what it has to and nothing else, whatever
+        the process before this one left there."""
+        try:
+            await self.sync_jumps(force=True)
+        except ServiceError as exc:
+            logger.warning("The jump lines were not written: %s", exc)
+
+    async def complete_setup(self, actor_user_id: int, probe: HostKeyProbe, via: JumpHost | None, *,
+                             on_stage: OnStage = nobody) -> PairingOutcome:
+        """:meth:`complete` without the second question: the host key was confirmed before the
+        installation and every session since was pinned to it. The relay is added when TCP or UDP
+        passes: the outcome's checks say which one does not."""
+        await self.users.require_superadmin(actor_user_id)
+        client = self._require_client()
+        async with self._lock:
+            pairing = await self._pending(probe.pairing_id)
+            await self._ensure_name_free(pairing.name)
+            paired = await self._pair(client, actor_user_id, pairing, probe, None, via, on_stage, partial=True)
+        return await self._paired(actor_user_id, pairing, probe, None, via, paired)
+
+    async def close_password_login(self, actor_user_id: int, relay_id: int) -> None:
+        """``sshd-keyonly``: what the relay's first deploy would do — root's password is of no use
+        over SSH from now on. The relay refuses it without a personal key and puts sshd back itself
+        when anything of it fails."""
+        await self.users.require_superadmin(actor_user_id)
+        relay = await self._require_managed(relay_id)
+        reply = await self._call(relay, "sshd-keyonly", timeout=90.0)
+        await self._audit(actor_user_id, "relay_sshd_keyonly", relay.id,
+                          {"name": relay.name, "ok": reply.ok, **({} if reply.ok else {"error": reply.error[:300]})})
+        if not reply.ok and unknown_request(reply):
+            raise RelayAgentError("агент relay устарел", key="relay_agent_outdated",
+                                  params={"name": relay.name, "version": agent_release(relay.agent)})
+        self._require_ok(reply, relay)
 
     # ── the agent ─────────────────────────────────────────────────────────────
 
@@ -2913,6 +3013,15 @@ class RelayService:
                 return key
         return None
 
+    async def keep_operator_key(self, actor_user_id: int, key: OperatorKey) -> None:
+        """Read, add and write the kept list under the lock: two superadmins adding keys at
+        once would each write back the list they read, and one key would drop out of it."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self._lock:
+            await self.relays.set_operator_ssh_keys(
+                [k.line for k in with_key(kept_keys(await self.relays.operator_ssh_keys()), key)]
+            )
+
     async def add_authorized_key(self, actor_user_id: int, relay_id: int, key: OperatorKey) -> AuthorizedKeyOutcome:
         """``authorized-key-add`` (the key on stdin): the agent checks the line again and
         appends it to root's authorized_keys — not twice. The key is then kept in the
@@ -2939,12 +3048,7 @@ class RelayService:
                                       params={"name": relay.name, "type": key.type, "bits": key.bits,
                                               "min": RSA_MIN_BITS, "error": reply.error[:300]})
             self._require_ok(reply, relay)
-        # Read, add and write the kept list under the lock: two superadmins adding keys at
-        # once would each write back the list they read, and one key would drop out of it.
-        async with self._lock:
-            await self.relays.set_operator_ssh_keys(
-                [k.line for k in with_key(kept_keys(await self.relays.operator_ssh_keys()), key)]
-            )
+        await self.keep_operator_key(actor_user_id, key)
         await self._status_after(actor_user_id, relay.id)
         fingerprint = data.get("fingerprint")
         return AuthorizedKeyOutcome(
@@ -3515,7 +3619,7 @@ class RelayService:
         if not force and written == (public, opens):
             return
         assert host.agent is not None
-        if not opens and written is None and not (host.agent.last_status or {}).get("jump"):
+        if not force and not opens and written is None and not (host.agent.last_status or {}).get("jump"):
             return
         reply = self._require_ok(await self._call(host, jump_request(public, opens), timeout=60.0), host)
         self._jump_written[host.id] = (public, opens)

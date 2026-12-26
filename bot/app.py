@@ -40,7 +40,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -48,6 +48,7 @@ from bot.details import DetailsMiddleware
 from bot.drift_views import host_alert_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.fleet_notifier import TelegramFleetScreen
+from bot.relay_setup_notifier import TelegramSetupScreen
 from bot.fleet_views import notice_keyboard as release_notice_keyboard, notice_text as release_notice_text
 from bot.messages import cap_telegram_html, send_html_or_plain
 from bot.progress import current_timer
@@ -143,6 +144,8 @@ from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
 from services.relay_access import RelayAccess
+from services.relay_setup import RelaySetup
+from services.relay_setup_ssh import RelaySetupClient
 from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
 from services.cert_coverage import CertCoverage, WildcardOffer
@@ -422,6 +425,9 @@ async def _build_app(
     relays_repo = RelayRepository(db)
     relay_catalog = RelayCatalog()
     relay_keys = RelayKeyStore()
+    # The jump key (next to the agent key): an external relay forwards it to the relays
+    # in Russia — every one of them while the DNS names point at a spare server.
+    relay_client = RelayAgentClient(ShellRunner(max_output_chars=200_000), relay_keys, jump_keys=jump_key_store())
     relay_service = RelayService(
         relays=relays_repo,
         users=user_service,
@@ -430,9 +436,7 @@ async def _build_app(
         catalog=relay_catalog,
         settings=settings,
         keys=relay_keys,
-        # The jump key (next to the agent key): an external relay forwards it to the relays
-        # in Russia — every one of them while the DNS names point at a spare server.
-        client=RelayAgentClient(ShellRunner(max_output_chars=200_000), relay_keys, jump_keys=jump_key_store()),
+        client=relay_client,
         source_root=Path(__file__).resolve().parents[1],
     )
     warn_legacy_relay_env(settings)
@@ -1294,7 +1298,7 @@ async def _build_app(
 
     # «⬆️ Обновить все серверы» (services/fleet.py, docs/fleet-update.md): the relays one after
     # another, main last; the notice of a new release of the bot.
-    async def _fleet_language(user_id: int) -> str | None:
+    async def _language_of(user_id: int) -> str | None:
         user = await users_repo.get_by_id(user_id)
         return user.language if user is not None else None
 
@@ -1302,7 +1306,14 @@ async def _build_app(
     fleet_service = FleetService(
         store=db, users=user_service, relays=relay_service, wizard=wizard_service, packages=packages_service,
         releases=BotReleases(lambda: checkout_of(checkout)[:2]), tracked=tracked_ops, audit=audit_service,
-        root=checkout, timer=current_timer(), language=_fleet_language,
+        root=checkout, timer=current_timer(), language=_language_of,
+    )
+    # «Добавить relay»: the bot logs in with the hoster's password or its own key and installs it
+    # (services/relay_setup.py, docs/relay.md «The bot installs a relay»).
+    relay_setup_service = RelaySetup(
+        store=db, users=user_service, relays=relay_service, access=relay_access, ssh=RelaySetupClient(relay_client, checkout),
+        tracked=tracked_ops, audit=audit_service, timer=current_timer(), locate=relay_failover_service.set_location,
+        dns=dns_service, language=_language_of,
     )
     packages_service.held = fleet_service.busy
     wizard_service.add_finish_listener(fleet_service.wizard_finished)
@@ -1456,6 +1467,7 @@ async def _build_app(
         ru_checks=ru_checks,
         relay_drill=relay_drill_service,
         relay_access=relay_access,
+        relay_setup=relay_setup_service,
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,
@@ -1583,6 +1595,8 @@ async def _build_app(
     # «⬆️ Обновить все серверы»: its one message; the main server's update is a step in it.
     fleet_screen = TelegramFleetScreen(bot, fleet_service)
     fleet_service.screen = fleet_screen.show
+    setup_screen = TelegramSetupScreen(bot, relay_setup_service)
+    relay_setup_service.screen, relay_setup_service.hand_over = setup_screen.show, setup_screen.hand_over
     wizard_notifier.elsewhere_moves, wizard_notifier.elsewhere_over = fleet_screen.wizard_progress, fleet_screen.wizard_finished
 
     async def _update_relay(actor: int, relay_id: int, tell: Tell) -> RelayEnd:
@@ -1680,6 +1694,7 @@ async def _build_app(
     # Before the relays: it answers the buttons of theirs that it replaced.
     dp.include_router(admin_servers.router)
     dp.include_router(admin_relays.router)
+    dp.include_router(admin_relay_setup.router)
     dp.include_router(admin_maintenance.router)
     dp.include_router(ssh_port.router)
     dp.include_router(relay_hardening.router)

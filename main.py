@@ -53,6 +53,7 @@ async def main() -> None:
     from bot.commands import publish_moderator_menus, setup_bot_commands
     from bot.fsm.ttl_storage import TTLMemoryStorage, fsm_cleanup_loop
     from bot.handlers.admin_bundles import runner as bundle_reconcile_runner
+    from bot.relay_setup_notifier import restore_setup
     from services.anomaly_detection import anomaly_detection_loop
     from services.backend_recovery import backend_recovery_loop
     from services.host_check import host_check_loop
@@ -289,6 +290,11 @@ async def main() -> None:
                     await services.fleet.resume()
                 except Exception:
                     logger.warning("Resuming the update of all servers failed", exc_info=True)
+            if services.relay_setup is not None:
+                try:
+                    await restore_setup(dp, bot, services.relay_setup)
+                except Exception:
+                    logger.warning("Resuming the installation of a relay failed", exc_info=True)
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:

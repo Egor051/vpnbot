@@ -92,6 +92,13 @@ class AdminRelayStates(StatesGroup):
     add_target = State()
     # «🔗 Подключить агент» when the main server's DNS name is not known.
     attach_target = State()
+    # Where the new relay stands, how the bot gets in (bot/handlers/admin_relay_setup.py)…
+    add_location = State()
+    add_way = State()
+    # …and what its own installation asks for: the address, the owner's key, the root password.
+    setup_address = State()
+    setup_key = State()
+    setup_password = State()
     # «🔌 Подключить»: the relay's SSH address.
     pair_address = State()
     # «🔢 Другой порт» when nobody reached that address: the port alone.

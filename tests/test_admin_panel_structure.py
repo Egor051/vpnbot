@@ -57,6 +57,7 @@ from bot.handlers import (
     admin_template_text,
     admin_maintenance,
     admin_modules,
+    admin_relay_setup,
     admin_relays,
     admin_resilience,
     admin_warp,
@@ -157,7 +158,8 @@ REPO = Path(__file__).resolve().parent.parent
 # Same order as bot/app.py (pinned by test_router_order_matches_app below).
 ROUTERS = [
     start, security, admin_miniapp, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
-    admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
+    admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_relay_setup,
+    admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, relay_watch, backend_buttons, ufw,
     admin_wizard, admin_fleet, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue, first_setup,
@@ -745,7 +747,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 # ── every admin handler checks the role ────────────────────────────────────────
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
-                 admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
+                 admin_warp_split_sources, admin_modules, admin_relays, admin_relay_setup, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}

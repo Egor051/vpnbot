@@ -111,6 +111,7 @@ COPY = "a text to be copied, or a preview of one"
 EXCEPTIONS: dict[str, tuple[int, str]] = {
     "bot/handlers/admin._send_pending_owner_key": (2, KEY),
     "bot/handlers/keys.trial_key_show": (1, KEY),
+    "bot/relay_setup_notifier.hand_over": (1, KEY),
     "services/trial_access._deliver_key_to_user": (2, KEY),
     "bot/handlers/admin_bundles.run_bulk": (1, "paused: the restarted bot goes on in this message"),
     "services/full_backup.tick": (1, "progress: the IP change after a restore starts, its result is a message of its own"),
