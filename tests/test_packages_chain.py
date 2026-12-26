@@ -21,7 +21,12 @@ from typing import Any
 import pytest
 from test_packages_service import ADMIN, CHECK, IN_WINDOW, STARTED, Meta, World, managed, run_status, summary
 
+from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
+from aiogram.methods import GetMe
 from bot.packages_report import PackagesReporter
+from bot.packages_views import progress_parts
+from bot.progress import render_steps
+from fake_timer import FakeTimer
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
 from services.packages import (
@@ -365,10 +370,18 @@ class Bot:
         self.can_edit = can_edit
         self.edits: list[tuple[int, str]] = []
         self.sent: list[tuple[int, str]] = []
+        self.calls = 0
+        self.raises: list[Exception] = []
+        self.hold: asyncio.Event | None = None
 
     async def edit_message_text(self, text: str, *, chat_id: int, message_id: int, reply_markup: Any = None) -> None:
+        self.calls += 1
         if not self.can_edit:
             raise RuntimeError("message to edit not found")
+        if self.raises:
+            raise self.raises.pop(0)
+        if self.hold is not None:
+            await self.hold.wait()
         self.edits.append((message_id, text))
 
     async def send_message(self, chat_id: int, text: str, reply_markup: Any = None, **_: Any) -> Any:
@@ -381,15 +394,153 @@ def rep(kind: str, **over: Any) -> RelayRunReport:
     return RelayRunReport(kind=kind, **{**base, **over})
 
 
-async def test_the_end_is_a_new_message_and_the_first_one_says_so() -> None:
+async def test_the_end_is_a_new_message_and_the_first_one_says_so(fake_timer: FakeTimer) -> None:
     bot = Bot()
     reporter = PackagesReporter(bot)  # type: ignore[arg-type]
     assert await reporter(rep("progress", run={"step": "upgrade", "done": 1, "planned": 9})) is None
+    await fake_timer.parked(1)
     assert [m for m, _ in bot.edits] == [20] and bot.sent == []
     assert await reporter(rep("done", run={"state": "ok", "installed": ["a"]})) == (10, 901)
     assert bot.edits[-1] == (20, t("packages_relay_ended", name="ru3", scope=t("packages_scope_all")))
     await reporter(rep("done", run={"state": "ok"}, last_here=False))
     assert len(bot.edits) == 2, "the next relay of the queue shows its progress there"
+
+
+def pictured(text: str) -> str:
+    """The icons of the steps, in order."""
+    return "".join(line[0] for line in text.splitlines() if line.startswith(("⚪", "🔄", "✅", "❌", "⏭")))
+
+
+async def test_between_two_answers_of_the_relay_only_the_stars_move(fake_timer: FakeTimer) -> None:
+    bot = Bot()
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
+    await reporter(rep("progress", run={"step": "starting"}, remaining=2))
+    await fake_timer.parked(1)
+    assert pictured(bot.edits[-1][1]) == "🔄⚪⚪⚪⚪⚪⚪" and bot.edits[-1][1].endswith("\n\n*\n\n" + t("packages_relay_remaining", n=2))
+    await reporter(rep("progress", run={"step": "upgrade", "done": 12, "planned": 46}))
+    assert len(bot.edits) == 1, "the answer shows in the next frame"
+    seen = []
+    for _ in range(5):  # 15 s: the service asks the relay once
+        await fake_timer.advance(3.0)
+        seen.append(bot.edits[-1][1].rsplit("\n", 1)[1])
+    assert seen == ["** 26%", "*** 26%", "**** 26%", "***** 26%", "****** 26%"]
+    assert pictured(bot.edits[-1][1]) == "✅✅✅🔄⚪⚪⚪" and " — 12/46" in bot.edits[-1][1]
+    assert {m for m, _ in bot.edits} == {20} and bot.sent == [] and fake_timer.waiting == 1
+    await reporter(rep("done", run={"state": "ok"}))
+
+
+async def test_the_queues_relays_follow_each_other_in_one_message(fake_timer: FakeTimer) -> None:
+    """A frame of the relay that is done is still on its way: neither its report nor the next relay's
+    first picture overtakes it."""
+    bot = Bot()
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
+    await reporter(rep("progress", run={"step": "upgrade"}, remaining=1, last_here=False))
+    await fake_timer.parked(1)
+    bot.hold = asyncio.Event()
+    await fake_timer.advance(3.0, settle=False)
+    while bot.calls < 2:
+        await asyncio.sleep(0)
+    ended = asyncio.create_task(reporter(rep("done", run={"state": "ok"}, remaining=1, last_here=False)))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert bot.sent == [] and len(bot.edits) == 1
+    bot.hold.set()
+    await ended
+    assert len(bot.edits) == 2 and len(bot.sent) == 1
+    await reporter(rep("progress", relay_id=5, relay="ru5", run={"step": "starting"}))
+    await fake_timer.parked(2)
+    assert "ru5" in bot.edits[-1][1] and fake_timer.waiting == 1, "one animation in the message"
+    await reporter(rep("done", relay_id=5, relay="ru5", run={"state": "ok"}))
+    assert bot.edits[-1] == (20, t("packages_relay_ended", name="ru5", scope=t("packages_scope_all")))
+    count = len(bot.edits)
+    await fake_timer.advance(9.0)
+    assert len(bot.edits) == count and fake_timer.waiting == 0
+
+
+async def test_an_unknown_end_stops_the_stars_and_says_so_there(fake_timer: FakeTimer) -> None:
+    bot = Bot()
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
+    await reporter(rep("progress", run={"step": "upgrade"}))
+    await fake_timer.parked(1)
+    await reporter(rep("lost", outcome="timeout", waiting=True))
+    text = bot.edits[-1][1]
+    assert pictured(text) == "✅✅✅🔄⚪⚪⚪" and text.endswith(t("packages_relay_waiting")) and "\n*" not in text
+    assert fake_timer.waiting == 0 and len(bot.sent) == 1
+
+
+@pytest.mark.parametrize("exc", [
+    pytest.param(TelegramNetworkError(method=GetMe(), message="timed out"), id="network"),
+    pytest.param(TelegramRetryAfter(method=GetMe(), message="flood", retry_after=5), id="flood")])
+async def test_no_frame_sends_a_message(fake_timer: FakeTimer, exc: Exception) -> None:
+    bot = Bot()
+    reporter = PackagesReporter(bot)  # type: ignore[arg-type]
+    bot.raises = [exc] * 3
+    await reporter(rep("progress", run={"step": "upgrade"}))
+    await fake_timer.parked(1)
+    for _ in range(8):
+        await fake_timer.advance(3.0)
+    assert bot.sent == [] and bot.edits
+    await reporter(rep("done", run={"state": "ok"}))
+    assert len(bot.sent) == 1
+
+
+async def test_a_start_that_broke_off_leaves_the_message_to_its_caller(fake_timer: FakeTimer, tmp_path: Path) -> None:
+    world = three(tmp_path)
+    bot = Bot()
+    world.svc.report = PackagesReporter(bot)  # type: ignore[arg-type]
+    world.relays.upgrade[3] = RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"):
+        await world.svc.start_relays(ADMIN, [3], "all", chat_id=10, message_id=20)
+    count = len(bot.edits)
+    await fake_timer.advance(9.0)
+    assert len(bot.edits) == count and fake_timer.waiting == 0 and bot.sent == []
+
+
+async def test_after_a_restart_the_message_moves_again(fake_timer: FakeTimer, tmp_path: Path) -> None:
+    """The bot restarted while a relay upgraded: the same message goes on, before the relay answers
+    — which it may not do for minutes."""
+    world = three(tmp_path)
+    bot = Bot()
+    world.svc.report = PackagesReporter(bot)  # type: ignore[arg-type]
+    down = asyncio.Event()
+
+    async def status(relay_id: int) -> dict[str, Any] | None:
+        await down.wait()
+        return run_status("ok", installed=["openssl"])
+
+    world.relays.packages_status = status  # type: ignore[method-assign]
+    await world.tracked.put(TrackedOp(kind=TRACK_KIND, target="3", started_at=STARTED, initiator=ADMIN, chat_id=10, message_id=20,
+                                      data={"scope": "all", "name": "ru3", "actor": ADMIN, "queue": []}))
+    assert await world.tracked.resume_on_startup() == 1
+    await fake_timer.parked(1)
+    assert bot.edits == [], "its last picture stays for a moment"
+    await fake_timer.advance(3.0)
+    await fake_timer.advance(3.0)
+    assert [text.rsplit("\n", 1)[1] for _, text in bot.edits] == ["*", "**"]
+    assert pictured(bot.edits[-1][1]) == "🔄" and {m for m, _ in bot.edits} == {20}
+    down.set()
+    await world.settle()
+    assert len(bot.sent) == 1 and bot.edits[-1][1] == t("packages_relay_ended", name="ru3", scope=t("packages_scope_all"))
+
+
+@pytest.mark.parametrize(("run", "icons"), [
+    pytest.param({}, "🔄", id="nothing_known"),
+    pytest.param({"state": "running", "started_at": 5}, "🔄", id="an_agent_without_steps"),
+    pytest.param({"step": "polishing"}, "🔄", id="a_step_of_a_newer_agent"),
+    pytest.param({"step": 7, "done": "many"}, "🔄", id="junk"),
+    pytest.param({"step": "starting"}, "🔄⚪⚪⚪⚪⚪⚪", id="starting"),
+    pytest.param({"step": "preflight", "repair": True}, "✅🔄⚪⚪⚪⚪⚪⚪", id="a_repair_to_come"),
+    pytest.param({"step": "repair", "repair": True, "repaired": []}, "✅✅🔄⚪⚪⚪⚪⚪", id="the_repair"),
+    pytest.param({"step": "preflight", "repair": True, "repaired": ["a"], "repair_rc": 0}, "✅✅🔄⚪⚪⚪⚪⚪", id="checked_again_after_it"),
+    pytest.param({"step": "upgrade", "done": 9, "planned": 4}, "✅✅✅🔄⚪⚪⚪", id="more_than_planned"),
+    pytest.param({"step": "recheck"}, "✅✅✅✅✅✅🔄", id="recheck"),
+    pytest.param({"step": "done"}, "✅✅✅✅✅✅✅", id="done"),
+])
+def test_what_a_relay_says_of_its_run_is_the_one_list(run: dict[str, Any], icons: str) -> None:
+    title, steps, footer = progress_parts(rep("progress", run=run))
+    text = render_steps(title, steps, tick=0, footer=footer)
+    assert pictured(text) == icons and "⏳" not in text
+    assert ("4/4" in text) == (run.get("planned") == 4)
 
 
 @pytest.mark.parametrize("can_edit", [True, False], ids=["edited", "sent_anew"])

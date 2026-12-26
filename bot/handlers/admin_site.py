@@ -32,6 +32,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working, reading
 from bot.site_views import (
     PAGES_PER_SCREEN,
     pages_keyboard,
@@ -42,8 +43,10 @@ from bot.site_views import (
     upload_text,
 )
 from bot.totp_gate import require_totp, still_elevated
+from bot.wizard_start import run_title, start_run
 from bot.wizard_views import mode_title, run_view
 from i18n import t
+from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
 from services.site import MAX_ARCHIVE_BYTES, SiteService, SiteStatus
 from services.wizard import WizardService
@@ -104,8 +107,9 @@ async def site_menu(callback: CallbackQuery, state: FSMContext, services: Servic
             return
         assert callback.from_user is not None
         await state.clear()
-        text, markup = await site_view(services, callback.from_user.id)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("site")):
+            text, markup = await site_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -143,9 +147,10 @@ async def site_upload(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         if not await require_totp(callback, state, services, action="wizard_site"):
             return
-        status, _ = await _status(services, callback.from_user.id)
-        await state.set_state(SiteStates.archive)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("site")):
+            status, _ = await _status(services, callback.from_user.id)
+        await state.set_state(SiteStates.archive)
         await safe_edit_message_text(callback.message, upload_text(status), reply_markup=upload_keyboard())
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -180,27 +185,26 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
             await message.answer(t("wizard_already_running", id=active.id, mode=h(mode_title(active.mode))),
                                  reply_markup=upload_keyboard())
             return
-        buffer = BytesIO()
-        await bot.download(document, destination=buffer)
         site = _site(services)
-        try:
-            # Up to 20 MB written and fsync'ed: off the event loop, which serves every user.
-            digest = await asyncio.to_thread(site.stage, buffer.getvalue())
-        except InvalidOperation as exc:
-            await message.answer(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", reply_markup=upload_keyboard())
-            return
-        await state.clear()
-        holder = await message.answer(t("site_upload_received", name=h(document.file_name or "archive"), digest=digest))
-        async with wizard.exclusive():
-            busy = await wizard.active()
-            if busy is not None:
-                site.discard_upload()
-                await safe_edit_message_text(holder, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
-                                             reply_markup=upload_keyboard())
+        steps = [("download", t("wizard_step_download")), ("check", t("site_step_check")), ("launch", t("wizard_step_launch"))]
+        async with working(message, run_title("site"), steps, reply=True) as view:
+            buffer = BytesIO()
+            await bot.download(document, destination=buffer)
+            view.start("check")
+            try:
+                # Up to 20 MB written and fsync'ed: off the event loop, which serves every user.
+                digest = await asyncio.to_thread(site.stage, buffer.getvalue())
+            except InvalidOperation as exc:
+                await view.result(f"{h(service_error_text(exc))}\n{t('cert_try_again')}", upload_keyboard())
                 return
-            run = await site.start(actor, "deploy", digest=digest, chat_id=holder.chat.id, message_id=holder.message_id)
-            text, markup = run_view(run, await wizard.snapshot(run.id))
-            await safe_edit_message_text(holder, text, reply_markup=markup)
+            await state.clear()
+            view.start("launch")
+
+            async def start(chat: int, message_id: int | None) -> WizardRun:
+                return await site.start(actor, "deploy", digest=digest, chat_id=chat, message_id=message_id)
+
+            if not await start_run(view, wizard, start, upload_keyboard()):
+                site.discard_upload()
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -220,7 +224,8 @@ async def site_revert(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         if not await require_totp(callback, state, services, action="wizard_site"):
             return
-        status, _ = await _status(services, callback.from_user.id)
+        async with reading(callback.message, run_title("site")):
+            status, _ = await _status(services, callback.from_user.id)
         if status is None or not status.revert_to:
             await safe_callback_answer(callback, t("site_nothing_to_revert"), show_alert=True)
             return

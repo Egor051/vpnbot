@@ -1333,6 +1333,8 @@ class PackagesService:
         assert self.relays is not None and self.tracked is not None
         relay_id = int(op.target)
         entry = _entry_of(op)
+        # Seen from the first moment: what comes before the relay's answer takes its time too.
+        await self._report_of(op, "progress", run={"step": "starting", "repair": entry.repair})
         if entry.actor is None:
             # The automatic chain (the maintenance window): each relay starts only while the
             # window is open and the mode still says so; the rest wait for the next window
@@ -1364,6 +1366,7 @@ class PackagesService:
                                   error=str(exc.params.get("error") or exc)[:300])
             return False
         except Exception:
+            await self._report_of(op, "progress", stopped=True)
             await self.tracked.drop(TRACK_KIND, op.target)
             raise
         started_at = started.get("started_at")
@@ -1458,6 +1461,8 @@ class PackagesService:
 
         result: FollowResult | None = None
         if op.data.get("unresolved") is not True:
+            if resumed:
+                await self._report_of(op, "progress")  # its message moves again before the relay answers
             result = await follow(
                 fetch, _steady(op, self.timer), timer=self.timer, interval=FOLLOW_INTERVAL,
                 limit=FOLLOW_LIMIT, start_grace=FOLLOW_START_GRACE, unreachable_limit=FOLLOW_UNREACHABLE_LIMIT,

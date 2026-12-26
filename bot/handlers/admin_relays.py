@@ -66,7 +66,7 @@ from bot.keyboards.admin_relays import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import STATES, ProgressMessage, steps_of
+from bot.progress import STATES, ProgressMessage, steps_of, working
 from bot.schedule_views import conflict_line
 from bot.stored_message import StoredMessage
 from bot.resilience import relays_list_line
@@ -263,6 +263,11 @@ async def _edit(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
+def _title(relay: Relay) -> str:
+    """The head of a relay's card, over the progress of what is done with it (bot/progress.py)."""
+    return t("relay_card_title", label=h(relay.label))
+
+
 async def _show_list(callback: CallbackQuery, services: Services, notice: str | None = None) -> None:
     assert callback.from_user is not None
     await _edit(callback, *await _list_screen(services, callback.from_user.id, notice))
@@ -451,8 +456,9 @@ async def relay_check_now(callback: CallbackQuery, services: Services) -> None:
         except NotFound:
             await _relay_gone(callback, services)
             return
-        await safe_callback_answer(callback, t("relay_check_running"))
-        probe = await services.relay_health.probe_now(relay)
+        await safe_callback_answer(callback)
+        async with working(callback.message, _title(relay), t("relay_work_check")):
+            probe = await services.relay_health.probe_now(relay)
         reason = _reason(services)
         notice = t(
             "relay_check_result",
@@ -549,9 +555,14 @@ async def relay_delete_execute(callback: CallbackQuery, state: FSMContext, servi
                 await safe_callback_answer(callback, t("relay_saved_short"))
                 await _show_card(callback, services, relay_id, t("relay_disabled_instead", label=h(relay.label)))
                 return
-            await safe_callback_answer(callback, t("relay_deleting"))
+            await safe_callback_answer(callback)
+            stages = [("uninstall", t("relay_work_uninstall"))] if managed and relay_side else []
+            stages += [("keys", t("relay_work_keys"))] if with_keys else []
+            stages.append(("record", t("relay_work_record")))
             try:
-                report = await services.relays.delete(actor, relay_id, with_keys=with_keys, relay_side=relay_side)
+                async with working(callback.message, _title(relay), stages, handled=(ServiceError,)) as view:
+                    report = await services.relays.delete(actor, relay_id, with_keys=with_keys, relay_side=relay_side,
+                                                          on_stage=view.stage)
             except ServiceError as exc:
                 if not relay_side or not _agent_failure(exc):
                     raise
@@ -1093,7 +1104,9 @@ async def _attach_if_running(callback: CallbackQuery, services: Services, relay_
     a restart of the bot, or by another session): this message follows it — nothing new
     starts, so no confirmation is asked. False when none runs."""
     assert callback.from_user is not None
-    running = await services.relays.running_deploy(callback.from_user.id, relay_id)
+    relay = await services.relays.get(callback.from_user.id, relay_id)
+    async with working(callback.message, _title(relay), t("relay_work_running")):
+        running = await services.relays.running_deploy(callback.from_user.id, relay_id)
     if running is None:
         return False
     await safe_callback_answer(callback, t("relay_update_attaching"))
@@ -1366,7 +1379,7 @@ async def _follow_deploy(
         raise asyncio.CancelledError  # the bot's own stop cut the session: nothing is drawn
     legacy_marker = "__legacy__"
     view.footer = footer or t("relay_update_detached" if confirmed else "relay_update_detached_checking")
-    await view.push(force=True)
+    await view.open()
 
     if run is not None:
         poller.run_seen = run
@@ -1487,7 +1500,7 @@ async def _relay_update_run(
             rollback = update_kind(attach) == "rollback"
             pinned = update_run(attach)
         view = _update_view(None, relay, rollback=rollback)
-        view.edit = screen.edit
+        view.edit, view.frame = screen.edit, screen.frame
         view.markup = _update_log_keyboard(relay_id)
         command = "rollback" if rollback else "update"
         started = int(time.time())
@@ -1519,7 +1532,7 @@ async def _relay_update_run(
                 poller.legacy_view()
             else:
                 view.start("preflight")
-            await view.push(force=True)
+            await view.open()
             polling = asyncio.create_task(poller.run()) if not poller.legacy else None
             try:
                 result = await _run_update(actor, services, view, poller, relay, rollback=rollback,
@@ -1607,7 +1620,7 @@ async def relay_agent_update_run(callback: CallbackQuery, state: FSMContext, ser
             resume=f"admin:relay:{relay_id}:ag:up:ok", back=f"admin:relay:{relay_id}", edit=safe_edit_message_text,
         ):
             return
-        await safe_callback_answer(callback, t("relay_agent_updating"))
+        await safe_callback_answer(callback)
         if await _relay_update_run(_message(callback), callback.from_user.id, relay_id, services) is None:
             await _answer_running(callback, relay_id)
     except Exception as exc:
@@ -1646,12 +1659,12 @@ async def relay_agent_rollback(callback: CallbackQuery, state: FSMContext, servi
         relay_id = _relay_id(callback.data)
         if await _answer_running(callback, relay_id):
             return
-        if await _attach_if_running(callback, services, relay_id):
-            return
         relay = await services.relays.get(callback.from_user.id, relay_id)
         if agent_older_than(relay.agent, AGENT_ROLLBACK):
             await safe_callback_answer(callback, t("relay_rollback_agent_old", version=agent_release(relay.agent)),
                                        show_alert=True)
+            return
+        if await _attach_if_running(callback, services, relay_id):
             return
         if not await require_totp_in_place(
             callback, state, services, action="relay_rollback", screen=_update_plan(relay, needs_code=True, rollback=True),
@@ -1684,7 +1697,7 @@ async def relay_agent_rollback_run(callback: CallbackQuery, state: FSMContext, s
             resume=f"admin:relay:{relay_id}:ag:rb:ok", back=f"admin:relay:{relay_id}", edit=safe_edit_message_text,
         ):
             return
-        await safe_callback_answer(callback, t("relay_agent_rolling_back"))
+        await safe_callback_answer(callback)
         if await _relay_update_run(_message(callback), callback.from_user.id, relay_id, services, rollback=True) is None:
             await _answer_running(callback, relay_id)
     except Exception as exc:
@@ -1719,7 +1732,10 @@ async def relay_agent_update_log(callback: CallbackQuery, services: Services) ->
         assert callback.from_user is not None and callback.data is not None
         relay_id = _relay_id(callback.data)
         relay = await services.relays.get(callback.from_user.id, relay_id)
-        got = await services.relays.update_log(callback.from_user.id, relay_id)
+        # A message of its own: under the button the update itself may be moving.
+        async with working(callback.message, _title(relay), t("relay_work_log"), reply=True) as view:
+            got = await services.relays.update_log(callback.from_user.id, relay_id)
+        await view.withdraw()
         if got is None:
             await safe_callback_answer(
                 callback, t("relay_update_log_old_agent", version=agent_release(relay.agent)), show_alert=True)
@@ -1749,7 +1765,8 @@ async def relay_via_hub_toggle(callback: CallbackQuery, state: FSMContext, servi
             if not await require_totp(callback, state, services, action="relay_edit"):
                 return
             try:
-                result = await services.relays.set_via_hub(callback.from_user.id, relay_id, not relay.via_hub)
+                async with working(callback.message, _title(relay), t("relay_work_via"), handled=(InvalidOperation, NotFound)):
+                    result = await services.relays.set_via_hub(callback.from_user.id, relay_id, not relay.via_hub)
             except InvalidOperation as exc:
                 await _refuse_on_card(callback, services, relay_id, service_error_text(exc))
                 return
@@ -1776,9 +1793,11 @@ async def relay_input_confirm(callback: CallbackQuery, state: FSMContext, servic
         relay_id = _relay_id(callback.data)
         if not await require_totp(callback, state, services, action="relay_edit"):
             return
-        await safe_callback_answer(callback, t("relay_input_confirming"))
+        await safe_callback_answer(callback)
         try:
-            reply = await services.relays.confirm_input(callback.from_user.id, relay_id)
+            relay = await services.relays.get(callback.from_user.id, relay_id)
+            async with working(callback.message, _title(relay), t("relay_work_input"), handled=(ServiceError,)):
+                reply = await services.relays.confirm_input(callback.from_user.id, relay_id)
             status = str(reply.payload.get("input_status") or "—")
             notice = t("relay_input_confirmed", status=h(say(status)))
         except NotFound:
@@ -1863,18 +1882,17 @@ async def relay_agent_forward_input(message: Message, state: FSMContext, service
         except InvalidOperation as exc:
             await _retry(message, exc, f"admin:relay:{relay_id}")
             return
-        progress = await message.answer(t("relay_agent_applying"))
-        try:
-            await services.relays.change_forward(
-                message.from_user.id, relay_id, target_host=target,
-                tcp=tcp or format_ports(agent.tcp_ports), udp=udp or format_ports(agent.udp_ports),
-            )
-            notice = t("relay_agent_forward_done")
-        except ServiceError as exc:
-            notice = t("relay_agent_forward_failed", error=h(service_error_text(exc)))
+        async with working(message, _title(relay), t("relay_work_forward"), reply=True) as view:
+            try:
+                await services.relays.change_forward(
+                    message.from_user.id, relay_id, target_host=target,
+                    tcp=tcp or format_ports(agent.tcp_ports), udp=udp or format_ports(agent.udp_ports),
+                )
+                notice = t("relay_agent_forward_done")
+            except ServiceError as exc:
+                notice = t("relay_agent_forward_failed", error=h(service_error_text(exc)))
         await state.clear()
-        text, markup = await _card_screen(services, message.from_user.id, relay_id, notice)
-        await safe_edit_message_text(progress, text, reply_markup=markup)
+        await view.result(*await _card_screen(services, message.from_user.id, relay_id, notice))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -1938,20 +1956,18 @@ async def relay_ssh_key_input(message: Message, state: FSMContext, services: Ser
             await _retry(message, exc, f"admin:relay:{relay_id}")
             return
         relay = await services.relays.get(message.from_user.id, relay_id)
-        progress = await message.answer(t("relay_ssh_key_working", name=h(relay.name)))
-        try:
-            outcome = await services.relays.add_authorized_key(message.from_user.id, relay_id, key)
-        except ServiceError as exc:
-            await state.clear()
-            await safe_edit_message_text(progress, t("relay_ssh_key_failed", error=h(service_error_text(exc))),
-                                         reply_markup=relay_back_keyboard(relay_id))
-            return
+        async with working(message, _title(relay), t("relay_work_ssh_key"), reply=True) as view:
+            try:
+                outcome = await services.relays.add_authorized_key(message.from_user.id, relay_id, key)
+            except ServiceError as exc:
+                await state.clear()
+                await view.result(t("relay_ssh_key_failed", error=h(service_error_text(exc))), relay_back_keyboard(relay_id))
+                return
         await state.clear()
         others = any(r.id != relay_id for r in await services.relays.managed(message.from_user.id))
-        await safe_edit_message_text(progress, _ssh_key_result_text(outcome.relay.name, outcome.added,
-                                                                    outcome.fingerprint, key.label, key.bits,
-                                                                    outcome.personal_keys),
-                                     reply_markup=relay_ssh_key_done_keyboard(relay_id, key.tag, others=others))
+        await view.result(_ssh_key_result_text(outcome.relay.name, outcome.added, outcome.fingerprint, key.label, key.bits,
+                                               outcome.personal_keys),
+                          relay_ssh_key_done_keyboard(relay_id, key.tag, others=others))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -1989,14 +2005,15 @@ async def relay_ssh_key_all(callback: CallbackQuery, state: FSMContext, services
             await safe_callback_answer(callback, t("relay_ssh_key_stale"), show_alert=True)
             return
         await safe_callback_answer(callback)
-        await _edit(callback, t("relay_ssh_key_all_working", fingerprint=code(key.fingerprint)),
-                    InlineKeyboardMarkup(inline_keyboard=[]))
+        title = t("relay_ssh_key_all_title", fingerprint=code(key.fingerprint))
         try:
-            pushes = await services.relays.add_authorized_key_everywhere(actor, key, skip_relay_id=relay_id)
+            async with working(callback.message, title, [("relays", t("relay_work_ssh_key_all"))], handled=(Exception,)) as view:
+                pushes = await services.relays.add_authorized_key_everywhere(actor, key, skip_relay_id=relay_id,
+                                                                             on_stage=view.stage)
         except Exception as exc:
             await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
             return
-        lines = [t("relay_ssh_key_all_title", fingerprint=code(key.fingerprint))]
+        lines = [title]
         lines.extend(_ssh_key_push_line(push) for push in pushes)
         if not pushes:
             lines.append(t("relay_ssh_key_all_none"))
@@ -2091,14 +2108,13 @@ async def relay_reboot_input(message: Message, state: FSMContext, services: Serv
             await _retry(message, exc, f"admin:relay:{relay_id}:ag:rbt")
             return
         relay = await services.relays.get(message.from_user.id, relay_id)
-        progress = await message.answer(t("relay_reboot_working", name=h(relay.name)))
-        try:
-            outcome = await services.relays.set_reboot_offset(message.from_user.id, relay_id, minutes)
-        except ServiceError as exc:
-            await state.clear()
-            await safe_edit_message_text(progress, t("relay_reboot_failed", error=h(service_error_text(exc))),
-                                         reply_markup=relay_back_keyboard(relay_id))
-            return
+        async with working(message, _title(relay), t("relay_work_reboot"), reply=True) as view:
+            try:
+                outcome = await services.relays.set_reboot_offset(message.from_user.id, relay_id, minutes)
+            except ServiceError as exc:
+                await state.clear()
+                await view.result(t("relay_reboot_failed", error=h(service_error_text(exc))), relay_back_keyboard(relay_id))
+                return
         await state.clear()
         lines = [t("relay_reboot_done", name=h(outcome.relay.name), time=reboot_clock(minutes), minutes=minutes,
                    days=reboot_days(minutes))]
@@ -2107,7 +2123,7 @@ async def relay_reboot_input(message: Message, state: FSMContext, services: Serv
         elif outcome.reboot is not None and outcome.reboot.next_run is not None:
             lines.append(t("relay_reboot_done_next", next=h(format_next(outcome.reboot.next_run) or "")))
         lines += await _window_conflict(services)
-        await safe_edit_message_text(progress, "\n".join(lines), reply_markup=relay_back_keyboard(relay_id))
+        await view.result("\n".join(lines), relay_back_keyboard(relay_id))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -2144,13 +2160,14 @@ async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services
         if not await require_totp(callback, state, services, action="relay_reboot"):
             return
         await safe_callback_answer(callback)
-        await _edit(callback, t("relay_reboot_auto_working"), InlineKeyboardMarkup(inline_keyboard=[]))
+        title = t("relay_reboot_auto_title", main=reboot_clock(0))
         try:
-            pushes = await services.relays.auto_reboot_offsets(callback.from_user.id)
+            async with working(callback.message, title, [("relays", t("relay_work_reboot_all"))], handled=(Exception,)) as view:
+                pushes = await services.relays.auto_reboot_offsets(callback.from_user.id, on_stage=view.stage)
         except Exception as exc:
             await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
             return
-        lines = [t("relay_reboot_auto_title", main=reboot_clock(0))]
+        lines = [title]
         lines.extend(_reboot_push_line(push) for push in pushes)
         if not pushes:
             lines.append(t("relay_reboot_auto_none"))
@@ -2196,9 +2213,14 @@ async def relay_detach_execute(callback: CallbackQuery, state: FSMContext, servi
             allowed = await require_totp(callback, state, services, action="relay_detach")
         if not allowed:
             return
-        await safe_callback_answer(callback, t("relay_detaching"))
+        await safe_callback_answer(callback)
+        stages = [("uninstall", t("relay_work_uninstall"))] if uninstall else []
+        stages.append(("record", t("relay_work_detach")))
         try:
-            report = await services.relays.detach_agent(callback.from_user.id, relay_id, uninstall=uninstall)
+            relay = await services.relays.get(callback.from_user.id, relay_id)
+            async with working(callback.message, _title(relay), stages, handled=(ServiceError,)) as view:
+                report = await services.relays.detach_agent(callback.from_user.id, relay_id, uninstall=uninstall,
+                                                            on_stage=view.stage)
         except NotFound:
             await _show_card(callback, services, relay_id)
             return
@@ -2311,21 +2333,16 @@ async def relay_connect_address(message: Message, state: FSMContext, services: S
         if not await still_elevated(services, message.from_user.id):
             await _reauth(message, state)
             return
-        progress = await message.answer(t("relay_host_key_probing"))
-        try:
-            probe = await services.relays.probe_host_key(message.from_user.id, pairing_id, message.text or "")
-        except ServiceError as exc:
-            await safe_edit_message_text(
-                progress,
-                t("relay_connect_failed", error=h(service_error_text(exc))),
-                reply_markup=pairing_retry_keyboard(pairing_id),
-            )
-            return
+        async with working(message, t("relay_connect_title"), t("relay_work_host_key"), reply=True) as view:
+            try:
+                probe = await services.relays.probe_host_key(message.from_user.id, pairing_id, message.text or "")
+            except ServiceError as exc:
+                await view.result(t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id))
+                return
         await state.clear()
-        await safe_edit_message_text(
-            progress,
+        await view.result(
             t("relay_host_key_check", ssh=code(f"{probe.ssh_host}:{probe.ssh_port}"), fingerprint=code(probe.fingerprint)),
-            reply_markup=host_key_keyboard(pairing_id, probe.tag),
+            host_key_keyboard(pairing_id, probe.tag),
         )
     except Exception as exc:
         await answer_message_error(message, exc)
@@ -2349,9 +2366,10 @@ async def relay_host_key_confirm(callback: CallbackQuery, state: FSMContext, ser
         if not await require_totp(callback, state, services, action="relay_connect"):
             return
         await safe_callback_answer(callback)
-        await _edit(callback, t("relay_connecting"), InlineKeyboardMarkup(inline_keyboard=[]))
+        stages = [(key, t(f"relay_work_{key}")) for key in ("hello", "checks", "setup")]
         try:
-            outcome = await services.relays.complete(callback.from_user.id, pairing_id, confirmed=tag)
+            async with working(callback.message, t("relay_connect_title"), stages, handled=(Exception,)) as view:
+                outcome = await services.relays.complete(callback.from_user.id, pairing_id, confirmed=tag, on_stage=view.stage)
         except PairingCheckFailed as exc:
             await _edit(
                 callback, t("relay_check_failed_pairing", checks=h(exc.checks.said())), pairing_retry_keyboard(pairing_id)

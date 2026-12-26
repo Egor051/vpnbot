@@ -17,6 +17,7 @@ from services.audit import AuditService
 from services.errors import InvalidOperation, InvalidTransition, NotFound
 from services.notices import with_ok
 from services.users import UserService
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +114,10 @@ class AnnouncementService:
         from_chat_id: int,
         message_id: int,
         recipient_filter: RecipientFilter | None = None,
+        on_stage: OnStage = nobody,
     ) -> AnnouncementResult:
-        """Broadcast a message to the (optionally segmented) recipients and return the result."""
+        """Broadcast a message to the (optionally segmented) recipients and return the result.
+        *on_stage*: ``send``, the recipients counted."""
         await self.users.require_superadmin(actor_user_id)
         if self.announcements is None:
             return await self._send_without_ledger(
@@ -133,7 +136,8 @@ class AnnouncementService:
             now=self._now(),
             recipient_filter=recipient_filter,
         )
-        return await self.resume_batch(actor_user_id=actor_user_id, bot=bot, announcement_id=batch.id, retry_failed=False)
+        return await self.resume_batch(actor_user_id=actor_user_id, bot=bot, announcement_id=batch.id, retry_failed=False,
+                                       on_stage=on_stage)
 
     async def send_text_to_all(
         self,
@@ -141,6 +145,7 @@ class AnnouncementService:
         actor_user_id: int,
         bot: Bot,
         text: str,
+        on_stage: OnStage = nobody,
     ) -> AnnouncementResult:
         """Broadcast a generated text message to all eligible recipients.
 
@@ -148,9 +153,10 @@ class AnnouncementService:
         freshly generated ``text`` — used for system notifications such as the
         maintenance-mode on/off banners. It reuses the same keyset pagination,
         rate-limiting and ``TelegramRetryAfter`` handling, but is best-effort
-        (no announcement ledger / resume support).
+        (no announcement ledger / resume support). *on_stage*: ``send``, counted.
         """
         await self.users.require_superadmin(actor_user_id)
+        expected = await self.users_repo.count_announcement_recipients()
         total = 0
         success = 0
         failed = 0
@@ -164,6 +170,7 @@ class AnnouncementService:
             if not recipients:
                 break
             for recipient in recipients:
+                on_stage("send", min(total, expected), expected)
                 last_seen_id = recipient.telegram_user_id
                 total += 1
                 target_id = recipient.telegram_user_id
@@ -221,8 +228,10 @@ class AnnouncementService:
         bot: Bot,
         announcement_id: int,
         retry_failed: bool = True,
+        on_stage: OnStage = nobody,
     ) -> AnnouncementResult:
-        """Resume sending an unfinished announcement batch and return the delivery result."""
+        """Resume sending an unfinished announcement batch and return the delivery result.
+        *on_stage*: ``send``, the recipients counted."""
         await self.users.require_superadmin(actor_user_id)
         if self.announcements is None:
             raise RuntimeError("Announcement ledger is not configured")
@@ -235,7 +244,7 @@ class AnnouncementService:
             raise InvalidOperation("Объявление уже завершено", key="err_announcement_finished")
         if batch.status not in {"pending", "sending", "failed", "scheduled"}:
             raise InvalidOperation("Объявление нельзя возобновить в текущем статусе", key="err_announcement_resume_state")
-        return await self._send_batch(bot=bot, batch=batch, retry_failed=retry_failed)
+        return await self._send_batch(bot=bot, batch=batch, retry_failed=retry_failed, on_stage=on_stage)
 
     async def schedule_to_all(
         self,
@@ -385,14 +394,16 @@ class AnnouncementService:
             self._batch_locks[announcement_id] = lock
         return lock
 
-    async def _send_batch(self, *, bot: Bot, batch: AnnouncementBatch, retry_failed: bool) -> AnnouncementResult:
+    async def _send_batch(self, *, bot: Bot, batch: AnnouncementBatch, retry_failed: bool,
+                          on_stage: OnStage = nobody) -> AnnouncementResult:
         # Serialise all sends for this batch so a scheduled-due run and a manual
         # resume (or two resumes) can never both be inside the send loop at once
         # and double-deliver.
         async with self._batch_lock(batch.id):
-            return await self._send_batch_locked(bot=bot, batch=batch, retry_failed=retry_failed)
+            return await self._send_batch_locked(bot=bot, batch=batch, retry_failed=retry_failed, on_stage=on_stage)
 
-    async def _send_batch_locked(self, *, bot: Bot, batch: AnnouncementBatch, retry_failed: bool) -> AnnouncementResult:
+    async def _send_batch_locked(self, *, bot: Bot, batch: AnnouncementBatch, retry_failed: bool,
+                                 on_stage: OnStage = nobody) -> AnnouncementResult:
         if self.announcements is None:
             raise RuntimeError("Announcement ledger is not configured")
         now = self._now()
@@ -400,6 +411,9 @@ class AnnouncementService:
         if await self._batch_cancelled(batch.id):
             return await self._cancelled_ledger_result(batch.id, last_seen_id=None)
         last_seen_id = 0
+        # Those an earlier send dealt with count as done; from the ledger: the batch's own counters
+        # are written when a send ends, and one cut short by a restart left none.
+        done = batch.total_count - await self.announcements.count_waiting(batch.id, retry_failed=retry_failed)
         try:
             while True:
                 if await self._batch_cancelled(batch.id):
@@ -415,6 +429,8 @@ class AnnouncementService:
                 for delivery in deliveries:
                     if await self._batch_cancelled(batch.id):
                         return await self._cancelled_ledger_result(batch.id, last_seen_id=last_seen_id or None)
+                    on_stage("send", min(done, batch.total_count), batch.total_count)
+                    done += 1
                     last_seen_id = delivery.user_id
                     now = self._now()
                     if delivery.user_id <= 0:

@@ -532,7 +532,8 @@ async def test_a_refused_relay_is_reported_and_the_next_goes_on(tmp_path: Path) 
     await world.svc.start_relays(ADMIN, [3, 5], "security", chat_id=10, message_id=20)
     await world.settle()
     kinds = [(r.kind, r.relay) for r in world.reports]
-    assert kinds[0] == ("refused", "ru3") and world.reports[0].reason == "dns" and world.reports[0].remaining == 1
+    refused = world.reports[1]
+    assert kinds[:2] == [("progress", "ru3"), ("refused", "ru3")] and refused.reason == "dns" and refused.remaining == 1
     assert ("progress", "ru5") in kinds and kinds[-1] == ("done", "ru5")
     assert world.reports[-1].run["installed"] == ["openssl", "libssl3"] and world.reports[-1].chat_id == 10
     done = [r for r in world.audit.rows if r["action"] == "relay_packages_done"]

@@ -261,7 +261,7 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
                        "upstream", "rolled_back", "failed", "timeout", "oom_killed", "stalled")),
     "deploy_warn": ("scripts/deploy.sh", "Обновление бота и relay: предупреждения",
                     ("upstream_preexisting", "flaky_tests", "tests_unlimited", "conntrack_missing", "no_personal_key")),
-    "packages_step": ("scripts/vpn-pkg-update", "Отчёт по пакетам relay: «{relay} ({scope}): <шаг> — 25/25»",
+    "packages_step": ("scripts/vpn-pkg-update", "Прогресс обновления пакетов relay: «🔄 <шаг> — 12/46»",
                       ("starting", "preflight", "repair", "update", "upgrade", "restart", "after", "recheck", "done")),
     "packages_fail": ("scripts/vpn-pkg-update", "Отчёт по пакетам relay: «не удалось — <причина>»",
                       ("unit", "apt_update", "apt_simulate", "apt_failed", "dpkg_lock", "dpkg_audit", "disk", "disk:boot",
