@@ -12,13 +12,14 @@ is kept nowhere.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import ipaddress
 import json
 import logging
 import time
 import weakref
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -144,6 +145,23 @@ class MainWatchService:
                     self._later(owed=True)
                     raise
         return await self.view(actor_user_id, relay_id)
+
+    @contextlib.asynccontextmanager
+    async def leaving(self, relay_id: int) -> AsyncIterator[None]:
+        """The bot forgets the relay's agent (services/relays.py ``detach_agent``): from the token's
+        deletion there to the record's here nothing gives it one again, and an agent it gets later does
+        not watch unasked. An agent that stays after all watches as before."""
+        async with self._turn(relay_id):
+            on = relay_id in await self.chosen()
+            if on:
+                await self._choose(relay_id, False)
+            try:
+                yield
+            except BaseException:
+                if on:
+                    await self._choose(relay_id, True)
+                    self.poke()
+                raise
 
     # ---------------------------------------------------------------- what a relay is told
     async def _config(self, relay: Relay) -> dict[str, Any] | None:
