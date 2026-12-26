@@ -13,6 +13,7 @@ from bot import nav
 from bot.param_views import run_changes, run_end
 from bot.drift_views import drift_end, drift_end_rows, ssh_rows, stopped_rows, stopped_text
 from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
+from bot.details import split_details
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
@@ -50,37 +51,28 @@ def state_label(state: str) -> str:
     return f"{STATE_ICONS.get(state, '•')} {t(f'wizard_state_{state}')}"
 
 
-def _current_step(snap: StatusSnapshot | None) -> str:
-    """The step a run is in, as the reader names it: the deploy's step («тесты»), else
-    the helper's (plan / apply / verify / rollback); "" before the first marker."""
-    if snap is None:
-        return ""
-    progress = snap.deploy_progress
-    step = progress.get("step") if isinstance(progress, dict) else None
-    if isinstance(step, str) and step in DEPLOY_STEPS:
-        return t(f"deploy_step_{step}")
-    return t(f"wizard_step_{snap.step}") if snap.step in STEP_ORDER else ""
+def _nothing_to_take_back(run: WizardRun) -> bool:
+    """A repair that only starts something again: its «откат» changes nothing and is not shown."""
+    return run.mode == "repair" and run.params.get("action") not in ("perms", "helpers", "safe")
 
 
-def run_state_label(run: WizardRun, snap: StatusSnapshot | None) -> str:
-    """«Состояние:» as it IS: a plan waiting for its confirmation, running (and in which
-    step), or how it ended — never «план» once the run has started moving."""
-    if not run.active:
-        if run.mode == "repair" and run.state == "rolled_back" and run.params.get("action") not in ("perms", "helpers", "safe"):
-            return state_label("failed")  # there was nothing to take back
-        return state_label(run.state)
-    if run.state == "planned" and run.plan_ready:
-        return state_label("planned")
-    step = _current_step(snap)
-    label = f"{STATE_ICONS['running']} {t('wizard_state_running')}"
-    return f"{label} ({t('wizard_state_step', step=h(step))})" if step else label
+def run_state_label(run: WizardRun) -> str:
+    """How a run ended."""
+    return state_label("failed" if run.state == "rolled_back" and _nothing_to_take_back(run) else run.state)
 
 
-def header(run: WizardRun, snap: StatusSnapshot | None = None) -> str:
+def header(run: WizardRun) -> str:
+    """The run and its state: a plan waiting for its confirmation, or how it ended."""
     who = t("wizard_origin_scheduled") if run.origin == "scheduled" else ""
-    return t("wizard_run_header", mode=h(mode_title(run.mode)), id=run.id, state=run_state_label(run, snap)) + (
+    return t("wizard_run_header", mode=h(mode_title(run.mode)), id=run.id, state=run_state_label(run)) + (
         f"\n{who}" if who else ""
     )
+
+
+def running_header(run: WizardRun) -> str:
+    """The run while it moves: no state line — the steps below say where it is."""
+    who = t("wizard_origin_scheduled") if run.origin == "scheduled" else ""
+    return t("wizard_run_title", mode=h(mode_title(run.mode)), id=run.id) + (f"\n{who}" if who else "")
 
 
 def update_plan_text(*, needs_code: bool = False) -> str:
@@ -97,12 +89,6 @@ def update_confirm_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=t("btn_relay_update_confirm"), callback_data="wiz:go:update")],
         [InlineKeyboardButton(text=t("btn_wizard_cancel"), callback_data="wiz:menu")],
     ])
-
-
-def _steps_line(snap: StatusSnapshot) -> str:
-    marks = {"start": "⏳", "ok": "✅", "fail": "❌"}
-    parts = [f"{marks.get(snap.step_states[s], '•')} {h(t(f'wizard_step_{s}'))}" for s in STEP_ORDER if s in snap.step_states]
-    return " · ".join(parts)
 
 
 def deploy_steps_view(snap: StatusSnapshot | None, *, phase1_only: bool = False) -> list[Step]:
@@ -137,48 +123,134 @@ def deploy_steps_view(snap: StatusSnapshot | None, *, phase1_only: bool = False)
     return steps
 
 
-def helper_steps_view(snap: StatusSnapshot | None, *, closed: str | None = None) -> list[Step]:
-    """A mode helper's own steps (``steps`` events: «📦 Установить протокол»), labelled
-    ``install_step_<key>``. *closed* (the run's final state): a step still ⚪/🔄 of a run
-    that succeeded is ✅ — it had nothing to do — and 🔄 of one that failed goes back to ⚪."""
-    if snap is None or not snap.helper_steps:
+def _helper_step_title(key: str) -> str:
+    # The packages' steps are the engine's own (scripts/vpn-pkg-update), named as in a relay's run.
+    return t(f"say_packages_step_{key.removeprefix('pkg_')}") if key.startswith("pkg_") else t(f"install_step_{key}")
+
+
+def helper_steps_view(snap: StatusSnapshot | None) -> list[Step]:
+    """A mode helper's own steps (``steps`` events), labelled ``install_step_<key>``, with
+    the counter of a countable one."""
+    if snap is None:
         return []
-    steps = [Step(key=k, title=t(f"install_step_{k}"), state=v) for k, v in snap.helper_steps.items()]
-    if closed is not None:
-        for step in steps:
-            if step.state == "run":
-                step.state = "ok" if closed == "succeeded" else "wait"
+    steps = [Step(key=k, title=_helper_step_title(k), state=v) for k, v in snap.helper_steps.items()]
+    for step in steps:
+        step.done, step.total = snap.helper_counts.get(step.key, (None, None))
     return steps
 
 
-def progress_text(run: WizardRun, snap: StatusSnapshot) -> str:
-    if snap.helper_steps and run.phase == "execute":
-        # The helper's steps, the activity line moving with every new event.
-        head = "\n".join([header(run, snap), *run_changes(snap.settings)])
-        body = render_steps(head, helper_steps_view(snap), tick=snap.events)
-        minutes = ssh_question(snap)
-        return body if minutes is None else body + "\n\n" + t("drift_ssh_ask", minutes=minutes)
-    if run.mode in DEPLOY_MODES and (run.mode == "update" or snap.deploy_progress is not None):
-        # The deploy's own steps (all of them: the plan's CHECK is the run's first
-        # half), the activity line moving with every new event. «↩️ Откатить версию»: once
-        # deploy.sh runs (its listing plan has no deploy steps).
-        body = render_steps(header(run, snap), deploy_steps_view(snap), tick=snap.events)
-        return body + "\n\n" + t("wizard_update_restart_note")
-    lines = [header(run, snap)]
-    steps = _steps_line(snap)
-    if steps:
-        lines.append(steps)
-    if snap.progress:
-        lines.append("")
-        lines.extend(f"• {h(say(p))}" for p in snap.progress[-6:])
-    if run.mode == "update" and run.phase == "execute":
-        lines += ["", t("wizard_update_restart_note")]
-    return "\n".join(lines)
+# A read-only mode starts at once: its steps before its helper has said anything.
+_READ_ONLY_STEPS = {
+    "selfcheck": ("checks",),
+    "postboot": ("checks",),
+    "dump": ("dump_versions", "dump_checkout", "dump_units", "dump_logs"),
+    "backup": ("backup_snapshot", "backup_check"),
+}
+# The helpers whose own steps end with what apply does: the check after them is a step too.
+_CHECKED_APART = frozenset({"protocol", "site"})
+_STEP_MARKS = {"start": "run", "ok": "ok", "fail": "fail"}
+
+
+def _phase_step(name: str, snap: StatusSnapshot) -> Step:
+    """plan / apply / verify / rollback of the helper as a step."""
+    return Step(name, t(f"wizard_step_{name}"), _STEP_MARKS.get(snap.step_states.get(name, ""), "wait"))
+
+
+def _phase_steps(run: WizardRun, snap: StatusSnapshot) -> list[Step]:
+    """A mode that reports no steps of its own (yet): план → применение → проверка."""
+    if run.mode in _READ_ONLY_STEPS:
+        steps = [Step(key, _helper_step_title(key)) for key in _READ_ONLY_STEPS[run.mode]]
+        steps[0].state = "run" if snap.step_states.get("apply") == "start" else "wait"
+        if snap.step_states.get("apply") == "ok":  # a helper of the release before
+            for step in steps:
+                step.state = "ok"
+        return steps
+    names: tuple[str, ...] = ("plan", "apply", "verify")
+    if run.mode == "packages" and run.params.get("check") == "1":
+        names = ("plan",)  # «🔄 Проверить сейчас»: nothing is applied
+    steps = [_phase_step(name, snap) for name in names]
+    if run.phase == "execute" and steps[0].key == "plan":
+        steps[0].state = "ok"
+    return steps
+
+
+def run_steps(run: WizardRun, snap: StatusSnapshot) -> list[Step]:
+    """The ONE list of a run, whatever its mode — while it moves and in its report: the deploy's
+    steps, the helper's own ones, or the phases of the run. «откат» is there only once it began."""
+    deploy = run.mode in DEPLOY_MODES and (
+        run.mode == "update" or snap.deploy_progress is not None or snap.earlier_deploy_progress is not None)
+    if deploy:
+        steps = deploy_steps_view(snap)
+    elif snap.helper_steps and run.phase == "execute":
+        steps = helper_steps_view(snap)
+        verify = snap.step_states.get("verify")
+        if run.mode in _CHECKED_APART or (verify == "fail" and all(step.state == "ok" for step in steps)):
+            steps.append(_phase_step("verify", snap))
+    else:
+        steps = _phase_steps(run, snap)
+    if run.state in ("failed", "rolled_back") or "fail" in snap.step_states.values():
+        _mark_failed(steps, snap.deploy_failure.step if deploy and snap.deploy_failure is not None else "", guess=not deploy)
+    for step in steps:
+        if step.state == "run" and snap.note:
+            # A line the bot does not know (a newer helper's) is no failure: it is left out.
+            said, unknown = split_details(say(snap.note))
+            step.note = "" if unknown else said
+    mode = MODES.get(run.mode)
+    if "rollback" in snap.step_states and not deploy and not (mode is not None and mode.read_only) and not _nothing_to_take_back(run):
+        steps.append(_phase_step("rollback", snap))
+    return steps
+
+
+def _mark_failed(steps: list[Step], failed: str, *, guess: bool) -> None:
+    """The step a run stopped in is ❌ — the one its result names, else the one that ran — and
+    those after it never run. *guess*: none ran, then the first one still waiting was next (a
+    deploy says nothing then: its report tells that the step is unknown)."""
+    if not any(step.state == "fail" for step in steps):
+        named = [step for step in steps if step.key == failed]
+        stopped = named or [step for step in steps if step.state == "run"][-1:] or (
+            [step for step in steps if step.state == "wait"][:1] if guess else [])
+        for step in stopped:
+            step.state, step.note = "fail", ""
+        if named:  # the deploy got through everything before it
+            for step in steps[:steps.index(named[0])]:
+                if step.state in ("wait", "run"):
+                    step.state = "ok"
+    for step in steps:
+        if step.state in ("wait", "run"):
+            step.state = "skip"
+
+
+def closed_steps(run: WizardRun, snap: StatusSnapshot) -> list[Step]:
+    """:func:`run_steps` of a run that ended: every step is ✅, ❌ or ⏭."""
+    steps = run_steps(run, snap)
+    for step in steps:
+        step.note = ""
+        if step.state == "run":
+            step.state = "ok"
+        elif step.state == "wait":
+            # A deploy that went well did all of it; another list names what was not needed.
+            step.state = "ok" if run.mode in DEPLOY_MODES and run.phase == "execute" else "skip"
+    return steps
+
+
+def progress_view(run: WizardRun, snap: StatusSnapshot) -> tuple[str, list[Step], str]:
+    """A moving run for bot/progress.py: the title, the steps, the footer."""
+    deploying = run.mode in DEPLOY_MODES and (run.mode == "update" or snap.deploy_progress is not None)
+    title = "\n".join([running_header(run), *run_changes(snap.settings)])
+    minutes = ssh_question(snap) if run.phase == "execute" else None
+    footer = t("wizard_update_restart_note") if deploying else "" if minutes is None else t("drift_ssh_ask", minutes=minutes)
+    return title, run_steps(run, snap), footer
+
+
+def progress_text(run: WizardRun, snap: StatusSnapshot, *, tick: int | None = 0) -> str:
+    """*tick* None: a still picture, nothing moves it (another admin's look at the run)."""
+    title, steps, footer = progress_view(run, snap)
+    return render_steps(title, steps, tick=tick, footer=footer)
 
 
 def plan_text(run: WizardRun, snap: StatusSnapshot | None = None) -> str:
     body = (snap.plan_text if snap is not None and snap.plan_text else run.summary) or "—"
-    lines = [header(run, snap), "", t("wizard_plan_title"), deploy_report(body) or say_document(body, limit=_MAX_PRE)]
+    lines = [header(run), "", t("wizard_plan_title"), deploy_report(body) or say_document(body, limit=_MAX_PRE)]
     if run.mode == "rollback" and snap is not None:
         lines.append(rollback_plan_warning(snap))
     if run.mode in DEPLOY_MODES:
@@ -220,7 +292,7 @@ def backup_line(index: int, backup: BackupChoice) -> str:
 
 
 def rollback_list_text(run: WizardRun, snap: StatusSnapshot) -> str:
-    lines = [header(run, snap), "", t("wizard_rollback_list_title")]
+    lines = [header(run), "", t("wizard_rollback_list_title")]
     if not snap.backups:
         lines.append(t("wizard_rollback_list_empty"))
     lines += [backup_line(i, b) for i, b in enumerate(snap.backups)]
@@ -248,42 +320,23 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if run.mode == "rollback" and snap.backups and run.state == "succeeded" and not snap.deploy_progress:
         # The listing plan of «↩️ Откатить версию»: the backups to pick from.
         return rollback_list_text(run, snap)
-    lines = [header(run, snap)]
+    lines = [header(run), *run_changes(snap.settings)]
+    if run.state != "cancelled" and (snap.step_states or snap.helper_steps or snap.deploy_progress is not None):
+        lines = [render_steps("\n".join(lines), closed_steps(run, snap))]
     if run.mode in ("selfcheck", "postboot") and snap.items:
         counts = snap.counts or {
             level: sum(1 for i in snap.items if i.level == level) for level in ("green", "yellow", "red")
         }
-        lines.append(t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]))
-        lines += ["", items_block(snap.items)]
+        lines += ["", t("wizard_selfcheck_counts", green=counts["green"], yellow=counts["yellow"], red=counts["red"]),
+                  "", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
-        lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift", "repair") and snap.helper_steps:
-        lines += run_changes(snap.settings)
-        lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
-        if snap.items and run.mode != "repair":
+        lines += ["", t("wizard_dump_ready")]
+    else:
+        if snap.items and run.mode != "repair" and run.mode not in DEPLOY_MODES:
             lines += ["", items_block(snap.items)]
-        if snap.result_text:
-            lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
-    elif snap.result_text:
-        lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
-    elif run.summary:
-        lines += ["", deploy_report(run.summary) or say_block(run.summary, limit=_MAX_PRE)]
-    if run.mode in DEPLOY_MODES and (snap.deploy_progress is not None or snap.earlier_deploy_progress is not None):
-        # The steps as the deploy left them — closed with ✅ / ❌.
-        steps = deploy_steps_view(snap)
-        if run.state in ("failed", "rolled_back") and snap.deploy_failure is not None:
-            failed = snap.deploy_failure.step
-            if failed in DEPLOY_STEPS and not any(step.state == "fail" for step in steps):
-                for step in steps:
-                    if step.key == failed:
-                        step.state = "fail"
-                    elif step.state == "run":
-                        step.state = "wait"
-        if run.state == "succeeded":
-            for step in steps:
-                if step.state in ("wait", "run"):
-                    step.state = "ok"
-        lines += ["", render_steps(t("wizard_update_steps_title"), steps).strip()]
+        body = snap.result_text or run.summary
+        if body:
+            lines += ["", deploy_report(body) or say_block(body, limit=_MAX_PRE)]
     if run.mode in DEPLOY_MODES and snap.deploy_warnings:
         lines += ["", deploy_warnings_text(snap.deploy_warnings)]
     if run.mode in DEPLOY_MODES and run.state in ("failed", "rolled_back") and snap.deploy_failure is not None:
@@ -474,12 +527,13 @@ def history_keyboard(runs: list[WizardRun], page: int, has_next: bool) -> Inline
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def run_view(run: WizardRun, snap: StatusSnapshot) -> tuple[str, InlineKeyboardMarkup]:
-    """The screen of one run, whatever state it is in."""
+def run_view(run: WizardRun, snap: StatusSnapshot, *, live: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+    """The screen of one run, whatever state it is in. *live*: the message is the run's own — the
+    notifier moves it on from here (bot/wizard_notifier.py); otherwise it is a still picture."""
     if run.active and run.state == "planned" and run.plan_ready:
         return plan_text(run, snap), plan_keyboard(run)
     if run.active:
-        return progress_text(run, snap), progress_keyboard(run, snap)
+        return progress_text(run, snap, tick=0 if live else None), progress_keyboard(run, snap)
     return final_text(run, snap), final_keyboard(run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap)
 
 

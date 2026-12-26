@@ -30,7 +30,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, Protocol
 
 from aiogram import F, Router
@@ -49,8 +49,8 @@ from bot.keyboards.admin_bundles import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
-from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL
-from bot.progress import Edit, ProgressMessage, Timer, current_timer, steps_of
+from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL, working
+from bot.progress import ProgressMessage, Timer, current_timer, steps_of
 from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
 from i18n import t
@@ -184,11 +184,12 @@ async def admin_bundles_plan(callback: CallbackQuery, services: Services) -> Non
         await answer_callback_error(callback, exc)
         return
 
-    await safe_callback_answer(callback, t("aio_planning"))
+    await safe_callback_answer(callback)
     try:
-        summary = await services.key_bundles.reconcile_all(
-            actor_user_id=callback.from_user.id, dry_run=True
-        )
+        async with planning(callback.message, t("aio_mode_top")) as on_progress:
+            summary = await services.key_bundles.reconcile_all(
+                actor_user_id=callback.from_user.id, dry_run=True, on_progress=on_progress
+            )
     except Exception as exc:
         logger.warning("All-in-one reconcile dry run failed", exc_info=True)
         await safe_edit_message_text(
@@ -248,11 +249,12 @@ class ProgressReporter:
         *,
         interval: float = PROGRESS_EDIT_INTERVAL_SECONDS,
         timer: Timer | None = None,
-        edit: Edit | None = None,
+        screen: StoredMessage | None = None,
     ) -> None:
         self.view = ProgressMessage(
             message, f"<b>{h(title)}</b>",
-            steps_of(reconcile_steps(), plan="ok"), interval=interval, timer=timer or current_timer(), edit=edit,
+            steps_of(reconcile_steps(), plan="ok"), interval=interval, timer=timer or current_timer(),
+            edit=screen.edit if screen is not None else None, frame=screen.frame if screen is not None else None,
         )
 
     @property
@@ -261,7 +263,7 @@ class ProgressReporter:
 
     async def start(self) -> None:
         self.view.start("apply")
-        await self.view.push(force=True)
+        await self.view.open()
 
     async def __call__(self, done: int, total: int) -> None:
         self.view.set("apply", "run", done=done, total=total)
@@ -273,6 +275,18 @@ class ProgressReporter:
         else:
             self.view.fail_running()
         await self.view.finish(report, markup)
+
+
+@contextlib.asynccontextmanager
+async def planning(message: Any, title: str) -> AsyncIterator[Callable[[int, int], Awaitable[None]]]:
+    """The dry run behind a plan screen (*title*: HTML), its subscriptions counted: yields the
+    service's ``on_progress``. The caller writes the plan or the error in the same message."""
+    async with working(message, f"<b>{title}</b>", [("plan", t("aio_step_plan"))], handled=(Exception,)) as view:
+
+        async def on_progress(done: int, total: int) -> None:
+            view.stage("plan", done, total)
+
+        yield on_progress
 
 
 def reconcile_steps() -> list[tuple[str, str]]:
@@ -344,7 +358,7 @@ async def run_bulk[Result: BulkResult](
     Never raises — a background task's exception would only surface as an
     «exception was never retrieved» log line; the admin gets the error instead.
     """
-    progress = ProgressReporter(screen.message, title, timer=timer, edit=screen.edit)
+    progress = ProgressReporter(screen.message, title, timer=timer, screen=screen)
     try:
         await _keep_run(services, screen, actor_user_id, data)
         await progress.start()

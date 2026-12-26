@@ -97,7 +97,7 @@ async def cancel_callback(
             require_subscription_ui(services)
             bundle = await services.key_bundle_views.get_for_actor(user_id, bundle_id)
             keys = await services.key_bundle_views.list_keys_for_actor(user_id, bundle_id)
-            views = await stats_views_for_screen(services, rate_limiter, user_id, keys)
+            views = await stats_views_for_screen(services, rate_limiter, user_id, keys, message=callback.message)
             await safe_edit_message_text(
                 callback.message,
                 bundle_detail_text(
@@ -122,7 +122,7 @@ async def cancel_callback(
             if user_id is None or services is None:
                 raise ValueError
             key = await services.vpn_keys.get_for_actor(user_id, key_id)
-            views = await stats_views_for_screen(services, rate_limiter, user_id, [key])
+            views = await stats_views_for_screen(services, rate_limiter, user_id, [key], message=callback.message)
             await safe_edit_message_text(
                 callback.message,
                 key_screen_text(key, viewer_user_id=user_id, stats=views[0].stats if views else None),

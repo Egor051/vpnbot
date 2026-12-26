@@ -1266,14 +1266,18 @@ def step_plan(ctx: Any) -> int:
 
 def step_apply(ctx: Any) -> int:
     items = Items(ctx)
-    for check in CHECKS:
+    stages = lib.Stages(ctx, ("checks",))
+    for number, check in enumerate(CHECKS):
         name = check.__name__.removeprefix("check_")
+        stages.start("checks", number, len(CHECKS))
         ctx.say(phrase("checking", "checking {check}", check=name))
         try:
             check(ctx, items)
         except Exception as exc:  # one broken check must not hide the others
             items.add("yellow", name, phrase("check_itself_failed", "the check itself failed: {name}: {exc}",
                                              name=type(exc).__name__, exc=exc))
+    stages.start("checks", len(CHECKS), len(CHECKS))
+    stages.end()
     ctx.event("summary", **items.counts)
     lib.write_private(lib.artifact_path(ctx.run_id, "selfcheck.json"), json.dumps(items.counts).encode())
     print(f"green={items.counts['green']} yellow={items.counts['yellow']} red={items.counts['red']}")

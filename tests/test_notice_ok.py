@@ -12,6 +12,7 @@ does (bot/middlewares/notice_ok.py).
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import re
 from collections import Counter
@@ -36,6 +37,7 @@ from aiogram.types import (
     Update,
     User,
 )
+from fake_timer import FakeTimer
 from test_admin_wizard_handlers import wizard_run
 from test_input_prompt import ChatSession
 from test_packages_ui import host, pv_host, report
@@ -52,6 +54,7 @@ from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboar
 from bot.messages import remember_config_document
 from bot.miniapp import MiniAppNotifier
 from bot.packages_report import PackagesReporter
+from bot.progress import SHOW_AFTER_SECONDS
 from bot.wizard_notifier import TelegramWizardNotifier
 from db.database import Database
 from i18n import t, use_locale
@@ -102,7 +105,6 @@ def ends_with_ok(markup: Any) -> bool:
 # ── the source ───────────────────────────────────────────────────────────────
 
 KEY = "holds the key: it is kept, or deleted by hand"
-PROGRESS = "progress: the bot edits this message, the button (or a keyboard of its own) comes with the result"
 COPY = "a text to be copied, or a preview of one"
 
 # «file.function» → (how many such messages it has, why there is no «✅ Ок» under them).
@@ -110,23 +112,7 @@ EXCEPTIONS: dict[str, tuple[int, str]] = {
     "bot/handlers/admin._send_pending_owner_key": (2, KEY),
     "bot/handlers/keys.trial_key_show": (1, KEY),
     "services/trial_access._deliver_key_to_user": (2, KEY),
-    "bot/handlers/admin_backup._start": (1, PROGRESS),
-    "bot/handlers/admin_domain.domain_new_input": (1, PROGRESS),
-    "bot/handlers/admin_fallback.fallback_origin": (1, PROGRESS),
-    "bot/handlers/admin_fallback.fallback_origin_input": (1, PROGRESS),
-    "bot/handlers/admin_geo.geo_check": (1, PROGRESS),
-    "bot/handlers/admin_ipchange.ipchange_new_input": (1, PROGRESS),
-    "bot/handlers/admin_modules.admin_module_uninstall_exec": (1, PROGRESS),
-    "bot/handlers/admin_packages._start_relays": (1, PROGRESS),
-    "bot/handlers/admin_packages.packages_check_relay": (1, PROGRESS),
-    "bot/handlers/admin_packages.packages_plan": (1, PROGRESS),
-    "bot/handlers/admin_relays.relay_agent_forward_input": (1, PROGRESS),
-    "bot/handlers/admin_relays.relay_connect_address": (1, PROGRESS),
-    "bot/handlers/admin_relays.relay_reboot_input": (1, PROGRESS),
-    "bot/handlers/admin_relays.relay_ssh_key_input": (1, PROGRESS),
-    "bot/handlers/admin_site.site_archive_input": (1, PROGRESS),
-    "bot/handlers/ssh_port.relay_ssh_port_set_input": (1, PROGRESS),
-    "bot/packages_report.__call__": (1, PROGRESS),
+    "bot/handlers/admin_bundles.run_bulk": (1, "paused: the restarted bot goes on in this message"),
     "services/full_backup.tick": (1, "progress: the IP change after a restore starts, its result is a message of its own"),
     "bot/handlers/admin_key_templates.tpl_desc_input": (1, COPY),
     "bot/handlers/admin_key_templates.tpl_description_ask": (1, COPY),
@@ -144,6 +130,8 @@ EXCEPTIONS: dict[str, tuple[int, str]] = {
 
 SENDS = {"send_message", "answer", "reply", "copy_message", "send_html_or_plain"}
 EDITS = {"edit_message_text", "edit_text", "safe_edit_message_text", "edit"}
+# The end of a progress message (bot/progress.py ProgressMessage): its text, then its buttons.
+ENDS = {"result", "finish"}
 # Answers to a CallbackQuery / an InlineQuery are no messages of the chat.
 QUERIES = {"callback", "query", "inline_query"}
 
@@ -164,6 +152,13 @@ def called(node: ast.AST) -> str:
 
 def without_buttons(node: ast.AST) -> bool:
     """A message sent or edited with no ``reply_markup`` (or a literal None)."""
+    if called(node) in ENDS:
+        assert isinstance(node, ast.Call)
+        owner = ast.unparse(node.func.value) if isinstance(node.func, ast.Attribute) else ""
+        if not owner.endswith("view") or any(isinstance(arg, ast.Starred) for arg in node.args):
+            return False
+        ends = [k.value for k in node.keywords if k.arg == "markup"] or node.args[1:2]
+        return not ends or (isinstance(ends[0], ast.Constant) and ends[0].value is None)
     if called(node) not in SENDS | EDITS:
         return False
     assert isinstance(node, ast.Call)
@@ -200,6 +195,12 @@ def test_every_message_without_the_button_is_known() -> None:
     ("await callback.answer(text)", False),
     ("await event.answer(results=[], cache_time=60)", False),
     ("await message.answer(**kwargs)", False),
+    ("await view.result(text)", True),
+    ("await self.view.finish(text, None)", True),
+    ("await view.result(text, with_ok())", False),
+    ("await view.finish(markup=with_ok())", False),
+    ("await view.result(*screen)", False),
+    ("task.result()", False),
 ])
 def test_what_the_pass_counts(code: str, bare: bool) -> None:
     tree = ast.parse(f"async def f():\n    {code}")
@@ -417,14 +418,17 @@ def test_the_cards_that_wait_for_a_decision_do_not_have_it() -> None:
 
 
 @pytest.mark.parametrize("kind", ["done", "refused", "corrected"])
-async def test_the_end_of_a_packages_run_and_the_message_that_started_it(kind: str) -> None:
+async def test_the_end_of_a_packages_run_and_the_message_that_started_it(kind: str, fake_timer: FakeTimer) -> None:
     bot = Sent()
     told = report(kind=kind, run={"state": "ok"}, message_id=40, last_here=True)
     await PackagesReporter(bot)(told)  # type: ignore[arg-type]
     shown = [markup for _, _, markup in (*bot.messages, *bot.edits)]
     assert len(shown) == (1 if kind == "corrected" else 2) and all(ends_with_ok(markup) for markup in shown)
     progress = Sent()
-    await PackagesReporter(progress)(report(kind="progress", run={"state": "running"}, message_id=40))  # type: ignore[arg-type]
+    running = PackagesReporter(progress)  # type: ignore[arg-type]
+    await running(report(kind="progress", run={"state": "running"}, message_id=40))
+    await fake_timer.parked(1)
+    await running(report(kind="progress", stopped=True, message_id=40))
     assert [markup for _, _, markup in progress.edits] == [None] and progress.messages == []
 
 
@@ -717,6 +721,45 @@ async def test_with_the_code_asked_in_between_it_is_still_the_card(kind: str, tm
     assert len(helper.calls) == 1
     assert t(RESULT[kind], port=60022, line="confirmed") == world.telegram.screen[7]
     assert world.telegram.buttons[7] == [OK_CALLBACK] and prompt not in world.telegram.screen
+
+
+@pytest.mark.parametrize("code", [False, True], ids=["at_once", "behind_the_code"])
+@pytest.mark.parametrize("fails", [False, True], ids=["done", "failed"])
+@pytest.mark.parametrize("kind", ["ssh", "ufw"])
+async def test_a_slow_confirmation_is_shown_beside_the_card(
+    kind: str, fails: bool, code: bool, tmp_path: Path, fake_timer: FakeTimer,
+) -> None:
+    """The card keeps «Подтвердить» for another try — the dead-man goes on counting — and becomes
+    the result only when it is one; the progress goes away with the work."""
+    world, helper, _, data = decision(kind, tmp_path, totp=FakeTotp() if code else None)
+    world.telegram.put(7, "the card")
+    world.telegram.buttons[7] = [data]
+    on, press = 7, data
+    if code:
+        await world.press(data)
+        on = world.telegram.last_id
+        await world.type("123456")
+        press = world.telegram.buttons[on][0]
+    before, gate = set(world.telegram.screen) - {on}, asyncio.Event()
+
+    async def slow(_helper: Path, args: Any, **_: Any) -> Any:
+        helper.calls.append(list(args))
+        await gate.wait()
+        return SimpleNamespace(returncode=1 if fails else 0, stdout="confirmed\n", stderr="busy")
+
+    helper.run = slow  # type: ignore[method-assign]
+    pressed = asyncio.create_task(world.press(press, on=on))
+    await fake_timer.parked(1)
+    await fake_timer.advance(SHOW_AFTER_SECONDS)
+    (progress,) = set(world.telegram.screen) - before - {7}
+    assert "🔄" in world.telegram.screen[progress] and world.telegram.screen[7] == "the card"
+    gate.set()
+    await pressed
+    assert progress not in world.telegram.screen
+    if fails:
+        assert world.telegram.screen[7] == "the card" and world.telegram.buttons[7] == [data]
+    else:
+        assert world.telegram.screen[7] == t(RESULT[kind], port=60022, line="confirmed") and world.telegram.buttons[7] == [OK_CALLBACK]
 
 
 @pytest.mark.parametrize("kind", ["ssh", "ufw"])

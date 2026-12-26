@@ -83,7 +83,7 @@ first (`services/wizard_modes.py`); a test keeps the two tables identical.
    A read-only mode skips the confirmation and goes straight to `execute`; its
    `rollback` only removes its own artifact and the run stays `failed`.
 4. Progress is JSON lines in `/var/lib/vpn-bot-wizard/<id>.status` (root, 0644). The
-   bot reads it every 3 s, edits **one** message with the progress, and turns it into
+   bot reads it every 3 s, edits **one** message ([its view](#progress-one-view)), and turns it into
    the plan or the final report. The last line is always `{"event": "finished"}`; a
    unit that ended without it (killed) makes the run `failed`.
 5. Every step's output goes, redacted, to `/var/log/vpn-bot-wizard/<id>.log`
@@ -91,6 +91,35 @@ first (`services/wizard_modes.py`); a test keeps the two tables identical.
 
 States in `wizard_runs.state`: `planned`, `running`, `verifying`, `succeeded`,
 `rolled_back`, `failed`, and `cancelled` (a plan that was declined or expired).
+
+### Progress: one view
+
+Whatever takes the bot longer than a second — a run of the wizard, a relay's update, the packages, a
+broadcast, a DNS check — looks the same (`bot/progress.py`):
+
+```text
+📦 OS packages
+
+✅ reading the package lists
+🔄 installing the packages — 12/46
+⚪ restarting the services
+
+*** 26%
+```
+
+* ✅ done, 🔄 runs (with its counter when there is one), ⚪ waits, ❌ failed, ⏭ skipped; the line under the
+  running step is the last thing it said. The result closes the same list.
+* The stars (one to six, over and over) move with time, every 3 s, also while a step says nothing; the
+  percentage stands beside them when it is known. They never make the bot ask the helper or a relay more often.
+* A frame never sends a message: on a 429 the bot waits as long as Telegram asked, without a network the
+  frame is skipped. The animation is stopped, and its last frame waited for, **before** the result. After a
+  restart of the bot the progress goes on in the same message.
+* The steps are real: the engine's `steps` event, and for a mode without steps of its own plan → apply →
+  verify with the helper's last line under the running one. A rollback is listed only once it has begun.
+* A handler shows its work with `working()` (or `reading()`, when the screen waits for its data first); a
+  service tells its stages through `on_stage` (`utils/stages.py`). Work under a second is not shown at all.
+  What waits for a person or a date (a request, a pairing code, a grace period) keeps its ⏳.
+* `tests/test_waiting_texts.py` refuses a new text of waiting outside this view.
 
 ### After a restart
 
@@ -237,9 +266,8 @@ for the TOTP code (it carries the host's topology off the box).
 and the code is the confirmation (no «▶️ Продолжить», no second confirmation after the plan). The run
 then starts *confirmed* (`WizardService.start(confirmed=True)`, `schema_meta` `wizard_confirmed_run`):
 its plan — `CHECK=1` below — goes on to apply by itself, also across a restart of the bot. While it
-runs the message carries only «📄 Лог»; «Состояние:» says what is: «⏳ выполняется (шаг: тесты)» from
-the first step marker on — never «📝 план» while the steps move — then «✅ готово» / «❌ ошибка» with
-«📄 Лог» and «⬅️ Назад». A second press while a run is active answers «уже идёт, запуск #N» and
+runs the message carries only «📄 Лог», and the [steps](#progress-one-view) say what goes on; the line
+«Состояние:» comes with the result — «✅ готово» / «❌ ошибка» with «📄 Лог» and «⬅️ Назад». A second press while a run is active answers «уже идёт, запуск #N» and
 changes nothing. The plan's steps stay ✅ while apply's deploy (its tests skipped by the Phase 1
 stamp) gets to them again — no step goes back to ⚪.
 

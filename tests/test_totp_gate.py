@@ -226,7 +226,7 @@ async def test_protocol_removal_stops_at_the_gate(monkeypatch: pytest.MonkeyPatc
         def resolve_sha(self, *_: Any) -> str:
             return "0" * 64
 
-        async def apply(self, name: str, sha: str, actor: int) -> Any:
+        async def apply(self, name: str, sha: str, actor: int, **_: Any) -> Any:
             applied.append(name)
             return SimpleNamespace()
 

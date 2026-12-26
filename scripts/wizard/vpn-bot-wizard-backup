@@ -102,6 +102,9 @@ def open_out_dir(runtime_fd: int, *, create: bool) -> int:
         raise lib.WizardError(phrase("not_directory_5", "{out_dir} is not a directory", out_dir=OUT_DIR)) from None
 
 
+STAGES = ("backup_snapshot", "backup_check")
+
+
 def step_plan(ctx: Any) -> int:
     env = snapshot.current_env()
     protos = snapshot.protocols_now(env)
@@ -133,7 +136,7 @@ def step_apply(ctx: Any) -> int:
     try:
         st = os.fstat(runtime_fd)
         owner = (st.st_uid, st.st_gid)
-        ctx.say(phrase("building_snapshot", "building the snapshot"))
+        lib.Stages(ctx, STAGES).start("backup_snapshot")
         try:
             built = snapshot.build(ctx.log)
         except snapshot.SnapshotError as exc:
@@ -167,6 +170,7 @@ def step_apply(ctx: Any) -> int:
 
 
 def step_verify(ctx: Any) -> int:
+    lib.Stages(ctx, STAGES).start("backup_check")
     path = out_path(ctx.run_id)
     try:
         runtime_fd = open_runtime()
