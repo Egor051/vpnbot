@@ -342,15 +342,16 @@ def journal_line(ctx: Any) -> str:
     return lines[-1][:300] if lines else ""
 
 
-def firewall(ctx: Any, port: int, *, opened: bool) -> str:
-    """The rules by .env as it is now; "" when *port* is open (closed) after it. The helper also
-    says no because of a listener it does not know, which is no fault of this run."""
+def firewall(ctx: Any, *, opened: int = 0, closed: int = 0) -> str:
+    """The rules by .env as it is now; "" when the port *opened* is open and *closed* is not after
+    it (0: none). The helper also says no because of a listener it does not know, which is no
+    fault of this run."""
     rc, out = lib.ufw(ctx, "apply", timeout=600)
     try:
         left = lib.ufw_plan(ctx)
     except lib.WizardError as exc:
         return msg(exc.args[0])
-    if any(opens(rule, port) for rule in left["add" if opened else "delete"]):
+    if any(port and opens(rule, port) for port, wanted in ((opened, "add"), (closed, "delete")) for rule in left[wanted]):
         said = [line for line in out.splitlines() if "FAIL" in line] or out.strip().splitlines()[-2:]
         return msg(phrase("repair_ufw_not_applied", "the firewall did not take everything: {out}", out=" ".join(said)[:300] or f"exit {rc}"))
     return ""
@@ -385,7 +386,7 @@ def switch_on(ctx: Any, plan: dict[str, Any], run: Run) -> None:
         said = journal_line(ctx)
         raise Failed(phrase("sub_not_started", "{why}. The service says: {said}", why=why, said=said) if said else why)
     run.begin("sub_port")
-    if why := firewall(ctx, plan["port"], opened=True):
+    if why := firewall(ctx, opened=plan["port"]):
         raise Failed(why)
 
 
@@ -397,7 +398,7 @@ def switch_off(ctx: Any, plan: dict[str, Any], run: Run) -> None:
     if lib.host_path(UNIT_PATH).exists():
         systemctl(ctx, "disable", "--now", UNIT)
     run.begin("sub_port")
-    if plan["port"] and (why := firewall(ctx, plan["port"], opened=False)):
+    if plan["port"] and (why := firewall(ctx, closed=plan["port"])):
         raise Failed(why)
 
 
@@ -489,9 +490,10 @@ def put_back(ctx: Any, journal: dict[str, Any]) -> str:
     ctx.run(["systemctl", "daemon-reload"], timeout=60)
     if journal.get("enabled"):
         ctx.run(["systemctl", "enable", UNIT], timeout=60)
-    rc, out = lib.ufw(ctx, "apply", timeout=600)
-    # A listener the helper does not know is no trace of this run (exit 4).
-    return "" if rc in (0, 4) else msg(phrase("repair_ufw_not_applied", "the firewall did not take everything: {out}", out=out.strip()[-300:]))
+    env = lib.env_file_values(settings.env_path())
+    before = port_of(env, "SUBSCRIPTION_PUBLIC_PORT", 0) if is_on(env) else 0
+    asked = load_plan(ctx)["port"]
+    return firewall(ctx, opened=before, closed=asked if asked != before else 0)
 
 
 def step_rollback(ctx: Any) -> int:
