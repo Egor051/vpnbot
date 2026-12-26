@@ -1,0 +1,93 @@
+# A new release and the update of all servers
+
+🇷🇺 Русская версия: [fleet-update.ru.md](fleet-update.ru.md)
+
+«🧙 Мастер настройки → ⬆️ Обновить все серверы» updates the relays one after another and the main server last. One
+confirmation, one TOTP code and one message for the whole run. The code: `services/fleet.py`,
+`bot/handlers/admin_fleet.py`, `bot/fleet_views.py`.
+
+## Which version
+
+- **a relay** — the newest release, the tag `vX.Y.Z` ([which revision a relay deploys](relay.md#which-revision-a-relay-deploys));
+- **the main server** — `origin/main`. When the branch is ahead of the release the plan says so: «Основной сервер получит
+  ещё N commit после релиза vX.Y.Z», and its target reads `v3.8.0+4`.
+
+A server that is there already has ✅ in the plan and is left out.
+
+## The plan
+
+«⬆️ Обновить все», or «Выбрать серверы» → «📋 План для выбранных». For every server: now → then, its place in the order
+and about how long it takes:
+
+- a relay — as long as its last real update, by its `update.json`;
+- the main server — as long as the last «⬆️ Обновить бота» that succeeded;
+- a server without a history — as long as the slowest of the others; 45 minutes when none is known.
+
+Every server runs all the tests, tens of minutes on 1 vCPU, so the whole run takes hours. The VPN works meanwhile, but
+for the short restart of the services at the end of each server's update.
+
+When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When it
+comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that one was
+not confirmed.
+
+## The order
+
+That of [the OS packages](packages.md#the-order-of-the-servers): a relay abroad through which nobody goes first, then the
+others, last of the relays the one that carries the others' traffic. The main server after them all.
+
+## The run
+
+- **A relay** is updated as by «⬆️ Обновить агент» on its page. A dropped SSH session
+  [is no failure](relay.md#when-the-connection-drops-during-an-update).
+- **After each relay** the bot checks that traffic passes through it, 6 times over 3 minutes. When it passed before the
+  update and no longer does, the run stops.
+- **The main server** is updated by the wizard's usual mode ([wizard.md](wizard.md#️-обновить-бота)); its checks come at the
+  very end. When the server differs from the repository the wizard sends a message of its own,
+  [«⚠️ Что разошлось»](drift.md). Once the update goes through from there, the run finishes by itself.
+- **A restart of the bot** does not break the run, the one in the main server's step included: the bot goes on in the same
+  message. The state is in `schema_meta` `fleet_run`. A relay that was being updated then is not started again: the bot
+  waits for how it ends.
+- **«⏸ Остановить после текущего»** — the next server does not start until «▶️ Продолжить».
+
+Opened from the menu again, the run and its result move to that message.
+
+## A failure
+
+The run stops, the other servers are untouched. The buttons:
+
+| Button | What it does |
+|---|---|
+| «🔁 Повторить» | updates this server again and goes on |
+| «⏭ Пропустить этот» | leaves it on its previous version and goes on |
+| «📄 Лог» | the log of this relay's update |
+| «✖️ Закончить» | finishes the run |
+
+The confirmation holds for a day. After that «🔁 Повторить» and «▶️ Продолжить» finish the run: a new plan and a new code
+are needed.
+
+## What is refused
+
+- A run does not start while another one, the wizard or an upgrade of OS packages on a relay is at work. A stopped run does
+  not go on while OS packages are being upgraded.
+- The button confirms the servers and the release its plan showed: when either has changed since, nothing starts and the bot
+  asks to open the plan again.
+- What an update that went well warns of (no personal SSH key, tests without a memory limit) is under the list of servers.
+- While the servers are being updated no OS packages are installed, neither by a button nor by themselves. While the run
+  is stopped and waits for you, they may be.
+
+## The notice of a new release
+
+Every 6 hours the bot reads the list of releases on GitHub (no token, `adapters/bot_releases.py`). One message per version,
+and only when some server is behind: the number, the beginning of the release notes, the servers, and «⬆️ Обновить все»,
+«Выбрать серверы», «📄 Всё о релизе», «Не сейчас». Drafts and prereleases are left out. When GitHub does not answer the
+bot tries again in 6 hours and says nothing.
+
+The notice is on by default and is switched off on the same screen: «🔔 Сообщать о новых релизах». The bot never updates a
+server by itself.
+
+## Security
+
+- Superadmins only. The confirmation is the dangerous action `fleet_update` ([TOTP](wizard.md#totp)).
+- The buttons of a run ask for no code: they act on the run that was confirmed with one, and for a day only.
+- The audit has `fleet_update_started`, `fleet_update_stopped`, `fleet_update_resumed`, `fleet_update_finished`,
+  `fleet_update_ended`, `fleet_notice_changed`, and for every server the rows of its own update.

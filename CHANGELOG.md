@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«⬆️ Обновить все серверы»** (docs/fleet-update.md; «🧙 Мастер настройки»): the relays one after another, the main
+  server last, with one confirmation (TOTP) and one message. The plan names every server's version now and then, the
+  order, about how long it takes, and how many commits the main server gets after the release. After each relay the
+  traffic through it is checked. A failure stops the run and leaves the others alone: «🔁 Повторить», «⏭ Пропустить этот»,
+  «✖️ Закончить». A restart of the bot, its own update included, does not break it. No OS packages are installed meanwhile.
+- **A new release of the bot is told**: every 6 hours GitHub is asked, one message per version with the beginning of its
+  notes and the servers that are behind. On by default, switched off beside the button above. Nothing is updated by itself.
+
 - **«🛟 Бот-спасатель»** (docs/rescue-bot.md): a second bot, with a token of its own and a process that needs neither
   the venv, the database nor the bot's code. It writes to the superadmins when the main bot has not answered for three
   minutes, a hanging one included, with the cause in plain words, and once more when it is back. «📊 Статус», «📄 Лог»

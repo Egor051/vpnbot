@@ -423,6 +423,10 @@ class ProgressMessage:
         await self.finish(markup=with_ok())
 
 
+def running_step(steps: Sequence[Step]) -> Step | None:
+    return next((step for step in reversed(steps) if step.state == "run"), None)
+
+
 def steps_of(pairs: Sequence[tuple[str, str]], **states: Any) -> list[Step]:
     """Steps from (key, title) pairs; ``key=state`` sets an initial state."""
     return [Step(key=key, title=title, state=str(states.get(key, "wait"))) for key, title in pairs]
