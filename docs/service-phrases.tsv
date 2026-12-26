@@ -2355,55 +2355,58 @@ scripts/wizard/vpn-bot-wizard-repair:200	repair_unit_start	Мастер наст
 scripts/wizard/vpn-bot-wizard-repair:213	repair_unit_reset	Мастер настройки: починить	{unit}: only the failed mark goes. The unit is not started: it is not the bot's	{unit}: снимается только пометка о сбое. Юнит не запускается: он не относится к боту
 scripts/wizard/vpn-bot-wizard-repair:220	repair_reset_failed	Мастер настройки: починить	the mark of {unit} did not go: {out}	пометка {unit} не снялась: {out}
 scripts/wizard/vpn-bot-wizard-repair:234	repair_env_not_file	Мастер настройки: починить	{path} is not a plain file	{path} — не обычный файл
-scripts/wizard/vpn-bot-wizard-repair:250,360,466,705	repair_nothing	Мастер настройки: починить	there is nothing to repair here any more	здесь больше нечего чинить
-scripts/wizard/vpn-bot-wizard-repair:253	repair_perms	Мастер настройки: починить	The permissions of the database and of .env become the ones they should be:	Права базы и .env станут такими, как должны быть:
-scripts/wizard/vpn-bot-wizard-repair:255	repair_perms_env	Мастер настройки: починить	.env: root:{group} {mode}. The contents do not change, nothing restarts	.env: root:{group} {mode}. Содержимое не меняется, ничего не перезапускается
-scripts/wizard/vpn-bot-wizard-repair:290	repair_perms_failed	Мастер настройки: починить	the permissions of the database were not set: {out}	права базы не выставлены: {out}
-scripts/wizard/vpn-bot-wizard-repair:335	repair_git_failed	Мастер настройки: починить	whether the bot's files are unchanged cannot be told: {out}	не удалось узнать, менялись ли файлы бота: {out}
-scripts/wizard/vpn-bot-wizard-repair:342	repair_dirty	Мастер настройки: починить	the bot's files on the server were changed by hand ({files}): helpers are installed only from an unchanged version. «⬆️ Update the bot» shows the changes and puts them aside	файлы бота на сервере изменены вручную ({files}): хелперы ставятся только из неизменённой версии. «⬆️ Обновить бота» покажет изменения и уберёт их в архив
-scripts/wizard/vpn-bot-wizard-repair:353,378	repair_no_source	Мастер настройки: починить	{src} is not a file of the bot's version	{src} — не файл версии бота
-scripts/wizard/vpn-bot-wizard-repair:363	repair_helpers	Мастер настройки: починить	Installed again from the bot's version on this server: {names}	Заново ставятся из версии бота на этом сервере: {names}
-scripts/wizard/vpn-bot-wizard-repair:364	repair_helpers_backup	Мастер настройки: починить	The present copies are saved first. Nothing restarts	Сначала сохраняются нынешние копии. Ничего не перезапускается
-scripts/wizard/vpn-bot-wizard-repair:375	drift_moved_on	Мастер настройки: починить	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
-scripts/wizard/vpn-bot-wizard-repair:477	repair_ufw_not_applied	Мастер настройки: починить	the firewall did not take everything: {out}	файрвол принял не всё: {out}
-scripts/wizard/vpn-bot-wizard-repair:495	host_has_no_route_no_default	Мастер настройки: починить	the host has no route to {egress_probe} (no default route?)	у сервера нет выхода в интернет (проверка {egress_probe})
-scripts/wizard/vpn-bot-wizard-repair:498	repair_egress_direct	Мастер настройки: починить	the server's own traffic does not go through {iface}	собственный трафик сервера не идёт через {iface}
-scripts/wizard/vpn-bot-wizard-repair:530	repair_warp_host_held	Мастер настройки: починить	WARP took the server's own traffic and could not be stopped: switch it off in «📡 WARP tunnel»	WARP забрал собственный трафик сервера, и остановить его не удалось: выключите его в «📡 WARP туннель»
-scripts/wizard/vpn-bot-wizard-repair:532	repair_warp_host	Мастер настройки: починить	WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off	WARP забрал собственный трафик сервера, поэтому снова остановлен: сервер доступен, WARP выключен
-scripts/wizard/vpn-bot-wizard-repair:538	repair_warp_off	Мастер настройки: починить	WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here	WARP выключен в боте: он включается в «📡 WARP-туннель», а не здесь
-scripts/wizard/vpn-bot-wizard-repair:540	repair_warp_absent	Мастер настройки: починить	WARP is not set up on this server	WARP на этом сервере не настроен
-scripts/wizard/vpn-bot-wizard-repair:546	repair_warp_routes	Мастер настройки: починить	The tunnel, its rules and its address translation are set up again	Туннель, его правила и трансляция адресов настраиваются заново
-scripts/wizard/vpn-bot-wizard-repair:547	repair_warp_break	Мастер настройки: починить	What goes through WARP breaks for a few seconds. The server's own traffic and SSH do not go through it	То, что идёт через WARP, прервётся на несколько секунд. Собственный трафик сервера и SSH через него не идут
-scripts/wizard/vpn-bot-wizard-repair:576	repair_split_off	Мастер настройки: починить	The split is off: the routes that are left in the table go, everything leaves directly	Split выключен: оставшиеся в таблице маршруты убираются, весь трафик идёт напрямую
-scripts/wizard/vpn-bot-wizard-repair:577	repair_split_on	Мастер настройки: починить	The table of routes is filled from the saved list again. The list does not change	Таблица маршрутов заново заполняется из сохранённого списка. Сам список не меняется
-scripts/wizard/vpn-bot-wizard-repair:578	repair_split_tunnel	Мастер настройки: починить	The tunnel is not touched	Туннель не затрагивается
-scripts/wizard/vpn-bot-wizard-repair:591	repair_bot_silent	Мастер настройки: починить	the bot did not answer: it does this part itself	бот не ответил: эту часть делает он сам
-scripts/wizard/vpn-bot-wizard-repair:594	repair_bot_failed	Мастер настройки: починить	the bot could not do it: {error}	бот не смог это сделать: {error}
-scripts/wizard/vpn-bot-wizard-repair:658	repair_disk_journal	Мастер настройки: починить	The systemd journal: {size} MiB, the newest {keep} MiB stay	Журнал systemd: {size} МиБ, останутся последние {keep} МиБ
-scripts/wizard/vpn-bot-wizard-repair:662	repair_disk_apt	Мастер настройки: починить	Downloaded packages of apt: {size} MiB, all of it	Скачанные пакеты apt: {size} МиБ, удаляются все
-scripts/wizard/vpn-bot-wizard-repair:666	repair_disk_copies	Мастер настройки: починить	Old copies of the Xray and AWG configurations over the limit: {count}, {size} MiB	Старые копии конфигов Xray и AWG сверх лимита: {count}, {size} МиБ
-scripts/wizard/vpn-bot-wizard-repair:670	repair_disk_old	Мастер настройки: починить	The wizard's backups of configurations before the last {keep} runs: {count}, {size} MiB	Бэкапы конфигов мастера старше последних {keep} запусков: {count}, {size} МиБ
-scripts/wizard/vpn-bot-wizard-repair:672	repair_disk_nothing	Мастер настройки: починить	nothing here can be freed safely: the journal, apt's packages and the old copies are within their limits. A bigger disk is ordered at the hoster	безопасно освободить здесь нечего: журнал, пакеты apt и старые копии в пределах лимитов. Диск побольше заказывают у хостера
-scripts/wizard/vpn-bot-wizard-repair:674	repair_disk	Мастер настройки: починить	To be freed: about {size} MiB	Освободится примерно {size} МиБ
-scripts/wizard/vpn-bot-wizard-repair:675	repair_disk_never	Мастер настройки: починить	Backups of the database are not touched. What is freed cannot be brought back	Бэкапы базы не затрагиваются. Удалённое вернуть нельзя
-scripts/wizard/vpn-bot-wizard-repair:694	repair_disk_partly	Мастер настройки: починить	not everything was freed: {out}	освободилось не всё: {out}
-scripts/wizard/vpn-bot-wizard-repair:707	repair_root	Мастер настройки: починить	/ becomes root:root 0755 again. The files in it are not touched	/ снова станет root:root 0755. Файлы в нём не затрагиваются
-scripts/wizard/vpn-bot-wizard-repair:709	repair_root_units	Мастер настройки: починить	Then these start: {units}	Затем запустятся: {units}
-scripts/wizard/vpn-bot-wizard-repair:735,757	repair_unit_again	Мастер настройки: починить	{unit} is marked as failed again	{unit} снова помечен как упавший
-scripts/wizard/vpn-bot-wizard-repair:746	repair_helpers_left	Мастер настройки: починить	still not as in the bot's version: {names}	всё ещё не как в версии бота: {names}
-scripts/wizard/vpn-bot-wizard-repair:813	drift_refused	Мастер настройки: починить	{why}. Nothing was changed	{why}. Ничего не изменено
-scripts/wizard/vpn-bot-wizard-repair:826	no_plan_run_plan_first_2	Мастер настройки: починить	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-repair:844	repair_applied	Мастер настройки: починить	done; checking	сделано, идёт проверка
-scripts/wizard/vpn-bot-wizard-repair:871	repair_still_red	Мастер настройки: починить	the check still finds it: see the report below	проверка всё ещё находит это: смотрите отчёт ниже
-scripts/wizard/vpn-bot-wizard-repair:876	repair_done	Мастер настройки: починить	Repaired, the check passed	Починено, проверка прошла
-scripts/wizard/vpn-bot-wizard-repair:878	repair_ufw_done	Мастер настройки: починить	The firewall is as it should be	Файрвол такой, каким должен быть
-scripts/wizard/vpn-bot-wizard-repair:880	repair_disk_done	Мастер настройки: починить	The space is freed	Место освобождено
-scripts/wizard/vpn-bot-wizard-repair:882	repair_reset_done	Мастер настройки: починить	The mark is gone. The unit was not started	Пометка снята. Юнит не запускался
-scripts/wizard/vpn-bot-wizard-repair:890	nothing_roll_back_host	Мастер настройки: починить	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-repair:890	already_rolled_back	Мастер настройки: починить	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-repair:897	drift_not_restored	Мастер настройки: починить	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
-scripts/wizard/vpn-bot-wizard-repair:904	repair_nothing_back	Мастер настройки: починить	this repair has nothing to take back: the server is as the check shows it	у этой починки нечего откатывать: сервер такой, каким его показывает проверка
-scripts/wizard/vpn-bot-wizard-repair:905	drift_rolled_back	Мастер настройки: починить	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-repair:269,387,493,732	repair_nothing	Мастер настройки: починить	there is nothing to repair here any more	здесь больше нечего чинить
+scripts/wizard/vpn-bot-wizard-repair:276	repair_perms_no_db	Мастер настройки: починить	.env names {db} as the database, and that is no database: permissions are not changed at such a place	в .env базой назван файл {db}, а это не база: в таком месте права не меняются
+scripts/wizard/vpn-bot-wizard-repair:277	repair_perms_db	Мастер настройки: починить	The database is {db}, as .env says: only the bot will be able to open it and the directory {dir}	База — {db}, так сказано в .env: открыть её и каталог {dir} сможет только бот
+scripts/wizard/vpn-bot-wizard-repair:281	repair_perms_db_doubt	Мастер настройки: починить	Not only root could change .env until now. If your database is kept somewhere else, do not confirm this	До сих пор менять .env мог не только root. Если ваша база лежит в другом месте, не подтверждайте
+scripts/wizard/vpn-bot-wizard-repair:283	repair_perms	Мастер настройки: починить	The permissions of the database and of .env become the ones they should be:	Права базы и .env станут такими, как должны быть:
+scripts/wizard/vpn-bot-wizard-repair:285	repair_perms_env	Мастер настройки: починить	.env: root:{group} {mode}. The contents do not change, nothing restarts	.env: root:{group} {mode}. Содержимое не меняется, ничего не перезапускается
+scripts/wizard/vpn-bot-wizard-repair:317	repair_perms_failed	Мастер настройки: починить	the permissions of the database were not set: {out}	права базы не выставлены: {out}
+scripts/wizard/vpn-bot-wizard-repair:362	repair_git_failed	Мастер настройки: починить	whether the bot's files are unchanged cannot be told: {out}	не удалось узнать, менялись ли файлы бота: {out}
+scripts/wizard/vpn-bot-wizard-repair:369	repair_dirty	Мастер настройки: починить	the bot's files on the server were changed by hand ({files}): helpers are installed only from an unchanged version. «⬆️ Update the bot» shows the changes and puts them aside	файлы бота на сервере изменены вручную ({files}): хелперы ставятся только из неизменённой версии. «⬆️ Обновить бота» покажет изменения и уберёт их в архив
+scripts/wizard/vpn-bot-wizard-repair:380,405	repair_no_source	Мастер настройки: починить	{src} is not a file of the bot's version	{src} — не файл версии бота
+scripts/wizard/vpn-bot-wizard-repair:390	repair_helpers	Мастер настройки: починить	Installed again from the bot's version on this server: {names}	Заново ставятся из версии бота на этом сервере: {names}
+scripts/wizard/vpn-bot-wizard-repair:391	repair_helpers_backup	Мастер настройки: починить	The present copies are saved first. Nothing restarts	Сначала сохраняются нынешние копии. Ничего не перезапускается
+scripts/wizard/vpn-bot-wizard-repair:402	drift_moved_on	Мастер настройки: починить	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
+scripts/wizard/vpn-bot-wizard-repair:504	repair_ufw_not_applied	Мастер настройки: починить	the firewall did not take everything: {out}	файрвол принял не всё: {out}
+scripts/wizard/vpn-bot-wizard-repair:522	host_has_no_route_no_default	Мастер настройки: починить	the host has no route to {egress_probe} (no default route?)	у сервера нет выхода в интернет (проверка {egress_probe})
+scripts/wizard/vpn-bot-wizard-repair:525	repair_egress_direct	Мастер настройки: починить	the server's own traffic does not go through {iface}	собственный трафик сервера не идёт через {iface}
+scripts/wizard/vpn-bot-wizard-repair:557	repair_warp_host_held	Мастер настройки: починить	WARP took the server's own traffic and could not be stopped: switch it off in «📡 WARP tunnel»	WARP забрал собственный трафик сервера, и остановить его не удалось: выключите его в «📡 WARP туннель»
+scripts/wizard/vpn-bot-wizard-repair:559	repair_warp_host	Мастер настройки: починить	WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off	WARP забрал собственный трафик сервера, поэтому снова остановлен: сервер доступен, WARP выключен
+scripts/wizard/vpn-bot-wizard-repair:565	repair_warp_off	Мастер настройки: починить	WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here	WARP выключен в боте: он включается в «📡 WARP-туннель», а не здесь
+scripts/wizard/vpn-bot-wizard-repair:567	repair_warp_absent	Мастер настройки: починить	WARP is not set up on this server	WARP на этом сервере не настроен
+scripts/wizard/vpn-bot-wizard-repair:573	repair_warp_routes	Мастер настройки: починить	The tunnel, its rules and its address translation are set up again	Туннель, его правила и трансляция адресов настраиваются заново
+scripts/wizard/vpn-bot-wizard-repair:574	repair_warp_break	Мастер настройки: починить	What goes through WARP breaks for a few seconds. The server's own traffic and SSH do not go through it	То, что идёт через WARP, прервётся на несколько секунд. Собственный трафик сервера и SSH через него не идут
+scripts/wizard/vpn-bot-wizard-repair:603	repair_split_off	Мастер настройки: починить	The split is off: the routes that are left in the table go, everything leaves directly	Split выключен: оставшиеся в таблице маршруты убираются, весь трафик идёт напрямую
+scripts/wizard/vpn-bot-wizard-repair:604	repair_split_on	Мастер настройки: починить	The table of routes is filled from the saved list again. The list does not change	Таблица маршрутов заново заполняется из сохранённого списка. Сам список не меняется
+scripts/wizard/vpn-bot-wizard-repair:605	repair_split_tunnel	Мастер настройки: починить	The tunnel is not touched	Туннель не затрагивается
+scripts/wizard/vpn-bot-wizard-repair:618	repair_bot_silent	Мастер настройки: починить	the bot did not answer: it does this part itself	бот не ответил: эту часть делает он сам
+scripts/wizard/vpn-bot-wizard-repair:621	repair_bot_failed	Мастер настройки: починить	the bot could not do it: {error}	бот не смог это сделать: {error}
+scripts/wizard/vpn-bot-wizard-repair:685	repair_disk_journal	Мастер настройки: починить	The systemd journal: {size} MiB, the newest {keep} MiB stay	Журнал systemd: {size} МиБ, останутся последние {keep} МиБ
+scripts/wizard/vpn-bot-wizard-repair:689	repair_disk_apt	Мастер настройки: починить	Downloaded packages of apt: {size} MiB, all of it	Скачанные пакеты apt: {size} МиБ, удаляются все
+scripts/wizard/vpn-bot-wizard-repair:693	repair_disk_copies	Мастер настройки: починить	Old copies of the Xray and AWG configurations over the limit: {count}, {size} MiB	Старые копии конфигов Xray и AWG сверх лимита: {count}, {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:697	repair_disk_old	Мастер настройки: починить	The wizard's backups of configurations before the last {keep} runs: {count}, {size} MiB	Бэкапы конфигов мастера старше последних {keep} запусков: {count}, {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:699	repair_disk_nothing	Мастер настройки: починить	nothing here can be freed safely: the journal, apt's packages and the old copies are within their limits. A bigger disk is ordered at the hoster	безопасно освободить здесь нечего: журнал, пакеты apt и старые копии в пределах лимитов. Диск побольше заказывают у хостера
+scripts/wizard/vpn-bot-wizard-repair:701	repair_disk	Мастер настройки: починить	To be freed: about {size} MiB	Освободится примерно {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:702	repair_disk_never	Мастер настройки: починить	Backups of the database are not touched. What is freed cannot be brought back	Бэкапы базы не затрагиваются. Удалённое вернуть нельзя
+scripts/wizard/vpn-bot-wizard-repair:721	repair_disk_partly	Мастер настройки: починить	not everything was freed: {out}	освободилось не всё: {out}
+scripts/wizard/vpn-bot-wizard-repair:734	repair_root	Мастер настройки: починить	/ becomes root:root 0755 again. The files in it are not touched	/ снова станет root:root 0755. Файлы в нём не затрагиваются
+scripts/wizard/vpn-bot-wizard-repair:736	repair_root_units	Мастер настройки: починить	Then these start: {units}	Затем запустятся: {units}
+scripts/wizard/vpn-bot-wizard-repair:762,784	repair_unit_again	Мастер настройки: починить	{unit} is marked as failed again	{unit} снова помечен как упавший
+scripts/wizard/vpn-bot-wizard-repair:773	repair_helpers_left	Мастер настройки: починить	still not as in the bot's version: {names}	всё ещё не как в версии бота: {names}
+scripts/wizard/vpn-bot-wizard-repair:840	drift_refused	Мастер настройки: починить	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-repair:853	no_plan_run_plan_first_2	Мастер настройки: починить	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-repair:871	repair_applied	Мастер настройки: починить	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-repair:898	repair_still_red	Мастер настройки: починить	the check still finds it: see the report below	проверка всё ещё находит это: смотрите отчёт ниже
+scripts/wizard/vpn-bot-wizard-repair:903	repair_done	Мастер настройки: починить	Repaired, the check passed	Починено, проверка прошла
+scripts/wizard/vpn-bot-wizard-repair:905	repair_ufw_done	Мастер настройки: починить	The firewall is as it should be	Файрвол такой, каким должен быть
+scripts/wizard/vpn-bot-wizard-repair:907	repair_disk_done	Мастер настройки: починить	The space is freed	Место освобождено
+scripts/wizard/vpn-bot-wizard-repair:909	repair_reset_done	Мастер настройки: починить	The mark is gone. The unit was not started	Пометка снята. Юнит не запускался
+scripts/wizard/vpn-bot-wizard-repair:917	nothing_roll_back_host	Мастер настройки: починить	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-repair:917	already_rolled_back	Мастер настройки: починить	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-repair:924	drift_not_restored	Мастер настройки: починить	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
+scripts/wizard/vpn-bot-wizard-repair:931	repair_nothing_back	Мастер настройки: починить	this repair has nothing to take back: the server is as the check shows it	у этой починки нечего откатывать: сервер такой, каким его показывает проверка
+scripts/wizard/vpn-bot-wizard-repair:932	drift_rolled_back	Мастер настройки: починить	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-subscription:108	sub_ss_failed	Мастер настройки: подписка	the ports in use cannot be read: {out}	занятые порты не читаются: {out}
 scripts/wizard/vpn-bot-wizard-subscription:151,365	exit_3	Мастер настройки: подписка	exit {rc}	код выхода {rc}
 scripts/wizard/vpn-bot-wizard-subscription:162	sub_cert_unreadable	Мастер настройки: подписка	the state of the certificate cannot be read: {why}	состояние сертификата не читается: {why}
