@@ -18,6 +18,7 @@ The notice of a new release (:meth:`FleetService.tick`): once per version, on by
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -218,9 +219,8 @@ class Plan:
 
     @property
     def code(self) -> str:
-        """How the two commits begin that this plan showed, main's and the tag's (nothing: not known),
-        for the data of its button."""
-        return f"{self.head[:12]}.{self.tag[:12]}"
+        """The two commits that this plan showed, for the data of its button."""
+        return code_of(self.head, self.tag)
 
     @property
     def due(self) -> tuple[Server, ...]:
@@ -236,6 +236,14 @@ GONE = "gone"
 
 # A server that was left alone because this is not what was confirmed: only a new plan helps.
 NOT_CONFIRMED = ("release", "branch", "tag")
+
+
+def code_of(head: str, tag: str) -> str:
+    """Main's commit and the tag's in the 28 characters a button has left for them: which of the two are
+    known (1 main's, 2 the tag's), then 162 bits of a digest of both whole. Not how the commits begin:
+    somebody who may push can make two objects that begin alike, and show one and install the other."""
+    digest = base64.urlsafe_b64encode(hashlib.sha256(f"{head}.{tag}".encode()).digest()).decode()
+    return f"{(1 if head else 0) + (2 if tag else 0)}{digest[:27]}"
 
 
 def choice_of(ids: Collection[int]) -> str:
@@ -403,10 +411,10 @@ class FleetService:
         self._picked[actor] = frozenset(ids)
 
     # ---------------------------------------------------------------- the superadmin's buttons
-    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str, code: str = ".") -> None:
+    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str, code: str = "") -> None:
         """The plan the admin confirmed (with the code, when TOTP is on) runs. *choice*:
         :func:`choice_of` the servers that plan showed — *ids* may have changed in another message;
-        *code*: the commits it showed (:attr:`Plan.code`)."""
+        *code*: the commits it showed (:attr:`Plan.code`; nothing: none)."""
         await self.users.require_superadmin(actor)
         async with self._lock, self._alone():
             run = await self.run()
@@ -417,12 +425,16 @@ class FleetService:
             plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
             if plan.target != target:
                 raise FleetError("вышел новый релиз", key="fleet_err_changed", params={"tag": plan.target})
-            commits = list(zip(plan.code.split("."), code.split("."), strict=True))
-            if any(now == GONE or (now and then and now != then) for now, then in commits):
+            code = code or code_of("", "")
+            # What the plan did not know does not count against what is known now.
+            head, tag = (now if code[0] in known else "" for now, known in ((plan.head, "13"), (plan.tag, "23")))
+            if GONE in (plan.head, plan.tag):
                 raise FleetError("код изменился", key="fleet_err_moved")
-            if any(then and not now for now, then in commits):
+            if code_of(head, tag)[0] != code[0]:
                 # Without it the run would go on for hours with nothing to compare the code with.
                 raise FleetError("GitHub не подтвердил код", key="fleet_err_unsure")
+            if code_of(head, tag) != code:
+                raise FleetError("код изменился", key="fleet_err_moved")
             if not plan.due:
                 raise FleetError("нечего обновлять", key="fleet_err_nothing", params={"tag": plan.target})
             self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers), head=plan.head, tag=plan.tag)
