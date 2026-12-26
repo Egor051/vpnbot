@@ -270,6 +270,29 @@ async def test_enrollment_creates_a_private_key_and_stores_only_ciphertext(world
     assert "totp_enabled" in await audit_actions(db)
 
 
+async def test_a_code_the_rescue_bot_took_is_used_up_here_too(world: tuple[Database, Path]) -> None:
+    db, key_path = world
+    clock = Clock()
+    svc = make_service(db, key_path, clock)
+    key, _ = await enroll(svc, clock)
+    told: list[int] = []
+    svc.changed = lambda: told.append(1)
+    clock.t += 30
+    taken = otp.time_step(clock.t)
+
+    async def elsewhere(user_id: int) -> int:
+        assert user_id == USER
+        return taken
+
+    svc.used_elsewhere = elsewhere
+    with pytest.raises(TotpError):
+        await svc.verify(USER, otp.totp(key, clock.t), purpose="test")
+    assert told == []
+    clock.t += 30
+    assert (await svc.verify(USER, otp.totp(key, clock.t), purpose="test")).method == "totp"
+    assert told == [1] and await svc.used_steps({USER}) == {USER: taken + 1}
+
+
 async def test_verify_and_replay_through_the_service_and_across_a_restart(world: tuple[Database, Path]) -> None:
     db, key_path = world
     clock = Clock()

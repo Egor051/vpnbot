@@ -5997,10 +5997,12 @@ version_rollback_restore() {
 # Phase 1 of the version rollback (after the lock): the facts, the gates, the plan.
 # Can the prod venv run the bot at all? Its interpreter, and the packages main.py cannot start
 # without (a deleted or half-copied site-packages leaves pip's metadata behind: «pip check» is
-# content with it).
+# content with it), and the TLS context of its first request: pip does not put a lost cacert.pem
+# back into a certifi of the same version.
 prod_venv_works() {
   [[ -x "${VENV}/bin/python" ]] || return 1
-  "${VENV}/bin/python" -I -c 'import aiogram, aiosqlite, certifi, cryptography, dotenv' >/dev/null 2>&1
+  "${VENV}/bin/python" -I -c 'import aiogram, aiosqlite, certifi, cryptography, dotenv' >/dev/null 2>&1 \
+    && venv_ssl_probe "$VENV" >/dev/null
 }
 
 version_rollback_phase1() {
@@ -6021,7 +6023,7 @@ version_rollback_phase1() {
     RB_VENV_NEW=1
     log "the prod venv ${VENV} does not work — the rollback builds it anew"
   fi
-  need_app=$(( 1073741824 + $(du -sb "$VENV" 2>/dev/null | awk '{n=$1} END {print n+0}') ))
+  need_app=$(( 1073741824 + $({ du -sb "$VENV" 2>/dev/null || true; } | awk '{n=$1} END {print n+0}') ))   # no venv at all: 0
   avail_app=$(fs_avail_bytes "$APP_DIR")
   (( avail_app > need_app )) || STOP="disk_space ${APP_DIR}" die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
   avail_bak=$(fs_avail_bytes "$BACKUP_DIR")

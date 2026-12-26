@@ -36,6 +36,8 @@ are on the same screen, and «⬅️ Назад» leads from there back here.
    «✅ Применить» applies all of it in one run.
 4. «↩️ Сбросить к заводскому», for one parameter and for a group: the line leaves `.env`, the default takes over.
 5. «🕘 Последние изменения» keeps the last ten. The button of one puts the previous values into the draft.
+   A value that was written into `.env` by hand and that the buttons do not have is not brought back: the
+   bot names the parameter and leaves it as it is.
 
 When `.env` or the draft changed while the screen was open, «✅ Применить» does nothing and shows the new state.
 

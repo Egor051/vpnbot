@@ -433,6 +433,7 @@ def test_the_plan_names_the_data_loss_and_the_backups_time(lab: Lab) -> None:
 
 @pytest.mark.parametrize(("python", "works"), [
     pytest.param("exit 0", True, id="works"), pytest.param("exit 1", False, id="a-library-is-gone"), pytest.param("", False, id="no-interpreter"),
+    pytest.param('[ "$1" != -B ]', False, id="its-cacert-is-gone"),
 ])
 def test_a_broken_venv_is_built_anew_instead_of_stopping_the_way_back(lab: Lab, python: str, works: bool) -> None:
     venv = lab.tmp / "venv" / "bin"
@@ -446,6 +447,15 @@ def test_a_broken_venv_is_built_anew_instead_of_stopping_the_way_back(lab: Lab, 
     block = text[text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1'):]
     build = block.index('    python3 -m venv "$VENV"\n')
     assert block.index("  arm_rollback") < build < block.index('cp -a "$VENV" "$VENV_PREV"') < block.index("install_prod_deps")
+
+
+def test_a_deleted_venv_takes_no_room_and_does_not_stop_the_plan(lab: Lab) -> None:
+    """`set -euo pipefail`: du of a directory that is not there must not end phase 1."""
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    block = text[text.index("version_rollback_phase1() {"):]
+    line = next(line for line in block.splitlines() if "need_app=$((" in line)
+    proc = lab.run(f'VENV="{lab.tmp}/no-venv"\n{line}\necho "need=$need_app"\n')
+    assert proc.returncode == 0 and "need=1073741824" in proc.stdout, proc.stderr
 
 
 def test_phase2_is_the_deploys_shape() -> None:

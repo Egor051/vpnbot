@@ -79,6 +79,7 @@ case "$1" in
     echo "summary=add=0 enable=no" ;;
   apply)
     [ -f "$SD/ufw_fails" ] && { echo "vpn-bot-ufw-apply: FAIL: ufw said no"; exit 4; }
+    [ -f "$SD/ufw_no_add" ] && [ -n "$want" ] && [ "$want" != "$have" ] && { echo "vpn-bot-ufw-apply: FAIL: allow $want/tcp"; exit 4; }
     printf %s "$want" > "$SD/ufw-port"
     exit "$(cat "$SD/ufw-rc" 2>/dev/null || echo 0)" ;;
 esac
@@ -286,6 +287,18 @@ def test_a_failed_off_leaves_the_subscription_working(host: SubscriptionHost) ->
     assert host.step("execute", "off", run=6)["outcome"] == "rolled_back"
     assert host.env_text == on
     assert host.read("sub") == "active" and host.read("enabled") == "enabled" and host.read("ufw-port") == "2096"
+
+
+def test_a_port_that_stays_closed_is_no_successful_way_back(host: SubscriptionHost) -> None:
+    """Exit 4 of the firewall's helper is also "a rule was not added": the subscription answers on
+    the server itself and nobody outside reaches it."""
+    host.switch()
+    host.step("plan", "off", run=6)
+    host.say("bot_falls", "")
+    host.say("ufw_no_add", "")
+    assert host.step("execute", "off", run=6)["outcome"] != "rolled_back"
+    said = [e["text"] for e in host.events(6) if e["event"] == "result" and e.get("verdict") == "failed"][-1]
+    assert "allow 2096/tcp" in said and host.read("ufw-port") == ""
 
 
 def test_an_env_changed_after_the_plan_is_left_alone(host: SubscriptionHost) -> None:

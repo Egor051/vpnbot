@@ -72,7 +72,7 @@ XRAY_CONF = "/usr/local/etc/xray/config.json"
 HYSTERIA_CONF = "/etc/hysteria/config.yaml"
 # The bot's ConfigFileLock in the helper model (adapters/file_lock.py, in its staging directory).
 XRAY_BOT_LOCK = "/run/vpn-bot/xray/.config.json.lock"
-XRAY_LOCK_WAIT = 60
+XRAY_LOCK_WAIT = 1 if lib.SELFTEST else 60
 PLAN_ARTIFACT = "drift-plan.json"
 JOURNAL_ARTIFACT = "drift-journal.json"
 DIFF_ARTIFACT = "differences.txt"
@@ -473,13 +473,15 @@ def structure_of(path: str) -> str:
 
 
 @contextlib.contextmanager
-def xray_locked(config: Path) -> Iterator[None]:
+def xray_locked(config: Path, *, staging_only: bool = False) -> Iterator[None]:
     """Every lock a writer of config.json takes: the bot's (next to the file, or in its staging
     directory in the helper model — never created there: a root-owned one would lock the bot out)
-    and that of vpn-bot-xray-apply."""
+    and that of vpn-bot-xray-apply. *staging_only*: around backend-config-sync.py, which takes
+    the two next to the file itself."""
     bot_lock = hp(XRAY_BOT_LOCK)
-    paths = [config.with_name(f".{config.name}.lock"), *([bot_lock] if bot_lock.is_file() and not bot_lock.is_symlink() else []),
-             config.with_name(f".{config.name}.helper.lock")]
+    paths = [bot_lock] if bot_lock.is_file() and not bot_lock.is_symlink() else []
+    if not staging_only:
+        paths = [config.with_name(f".{config.name}.lock"), *paths, config.with_name(f".{config.name}.helper.lock")]
     deadline = time.monotonic() + XRAY_LOCK_WAIT
     with contextlib.ExitStack() as stack:
         for path in paths:
@@ -796,15 +798,25 @@ def dirty_state(ctx: Any) -> list[list[str]]:
     return [[status, name, content_of(hp(lib.APP_DIR) / name)] for status, name in changed_files(ctx)]
 
 
+def own_data(ctx: Any, files: list[tuple[str, str]]) -> bool:
+    """The operator's own state among the changed files: git ignores it and never lists it, but
+    `git add -f` does put it in the index — and the way to a clean tree would delete it."""
+    named = [name for _, name in files if name == ".env" or name.startswith(("data/", ".env.", "logs/"))]
+    if not named:
+        return False
+    # Those the repository ships (.env.example, data/.gitkeep) are files like any other.
+    rc, out = git(ctx, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *named)
+    shipped = set(out.split("\0")) - {".env"} if rc == 0 else set()
+    return any(name not in shipped for name in named)
+
+
 def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
     if path != lib.APP_DIR:
         raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
     files = changed_files(ctx)
     if not files:
         raise Refused(phrase("drift_gone", "the server no longer has this difference: {path}", path=path))
-    untracked = [name for status, name in files if status == "??"]
-    # The operator's own state is ignored by git and never listed; were it listed, hands off.
-    if any(name == ".env" or name.startswith(("data/", ".env.", "logs/")) for name in untracked):
+    if own_data(ctx, files):
         raise Refused(phrase("drift_dirty_state", "git lists the bot's own data among the changed files — this is not a tree to clean"))
     size = sum(os.lstat(real).st_size for _, name in files if os.path.lexists(real := hp(lib.APP_DIR) / name))
     if size > MAX_UNTRACKED_BYTES:
@@ -979,11 +991,13 @@ def do_change(ctx: Any, root: str, journal: dict[str, Any], plan: dict[str, Any]
         undo("relink", path, link)
         install_file(path, data)
     elif kind == "xray":
-        before = client_ids(read_config(change[1]))
-        rc, out = ctx.run(xray_install_argv(root, change[1], dry_run=False), timeout=120)
-        if rc != 0:
-            raise lib.WizardError(phrase("drift_xray_not_installed", "the new Xray configuration was not installed: {out}", out=out.strip()[-300:]))
-        lost = before - client_ids(read_config(change[1]))
+        # A key the bot is issuing meanwhile would put its candidate, with the old structure, over the new one.
+        with xray_locked(hp(change[1]), staging_only=True):
+            before = client_ids(read_config(change[1]))
+            rc, out = ctx.run(xray_install_argv(root, change[1], dry_run=False), timeout=120)
+            if rc != 0:
+                raise lib.WizardError(phrase("drift_xray_not_installed", "the new Xray configuration was not installed: {out}", out=out.strip()[-300:]))
+            lost = before - client_ids(read_config(change[1]))
         if lost:
             raise lib.WizardError(phrase("drift_clients_lost", "the new configuration lacks {n} client(s) of the old one", n=len(lost)))
     elif kind == "hysteria":
