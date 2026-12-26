@@ -42,7 +42,7 @@ The list says what becomes of the database: 🟢 it stays, ⚠️ the old one co
 is lost. When the admin has TOTP, a rollback asks for the code from the app. Backup codes do not work here. A
 code works once, in the two bots together: both ask one list before they take it, so even the same code sent to both at
 the same moment works in one of them.
-After five wrong ones in a row the rollback is closed for 15 minutes, and the other superadmins are told. The code is checked against a copy of the secret. When that cannot be read, the rollback
+Wrong codes are counted together too: after five in a row, in one bot or in both, neither takes a code for 15 minutes, and the other superadmins are told. The code is checked against a copy of the secret. When that cannot be read, the rollback
 is refused, never let through without a code.
 
 A button belongs to one saved version and to what was said about its database. When either has changed since
@@ -142,8 +142,8 @@ library: no `.venv`, no database, no project code. Its memory limit is 64 MB. Th
 | `/etc/vpn-bot/rescue/bot.json` | the bot's token, id and name; the Bot API's address when `TELEGRAM_API_BASE` is set |
 | `/etc/vpn-bot/rescue/admins.json` | ids, languages, whether the second factor is on, the number of the last code the main bot took |
 | `/etc/vpn-bot/rescue/totp.json` | the TOTP secrets |
-| `/var/lib/vpn-bot-rescue/steps.json` | the number of each admin's last code, one list for both bots |
-| `/var/lib/vpn-bot-rescue/state.json` | the number of the last message, what was told, the wrong codes, the rollback that runs |
+| `/var/lib/vpn-bot-rescue/steps.json` | the number of each admin's last code, the wrong codes in a row and the lock: one list for both bots |
+| `/var/lib/vpn-bot-rescue/state.json` | the number of the last message, what was told, the rollback that runs |
 | `/run/vpn-bot-rescue/status.json` | the last answer of Telegram and what is in the way |
 
 All files are `0600`, owned by root. The token and the secrets reach the program on stdin and are in no audit
