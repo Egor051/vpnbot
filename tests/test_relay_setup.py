@@ -25,7 +25,7 @@ from test_relay_jump import HUB_IP, World, _jump_requests, world
 from services import relay_setup as rs
 from services.errors import AccessDenied, InvalidOperation, ServiceError
 from services.relay_access import DIRECT, GONE, THROUGH, AccessReport, Look
-from services.relay_operator_keys import parse_operator_key
+from services.relay_operator_keys import keys_tag, parse_operator_key
 from services.relay_setup import RelaySetup, Setup, SetupError
 from services.relay_setup_ssh import HostKey, SetupReply
 from services.relay_ssh import AgentReply, JumpHost, RelaySshError
@@ -65,6 +65,7 @@ class Server:
         self.dies_at: str | None = None
         self.loses: str | None = None   # of `prepare`, with the connection: the "request" or the "answer"
         self.renews: str | None = "Fresh-passw0rd-of-the-bot"
+        self.ufw_returns = True
 
     def _call(self, what: str, via: JumpHost | None, host_key: str | None = HOST_KEY) -> None:
         self.calls.append((what, via.host if via is not None else None))
@@ -87,6 +88,8 @@ class Server:
                 return SetupReply(False, {"ok": False, "agent": "24", "error": "refused"})
             if self.line == SETUP:
                 return SetupReply(False, {"ok": False, "code": "refused", "error": "this key only installs a relay"})
+            if self.expired:
+                raise _error("relay_ssh_password_expired")
         elif self.password is None:
             raise _error("relay_ssh_password_disabled")
         elif password != self.password:
@@ -122,8 +125,11 @@ class Server:
             if self.state["state"] == "ok":
                 self.line = AGENT
             return SetupReply(True, {"ok": True, **self.state, **({"agent": "24"} if self.line == AGENT else {})})
-        if request == "setup-clean":
+        if request == "setup-clean" and not self.ufw_returns:
+            return SetupReply(False, {"ok": False, "code": "ufw_back", "error": "ufw --force enable: exit 1"})
+        if request.startswith("setup-clean"):
             self.line = None
+            return SetupReply(True, {"ok": True, **({} if self.ufw_returns else {"ufw": "off"})})
         return SetupReply(True, {"ok": True, "log": "the end of the log"})
 
     async def opens_shell(self, host: str, port: int, *, alias: str, host_key: str, via: JumpHost | None = None) -> bool:
@@ -245,9 +251,13 @@ class Bench:
         assert setup is not None
         return setup
 
+    async def go(self, setup: Setup) -> None:
+        """«✅ Установить» of the plan as it is now."""
+        await self.setup.start(ADMIN, setup.id, AT, keys_tag([k.line for k in await self.setup.plan_keys(ADMIN)]))
+
     async def installed(self, way: str = rs.PASSWORD) -> Setup:
         setup = await self.ready(way)
-        await self.setup.start(ADMIN, setup.id, AT)
+        await self.go(setup)
         return await self.over()
 
     async def on(self, **kw: Any) -> Setup:
@@ -335,7 +345,7 @@ async def test_it_is_forgotten_after_a_quarter_of_an_hour(bench: Bench) -> None:
     setup = await bench.ready()
     assert bench.setup._secret(setup) == PASSWORD
     bench.timer.t += rs.PASSWORD_SECONDS
-    await bench.setup.start(ADMIN, setup.id, AT)
+    await bench.go(setup)
     assert setup.stage == rs.SECRET and bench.setup._password is None and bench.server.did("preflight") == 0
     # Asked for again; the plan is not: it goes on by itself.
     await bench.setup.password(ADMIN, setup.id, PASSWORD, AT, go=True)
@@ -365,6 +375,13 @@ async def test_an_expired_password_is_replaced_and_shown_once(bench: Bench) -> N
     bench.server.expired = True
     setup = await bench.installed()
     assert setup.stage == rs.DONE and setup.renewed == "shown" and bench.handed == [bench.server.renews]
+
+
+async def test_an_expired_password_stands_in_the_way_of_the_bots_key_too(bench: Bench) -> None:
+    """sshd wants a new one before any command: the login by key gives nothing to exchange it with."""
+    bench.server.password, bench.server.line, bench.server.expired = None, SHELL, True
+    setup = await bench.installed(rs.KEY)
+    assert setup.stage == rs.DONE and bench.handed == [bench.server.renews] and bench.setup._password is None
 
 
 async def test_an_expired_password_that_stays_is_told(bench: Bench) -> None:
@@ -413,7 +430,7 @@ async def test_another_host_key_later_stops_the_run(bench: Bench) -> None:
         raise _error("relay_ssh_host_key_changed")
 
     bench.server.login = changed  # type: ignore[method-assign]
-    await bench.setup.start(ADMIN, setup.id, AT)
+    await bench.go(setup)
     assert ((await bench.over()).why, setup.left) == ("relay_ssh_host_key_changed", rs.UNTOUCHED)
 
 
@@ -428,7 +445,7 @@ async def test_another_host_key_later_stops_the_run(bench: Bench) -> None:
 async def test_a_killed_bot_goes_on_from_the_same_step(bench: Bench, at: str, asks: bool, again: dict[str, int]) -> None:
     setup = await bench.ready()
     bench.server.dies_at = at
-    await bench.setup.start(ADMIN, setup.id, AT)
+    await bench.go(setup)
     assert (await bench.over()).stage == rs.RUN
     service = bench.boot()
     await service.resume()
@@ -470,7 +487,7 @@ async def test_a_preparation_that_was_not_let_in_changed_nothing(bench: Bench) -
         return await real(host, port, action, data, **kw)
 
     bench.server.login = login  # type: ignore[method-assign]
-    await bench.setup.start(ADMIN, setup.id, AT)
+    await bench.go(setup)
     setup = await bench.over()
     assert (setup.why, setup.left, setup.asked) == ("relay_ssh_refused", rs.UNTOUCHED, False)
 
@@ -636,7 +653,66 @@ async def test_a_key_that_is_an_agents_already_is_told(bench: Bench) -> None:
     assert (setup.why, setup.left) == ("agent_there", rs.UNTOUCHED)
 
 
+# ── the personal keys of the plan ────────────────────────────────────────────
+OTHER = OWNER.rsplit(" ", 1)[0][:-4] + "AAAA stranger@example.net"
+
+
+async def test_only_the_keys_the_plan_showed_can_be_confirmed(bench: Bench) -> None:
+    setup = await bench.ready()
+    shown = keys_tag([k.line for k in await bench.setup.plan_keys(ADMIN)])
+    await bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER))
+    with pytest.raises(SetupError) as refused:
+        await bench.setup.start(ADMIN, setup.id, AT, shown)
+    assert refused.value.key == "rsetup_err_keys" and (setup.stage, setup.confirmed, setup.pairing) == (rs.PLAN, False, None)
+    await bench.go(setup)
+    assert (await bench.over()).stage == rs.DONE
+    assert _pushed(bench) == [OWNER, OTHER]
+    started = next(row for row in bench.world.audit.rows if row["action"] == "relay_setup_started")
+    assert started["details"]["keys"] == [parse_operator_key(one).fingerprint for one in (OWNER, OTHER)]
+
+
+def _pushed(bench: Bench) -> list[str]:
+    return [c["stdin"].strip() for c in bench.world.client.calls if c["request"] == "authorized-key-add"]
+
+
+@pytest.mark.parametrize("when", ["installing", "stopped"])
+async def test_a_key_added_after_the_plan_waits_for_a_new_one(bench: Bench, when: str) -> None:
+    add = bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER))
+    if when == "stopped":
+        bench.server.runs = [{"state": "failed", "code": "step_files", "rolled_back": "yes"}, {"state": "ok"}]
+        setup = await bench.installed()
+        await add
+    else:
+        request = bench.server.request
+
+        async def and_a_key(host: str, port: int, what: str, **kw: Any) -> SetupReply:
+            nonlocal add
+            if what == "setup-start":
+                await add
+            return await request(host, port, what, **kw)
+
+        bench.server.request = and_a_key  # type: ignore[method-assign]
+        setup = await bench.installed()
+        assert (setup.stage, setup.why, setup.left) == (rs.STOPPED, "keys", rs.INSTALLED)
+    assert _pushed(bench) == []
+    setup = await bench.on()
+    assert setup.stage == rs.PLAN and _pushed(bench) == []
+    await bench.go(setup)
+    assert (await bench.over()).stage == rs.DONE and _pushed(bench) == [OWNER, OTHER]
+
+
 # ── the end ──────────────────────────────────────────────────────────────────
+async def test_a_firewall_that_does_not_come_back_is_no_end(bench: Bench) -> None:
+    bench.server.runs = [{"state": "failed", "code": "step_files", "rolled_back": "yes"}]
+    bench.server.ufw_returns = False
+    setup = await bench.installed()
+    setup = await bench.setup.end(ADMIN, setup.id)
+    assert (setup.stage, setup.why, setup.left, bench.server.line) == (rs.STOPPED, "ufw_back", rs.NO_UFW, SETUP), "still to be tried again"
+    assert setup.pairing is not None and "exit 1" in setup.detail
+    setup = await bench.setup.end(ADMIN, setup.id, anyway=True)
+    assert (setup.stage, setup.left, bench.server.line) == (rs.ENDED, rs.NO_UFW, None)
+
+
 async def test_giving_up_takes_the_bots_line_and_the_pairing_away(bench: Bench) -> None:
     bench.server.runs = [{"state": "failed", "code": "step_files", "rolled_back": "yes"}]
     setup = await bench.installed()
@@ -653,13 +729,13 @@ async def test_one_at_a_time_and_only_a_superadmin(bench: Bench) -> None:
     assert refused.value.key == "rsetup_err_other"
     service = bench.setup
     for attempt in (service.begin(MODERATOR, name="n", host=HOST, target=TARGET, location="external", way=rs.KEY),
-                    service.start(MODERATOR, setup.id, AT), service.go_on(MODERATOR, setup.id, AT), service.end(MODERATOR, setup.id),
+                    service.start(MODERATOR, setup.id, AT, ""), service.go_on(MODERATOR, setup.id, AT), service.end(MODERATOR, setup.id),
                     service.password(MODERATOR, setup.id, "x", AT, go=True), service.log(MODERATOR, setup.id),
                     service.trust(MODERATOR, setup.id, setup.tag), service.restart(MODERATOR, setup.id, rs.KEY)):
         with pytest.raises(AccessDenied):
             await attempt
     # A button of another installation, or of another stage.
-    for old in (service.start(ADMIN, setup.id + 1, AT), service.go_on(ADMIN, setup.id, AT), service.fix_name(ADMIN, setup.id)):
+    for old in (service.start(ADMIN, setup.id + 1, AT, ""), service.go_on(ADMIN, setup.id, AT), service.fix_name(ADMIN, setup.id)):
         with pytest.raises(InvalidOperation):
             await old
 

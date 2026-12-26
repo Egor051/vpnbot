@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dropped connection and the bot's restart, and «🔁 Повторить» goes on from the step that failed. The password is in memory
   for 15 minutes at most and is wiped as soon as the bot's key works. The hoster's line of the bot's key, a full root
   shell, is replaced with one that runs the relay's agent only. Agent 24 (`setup-status`, `sshd-keyonly`).
+  The plan names the fingerprint and the comment of every personal SSH key that gets there; when the list changes, it
+  takes a new plan.
 - **«🌐 Исправить адрес в netplan»** under the self-check: when the working address is not the static one of `/etc/netplan`,
   a run of «🌐 Смена IP» writes the address and the gateway for the next boot (a backup, `netplan generate`, never
   `netplan apply`). An unusual netplan is shown and left alone.

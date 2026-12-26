@@ -13,6 +13,7 @@ from i18n import t
 from services import relay_setup as rs
 from services.notices import with_ok
 from services.relay_access import AccessReport
+from services.relay_operator_keys import OperatorKey, keys_tag
 from services.relay_setup import Setup
 from services.relays import HARDEN_SSH_PORT
 from services.service_text import say, with_source
@@ -35,7 +36,7 @@ CODES = (
     "not_root", "os", "arch", "systemd", "space", "tools", "sshd_broken", "sshd_key_login", "main_server", "foreign", "foreign_relay",
     "port_busy", "ufw", "ufw_rules", "no_route", "no_dns", "no_github", "target_dns", "clock", "ufw_off", "unit", "apt_busy", "apt_broken",
     "apt_failed", "download", "checksum", "installer", "internal", "refused", "checkout", "checkout_perms", "busy", "code_refused",
-    "interrupted", "agent_there", "lost", "gone", "password", "error",
+    "interrupted", "agent_there", "lost", "gone", "password", "error", "ufw_back", "keys",
 )
 INSTALL_STEPS = ("check", "packages", "checkout", "files", "start", "verify")
 _WORDS = {**{one: f"rsetup_{one}" for one in CODES}, **{f"step_{one}": f"rsetup_step_{one}_failed" for one in INSTALL_STEPS}, **_SSH}
@@ -97,8 +98,16 @@ def access_keyboard(setup: Setup, report: AccessReport) -> InlineKeyboardMarkup:
         _row(t("btn_relay_access_again"), f"{base}:again"), _row(t("btn_relay_access_other_address"), f"{base}:addr"), _cancel(setup))
 
 
-def question(setup: Setup, public_key: str) -> tuple[str, InlineKeyboardMarkup]:
-    """The screen of a stage before the run."""
+def _keys(setup: Setup, keys: Sequence[OperatorKey]) -> str:
+    """Whoever holds one of them is root on the new server: each is named in the plan."""
+    lines = [t("rsetup_plan_keys_changed"), ""] if setup.confirmed and setup.keys != [k.line for k in keys] else []
+    lines += [t("rsetup_plan_keys", count=len(keys))]
+    lines += [f"• {k.label} {code(k.fingerprint)}, {h(k.comment) if k.comment else t('rsetup_plan_key_unnamed')}" for k in keys]
+    return "\n".join([*lines, t("rsetup_plan_keys_note")])
+
+
+def question(setup: Setup, public_key: str, keys: Sequence[OperatorKey] = ()) -> tuple[str, InlineKeyboardMarkup]:
+    """The screen of a stage before the run. *keys*: the plan's (RelaySetup.plan_keys)."""
     base, title = f"rset:{setup.id}", title_of(setup)
     if setup.stage == rs.ADDRESS:
         return address_screen(setup, public_key)
@@ -113,7 +122,8 @@ def question(setup: Setup, public_key: str) -> tuple[str, InlineKeyboardMarkup]:
         text = t("rsetup_ask_password", ssh=_ssh(setup))
         return f"{title}\n\n{text}", _keyboard(_cancel(setup))
     text = t("rsetup_plan", ssh=_ssh(setup), way=t(f"rsetup_way_{setup.way}"), port=HARDEN_SSH_PORT)
-    return f"{title}\n\n{text}", _keyboard(_row(t("btn_rsetup_install"), f"{base}:go"), _cancel(setup))
+    return (f"{title}\n\n{text}\n\n{_keys(setup, keys)}",
+            _keyboard(_row(t("btn_rsetup_install"), f"{base}:go:{keys_tag([k.line for k in keys])}"), _cancel(setup)))
 
 
 # ── the run, a stop, the report ──────────────────────────────────────────────
@@ -156,7 +166,7 @@ def _footer(setup: Setup) -> str:
     if setup.stage == rs.DONE:
         return _report(setup)
     if setup.stage == rs.ENDED:
-        left = t(f"rsetup_left_{setup.left}") if setup.left != rs.INSTALLED else t("rsetup_ended_installed")
+        left = t(f"rsetup_ended_{setup.left}" if setup.left in (rs.INSTALLED, rs.NO_UFW) else f"rsetup_left_{setup.left}")
         return f"{t('rsetup_ended')} {left}"
     if setup.stage == rs.STOPPED:
         lost = f"\n\n{t('rsetup_password_lost')}" if setup.renewed == "lost" else ""
@@ -185,7 +195,9 @@ def _stop_rows(setup: Setup) -> list[list[InlineKeyboardButton]]:
     to_key, to_password = _row(t("btn_rsetup_to_key"), f"{base}:re:key"), _row(t("btn_rsetup_to_password"), f"{base}:re:password")
     console = _row(t("btn_rsetup_console"), f"{base}:con")
     if why in ("relay_ssh_bad_password", "relay_ssh_password_expired"):
-        return [other, to_key, console]
+        return [other, to_key, console] if setup.way == rs.PASSWORD else [retry, to_password, console]
+    if why == "keys":
+        return [_row(t("btn_rsetup_new_plan"), f"{base}:on")]
     if why == "password":
         return [other]
     if why == "relay_ssh_password_disabled":
@@ -207,6 +219,9 @@ def run_keyboard(setup: Setup) -> InlineKeyboardMarkup:
     base = f"rset:{setup.id}"
     if setup.stage == rs.RUN:
         return _keyboard()
+    if setup.stage == rs.STOPPED and setup.why == "ufw_back" and (setup.keyed or setup.asked):
+        # «⏹ Закончить» stopped here.
+        return _keyboard(_row(t("btn_rsetup_retry"), f"{base}:end"), _row(t("btn_rsetup_end_no_ufw"), f"{base}:end:any"))
     if setup.stage == rs.STOPPED:
         return _keyboard(*_stop_rows(setup), _row(t("btn_rsetup_end"), f"{base}:end"))
     if setup.stage == rs.DONE and setup.relay_id is not None:

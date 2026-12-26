@@ -838,7 +838,10 @@ It takes a clean Ubuntu 24.04 (x86_64 or arm64). What comes next is the same for
 3. **The server's key**, taken without logging in. Its fingerprint can be compared in the hoster's console. After
    «✅ Продолжить» the bot connects only to a server with this key.
 4. **The password**, asked only now. The message is deleted at once.
-5. **The plan**, then «✅ Установить» (TOTP).
+5. **The plan**, then «✅ Установить» (TOTP). The plan names the fingerprint and the comment of every personal SSH key that
+   gets root's login on the new server: all the keys [kept in the bot](#adding-your-ssh-key), not only yours. No other one
+   gets there. When the list has changed since, the installation does not start, and one that runs stops before the pairing:
+   it takes a new plan and a new confirmation.
 
 ### The steps of the installation
 
@@ -847,9 +850,9 @@ One message shows them. It outlives the bot's restart, and a step that is done i
 | Step | What happens |
 |---|---|
 | Login and check | the system, the architecture, systemd, the space, the port 443, ufw, DNS and the internet, the clock, that it is neither the main server nor somebody's installation. **Everything in the way is one list**, and nothing is changed until it is empty |
-| A restricted access | the bot's key gets one line in root's `authorized_keys` that runs four fixed requests and nothing else. Every other line of this key goes, the hoster's one is a full root shell. From here on the password is not needed and is wiped |
+| A restricted access | the bot's key gets one line in root's `authorized_keys` that runs five fixed requests and nothing else. Every other line of this key goes, the hoster's one is a full root shell. From here on the password is not needed and is wiped |
 | Installation | the same `install.sh --relay` of the main server's own commit with the sha256 compared, in a unit of the relay's own (`vpn-relay-setup.service`): a dropped SSH session does not stop it. It waits for a busy apt for up to 10 minutes and finishes an interrupted dpkg |
-| Pairing | with the key of step 3, no second question about a fingerprint; TCP and UDP are checked, your key is added, and the bot looks whether its own key still opens a shell |
+| Pairing | with the key of step 3, no second question about a fingerprint; TCP and UDP are checked, the personal keys of the plan are added, and the bot looks whether its own key still opens a shell |
 | Key-only login | `00-vpnrelay-keyonly.conf` at once, not with the first update (`sshd-keyonly`): `sshd -t`, a reload, `sshd -T` compared, taken back on a failure. Refused without a personal key |
 | The norm | the same as [«🛡 Довести до нормы»](#bringing-a-relay-to-the-defaults): the input filter and the SSH port 54321 |
 
@@ -859,7 +862,9 @@ offers «➕ Добавить в подписки»: a relay never gets there by
 
 **A stop** says why, what the server is like now («nothing changed», «the installer rolled its changes back», «installed, not
 paired»), and gives «🔁 Повторить», which goes on from the same step; «📄 Лог» is the installer's log as a file. «⏹ Закончить»
-takes the bot's restricted line and its files off the server.
+takes the bot's restricted line and its files off the server. When ufw was switched off for the installation it is switched
+on first. When that does not work the installation is not closed and the bot's access stays, for «🔁 Повторить» or «⏹
+Закончить без ufw»: the bot leaves the server then and says plainly that the firewall is off.
 
 ### The password
 
@@ -870,7 +875,8 @@ takes the bot's restricted line and its files off the server.
   swept at the bot's start. When the way leads through another relay, that one never sees it.
 - One refusal is a stop and a question: a hoster may ban an address that tries again and again. «Wrong password» and «root
   may not log in by password» look the same from outside, so the message names both.
-- An expired password: the bot sets a new random one and shows it once.
+- An expired password: the bot sets a new random one and shows it once. The same on the way by the bot's key: an expired
+  password lets nobody in with a key either.
 - The password has been in Telegram. It opens nothing over SSH afterwards, but it still works in the hoster's console:
   better change it.
 
