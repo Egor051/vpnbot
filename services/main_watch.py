@@ -17,6 +17,7 @@ import ipaddress
 import json
 import logging
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -79,8 +80,13 @@ class MainWatchService:
         self._again = False
         # The list is read and written back: two admins at once must not lose one another's choice.
         self._list = asyncio.Lock()
-        # Being switched now: what :meth:`sync` sees of them is half of the change.
-        self._changing: set[int] = set()
+        # One relay is changed by one at a time, from the look at the list to the relay's answer: a
+        # pass of :meth:`sync` that began before «off» would bring the token back after it. A lock
+        # lives while somebody has it or waits for it.
+        self._turns: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def _turn(self, relay_id: int) -> asyncio.Lock:
+        return self._turns.setdefault(relay_id, asyncio.Lock())
 
     async def chosen(self) -> set[int]:
         try:
@@ -112,33 +118,31 @@ class MainWatchService:
 
     async def enable(self, actor_user_id: int, relay_id: int) -> WatchView:
         """The relay greets *actor_user_id* in the rescue bot first: it proves that it can write."""
-        relay = await self.relays.get(actor_user_id, relay_id)
-        if not relay.external:
-            raise InvalidOperation("not a relay abroad", key="main_watch_err_location", params={"name": relay.name})
-        if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
-            raise InvalidOperation("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
-        config = await self._config(relay)
-        if config is None:
-            raise InvalidOperation("no rescue bot", key="main_watch_err_no_rescue")
-        self._changing.add(relay_id)
-        try:
+        async with self._turn(relay_id):
+            relay = await self.relays.get(actor_user_id, relay_id)
+            if not relay.external:
+                raise InvalidOperation("not a relay abroad", key="main_watch_err_location", params={"name": relay.name})
+            if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
+                raise InvalidOperation("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+            config = await self._config(relay)
+            if config is None:
+                raise InvalidOperation("no rescue bot", key="main_watch_err_no_rescue")
             await self.relays.main_watch_set(actor_user_id, relay_id, {**config, "greet": actor_user_id})
             await self._choose(relay_id, True)
             self._later(owed=True)
-        finally:
-            self._changing.discard(relay_id)
         return await self.view(actor_user_id, relay_id)
 
     async def disable(self, actor_user_id: int, relay_id: int) -> WatchView:
         """Off here first: a relay that does not answer is asked again until it does (:meth:`_later`)."""
-        relay = await self.relays.get(actor_user_id, relay_id)
-        await self._choose(relay_id, False)
-        if watches_main(relay):
-            try:
-                await self.relays.main_watch_off(actor_user_id, relay_id)
-            except ServiceError:
-                self._later(owed=True)
-                raise
+        async with self._turn(relay_id):
+            relay = await self.relays.get(actor_user_id, relay_id)
+            await self._choose(relay_id, False)
+            if watches_main(relay):
+                try:
+                    await self.relays.main_watch_off(actor_user_id, relay_id)
+                except ServiceError:
+                    self._later(owed=True)
+                    raise
         return await self.view(actor_user_id, relay_id)
 
     # ---------------------------------------------------------------- what a relay is told
@@ -211,7 +215,9 @@ class MainWatchService:
             self._again = False
             try:
                 await self.sync()
-                owed = bool(self._failed) or bool(await self.chosen())
+                chosen = await self.chosen()
+                # One that watches and is not in the list too: its «off» failed during this pass.
+                owed = bool(self._failed) or any(r.id in chosen or watches_main(r) for r in await self.relays.managed_relays())
             except Exception:
                 owed = True
                 logger.warning("The relays that watch this server were not brought in line", exc_info=True)
@@ -223,19 +229,20 @@ class MainWatchService:
             del self._failed[gone]
         for listed in managed:
             failed = self._failed.get(listed.id)
-            if listed.id in self._changing or (failed is not None and self._monotonic() - failed < RETRY_SECONDS):
+            if failed is not None and self._monotonic() - failed < RETRY_SECONDS:
                 continue
-            # Both anew: the relay before this one took its time.
-            chosen = await self.chosen()
-            relay = next((r for r in await self.relays.managed_relays() if r.id == listed.id), None)
-            if relay is None or relay.id in self._changing:
-                continue
-            try:
-                await self._bring(relay, chosen)
-                self._failed.pop(relay.id, None)
-            except ServiceError as exc:
-                self._failed[relay.id] = self._monotonic()
-                logger.info("Relay %s: its watch over this server was not brought in line: %s", relay.name, exc)
+            async with self._turn(listed.id):
+                # Both anew: the relay before this one took its time, or somebody switched this one.
+                chosen = await self.chosen()
+                relay = next((r for r in await self.relays.managed_relays() if r.id == listed.id), None)
+                if relay is None:
+                    continue
+                try:
+                    await self._bring(relay, chosen)
+                    self._failed.pop(relay.id, None)
+                except ServiceError as exc:
+                    self._failed[relay.id] = self._monotonic()
+                    logger.info("Relay %s: its watch over this server was not brought in line: %s", relay.name, exc)
 
     async def shutdown(self) -> None:
         if self._retry is not None:

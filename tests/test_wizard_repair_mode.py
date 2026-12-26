@@ -5,16 +5,20 @@ tmp_path."""
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
 import sqlite3
 import stat
+import sys
 import tarfile
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -612,6 +616,35 @@ def test_the_space_goes_from_the_journal_apt_and_old_copies_only(host: RepairHos
     assert [p.exists() for p in copies] == [False] * 3 + [True] * 10, "the newest ten stay"
     left = sorted(int(p.parent.name) for p in root.glob("*/backup-*.tar.gz"))
     assert left == [101, *range(103, 123)], "a backup with the database is never touched"
+
+
+@pytest.fixture
+def repair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The mode's program in this process, on an empty root."""
+    monkeypatch.setenv("VPN_BOT_WIZARD_SELFTEST", "1")
+    monkeypatch.setenv("VPN_BOT_WIZARD_ROOT", str(tmp_path))
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    for name in ("vpn_bot_wizard_lib", "vpn_bot_wizard_selfcheck"):   # what the program itself loads
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_repair_under_test", str(LAUNCHER.parent / "vpn-bot-wizard-repair"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, loader.name, module)
+    loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("level", ["green", "yellow", "red"])
+def test_the_journal_goes_only_while_space_is_short(repair: ModuleType, monkeypatch: pytest.MonkeyPatch, level: str) -> None:
+    """The bot without root may launch this mode by itself: the history of the server is not its to erase."""
+    ran: list[list[str]] = []
+    ctx = SimpleNamespace(run_id=5, run=lambda argv, **_: (ran.append(argv), (0, ""))[1])
+    monkeypatch.setattr(repair, "tree_size", lambda path, pattern="*": 300 * repair.MIB)
+    monkeypatch.setattr(repair.selfcheck, "disk_level", lambda: (level, []))
+    assert repair.plan_disk(ctx)["todo"] == (["apt"] if level == "green" else ["journal", "apt"])
+    repair.do_disk(ctx, {"todo": ["journal"], "copies": [], "old": []}, {})   # a plan made while it was short
+    assert bool(ran) == (level != "green")
 
 
 def test_no_space_to_free_is_said_with_the_way_out(host: RepairHost) -> None:

@@ -288,6 +288,8 @@ async def test_a_code_the_rescue_bot_took_is_used_up_here_too(world: tuple[Datab
         async def wrong_code(self, user_id: int) -> tuple[int, int, bool]:
             return 0, 0, False
 
+        async def second_factor_on(self, user_id: int) -> None: ...
+
     svc.shared = Shared()
     with pytest.raises(TotpError):
         await svc.verify(USER, otp.totp(key, clock.t), purpose="test")
@@ -318,6 +320,26 @@ class Closed:
             return 5 - self.left, 0, False
         self.until = int(self.clock.t) + 900
         return 5, self.until, True
+
+    async def second_factor_on(self, user_id: int) -> None:
+        self.calls.append(("on", user_id))
+
+
+async def test_the_rescue_bot_asks_for_a_code_before_the_second_factor_is_stored(world: tuple[Database, Path]) -> None:
+    db, key_path = world
+    clock = Clock()
+    svc = make_service(db, key_path, clock)
+
+    class Before(Closed):
+        async def second_factor_on(self, user_id: int) -> None:
+            cred = await svc.repo.get(user_id)
+            self.calls.append(("on", user_id, cred is not None and cred.enabled))
+
+    svc.shared = shared = Before(clock, 5)
+    changed: list[int] = []
+    svc.changed = lambda: changed.append(1)
+    await enroll(svc, clock)
+    assert shared.calls == [("on", USER, False)] and changed == [1] and await svc.is_enabled(USER)
 
 
 @pytest.mark.parametrize("kind", ["right", "wrong", "backup"])

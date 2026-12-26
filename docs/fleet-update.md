@@ -29,7 +29,10 @@ for the short restart of the services at the end of each server's update.
 When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When it
 comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that one was
 not confirmed. The same goes for new commits in `main`: all of the main server's update is made of them, and a relay's
-update begins with `redeploy.sh` of `main`. The run stops before the next server and asks for a new plan.
+update begins with `redeploy.sh` of `main`. And for the release's tag when it is moved to other code: the bot keeps what
+the tag pointed at when you confirmed. The run stops before the next server and asks for a new plan. The check comes right
+before each server's start; on the main server that is after the wait for a busy wizard. The server fetches the code from
+GitHub by itself a few seconds later, and that pause is not covered.
 
 ## The order
 
@@ -39,7 +42,9 @@ others, last of the relays the one that carries the others' traffic. The main se
 ## The run
 
 - **A relay** is updated as by «⬆️ Обновить агент» on its page. A dropped SSH session
-  [is no failure](relay.md#when-the-connection-drops-during-an-update).
+  [is no failure](relay.md#when-the-connection-drops-during-an-update). When an update or a rollback runs there already, the
+  bot waits for its end. Only the version of the plan counts as done: after a rollback the run stops, and «🔁 Повторить»
+  updates that relay.
 - **After each relay** the bot checks that traffic passes through it, 6 times over 3 minutes. When it passed before the
   update and no longer does, the run stops.
 - **The main server** is updated by the wizard's usual mode ([wizard.md](wizard.md#️-обновить-бота)); its checks come at the
@@ -69,9 +74,9 @@ are needed.
 ## What is refused
 
 - A run does not start while another one, the wizard or an upgrade of OS packages on a relay is at work. A stopped run does
-  not go on while OS packages are being upgraded.
-- The button confirms the servers and the release its plan showed: when either has changed since, nothing starts and the bot
-  asks to open the plan again.
+  not go on while OS packages are being upgraded, on a relay or on the main server, nor while the wizard is busy otherwise.
+- The button confirms the servers, the release and the code (`main` and the tag) its plan showed: when any of it has changed
+  since, nothing starts and the bot asks to open the plan again.
 - What an update that went well warns of (no personal SSH key, tests without a memory limit) is under the list of servers.
 - While the servers are being updated no OS packages are installed, neither by a button nor by themselves. While the run
   is stopped and waits for you, they may be.

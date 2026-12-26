@@ -5245,6 +5245,11 @@ STRINGS: dict[str, str] = {
     "rescue_off_done": "✅ The rescue bot is off, its token is gone from the server. The bot itself can be deleted at @BotFather.",
     "rescue_offer": "🛟 <b>New: a rescue bot</b>\n\nWhen the main bot breaks, a second bot writes about it by itself, shows the cause and can restart the main one "
                     "or bring an earlier version back. It is off now, connecting it takes a couple of minutes.",
+    "rescue_codes_silent": "⚠️ <b>The rescue bot's program did not answer</b>\n\nThe main bot asked it about a TOTP code, got nothing, and checked the code by "
+                           "itself. The main bot and the VPN work, codes are taken.\n\nWhile the program does not answer, the same code can still work "
+                           "in the rescue bot for up to a minute and a half, each bot counts wrong codes on its own, and when TOTP was switched on just "
+                           "now, a rollback in the rescue bot may go without a code.\n\nPress «🛟 Rescue bot»: it shows whether the program answers now and what to do. "
+                           "I will not write about this failure again.",
     "rescue_err_missing": "The rescue bot's program is not on this server yet. An update brings it: «🛡 Admin panel → 🧙 Setup wizard → ⬆️ Update the bot».",
     "rescue_err_helper": "The server did not carry out the rescue bot's command. The main bot works. Try again; "
                          "«🛡 Admin panel → 🧙 Setup wizard → 📦 Diagnostic dump» shows the cause.",
@@ -5302,6 +5307,8 @@ STRINGS: dict[str, str] = {
     "fleet_fail_busy": "❌ <b>{name}</b> is busy with something else, so the update did not start. Nothing changed on the server.",
     "fleet_fail_release": "⏸ <b>{name}</b> and the servers after it are untouched: a new release came out during the run, and you confirmed {tag}. Press «✖️ Finish» and start the update again: the plan shows the new version.",
     "fleet_fail_branch": "⏸ <b>{name}</b> is untouched: new changes came to the main branch during the run, and you did not confirm them. Press «✖️ Finish» and start the update again: a new plan includes them.",
+    "fleet_fail_tag": "⛔ <b>{name}</b> and the servers after it are untouched: during the run the tag {tag} was moved to other code, and you did not confirm it. If neither you nor anybody you trust did that, check who has access to the repository on GitHub. To update the servers press «✖️ Finish» and open a new plan.",
+    "fleet_fail_other": "❌ <b>{name}</b>: something else was at work on the server already, a rollback for example, and the bot waited for its end. It has {now} now, not {tag}.",
     "fleet_fail_gone": "❌ <b>{name}</b>: the update did not start, the bot could not reach the server. Nothing changed on it. Look at its page: «🛰 Relays».",
     "fleet_fail_main": "❌ <b>{name}</b> was not updated. The reason and the buttons are in the wizard's own message below. If you update it from there, this run finishes by itself.",
     "fleet_notice_title": "🆕 <b>Release {tag} is out</b>",
@@ -5313,7 +5320,7 @@ STRINGS: dict[str, str] = {
     "fleet_err_open": "An update of the servers is running or waits for your decision. «⬆️ Update all servers» opens its message.",
     "fleet_err_packages": "OS packages are being upgraded on a relay. Start or continue the update of the servers when they are done.",
     "fleet_err_changed": "Release {tag} came out while you were looking at the plan. Nothing was started: open the plan again.",
-    "fleet_err_moved": "New changes came to the main branch while you were looking at the plan. Nothing was started: open the plan again.",
+    "fleet_err_moved": "The code the servers would get changed on GitHub while you were looking at the plan: the main branch or the release's tag. Nothing was started: open the plan again.",
     "fleet_err_choice": "The list of servers changed after this plan was shown. Nothing was started: open the plan again.",
     "fleet_warnings_more": "⚠️ there are many warnings, see «📄 Log» of the update on the relay's page",
     "fleet_err_nothing": "All the chosen servers are on {tag} already.",
