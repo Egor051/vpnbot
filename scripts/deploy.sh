@@ -6001,7 +6001,7 @@ version_rollback_restore() {
 # back into a certifi of the same version.
 prod_venv_works() {
   [[ -x "${VENV}/bin/python" ]] || return 1
-  "${VENV}/bin/python" -I -c 'import aiogram, aiosqlite, certifi, cryptography, dotenv' >/dev/null 2>&1 \
+  "${VENV}/bin/python" -I -c 'import aiogram, aiohttp, aiosqlite, certifi, cryptography, dotenv, qrcode, tzdata' >/dev/null 2>&1 \
     && venv_ssl_probe "$VENV" >/dev/null
 }
 

@@ -76,6 +76,10 @@ class MainWatchService:
         self._failed: dict[int, float] = {}
         self._task: asyncio.Task[None] | None = None
         self._again = False
+        # The list is read and written back: two admins at once must not lose one another's choice.
+        self._list = asyncio.Lock()
+        # Being switched now: what :meth:`sync` sees of them is half of the change.
+        self._changing: set[int] = set()
 
     async def chosen(self) -> set[int]:
         try:
@@ -85,9 +89,10 @@ class MainWatchService:
         return {i for i in data if type(i) is int} if isinstance(data, list) else set()
 
     async def _choose(self, relay_id: int, on: bool) -> None:
-        there = {relay.id for relay in await self.relays.managed_relays()}
-        ids = (await self.chosen() & there) | ({relay_id} if on else set())
-        await self.store.set_meta(META_RELAYS, json.dumps(sorted(ids if on else ids - {relay_id})))
+        async with self._list:
+            there = {relay.id for relay in await self.relays.managed_relays()}
+            ids = (await self.chosen() & there) | ({relay_id} if on else set())
+            await self.store.set_meta(META_RELAYS, json.dumps(sorted(ids if on else ids - {relay_id})))
 
     # ---------------------------------------------------------------- the page
     async def view(self, actor_user_id: int, relay_id: int) -> WatchView:
@@ -114,8 +119,12 @@ class MainWatchService:
         config = await self._config(relay)
         if config is None:
             raise InvalidOperation("no rescue bot", key="main_watch_err_no_rescue")
-        await self.relays.main_watch_set(actor_user_id, relay_id, {**config, "greet": actor_user_id})
-        await self._choose(relay_id, True)
+        self._changing.add(relay_id)
+        try:
+            await self.relays.main_watch_set(actor_user_id, relay_id, {**config, "greet": actor_user_id})
+            await self._choose(relay_id, True)
+        finally:
+            self._changing.discard(relay_id)
         return await self.view(actor_user_id, relay_id)
 
     async def disable(self, actor_user_id: int, relay_id: int) -> WatchView:
@@ -190,10 +199,14 @@ class MainWatchService:
                 logger.warning("The relays that watch this server were not brought in line", exc_info=True)
 
     async def sync(self) -> None:
-        chosen = await self.chosen()
-        for relay in await self.relays.managed_relays():
-            failed = self._failed.get(relay.id)
-            if failed is not None and self._monotonic() - failed < RETRY_SECONDS:
+        for listed in await self.relays.managed_relays():
+            failed = self._failed.get(listed.id)
+            if listed.id in self._changing or (failed is not None and self._monotonic() - failed < RETRY_SECONDS):
+                continue
+            # Both anew: the relay before this one took its time.
+            chosen = await self.chosen()
+            relay = next((r for r in await self.relays.managed_relays() if r.id == listed.id), None)
+            if relay is None or relay.id in self._changing:
                 continue
             try:
                 await self._bring(relay, chosen)

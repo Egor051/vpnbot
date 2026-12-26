@@ -104,6 +104,7 @@ MAX_CODE_FAILURES = 5
 LOCK_SECONDS = 15 * 60
 MAX_LOG_BYTES = 200 * 1024
 MAX_CONF_BYTES = 64 * 1024
+MAX_LOCKS_BYTES = 1024 * 1024   # some ten thousand locks; a server of the bot has some dozens
 MAX_ADMINS = 100
 MAX_LISTED = 8
 MAX_TEXT = 3800
@@ -228,6 +229,9 @@ TEXTS: dict[str, dict[str, str]] = {
                         "Если это не он, отзовите токен спасателя у @BotFather.",
         "rollback_working": "⏳ <b>Возвращаю версию {version}.</b> Это до 15 минут. Напишу, когда закончится, даже если меня перезапустят.",
         "rollback_not_started": "🔴 Откат не начался. На сервере ничего не изменилось. Нажмите «↩️ Откатить версию» ещё раз.",
+        "rollback_no_state": "🔴 Откат не начался, на сервере ничего не изменилось: спасатель не может записать, что он делает. "
+                             "Обычно это полный диск, «📊 Статус» покажет, сколько места осталось. Увеличьте диск в панели хостера "
+                             "или попробуйте «🔄 Перезапустить бота».",
         "rollback_changed": "🟡 Откат не начался, на сервере ничего не изменилось. Пока экран был открыт, сохранённые версии изменились: "
                             "этой уже нет, или с ней стало бы с базой не то, что было показано. Нажмите «↩️ Откатить версию» ещё раз.",
         "rollback_ok": "🟢 <b>Версия {version} возвращена, бот отвечает.</b>",
@@ -322,6 +326,9 @@ TEXTS: dict[str, dict[str, str]] = {
                         "If it was not them, revoke the rescue bot's token at @BotFather.",
         "rollback_working": "⏳ <b>Going back to version {version}.</b> Up to 15 minutes. I write when it is over, even if I am restarted.",
         "rollback_not_started": "🔴 The rollback has not begun. Nothing changed on the server. Press «↩️ Roll the version back» again.",
+        "rollback_no_state": "🔴 The rollback has not begun, nothing changed on the server: the rescue bot cannot write down what it does. "
+                             "Usually the disk is full, «📊 Status» shows how much room is left. Make the disk larger in the hoster's panel "
+                             "or try «🔄 Restart the bot».",
         "rollback_changed": "🟡 The rollback has not begun, nothing changed on the server. The saved versions changed while the screen was open: "
                             "this one is gone, or it would not do to the database what was shown. Press «↩️ Roll the version back» again.",
         "rollback_ok": "🟢 <b>Version {version} is back, the bot answers.</b>",
@@ -583,14 +590,24 @@ class Cause:
 
 def lock_held(path: str) -> bool:
     """Whether somebody holds a flock on *path*, from /proc/locks: taking it for a moment, as a
-    probe does, could be the moment in which a deploy finds it taken."""
+    probe does, could be the moment in which a deploy finds it taken. Read line by line; a list
+    longer than MAX_LOCKS_BYTES counts as held: what is not known forbids a change."""
     try:
         st = os.stat(hp(path), follow_symlinks=False)
-        held = hp("/proc/locks").read_text(encoding="ascii", errors="replace")
+        place = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}".encode()
+        left = MAX_LOCKS_BYTES
+        with hp("/proc/locks").open("rb") as held:
+            while line := held.readline(1024):
+                parts = line.split()
+                if len(parts) > 5 and parts[1] == b"FLOCK" and parts[5] == place:
+                    return True
+                left -= len(line)
+                if left < 0:
+                    log("the list of locks is too long to be read whole: a deploy is assumed")
+                    return True
     except OSError:
         return False
-    place = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
-    return any(len(parts := line.split()) > 5 and parts[1] == "FLOCK" and parts[5] == place for line in held.splitlines())
+    return False
 
 
 def unit_facts(unit: str, *names: str) -> dict[str, str]:
@@ -822,14 +839,25 @@ class Rescue:
         self.watch = Watch(boottime(), told=bool(self.state.get("told")))
         # In memory on purpose: after a restart an unfinished rollback dialog begins anew.
         self.choices: dict[int, dict[str, dict[str, str]]] = {}
+        self.saved = True
         self.codes: dict[int, tuple[float, dict[str, str], int]] = {}
         self.stamps = self._stamps()
 
     # ---------------------------------------------------------------- state
-    def save(self, **changes: Any) -> None:
+    def save(self, **changes: Any) -> bool:
+        """Kept in memory in any case. False: not on the disk (a full one) — the status, the logs
+        and the alerts go on without it, a rollback does not begin."""
         with self.lock:
             self.state.update(changes)
-            write_private(STATE_FILE, self.state)
+            try:
+                write_private(STATE_FILE, self.state)
+            except OSError as exc:
+                if self.saved:
+                    log(f"{STATE_FILE} was not written: {exc.strerror}")
+                self.saved = False
+            else:
+                self.saved = True
+            return self.saved
 
     @staticmethod
     def _stamps() -> tuple[int, ...]:
@@ -1197,7 +1225,11 @@ class Rescue:
             self.edit(admin, message, tr(admin.lang, "rollback_list_failed" if found is None else "rollback_changed"), self.menu(admin))
             return
         log(f"superadmin {admin.id} rolls back to {version} ({backup['name']})")
-        self.save(rollback={"admin": admin.id, "message": message, "version": version})
+        if not self.save(rollback={"admin": admin.id, "message": message, "version": version}):
+            # Neither the used code nor the rollback itself would be known after a restart.
+            self.save(rollback=None)
+            self.edit(admin, message, tr(admin.lang, "rollback_no_state"), self.menu(admin))
+            return
         if not self.host.start_rollback(backup["name"]):
             self.save(rollback=None)
             self.edit(admin, message, tr(admin.lang, "rollback_not_started"), self.menu(admin))
