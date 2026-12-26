@@ -5266,6 +5266,7 @@ STRINGS: dict[str, str] = {
     "rescue_state_conflict": "🔴 Another program uses the token of @{bot}, on an old server perhaps. The main bot works. Switch it off, or "
                              "get a new token at @BotFather and press «🔁 Replace the token».",
     "rescue_state_net": "🟡 @{bot} cannot reach Telegram now and keeps trying by itself. The main bot works.",
+    "rescue_state_api": "🟡 Telegram answers @{bot} with an error, so no command gets to it now. It keeps trying by itself. The main bot works.",
     "rescue_waiting": "✉️ Have not pressed «Start» in @{bot} yet: {names}. Until then it cannot write to them.",
     "rescue_work_connect": "checking the token and starting",
     "rescue_work_test": "a test message",

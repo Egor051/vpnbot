@@ -327,6 +327,7 @@ async def test_off_forgets_it(env: Env) -> None:
     pytest.param(RescueStatus(configured=True, active=True, polled_ago=5, problem="token"), "token", id="token"),
     pytest.param(RescueStatus(configured=True, active=True, polled_ago=5, problem="conflict"), "conflict", id="conflict"),
     pytest.param(RescueStatus(configured=True, active=True, polled_ago=5, problem="net"), "net", id="net"),
+    pytest.param(RescueStatus(configured=True, active=True, polled_ago=5, problem="api"), "api", id="server_error"),
     pytest.param(RescueStatus(configured=True, active=True, polled_ago=5, problem="flood"), "ok", id="flood-passes"),
 ])
 def test_every_state_has_a_text_and_a_way_back(status: RescueStatus, state: str) -> None:
