@@ -268,12 +268,16 @@ class _Announcements:
 class _Bot:
     def __init__(self) -> None:
         self.messages: list[str] = []
+        self.marked: list[dict[str, Any]] = []
 
     async def send_message(self, chat_id: int, text: str, **_: Any) -> Any:
         from types import SimpleNamespace
 
         self.messages.append(text)
         return SimpleNamespace(message_id=99)
+
+    async def edit_message_reply_markup(self, **kw: Any) -> None:
+        self.marked.append(kw)
 
 
 async def test_the_broadcast_is_offered_counted_and_sent_through_the_announcements(
@@ -309,6 +313,7 @@ async def test_the_broadcast_is_offered_counted_and_sent_through_the_announcemen
     [sent] = announcements.sent
     assert sent["message_id"] == 99 and sent["recipient_filter"].protocols == ("socks5",)
     assert f"{SPARE}:{SOCKS_PORT}" in bot.messages[-1]
+    assert [kw["message_id"] for kw in bot.marked] == [99], "everybody got it: the source may go too"
     assert await fb.service.proxy_notice() == ()
     assert t("fb_proxy_notice_sent", total=3, success=3, failed=0) in send.message.edits[-1][0]
 

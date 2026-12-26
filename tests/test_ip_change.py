@@ -658,7 +658,7 @@ async def test_links_on_a_name_change_exactly_the_direct_links_and_tell_only_sta
     _chat, text, markup = next(s for s in bot.sent if s[0] == a)
     assert ZONE in text and f"#{standalone_xray}" in text
     buttons = [btn.callback_data for row in markup.inline_keyboard for btn in row]
-    assert buttons == [f"key:open:{standalone_xray}", "keys:list"]
+    assert buttons == [f"key:open:{standalone_xray}", "keys:list", "notice:ok"]
     assert "links_to_name" in fb.audit.actions() and "ipchange_notice_sent" in fb.audit.actions()
 
 

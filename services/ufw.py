@@ -38,6 +38,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
 from services.errors import InvalidOperation
+from services.notices import with_ok
 from services.service_text import say, say_code
 from utils.formatting import h
 
@@ -289,10 +290,16 @@ class UfwDeadmanMonitor:
         elif s.state in ("confirmed", "reverted") and told.get("done") != s.armed_at:
             # A change confirmed before the first pass (the journal proof can come
             # within a minute) was never announced: say once what happened anyway.
-            await self._send(render_done(s), None)
+            await self._send(render_done(s), with_ok())
             now["pending"] = now["done"] = s.armed_at
         if now != told:
             await self._store.set_meta(META_KEY, json.dumps(now, sort_keys=True))
+
+    async def outdated(self, armed_at: int) -> bool:
+        """The change a «Подтвердить» button names is settled, or another one took its place.
+        A state that cannot be read says nothing: the button stays."""
+        s = await self.read()
+        return s is not None and (s.state != "pending" or s.armed_at != armed_at)
 
     async def confirm(self, admin_id: int, armed_at: int) -> str:
         """The superadmin's proof that ssh still answers. Returns the helper's line."""

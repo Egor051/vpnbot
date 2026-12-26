@@ -17,6 +17,7 @@ from services.announcements import AnnouncementService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied
 from services.health import HealthCheckResult, check_backends
+from services.notices import with_ok
 from services.xray import XrayService
 
 
@@ -181,7 +182,7 @@ def test_backend_diagnostics_handler_is_admin_only(monkeypatch: pytest.MonkeyPat
         await admin_backend_diagnostics(callback, services)  # type: ignore[arg-type]
 
         # The button had its answer: the refusal is a message, and no diagnostics are shown.
-        assert callback.message.edits == [("Недостаточно прав", None)]
+        assert callback.message.edits == [("Недостаточно прав", with_ok())]
 
     asyncio.run(run())
 
@@ -300,7 +301,7 @@ def test_copy_message_does_not_wait_out_a_long_flood_back_off(monkeypatch: pytes
     class _SlowFloodBot:
         calls = 0
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             self.calls += 1
             raise TelegramRetryAfter(
                 method=SimpleNamespace(), message="Too Many Requests: retry after 3600", retry_after=3600

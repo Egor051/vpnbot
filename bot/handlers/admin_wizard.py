@@ -42,6 +42,7 @@ from bot.wizard_views import (
 )
 from i18n import t
 from services.errors import ServiceError
+from services.notices import with_ok
 from services.wizard import WizardService
 from services.wizard_modes import MODES, get_mode
 from utils.formatting import h
@@ -187,10 +188,10 @@ async def wizard_update_resume(resume: Resume) -> None:
             await safe_edit_message_text(
                 resume.message,
                 t("wizard_already_running", id=active.id if active else "?", mode=mode_title(active.mode) if active else "?"),
-                reply_markup=None,
+                reply_markup=with_ok(),
             )
     except ServiceError as exc:
-        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=None)
+        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=with_ok())
 
 
 @router.callback_query(F.data.regexp(r"^wiz:start:[a-z]+$"))

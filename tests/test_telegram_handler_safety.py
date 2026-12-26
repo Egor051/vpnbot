@@ -559,7 +559,7 @@ def test_admin_access_confirm_approve_changes_pending_request_and_notifies(monke
         def __init__(self) -> None:
             self.sent: list[tuple[int, str]] = []
 
-        async def send_message(self, user_id: int, text: str) -> None:
+        async def send_message(self, user_id: int, text: str, reply_markup: object = None) -> None:
             self.sent.append((user_id, text))
 
     async def run() -> None:
@@ -599,7 +599,7 @@ def test_admin_access_confirm_reject_changes_pending_request_and_notifies(monkey
         def __init__(self) -> None:
             self.sent: list[tuple[int, str]] = []
 
-        async def send_message(self, user_id: int, text: str) -> None:
+        async def send_message(self, user_id: int, text: str, reply_markup: object = None) -> None:
             self.sent.append((user_id, text))
 
     async def run() -> None:

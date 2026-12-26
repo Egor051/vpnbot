@@ -51,6 +51,7 @@ from aiogram.types import InaccessibleMessage, InlineKeyboardMarkup, Message
 from bot import messages
 from i18n import t
 from services.auto_refresh import RefreshBackoff
+from services.notices import with_ok
 from utils.formatting import h
 
 logger = logging.getLogger(__name__)
@@ -403,8 +404,10 @@ class ProgressMessage:
         await self.end()
         self._over = True
         if self.message is not None and self.source is not None:
-            with contextlib.suppress(Exception):
+            try:
                 await cast(Message, self.message).delete()
+            except Exception as exc:
+                logger.info("A progress message stays in the chat: %s: %s", type(exc).__name__, exc)
 
     async def give_back(self) -> None:
         """The work failed and the reason is told elsewhere: the screen it was started from is
@@ -417,7 +420,7 @@ class ProgressMessage:
             await self.result(before, getattr(self.message, "reply_markup", None))
             return
         self.fail_running()
-        await self.finish()
+        await self.finish(markup=with_ok())
 
 
 def steps_of(pairs: Sequence[tuple[str, str]], **states: Any) -> list[Step]:
@@ -432,6 +435,7 @@ async def working(
     steps: str | Sequence[tuple[str, str]],
     *,
     reply: bool = False,
+    beside: bool = False,
     handled: tuple[type[BaseException], ...] = (),
 ) -> AsyncIterator[ProgressMessage]:
     """A short operation behind a button: *message* shows it with :func:`render_steps` once it
@@ -445,11 +449,14 @@ async def working(
     *steps*: the stages of the work as (key, title) — the block moves them with
     :meth:`ProgressMessage.start` —, or the title of its only one. *reply*: the admin typed
     something (*message* is theirs): the progress is a message of its own, and so is the
-    result (:meth:`ProgressMessage.result`). An exception goes on to the caller; *handled*
+    result (:meth:`ProgressMessage.result`). *beside*: *message* is a card that waits for a
+    decision (bot/decision_card.py): it keeps its buttons for another try, the progress is a
+    message of its own that goes away with the work. An exception goes on to the caller; *handled*
     are those it shows in this very message, any other one brings the screen back."""
     pairs = [("work", steps)] if isinstance(steps, str) else list(steps)
-    view = ProgressMessage(None if reply else message, title, steps_of(pairs),
-                           source=cast("Message | None", message) if reply else None)
+    own = reply or beside
+    view = ProgressMessage(None if own else message, title, steps_of(pairs),
+                           source=cast("Message | None", message) if own else None)
     view.start(pairs[0][0])
     view.begin(delay=SHOW_AFTER_SECONDS)
     try:
@@ -459,10 +466,12 @@ async def working(
         raise
     except BaseException as exc:
         await view.end()
-        if not isinstance(exc, handled):
+        if beside:
+            await view.withdraw()
+        elif not isinstance(exc, handled):
             await view.give_back()
         raise
-    await view.end()
+    await (view.withdraw() if beside else view.end())
 
 
 def reading(

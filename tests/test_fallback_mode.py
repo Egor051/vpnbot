@@ -886,7 +886,7 @@ async def test_health_marks_a_relay_out_of_mains_reach_without_an_alert() -> Non
         return [ru1]
 
     class _Bot:
-        async def send_message(self, chat_id: int, text: str) -> None:
+        async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
             sent.append(text)
 
     supervisor = RelayHealthSupervisor(
@@ -937,7 +937,7 @@ async def test_an_unreachable_relay_is_told_about_once_the_names_are_back() -> N
         return [relay]
 
     class _Bot:
-        async def send_message(self, chat_id: int, text: str) -> None:
+        async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
             sent.append(text)
 
     supervisor = RelayHealthSupervisor(

@@ -176,7 +176,7 @@ installs the security updates. A superadmin changes it, without a TOTP code; the
 - Each piece of news comes once (`schema_meta` `packages_notice`, `packages_told`), also across a restart of the
   bot. It counts as told only when at least one admin received it: while Telegram is down it is kept, and goes
   out at a later pass (every 10 minutes) with the time it happened.
-- Under every message: what can be done about it, «✅ Понял» (deletes the message) and «🔔 Настроить».
+- Under every message: what can be done about it, «🔔 Настроить» and, in the last row, «✅ Ок» (deletes the message).
 
 ### The scheduled reboot
 

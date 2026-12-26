@@ -15,6 +15,7 @@ from aiogram.types import InaccessibleMessage, Message
 from bot.handlers.common import service_error_text
 from bot.progress import working
 from i18n import t
+from services.notices import with_ok
 from utils.formatting import h
 from utils.stages import OnStage
 
@@ -32,7 +33,7 @@ async def _run(message: Message, send: Callable[[OnStage], Awaitable[str]]) -> N
             # A refusal in its own words; never raised out of the task.
             logger.warning("Notice to the owners failed (%s: %s)", type(exc).__name__, exc)
             text = t("ipc_notice_failed", error=h(service_error_text(exc)))
-    await view.result(text)  # logged when the admin cannot be reached either
+    await view.result(text, with_ok())  # logged when the admin cannot be reached either
 
 
 def notify_in_background(message: Message | InaccessibleMessage | None, send: Callable[[OnStage], Awaitable[str]]) -> None:

@@ -13,6 +13,7 @@ throttle and the animation move only when a test advances it — nothing here sl
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Any
 
 import pytest
@@ -417,3 +418,29 @@ async def test_a_result_of_its_own_takes_the_progress_away(fake_timer: FakeTimer
         await fake_timer.advance(SHOW_AFTER_SECONDS)
     await view.withdraw()
     assert deleted == [True] and not await view.push(force=True)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["done", "refused"])
+async def test_beside_a_card_the_card_keeps_its_buttons(fake_timer: FakeTimer, fails: bool) -> None:
+    """A decision that failed can be made again: the card is not touched, the progress goes away."""
+    gone: list[_Message] = []
+
+    class Sent(_Message):
+        async def delete(self) -> None:
+            gone.append(self)
+
+    class Card(_Message):
+        async def answer(self, text: str, reply_markup: Any = None, **_: Any) -> _Message:
+            self.answers.append(Sent())
+            self.answers[-1].edits.append((text, reply_markup))
+            return self.answers[-1]
+
+    card = Card(html_text="the card")
+    with pytest.raises(_Refused) if fails else contextlib.nullcontext():
+        async with working(card, "T", "A", beside=True):  # type: ignore[arg-type]
+            await fake_timer.parked(1)
+            await fake_timer.advance(SHOW_AFTER_SECONDS)
+            if fails:
+                raise _Refused
+    assert card.edits == [] and gone == card.answers and len(gone) == 1
+    assert gone[0].edits == [("T\n\n🔄 A\n\n*", None)], "nothing is written in it any more"

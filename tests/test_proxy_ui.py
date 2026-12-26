@@ -32,6 +32,7 @@ from models.dto import (
 )
 from models.enums import ProxyAccessStatus, ProxyAccessType
 from services.errors import AccessDenied
+from services.notices import with_ok
 
 
 def _modules_enabled() -> SimpleNamespace:
@@ -613,7 +614,7 @@ def test_admin_proxy_combined_denies_non_admin(monkeypatch) -> None:
         await admin_proxy_combined(callback, services)  # type: ignore[arg-type]
 
         # The button had its answer («Обновляю статус…»): the refusal is a message, and nothing else is.
-        assert callback.message.edits == [("Нет доступа", None)]
+        assert callback.message.edits == [("Нет доступа", with_ok())]
 
     asyncio.run(run())
 

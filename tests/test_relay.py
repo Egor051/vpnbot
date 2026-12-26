@@ -1272,7 +1272,7 @@ async def test_built_monitor_alerts_every_admin_once_per_transition(
     sent: list[tuple[int, str]] = []
 
     class _Bot:
-        async def send_message(self, chat_id: int, text: str) -> None:
+        async def send_message(self, chat_id: int, text: str, reply_markup: object = None) -> None:
             if chat_id == 2:
                 raise RuntimeError("blocked the bot")
             sent.append((chat_id, text))

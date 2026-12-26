@@ -17,7 +17,6 @@ from contextlib import suppress
 from pathlib import Path
 
 from aiogram import Bot
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from adapters.privileged_helpers import (
@@ -31,6 +30,7 @@ from db.database import Database
 from models.dto import ShellResult
 from repositories.warp_settings import WarpSettingsRepository
 from services.errors import ServiceError
+from services.notices import with_ok
 from services.service_text import error_said
 from warp.constants import HANDSHAKE_FRESH_SECONDS, ROUTES_LIST
 from warp.health import HealthSnapshot, WarpHealthMonitor, ping_interface
@@ -559,9 +559,7 @@ class WarpManager:
     async def _broadcast_admins(self, text: str, kind: str) -> None:
         if self.bot is None:
             return
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=t("btn_warp_alert_dismiss"), callback_data="admin:warp:alert:dismiss")]]
-        )
+        keyboard = with_ok()
         for admin_id in self._settings.admin_ids:
             try:
                 await self.bot.send_message(admin_id, text, reply_markup=keyboard)

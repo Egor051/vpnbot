@@ -11,9 +11,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **«🔔 Уведомления» on «📦 Пакеты ОС»** (docs/packages.md#notifications): what the bot writes about by itself, apart
   from what it installs and from who installs the security updates — everything, one message a day about all
   servers with the important news at once, only the important, or nothing. While the bot installed the security
-  updates, the notices could not be switched off at all. Under each one: «✅ Понял» (deletes it) and «🔔 Настроить».
+  updates, the notices could not be switched off at all. Under each one: «🔔 Настроить» and «✅ Ок» (deletes it).
 - **What went wrong last is on the packages screen** with ⚠️: a run that failed or whose end is unknown, a relay
   without traffic after it, a scheduled reboot that was skipped — until the next run goes well.
+- **«✅ Ок» under every message the bot sends by itself** (docs/operations.md): the alerts and notices to the
+  admins, the notices to a user, every broadcast and every answer that ends a dialog. It deletes the message
+  and does nothing else — a typed step, the live panel and a config on the screen are left alone — and works for
+  a blocked user and during maintenance. Only the anomalies, WARP and the packages could be closed before; the
+  buttons under old messages still work. A message older than 48 hours, which a bot may not delete, turns into
+  «✅ Прочитано». Under a broadcast the button is in the reader's language and deletes their copy only.
 
 ### Changed
 
@@ -32,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The packages mode has two values, «вручную» and «security — сам, в окне».** The earlier «выкл», «только
   уведомлять» and «по подтверждению» read as «вручную»; nothing is installed by the change, and who installs the
   security updates stays as it was.
+- **«Подтвердить» of the SSH port move (main and a relay) and of the firewall change turns its card into the
+  result**, also when the TOTP code was asked in between. It left the card with its button and wrote a second
+  message. A card that nothing waits for any more is left with «✅ Ок» only, and one older than 48 hours can be
+  confirmed.
 
 ### Fixed
 

@@ -24,7 +24,6 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
-    InaccessibleMessage,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -32,17 +31,19 @@ from aiogram.types import (
 
 from bot import input_prompt, nav
 from bot.container import Services
+from bot.decision_card import DecisionCard
 from bot.fsm.states import RelaySshPortStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
-from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.private_chat import ensure_private_callback, ensure_private_chat, ensure_private_message
 from bot.progress import ProgressMessage, render_steps, steps_of, working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from models.dto import Relay
 from services.service_text import say_sentence
-from services.errors import ServiceError
+from services.errors import NotFound, ServiceError
+from services.notices import with_ok
 from services.relay_hardening import warning_line as hardening_warning_line
 from services.relays import agent_uninstalled, hardening_of
 from services.ssh_port import (
@@ -65,26 +66,30 @@ async def ssh_port_confirm(callback: CallbackQuery, services: Services, state: F
     """«Подтвердить» of the MAIN server's migration: phase 2 closes the old port, the
     dead-man is disarmed. Dangerous (TOTP, ``ssh_port_confirm``): a confirmation the
     operator did not check could close the only way in. Without it the dead-man rolls
-    the migration back by itself."""
+    the migration back by itself. The card becomes the result; one that nothing waits for
+    any more is left with «✅ Ок»."""
     if callback.from_user is None or callback.data is None:
         return
     try:
         # Private chats only: the TOTP code the gate asks for is typed into this chat.
-        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        if not await ensure_private_chat(callback, t("admin_private_only_text")) or callback.message is None:
             return
         await require_superadmin(services, callback.from_user.id)
-        parsed = parse_callback_data(callback.data)
-        if parsed is None or services.ssh_port is None:
+        card = DecisionCard(callback, callback.message)
+        parsed = parse_callback_data(card.data)
+        if parsed is None or services.ssh_port is None or await services.ssh_port.outdated(*parsed):
             await safe_callback_answer(callback, t("ssh_port_confirm_stale"), show_alert=True)
+            await card.outdated()
             return
-        if not await require_totp(callback, state, services, action="ssh_port_confirm"):
+        if not await require_totp(callback, state, services, action="ssh_port_confirm", resume=card.resume):
             return
+        await card.drop_prompt()
         port, since = parsed
-        async with working(callback.message, t("ssh_port_confirm_title", port=port), t("ssh_port_confirm_step"), reply=True) as view:
+        async with working(callback.message, t("ssh_port_confirm_title", port=port), t("ssh_port_confirm_step"), beside=True):
             line = await services.ssh_port.confirm(callback.from_user.id, port, since)
         logger.info("SSH port %d confirmed by superadmin %d: %s", port, callback.from_user.id, line)
         await safe_callback_answer(callback, t("ssh_port_confirmed_alert", port=port), show_alert=True)
-        await view.result(t("ssh_port_confirmed", port=port, line=h(line)))
+        await card.edit(None, t("ssh_port_confirmed", port=port, line=h(line)), reply_markup=with_ok())
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -180,9 +185,23 @@ def ssh_port_steps() -> list[tuple[str, str]]:
     return [(key, t(f"relay_ssh_port_step_{key}")) for key in ("probe", "phase2", "jump", "filter")]
 
 
-async def _progress_edit(message: Message | InaccessibleMessage | None, text: str, *,
-                         reply_markup: InlineKeyboardMarkup | None = None) -> bool:
-    return await safe_edit_message_text(message, text, reply_markup=reply_markup)
+def _asks(markup: InlineKeyboardMarkup) -> bool:
+    """The screen has «Подтвердить»: a decision is awaited, «✅ Ок» would take it away."""
+    return any((button.callback_data or "").startswith(f"{RELAY_CALLBACK_PREFIX}ok:")
+               for row in markup.inline_keyboard for button in row)
+
+
+async def _outdated(services: Services, actor: int, relay_id: int, since: int) -> bool:
+    """The migration a button names is not the relay's any more, by its last status. A status
+    that says nothing about SSH decides nothing: the relay itself answers then."""
+    try:
+        relay = await services.relays.get(actor, relay_id)
+    except NotFound:
+        return True
+    if relay.agent is None or agent_uninstalled(relay.agent):
+        return True
+    found = _migration(relay)
+    return found[0].since != since if found is not None else bool(_plan(relay))
 
 
 async def _guard(callback: CallbackQuery, services: Services) -> bool:
@@ -281,29 +300,34 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
 
 @router.callback_query(F.data.startswith(RELAY_CALLBACK_PREFIX))
 async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """«Подтвердить» / «Оставить» / «Вернуться к переезду» of a relay's migration."""
+    """«Подтвердить» / «Оставить» / «Вернуться к переезду» of a relay's migration. The message
+    the button stood under becomes the relay's screen with the result, and «✅ Ок» once no
+    decision is awaited; one of a migration that is over loses the migration's buttons."""
     if callback.from_user is None or callback.data is None:
         return
     try:
         # Private chats only: the TOTP code the gate asks for is typed into this chat.
-        if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        if not await ensure_private_chat(callback, t("admin_private_only_text")) or callback.message is None:
             return
         await require_superadmin(services, callback.from_user.id)
-        parsed = parse_relay_callback(callback.data)
-        if parsed is None:
-            await safe_callback_answer(callback, t("ssh_port_confirm_stale"), show_alert=True)
-            return
-        if not await require_totp(callback, state, services, action="relay_ssh_port"):
-            return
-        verb, relay_id, port, since = parsed
         actor = callback.from_user.id
+        card = DecisionCard(callback, callback.message)
+        parsed = parse_relay_callback(card.data)
+        if parsed is None or await _outdated(services, actor, parsed[1], parsed[3]):
+            await safe_callback_answer(callback, t("ssh_port_confirm_stale"), show_alert=True)
+            await card.outdated()
+            return
+        if not await require_totp(callback, state, services, action="relay_ssh_port", resume=card.resume):
+            return
+        await card.drop_prompt()
+        verb, relay_id, port, since = parsed
         await safe_callback_answer(callback)
         # The steps shown so far; empty when the progress message itself failed.
         steps_text = ""
         try:
             if verb == "ok":
                 view = ProgressMessage(callback.message, t("relay_ssh_port_progress", port=port),
-                                       steps_of(ssh_port_steps()), edit=_progress_edit)
+                                       steps_of(ssh_port_steps()), edit=card.edit, frame=card.frame)
                 await view.open()
 
                 # step_state, not state: the handler's FSMContext is `state`.
@@ -322,8 +346,7 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
                     steps_text = view.text(activity=False).split("\n", 2)[-1].strip()
                 notice = f"{steps_text}\n\n" + t("relay_ssh_port_finished", port=port)
             else:
-                async with working(callback.message, t("relay_ssh_port_title"), t(f"relay_ssh_port_step_{verb}"),
-                                   handled=(ServiceError,)):
+                async with working(callback.message, t("relay_ssh_port_title"), t(f"relay_ssh_port_step_{verb}"), beside=True):
                     await services.relays.keep_ssh_port(actor, relay_id, since=since, keep=verb == "keep")
                 notice = t("relay_ssh_port_kept") if verb == "keep" else t("relay_ssh_port_resumed")
         except ServiceError as exc:
@@ -331,6 +354,6 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
             if steps_text:
                 notice = f"{steps_text}\n\n{notice}"
         text, markup = await _relay_screen(services, actor, relay_id, notice)
-        await safe_edit_message_text(callback.message, text, reply_markup=markup)
+        await card.edit(None, text, reply_markup=markup if _asks(markup) else with_ok(markup))
     except Exception as exc:
         await answer_callback_error(callback, exc)

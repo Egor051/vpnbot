@@ -45,6 +45,7 @@ from bot.progress import working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
+from services.notices import with_ok
 from services.service_text import say, say_code, say_short
 from services.warp_split_feeds import (
     MergePlan,
@@ -622,11 +623,11 @@ async def warp_split_pending_apply(callback: CallbackQuery, services: Services, 
         )
         if outcome.filtered:
             note += "\n" + filtered_note(outcome.filtered)
-        await safe_edit_message_text(callback.message, note)
+        await safe_edit_message_text(callback.message, note, reply_markup=with_ok())
     except WarpFeedStaleCandidate as exc:
-        await safe_edit_message_text(callback.message, t("warp_split_pending_stale", error=h(service_error_text(exc))))
+        await safe_edit_message_text(callback.message, t("warp_split_pending_stale", error=h(service_error_text(exc))), reply_markup=with_ok())
     except InvalidOperation as exc:
-        await safe_edit_message_text(callback.message, t("warp_split_reject", error=h(service_error_text(exc))))
+        await safe_edit_message_text(callback.message, t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -642,7 +643,7 @@ async def warp_split_pending_reject(callback: CallbackQuery, services: Services)
         await require_superadmin(services, callback.from_user.id)
         await safe_callback_answer(callback)
         await services.warp_split_feeds.reject_pending(actor_user_id=callback.from_user.id)
-        await safe_edit_message_text(callback.message, t("warp_split_pending_declined"))
+        await safe_edit_message_text(callback.message, t("warp_split_pending_declined"), reply_markup=with_ok())
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -659,7 +660,7 @@ async def warp_split_pending_full(callback: CallbackQuery, services: Services) -
         await safe_callback_answer(callback)
         pending = await services.warp_split_feeds.pending()
         if pending is None:
-            await safe_edit_message_text(callback.message, t("warp_split_pending_none"))
+            await safe_edit_message_text(callback.message, t("warp_split_pending_none"), reply_markup=with_ok())
             return
         await safe_edit_message_text(
             callback.message,

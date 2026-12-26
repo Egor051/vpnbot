@@ -8,12 +8,14 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup
 
+from i18n import use_locale
 from models.dto import RecipientFilter, User
 from models.enums import AuditEntityType
 from repositories.announcements import BLOCKED_BY_USER_ERROR, AnnouncementBatch, AnnouncementRepository
 from repositories.users import UserRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, InvalidTransition, NotFound
+from services.notices import with_ok
 from services.users import UserService
 from utils.stages import OnStage, nobody
 
@@ -43,6 +45,8 @@ class AnnouncementResult:
     # Recipients who blocked the bot (Telegram 403): skipped for good, never retried,
     # and not counted in ``failed`` (Z02-023).
     blocked_user_ids: tuple[int, ...] = ()
+    # The message that was copied (chat, message id); None: a text broadcast has none.
+    source: tuple[int, int] | None = None
 
     @property
     def blocked(self) -> int:
@@ -175,7 +179,8 @@ class AnnouncementService:
                     skipped_user_ids.append(target_id)
                     logger.warning("Skipping broadcast recipient with non-private chat id=%s", target_id)
                     continue
-                sent, error = await self._send_text(bot, target_id, text)
+                with use_locale(recipient.language):
+                    sent, error = await self._send_text(bot, target_id, text)
                 if sent:
                     success += 1
                     delivered_user_ids.append(target_id)
@@ -329,7 +334,8 @@ class AnnouncementService:
                     skipped_user_ids.append(target_id)
                     logger.warning("Skipping announcement recipient with non-private chat id=%s", target_id)
                     continue
-                sent, error = await self._copy_message(bot, target_id, from_chat_id, message_id)
+                with use_locale(recipient.language):
+                    sent, error = await self._copy_message(bot, target_id, from_chat_id, message_id)
                 if sent:
                     success += 1
                     delivered_user_ids.append(target_id)
@@ -445,7 +451,8 @@ class AnnouncementService:
                         logger.info("Skipping announcement recipient no longer eligible id=%s", delivery.user_id)
                         await self._mark_delivery_safe(batch.id, delivery.user_id, "skipped", now, "recipient no longer eligible")
                         continue
-                    sent, error = await self._copy_message(bot, delivery.user_id, batch.from_chat_id, batch.message_id)
+                    with use_locale(await self._language(delivery.user_id)):
+                        sent, error = await self._copy_message(bot, delivery.user_id, batch.from_chat_id, batch.message_id)
                     if sent:
                         await self._mark_delivery_safe(batch.id, delivery.user_id, "sent", now)
                     elif error == BLOCKED_BY_USER_ERROR:
@@ -524,6 +531,7 @@ class AnnouncementService:
             skipped_user_ids=result.skipped_user_ids,
             cancelled=True,
             blocked_user_ids=result.blocked_user_ids,
+            source=result.source,
         )
 
     async def _ledger_result(self, announcement_id: int, *, last_seen_id: int | None) -> AnnouncementResult:
@@ -550,6 +558,7 @@ class AnnouncementService:
             failed_user_ids=failed,
             skipped_user_ids=skipped,
             blocked_user_ids=blocked,
+            source=(batch.from_chat_id, batch.message_id),
         )
 
     async def _fetch_recipient_page(self, recipient_filter: RecipientFilter | None, last_seen_id: int | None) -> list[User]:
@@ -626,24 +635,36 @@ class AnnouncementService:
                 return False, _public_error_text(error)
         return False, None  # unreachable; keeps the type checker satisfied
 
+    async def _language(self, user_id: int) -> str | None:
+        """The recipient's language, for «✅ Ок» alone — None (the default one) when it cannot be
+        read: that must not stop the delivery."""
+        try:
+            user = await self.users_repo.get_by_id(user_id)
+        except Exception as exc:
+            logger.info("Announcement: user %d not read (%s) — the default language", user_id, type(exc).__name__)
+            return None
+        return user.language if user is not None else None
+
     async def _copy_message(self, bot: Bot, target_id: int, from_chat_id: int, message_id: int) -> tuple[bool, str | None]:
+        """The message as it is, with «✅ Ок» under the copy in the active language."""
         async def _do() -> None:
-            await bot.copy_message(chat_id=target_id, from_chat_id=from_chat_id, message_id=message_id)
+            await bot.copy_message(chat_id=target_id, from_chat_id=from_chat_id, message_id=message_id, reply_markup=with_ok())
 
         return await self._send_with_retry(_do, target_id, what="Announcement copy")
 
     async def _send_text(self, bot: Bot, target_id: int, text: str) -> tuple[bool, str | None]:
         async def _do() -> None:
-            await bot.send_message(chat_id=target_id, text=text)
+            await bot.send_message(chat_id=target_id, text=text, reply_markup=with_ok())
 
         return await self._send_with_retry(_do, target_id, what="Text broadcast")
 
     async def send_notice(
         self, bot: Bot, target_id: int, text: str, markup: InlineKeyboardMarkup | None = None
     ) -> tuple[bool, str | None]:
-        """One message (HTML) to one user, retried when Telegram asks to wait."""
+        """One message (HTML) to one user, retried when Telegram asks to wait. «✅ Ок» goes under
+        *markup* in the active language: call it inside ``use_locale``."""
         async def _do() -> None:
-            await bot.send_message(chat_id=target_id, text=text, reply_markup=markup)
+            await bot.send_message(chat_id=target_id, text=text, reply_markup=with_ok(markup))
 
         return await self._send_with_retry(_do, target_id, what="Notice")
 

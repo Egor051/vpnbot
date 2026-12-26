@@ -51,6 +51,7 @@ from i18n import t
 from services.cert import CertService, CertStatus
 from services.dns import DnsService
 from services.errors import InvalidOperation, ServiceError
+from services.notices import with_ok
 from utils.formatting import code, h
 
 router = Router()
@@ -314,7 +315,7 @@ async def cert_token_input(message: Message, state: FSMContext, services: Servic
         await message.delete()
     except Exception:
         logger.warning("Certificate: the message with the Cloudflare token could not be deleted — delete it by hand")
-        input_prompt.keep(await message.answer(t("cert_token_delete_by_hand")))
+        input_prompt.keep(await message.answer(t("cert_token_delete_by_hand"), reply_markup=with_ok()))
     try:
         if not await _guard_message(message, services):
             return

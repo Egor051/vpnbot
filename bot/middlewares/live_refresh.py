@@ -6,6 +6,9 @@ moment its user presses any button (of this message or any other) or sends anyth
 this middleware stops every loop of that user BEFORE the handler runs. The card's own
 buttons («Подробно», re-opening it) start a fresh loop in their handler, so the panel
 they leave on screen goes on refreshing — with one loop, never two.
+
+«✅ Ок» under a message of the bot is no exception to be listed here: its press never gets this far
+(bot/middlewares/notice_ok.py).
 """
 
 from __future__ import annotations

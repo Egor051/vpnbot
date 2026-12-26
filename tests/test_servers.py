@@ -679,7 +679,7 @@ async def test_closing_from_the_page_and_telling_the_owners(estate: _TplEstate, 
     await _finish()
     assert t("srv_notice_report", sent=2, failed=0) in told.message.edits[-1][0]
     assert sorted(chat for chat, _text, _markup in bot.sent) == sorted([OWNER, GUEST])
-    assert all("ru1" in text and _callbacks(markup) == ["keys:create"] for _chat, text, markup in bot.sent)
+    assert all("ru1" in text and _callbacks(markup) == ["keys:create", "notice:ok"] for _chat, text, markup in bot.sent)
     again = await _press(panel.server_notice_run, f"srv:ntgo:{w.ru1.id}", services, bot=bot)
     assert again.answers == [(t("srv_err_nobody"), True)] and len(bot.sent) == 2
 

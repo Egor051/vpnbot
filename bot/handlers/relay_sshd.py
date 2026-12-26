@@ -32,6 +32,7 @@ from bot.totp_gate import Resume, register_resume, require_totp_in_place
 from i18n import t
 from models.dto import Relay
 from services.errors import NotFound, ServiceError
+from services.notices import with_ok
 from services.relay_sshd_override import CALLBACK_PREFIX, SshdOverrideMonitor, parse_callback, path_tag
 from services.relays import AGENT_SSHD_OVERRIDE, agent_older_than, agent_release
 from utils.formatting import code, h
@@ -159,4 +160,4 @@ async def relay_sshd_override_resume(resume: Resume) -> None:
             return
         await _run(resume.message, resume.user.id, relay, path, resume.services)
     except ServiceError as exc:
-        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=None)
+        await safe_edit_message_text(resume.message, h(service_error_text(exc)), reply_markup=with_ok())

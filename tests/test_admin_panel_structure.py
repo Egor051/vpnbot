@@ -112,6 +112,7 @@ from services.key_templates_admin import SingleType, TemplateRow
 from services.geo_admin import GeoOverview, GeoState, OwnCategory
 from services.geo_serving import ServedFile, Serving
 from services.miniapp import MiniAppState, PageCheck, Wizard
+from services.notices import OK_CALLBACKS
 from services.routing_admin import RoutingOverview, RoutingRow
 from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
 from services.packages import HostPackages, PackagesSettings
@@ -153,6 +154,8 @@ ROUTERS = [
 def _resolve(data: str, state: str | None) -> str:
     """The first handler aiogram would run for *data* in FSM *state* — after the
     origin suffix is stripped, as bot/nav.py's middleware does before any filter."""
+    if data in OK_CALLBACKS:
+        return "notice_ok.NoticeOkMiddleware"  # it ends there (tests/test_notice_ok.py)
     data = str(nav.split(data)[0])
     cb = CallbackQuery(id="1", from_user=TgUser(id=1, is_bot=False, first_name="a"), chat_instance="x", data=data)
 
@@ -703,8 +706,6 @@ ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_war
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
-# Handlers that need no role: they only delete the alert message they sit under.
-NO_ROLE_NEEDED = {"notice_dismiss"}
 
 
 def _calls_a_guard(fn: ast.AST, helpers: dict[str, ast.AST], depth: int = 0) -> bool:
@@ -746,8 +747,6 @@ def test_every_admin_handler_checks_the_role() -> None:
     for module in ADMIN_MODULES:
         helpers = _functions(module)
         for handler in _handlers(module):
-            if handler.name in NO_ROLE_NEEDED:
-                continue
             if not _calls_a_guard(handler, helpers):
                 missing.append(f"{module.__name__}.{handler.name}")
     assert missing == []

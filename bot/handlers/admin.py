@@ -1,15 +1,13 @@
 
 import logging
 from bot.progress import working, reading
-from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot import nav
 from bot.commands import clear_moderator_commands, publish_moderator_commands
@@ -83,8 +81,7 @@ from bot.keyboards.admin import (
 from bot.handlers.keys import ADMIN_KEYS_PAGE_SIZE, load_list_page, protocol_offered
 from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
 from bot.keyboards.keys import VALID_FINGERPRINTS, expiry_choice_keyboard, fp_choice_keyboard, key_actions_keyboard, keys_list_keyboard, mtu_choice_keyboard
-from bot.messages import awg_config_filename, safe_callback_answer, safe_edit_message_text, send_config_with_qr
-from bot.notice_buttons import DISMISS_CALLBACKS
+from bot.messages import add_ok, awg_config_filename, safe_callback_answer, safe_edit_message_text, send_config_with_qr
 from bot.pagination import MAX_PAGE, page_offset, split_page
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimitExceeded, RateLimiter
@@ -96,6 +93,7 @@ from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
 from services.notes import NoteValidationError, normalize_note
+from services.notices import with_ok
 from services.protocol_availability import Protocol
 from services.relay import require_server_for_issue
 from services.user_locks import UserLockManager
@@ -177,23 +175,6 @@ async def admin_command(message: Message, state: FSMContext, services: Services)
         await message.answer(text, reply_markup=markup)
     except Exception as exc:
         await answer_message_error(message, exc)
-
-
-@router.callback_query(F.data.in_(DISMISS_CALLBACKS))
-async def notice_dismiss(callback: CallbackQuery) -> None:
-    """«✅ Понял» under a message the bot sent by itself (bot/notice_buttons.py): it goes away for
-    the admin who pressed it. Telegram deletes nothing older than two days: such a one stays,
-    without its buttons."""
-    if not await ensure_private_callback(callback):
-        return
-    await safe_callback_answer(callback)
-    if callback.message is None or isinstance(callback.message, InaccessibleMessage):
-        return
-    try:
-        await callback.message.delete()
-    except TelegramBadRequest:
-        with suppress(TelegramBadRequest):
-            await callback.message.edit_reply_markup(reply_markup=None)
 
 
 @router.callback_query(F.data == "admin:panel")
@@ -692,7 +673,7 @@ async def admin_announcement_schedule_time(message: Message, state: FSMContext, 
             return
         scheduled_at = _parse_schedule_time(message.text or "")
         if scheduled_at is None:
-            await message.answer(t("announce_invalid_time", zone=zone_label()))
+            await message.answer(t("announce_invalid_time", zone=zone_label()), reply_markup=with_ok())
             return
         data = await state.get_data()
         if "from_chat_id" not in data or "message_id" not in data:
@@ -826,6 +807,10 @@ async def admin_announcement_batch_action(
                 failed=resume_result.failed,
                 blocked=resume_result.blocked,
             )
+            if not resume_result.failed and resume_result.source is not None:
+                # Nothing is left to copy. Only a source the bot wrote itself takes the button
+                # (bot/handlers/admin_fallback.py fallback_proxy_notice_send).
+                await add_ok(bot, *resume_result.source)
         await _show_announcement_batches(callback, services, prefix=prefix)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1885,7 +1870,7 @@ async def admin_issue_note(message: Message, state: FSMContext, services: Servic
             # wizard is already cleared and the note error lost it.
             normalize_note(note)
         except NoteValidationError as exc:
-            await message.answer(service_error_text(exc))
+            await message.answer(service_error_text(exc), reply_markup=with_ok())
             return
         data = await state.get_data()
         key_type = str(data.get("key_type") or "")
@@ -1985,7 +1970,7 @@ async def admin_issue_mtu_custom(message: Message, state: FSMContext, services: 
         await require_superadmin(services, message.from_user.id)
         mtu = _parse_mtu(message.text or "")
         if mtu is None:
-            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX))
+            await message.answer(t("mtu_enter_integer", min=AWG_MTU_MIN, max=AWG_MTU_MAX), reply_markup=with_ok())
             return
         await state.update_data(mtu=mtu)
         await state.set_state(AdminCreateKeyStates.waiting_expiry)
@@ -2068,12 +2053,12 @@ async def admin_issue_custom_days(message: Message, state: FSMContext, services:
         await require_superadmin(services, message.from_user.id)
         text = (message.text or "").strip()
         if not text.isdigit():
-            await message.answer(t("days_enter_integer", max=services.settings.key_max_trial_days))
+            await message.answer(t("days_enter_integer", max=services.settings.key_max_trial_days), reply_markup=with_ok())
             return
         days = int(text)
         max_days = services.settings.key_max_trial_days
         if days < 1 or days > max_days:
-            await message.answer(t("days_enter_range", max=max_days))
+            await message.answer(t("days_enter_range", max=max_days), reply_markup=with_ok())
             return
         from datetime import datetime, timedelta, timezone
         expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).replace(microsecond=0).isoformat()
@@ -2160,7 +2145,7 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                         relay=relay,
                     )
                 else:
-                    await view.result(t("key_unknown_type"))
+                    await view.result(t("key_unknown_type"), with_ok())
                     return
             await safe_edit_message_text(
                 callback.message,
@@ -2400,7 +2385,7 @@ async def admin_edit_user_note_input(message: Message, state: FSMContext, servic
             await services.notes.update_user_note(message.from_user.id, user_id, message.text)
         except NoteValidationError as exc:
             # The prompt (with «Отмена») stays and so does the step: type it again.
-            await message.answer(service_error_text(exc))
+            await message.answer(service_error_text(exc), reply_markup=with_ok())
             return
         await state.clear()
         text, markup = await user_card_view(services, message.from_user.id, user_id)
@@ -2414,8 +2399,8 @@ async def _safe_notify(bot: Bot, services: Services, user_id: int, key: str) -> 
     """Send the *key* notice to another user, in that user's language."""
     try:
         with i18n.use_locale(await recipient_locale(services, user_id)):
-            text = t(key)
-        await bot.send_message(user_id, text)
+            text, markup = t(key), with_ok()
+        await bot.send_message(user_id, text, reply_markup=markup)
     except Exception:
         logger.warning("Failed to notify user %s", user_id, exc_info=True)
 

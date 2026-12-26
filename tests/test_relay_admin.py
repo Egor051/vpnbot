@@ -966,7 +966,7 @@ async def test_health_latches_are_independent_and_survive_a_deletion() -> None:
         return up[host]
 
     sent: list[str] = []
-    bot = SimpleNamespace(send_message=AsyncMock(side_effect=lambda chat_id, text: sent.append(text)))
+    bot = SimpleNamespace(send_message=AsyncMock(side_effect=lambda chat_id, text, reply_markup=None: sent.append(text)))
     clock = _Clock()
     supervisor = RelayHealthSupervisor(
         load_relays=load, port=443, sni="example.com", admin_ids=frozenset({ADMIN}), window=300,

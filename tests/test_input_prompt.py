@@ -42,6 +42,7 @@ from bot.fsm.ttl_storage import TTLMemoryStorage
 from bot.handlers import admin_cert, admin_dns
 from bot.input_prompt import KEY, InputPromptMiddleware, ShownMessagesMiddleware, typed_states
 from i18n import t
+from services.notices import with_ok
 
 pytestmark = pytest.mark.timeout(60)
 USER = User(id=ADMIN, is_bot=False, first_name="a")
@@ -73,12 +74,13 @@ class ChatSession(BaseSession):
     async def make_request(self, bot: Bot, method: Any, timeout: Any = None) -> Any:
         if isinstance(method, SendMessage):
             self.last_id += 1
-            return self._put(self.last_id, method.text, method.reply_markup)
+            # Bound to the bot, as aiogram returns it: message.delete() of it works.
+            return self._put(self.last_id, method.text, method.reply_markup).as_(bot)
         if isinstance(method, EditMessageText):
             assert method.message_id is not None
             if method.message_id not in self.screen:
                 raise TelegramBadRequest(method=method, message="Bad Request: message to edit not found")
-            return self._put(method.message_id, method.text, method.reply_markup)
+            return self._put(method.message_id, method.text, method.reply_markup).as_(bot)
         if isinstance(method, DeleteMessage):
             if method.message_id not in self.screen:
                 raise TelegramBadRequest(method=method, message="Bad Request: message to delete not found")
@@ -195,6 +197,11 @@ def _sample() -> Router:
     async def quiet_command(message: Message, state: FSMContext) -> None:
         await state.clear()
         await message.answer("bye")
+
+    @router.message(Command("refused"))
+    async def refused_command(message: Message, state: FSMContext) -> None:
+        await state.clear()
+        await message.answer("no access", reply_markup=with_ok())
 
     @router.message(DomainStates.new_domain)
     async def typed(message: Message, state: FSMContext) -> None:
@@ -345,6 +352,14 @@ async def test_a_command_that_ends_the_step_takes_the_prompt_only_when_it_gives_
     await phone.tap("edit")
     await phone.type("/quiet")
     assert phone.texts == ["ask", "bye"], "the last buttons stay in the chat"
+
+
+async def test_the_ok_button_alone_is_no_way_out(phone: Phone) -> None:
+    """«✅ Ок» only closes its message (services/notices.py): it does not replace the prompt's buttons."""
+    phone.panel("panel")
+    await phone.tap("edit")
+    await phone.type("/refused")
+    assert phone.texts == ["ask", "no access"]
 
 
 async def test_a_message_that_became_another_screen_is_no_prompt_any_more(phone: Phone) -> None:

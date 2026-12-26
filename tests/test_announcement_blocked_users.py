@@ -59,11 +59,11 @@ class _Bot:
             self.flaky_failures -= 1
             raise TelegramBadRequest(method=SimpleNamespace(), message="Bad Request: something went wrong")  # type: ignore[arg-type]
 
-    async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+    async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
         self.copies.append(chat_id)
         self._answer(chat_id)
 
-    async def send_message(self, *, chat_id: int, text: str) -> None:
+    async def send_message(self, *, chat_id: int, text: str, reply_markup: object = None) -> None:
         self.texts.append(chat_id)
         self._answer(chat_id)
 

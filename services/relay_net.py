@@ -37,6 +37,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from models.dto import Relay
+from services.notices import with_ok
 from services.service_text import say
 from services.relays import agent_uninstalled
 from utils.display_time import moment, when
@@ -173,6 +174,7 @@ class RelayNetMonitor:
         self._lock = asyncio.Lock()
 
     async def _send(self, text: str, markup: InlineKeyboardMarkup | None) -> None:
+        markup = with_ok(markup)
         if self._send_override is not None:
             await self._send_override(text, markup)
             return

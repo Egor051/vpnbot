@@ -29,6 +29,7 @@ from bot.handlers.admin_warp_split_ui import (
 )
 from i18n import t
 from services.errors import AccessDenied
+from services.notices import with_ok
 from warp.split_manager import ApplyOutcome, CidrResult, WarpSplitError
 
 
@@ -404,7 +405,7 @@ def test_gate_blocks_non_superadmin_callback(monkeypatch) -> None:
     asyncio.run(warp_split_panel(cb, _State(), _services(split, superadmin=False)))  # type: ignore[arg-type]
 
     assert cb.message.edits == []  # nothing rendered
-    assert cb.message.answers == [("Нет доступа", None)], "the button had its answer: the refusal is a message"
+    assert cb.message.answers == [("Нет доступа", with_ok())], "the button had its answer: the refusal is a message"
 
 
 def test_gate_blocks_non_superadmin_delete(monkeypatch) -> None:

@@ -1285,8 +1285,10 @@ STRINGS: dict[str, str] = {
     "btn_block_confirm": "Подтвердить блокировку",
     "btn_unblock_confirm": "Подтвердить разблокировку",
     "btn_refresh": "Обновить",
-    "btn_anomaly_dismiss": "✅ Я прочитал",
-    "btn_notice_dismiss": "✅ Понял",
+    # Under every message the bot sends by itself (services/notices.py).
+    "btn_notice_ok": "✅ Ок",
+    "notice_read": "✅ Прочитано",
+    "notice_delete_by_hand": "Telegram не даёт боту удалить это сообщение, удалите его вручную",
     # ── anomaly alert rolled up onto an all-in-one bundle ──────────────────────
     # Only the BUNDLE alert is translated. The per-key alert next to it is still
     # composed from literals in services/anomaly_detection.py and is deliberately

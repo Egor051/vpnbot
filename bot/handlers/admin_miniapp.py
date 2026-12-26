@@ -37,6 +37,7 @@ from services.key_templates import FACTORY_MEMBERS, BundleTemplate
 from services.key_templates_admin import KeyTemplateService
 from services.miniapp import DNS, LEAVE, WAIT, MiniAppError, MiniAppService, MiniAppState
 from services.miniapp_state import SEND_MAX_BYTES, page_state, template_of
+from services.notices import with_ok
 from services.template_text import template_title
 from utils.formatting import h
 
@@ -309,7 +310,7 @@ async def domain_record(callback: CallbackQuery, state: FSMContext, services: Se
             # The press is answered already: the refusal takes the place of the plan.
             await show_callback_error(callback, exc, kb.dns_keyboard(write=False))
             return
-        await safe_edit_message_text(callback.message, t("mapp_record_done", name=h(wizard.name)))
+        await safe_edit_message_text(callback.message, t("mapp_record_done", name=h(wizard.name)), reply_markup=with_ok())
         await _wait(_screen(callback), svc, now)
     except Exception as exc:
         await answer_callback_error(callback, exc)

@@ -50,6 +50,7 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, ServiceError
+from services.notices import with_ok
 from services.wizard import Ask, WizardService
 from services.wizard_asks import AskResponder, item, load_json
 from utils.stages import OnStage, nobody
@@ -361,7 +362,7 @@ class CompromiseService:
             await self.store.set_meta(META_NOTICE, "")
             return await self._broadcast(actor_user_id, notice, on_stage)
 
-    async def _broadcast(self, actor_user_id: int, notice: dict[str, Any], on_stage: OnStage) -> NoticeResult:
+    async def _broadcast(self, actor_user_id: int, notice: dict[str, Any], on_stage: OnStage = nobody) -> NoticeResult:
         sent = failed = 0
         for raw_owner, what in sorted(notice["users"].items(), key=lambda kv: int(kv[0])):
             on_stage("send", sent + failed, len(notice["users"]))
@@ -371,7 +372,7 @@ class CompromiseService:
                 continue
             user = await self._recipient(owner)
             with i18n.use_locale(getattr(user, "language", None)):
-                text, markup = notice_text(what), notice_keyboard(what)
+                text, markup = notice_text(what), with_ok(notice_keyboard(what))
             try:
                 await self.bot.send_message(owner, text, reply_markup=markup)
                 sent += 1

@@ -23,6 +23,7 @@ from bot.messages import edit_by_id_for_refresh
 from bot.packages_views import ended_text, progress_parts, report_keyboard, report_text
 from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS, Frame, ProgressMessage
 from i18n import t
+from services.notices import with_ok
 from services.packages_notices import RelayRunReport
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ class PackagesReporter:
             elif message is not None:
                 await self._move((report.relay_id, chat, message), report)
             return None
-        text, markup = report_text(report), report_keyboard(report)
+        text, markup = report_text(report), with_ok(report_keyboard(report))
         if report.kind == "corrected":
             if message is not None:
                 try:
@@ -65,15 +66,15 @@ class PackagesReporter:
                 await self._edit(chat, message, view.text(activity=False))
         sent = await self.bot.send_message(chat, text, reply_markup=markup)
         if report.last_here and not report.waiting and report.kind != "corrected":
-            await self._edit(chat, message, ended_text(report))
+            await self._edit(chat, message, ended_text(report), with_ok())
         sent_id = getattr(sent, "message_id", None)
         return (chat, sent_id) if isinstance(sent_id, int) else None
 
-    async def _edit(self, chat: int, message: int | None, text: str) -> None:
+    async def _edit(self, chat: int, message: int | None, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
         """The message that started the run, once it no longer moves; gone — there is nothing to say in it."""
         if message is not None:
             with suppress(Exception):
-                await self.bot.edit_message_text(text, chat_id=chat, message_id=message)
+                await self.bot.edit_message_text(text, chat_id=chat, message_id=message, reply_markup=markup)
 
     async def _move(self, where: Where, report: RelayRunReport) -> None:
         """What the animation draws from now on."""

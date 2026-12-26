@@ -62,5 +62,5 @@ def test_the_split_alerts_use_it() -> None:
     alert = source[source.index("async def _warp_split_alert"):source.index("async def _warp_split_card")]
     card = source[source.index("async def _warp_split_card"):]
     card = card[: card.index("\n    async def ", 1)] if "\n    async def " in card[1:] else card[:4000]
-    assert "send_html_or_plain(bot, admin_id, text)" in alert
+    assert "send_html_or_plain(bot, admin_id, text, reply_markup=with_ok())" in alert
     assert "send_html_or_plain(bot, admin_id, text, reply_markup=keyboard)" in card

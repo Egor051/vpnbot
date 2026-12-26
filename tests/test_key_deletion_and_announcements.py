@@ -27,6 +27,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.announcements import AnnouncementService
 from services.awg import AwgService
 from services.errors import AccessDenied, InvalidOperation, NotFound
+from services.notices import with_ok
 from services.relay import EMPTY_RELAYS
 from services.xray import XrayService
 
@@ -1414,10 +1415,12 @@ def test_announcement_uses_copy_message_without_text_additions(tmp_path: Path) -
     class Bot:
         def __init__(self) -> None:
             self.copies: list[dict[str, int]] = []
+            self.markups: list[object] = []
             self.sent_messages: list[object] = []
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             self.copies.append({"chat_id": chat_id, "from_chat_id": from_chat_id, "message_id": message_id})
+            self.markups.append(reply_markup)
 
         async def send_message(self, *args: object, **kwargs: object) -> None:
             self.sent_messages.append((args, kwargs))
@@ -1439,7 +1442,8 @@ def test_announcement_uses_copy_message_without_text_additions(tmp_path: Path) -
         assert bot.copies == [
             {"chat_id": 1, "from_chat_id": 1, "message_id": 77},
             {"chat_id": 2, "from_chat_id": 1, "message_id": 77},
-        ]
+        ], "nothing but the ids: no caption of its own"
+        assert bot.markups == [with_ok(), with_ok()], "the button is the only addition"
         assert bot.sent_messages == []
 
     asyncio.run(run())
@@ -1458,7 +1462,7 @@ def test_announcement_creates_durable_batch_and_deliveries(tmp_path: Path) -> No
         def __init__(self) -> None:
             self.copied: list[int] = []
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             self.copied.append(chat_id)
 
     async def run() -> None:
@@ -1694,7 +1698,7 @@ def test_announcement_records_failed_recipient(tmp_path: Path) -> None:
             return None
 
     class Bot:
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             if chat_id == 2:
                 raise RuntimeError("telegram forbidden token=secret")
 
@@ -1792,7 +1796,7 @@ def test_announcement_batches_and_single_send_failure_does_not_abort() -> None:
         def __init__(self) -> None:
             self.copied: list[int] = []
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             if chat_id == 2:
                 raise RuntimeError("blocked")
             self.copied.append(chat_id)
@@ -1860,7 +1864,7 @@ def test_announcement_keyset_pagination_does_not_duplicate_when_lower_ids_change
         def __init__(self) -> None:
             self.copied: list[int] = []
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             self.copied.append(chat_id)
 
     async def run() -> None:
@@ -1972,7 +1976,7 @@ def test_copy_message_retries_on_flood_control_then_succeeds() -> None:
             self.calls = 0
             self._fail_times = fail_times
 
-        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int) -> None:
+        async def copy_message(self, *, chat_id: int, from_chat_id: int, message_id: int, reply_markup: object = None) -> None:
             self.calls += 1
             if self.calls <= self._fail_times:
                 raise TelegramRetryAfter(

@@ -24,6 +24,7 @@ from bot.details import place_details, split_details
 from models.dto import VpnKey
 from i18n import t
 from services.auto_refresh import RefreshBackoff
+from services.notices import with_ok
 from utils.formatting import h, html_to_plain_text, pre
 from utils.qr import QrPayloadTooLarge, render_config_qr
 
@@ -417,7 +418,7 @@ async def _send_details(callback: CallbackQuery, details: str) -> None:
     if bot is None or callback.from_user is None:
         return
     try:
-        await bot.send_message(callback.from_user.id, details)
+        await bot.send_message(callback.from_user.id, details, reply_markup=with_ok())
     except TelegramAPIError as exc:
         logger.warning("The technical details of an alert were not sent: %s", exc)
 
@@ -480,6 +481,15 @@ async def send_html_or_plain(
             raise
         logger.warning("Message to chat %d had broken HTML; resending it as plain text", chat_id)
         await bot.send_message(chat_id, html_to_plain_text(text), parse_mode=None, reply_markup=reply_markup)
+
+
+async def add_ok(bot: Bot, chat_id: int, message_id: int) -> None:
+    """«✅ Ок» under a message that is already sent. Not the bot's own (an admin's announcement) or
+    deleted: Telegram refuses, and there is nothing to do."""
+    try:
+        await bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=with_ok())
+    except TelegramAPIError as exc:
+        logger.debug("No «Ок» under message %d of chat %d: %s", message_id, chat_id, exc)
 
 
 def awg_config_filename(key: VpnKey) -> str:

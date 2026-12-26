@@ -149,14 +149,14 @@ def test_one_alert_after_three_failures_and_one_after_the_recovery() -> None:
     text, markup = bot.sent[0]
     assert "HE3" in text and "he3" in text and "19.12.2026" in text and "1.1.1.1:443, 8.8.8.8:443" in text
     assert "1 из 3" in text or "1 of 3" in text
-    assert _buttons(markup) == ["srv:s:7", "admin:relay:7"]
+    assert _buttons(markup) == ["srv:s:7", "admin:relay:7", "notice:ok"]
     _feed(monitor, relay, EGRESS, DNS, EGRESS)
     assert len(bot.sent) == 1, "the same breakage, dns or egress: told once"
     _feed(monitor, relay, *[OK] * (OKS_TO_RECOVER - 1))
     assert len(bot.sent) == 1, "one passing check is not yet a recovery"
     _feed(monitor, relay, OK)
     assert len(bot.sent) == 2 and "19.12.2026" in bot.sent[1][0]
-    assert _buttons(bot.sent[1][1]) == ["admin:relay:7"]
+    assert _buttons(bot.sent[1][1]) == ["admin:relay:7", "notice:ok"]
     _feed(monitor, relay, OK, OK)
     assert len(bot.sent) == 2
     assert json.loads(bot.store.data[relay_net.META_KEY]) == {}

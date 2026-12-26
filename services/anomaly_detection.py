@@ -12,7 +12,6 @@ from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramRetryAfter
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from adapters import ip_asn
 from adapters.awg_config import AwgConfigAdapter
@@ -22,6 +21,7 @@ from models.enums import VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
 from repositories.relays import RelayRepository
 from repositories.vpn_keys import VpnKeyRepository
+from services.notices import with_ok
 from services.relay import RelaySnapshot
 from services.service_text import error_said, say_short
 from utils.redact import redact_value
@@ -817,9 +817,7 @@ class AnomalyDetectionService:
     async def _send_alert_to_admins(self, text: str) -> None:
         if self.bot is None:
             return
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text=t("btn_anomaly_dismiss"), callback_data="admin:anomaly:dismiss")]]
-        )
+        keyboard = with_ok()
         for admin_id in self._admin_ids:
             try:
                 await self.bot.send_message(admin_id, text, reply_markup=keyboard)
