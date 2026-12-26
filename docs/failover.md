@@ -82,13 +82,14 @@ when that is ready too.
   of the IP address, a running task of the server and an update of a relay.
 * **A relay without a place** is not guessed about: the bot asks once, with «🏠 в РФ» / «🌍 за рубежом» and the
   country of its address as a hint.
-* **One message** when it is on: what works, what is not ready and why, and whether the subscriptions got the
-  [backup address](#subscriptions-for-russia). A relay that refused the settings is tried again, not sooner than in
-  30 minutes; one reason is told once. A message nobody received is sent later. A bot restarted
-  half-way goes on.
+* **The subscriptions' [backup address](#subscriptions-for-russia) is only offered**, with a button in the message
+  and what a relay can do with it: the tokens that went through it cannot be taken back.
+* **One message** when it is on: what works, what is not ready and why. A relay that refused the settings
+  is tried again, not sooner than in 30 minutes; one reason is told once. A message nobody received is sent
+  later. A bot restarted half-way goes on.
 * **«⏹ Выключить» is your decision**, kept as one: nothing is switched on, asked or told until «▶️ Включить»,
   over restarts and updates. On a server from before this the last of `relay_failover_enabled` /
-  `relay_failover_disabled` in the audit decides. The backup address switched off on its own stays off as well.
+  `relay_failover_disabled` in the audit decides.
 * The thresholds, the pauses, the automatic return and the order of the spares are never touched by it.
 
 ### Every relay abroad is ready beforehand
@@ -439,14 +440,15 @@ main server:
 1. **Two update URLs.** The usual one and a backup, `https://<internal relay's name>:2096/sub/…`.
    The backup is sent to the client as `fallback-url` and shown on the subscription's card.
    (Happ reads the header only with a Provider ID; elsewhere the user adds the link by hand.)
-   Switching the failover on adds it when an internal relay has a DNS name; a button of its own turns
-   it off. When none has a name, that is a problem of the check, with an alert.
+   «▶️ Включить» adds it when an internal relay has a DNS name — the plan says so; when the bot switched the
+   failover on by itself, it offers the address with a button. A button of its own turns it off.
+   When none has a name, that is a problem of the check, with an alert.
    **What a subscription risks.** The backup's name points at the relay, so whoever has root on the relay
    can get a certificate of their own for it and answer in the server's place. That gives them the tokens
    of the subscriptions updated through this address, and a token gives the VPN keys. The same holds for
-   `fallback-url` through the spare server. The plan of «▶️ Включить», the button of the address and the message
-   after the bot switched it on all say so. A relay you do not trust as much as the main server should not
-   be the backup address.
+   `fallback-url` through the spare server. Every way to switch it on says so first: the plan of «▶️ Включить», the
+   button of the address and the bot's offer. A relay you do not trust as much as the main server should
+   not be the backup address.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for every active subscription by the keys it
    **has**: a relay just added to a template is a way only after «🔁 Применить к существующим». When

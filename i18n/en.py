@@ -4845,14 +4845,10 @@ STRINGS: dict[str, str] = {
     "ft_auto_still": "Turning it on switched nothing: the relays' traffic and the DNS names stayed where they were.",
     "ft_auto_relays": "✅ The relays in Russia move to a spare server by themselves when main cannot be reached: {names}. Spare servers: {spares}.",
     "ft_auto_dns": "✅ The bot moves the DNS names to a spare server by itself when main cannot be reached from Russia. Names: {count}. Spare servers: {spares}.",
-    "ft_auto_backup_new": "📄 <b>The subscriptions got a backup update address through a relay.</b>",
-    "ft_auto_backup_risk": (
-        "⚠️ Whoever has root on the relay can get a certificate for that name, read the tokens of the subscriptions "
-        "updated through it and take their VPN keys. If you do not trust the relay as much as the main server, turn "
-        "the backup address off in «⚙️ Advanced»."
+    "ft_auto_backup_offer": (
+        "📄 <b>The backup subscription address is not added yet.</b> Through it ({host}) clients in Russia can update "
+        "the subscription when the usual address is unreachable. The button below adds it."
     ),
-    "ft_auto_backup_waits": "📄 Backup subscription address: {host}. Clients get it once the relay has taken the settings.",
-    "ft_auto_backup_off": "📄 No backup subscription address was added: it was turned off by hand before.",
     "ft_auto_backup_none": "📄 No backup subscription address was added: it needs a relay in Russia with a DNS name.",
     "ft_auto_refused": "🛡 <b>Resilience has not turned itself on yet</b>",
     "ft_auto_error": "🛡 ⚠️ <b>Resilience could not be turned on:</b> {error}\n\nThe bot tries again by itself.",

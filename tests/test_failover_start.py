@@ -26,7 +26,7 @@ from i18n import t
 from models.enums import AuditEntityType
 from models.failover_settings import FailoverSettings
 from repositories.audit_log import AuditLogRepository
-from repositories.failover import META_DOMAIN_JOURNAL, META_RELAY_FAILOVER, META_SWITCHING
+from repositories.failover import META_DOMAIN_JOURNAL, META_RELAY_FAILOVER, META_SUB_BACKUP_HOST, META_SWITCHING
 from services.audit import AuditService
 from services.errors import InvalidOperation
 from services.failover_start import META_START, RELAY_OPS, SETTLE_SECONDS, FailoverStart, moves
@@ -225,7 +225,7 @@ async def test_the_names_first_and_the_relay_in_russia_later(bot: Bot) -> None:
     await bot.quiet()
     [text] = bot.take()
     assert t("ft_auto_relays", names="ru1", spares="he2") in text and world.sim.hosts[RU1].failover["enabled"] is True
-    assert bot.config.backup and t("ft_auto_backup_new") in text, "the subscriptions' second address came with the relay"
+    assert t("ft_auto_backup_offer", host=f"<code>ru1.{ZONE}</code>") in text, "offered with the relay that can serve it"
     assert bot.still()
 
 
@@ -366,10 +366,10 @@ async def test_the_audit_remembers_the_last_decision(world: Roles) -> None:
     """The same question to the real table."""
     audit = AuditService(AuditLogRepository(world.db), ClockProvider())
     assert await audit.last_of((ON, OFF)) is None
-    for action, details in ((OFF, {"n": 1}), (ON, {"n": 2}), ("relay_failover_order", {"n": 3})):
-        await audit.write(actor_user_id=None, action=action, entity_type=AuditEntityType.SYSTEM, entity_id=None, details=details)
-    assert await audit.last_of((ON, OFF)) == {"action": ON, "details": {"n": 2}}
-    assert await audit.last_of((OFF,)) == {"action": OFF, "details": {"n": 1}}
+    for action in (OFF, ON, "relay_failover_order"):
+        await audit.write(actor_user_id=None, action=action, entity_type=AuditEntityType.SYSTEM, entity_id=None, details={})
+    assert await audit.last_of((ON, OFF)) == ON
+    assert await audit.last_of((OFF,)) == OFF
 
 
 async def test_a_downgrade_and_back_keeps_the_decision(world: Roles) -> None:
@@ -380,7 +380,6 @@ async def test_a_downgrade_and_back_keeps_the_decision(world: Roles) -> None:
     await world.failover.disable(ADMIN)
     stored = json.loads(await world.repo.get_setting(META_RELAY_FAILOVER) or "{}")
     assert stored.pop("off") is True
-    del stored["backup_off"]
     await world.repo.set_setting(META_RELAY_FAILOVER, json.dumps(stored))
     await world.failover.refresh()
     bot.boot()
@@ -400,7 +399,7 @@ async def test_a_damaged_setting_asks_the_audit(world: Roles, raw: str) -> None:
 async def test_a_damaged_memory_costs_nothing(bot: Bot) -> None:
     await bot.world.add("he2", HE2, "external")
     await bot.world.add("ru1", RU1, "internal")
-    for raw in ("{", "[]", '{"told": [1], "why": 5, "asked": {"a": 1}, "unsent": [1, null], "owed": "x"}'):
+    for raw in ("{", "[]", '{"told": [1], "why": 5, "asked": {"a": 1}, "unsent": [1, null, "a", ["b"], [1, true]], "owed": "x"}'):
         await bot.world.repo.set_setting(META_START, raw)
         await bot.look()
     assert bot.on == (True, False) and len(bot.take()) == 1
@@ -556,7 +555,7 @@ async def test_main_is_unreachable_just_then(bot: Bot) -> None:
     await bot.quiet()
     [text] = bot.take()
     assert text.startswith(t("ft_auto_none")) and "ru1" in text and t("rf_done_partly") in text
-    assert t("ft_auto_backup_waits", host=f"<code>ru1.{ZONE}</code>") in text, "the address comes with the relay"
+    assert t("rf_line_backup_off") in text, "nothing works yet that could serve the second address"
     assert bot.config.enabled and sim.tcp == [443] and bot.still()
     tried = len(world.sim.requests(RU1, "apply"))
     for _ in range(5):
@@ -759,43 +758,78 @@ async def test_the_question_waits_for_telegram(bot: Bot) -> None:
 # ── the subscription's second address ─────────────────────────────────────────
 
 
-async def test_the_backup_address_comes_with_it_and_its_risk_is_said(bot: Bot) -> None:
-    await bot.world.add("he2", HE2, "external")
-    await bot.world.add("ru1", RU1, "internal")
+OFFER = ["admin:ft:bk:ok", "admin:ft"]
+
+
+async def test_the_backup_address_is_offered_and_never_added_by_the_bot(bot: Bot) -> None:
+    """Root on the relay can read the subscriptions that go through it: the risk is said first, a
+    button adds the address, and neither a pass nor the other half does it instead."""
+    world = bot.world
+    await world.add("he2", HE2, "external")
+    await world.add("ru1", RU1, "internal")
     await bot.quiet()
-    [text] = bot.take()
-    assert bot.config.backup and bot.world.failover.backup_host == f"ru1.{ZONE}"
-    assert t("ft_auto_backup_new") in text and f"ru1.{ZONE}" in text and t("ft_auto_backup_risk") in text
+    [(text, buttons)] = bot.said
+    assert t("ft_auto_backup_offer", host=f"<code>ru1.{ZONE}</code>") in text and t("rf_backup_risk") in text and buttons == OFFER
+    assert not bot.config.backup and world.failover.backup_host is None
+    bot.said.clear()
+    await bot.names()
+    await bot.quiet()
+    [(text, buttons)] = bot.said
+    assert bot.on == (True, True) and buttons == ["admin:ft"] and t("rf_line_backup_off") in text, "offered once"
+    assert not bot.config.backup and not await world.repo.get_setting(META_SUB_BACKUP_HOST)
 
 
-async def test_a_certificate_that_does_not_cover_it(bot: Bot) -> None:
+async def test_the_offer_says_that_the_certificate_does_not_cover_it(bot: Bot) -> None:
     bot.world.coverage.san = [ZONE]
     await bot.world.add("he2", HE2, "external")
     await bot.world.add("ru1", RU1, "internal")
     await bot.quiet()
-    [text] = bot.take()
-    assert t("rf_line_backup_uncovered", host=f"<code>ru1.{ZONE}</code>") in text
+    [(text, buttons)] = bot.said
+    assert t("rf_backup_after_reissue", host=f"<code>ru1.{ZONE}</code>") in text and buttons == OFFER
 
 
-@pytest.mark.parametrize("old", [False, True], ids=["this_bot", "the_audit_of_the_previous_one"])
-async def test_a_backup_address_the_admin_switched_off_stays_off(world: Roles, old: bool) -> None:
+async def test_the_offer_waits_for_telegram_with_its_button(bot: Bot) -> None:
+    await bot.world.add("he2", HE2, "external")
+    await bot.world.add("ru1", RU1, "internal")
+    bot.offline = True
+    await bot.quiet()
+    await bot.start.shutdown()
+    bot.boot()
+    bot.offline = False
+    await bot.quiet()
+    [(_, buttons)] = bot.said
+    assert buttons == OFFER
+
+
+async def test_an_address_that_is_on_already_stays_and_is_not_offered(world: Roles) -> None:
     await world.add("he2", HE2, "external")
     await world.add("ru1", RU1, "internal")
+    await world.failover.set_backup(ADMIN, True)
     bot = Bot(world)
-    if old:
-        await world.audit.write(actor_user_id=ADMIN, action="relay_failover_backup_url", entity_type=AuditEntityType.SYSTEM,
-                                entity_id=None, details={"before": {"backup": True}, "after": {"backup": False}})
-    else:
-        await world.failover.set_backup(ADMIN, True)
-        await world.failover.set_backup(ADMIN, False)
     await bot.quiet()
-    assert bot.on == (True, False) and not bot.config.backup and bot.config.backup_off is True
-    assert t("ft_auto_backup_off") in bot.take()[0]
-    # The admin's own «▶️ Включить» shows it in the plan and adds it.
-    await world.failover.disable(ADMIN)
-    await world.failover.enable(ADMIN)
-    assert bot.config.backup and bot.config.backup_off is False
+    [(text, buttons)] = bot.said
+    assert bot.config.backup and buttons == ["admin:ft"] and t("rf_line_backup_on", host=f"<code>ru1.{ZONE}</code>") in text
     await bot.start.shutdown()
+
+
+@pytest.mark.parametrize(("settings", "said"), [({}, True), ({"subscription_public_port": 0}, False)], ids=["no_name", "no_subscription"])
+async def test_without_anything_to_offer(tmp_path: Path, settings: dict[str, Any], said: bool) -> None:
+    world = await roles_world(tmp_path, **settings)
+    await world.add("he2", HE2, "external")
+    await world.add("ru1", RU1, "internal", host=RU1)
+    bot = Bot(world)
+    await bot.quiet()
+    [(text, buttons)] = bot.said
+    assert bot.on == (True, False) and buttons == ["admin:ft"] and (t("ft_auto_backup_none") in text) is said
+    await bot.start.shutdown()
+    await world.close()
+
+
+async def test_the_admins_own_button_still_adds_it_after_its_plan(bot: Bot) -> None:
+    await bot.world.add("he2", HE2, "external")
+    await bot.world.add("ru1", RU1, "internal")
+    await bot.world.failover.enable(ADMIN)
+    assert bot.config.backup and bot.world.failover.backup_host == f"ru1.{ZONE}"
 
 
 # ── the wiring ────────────────────────────────────────────────────────────────

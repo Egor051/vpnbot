@@ -110,9 +110,9 @@ class AuditService:
                 entity_id,
             )
 
-    async def last_of(self, actions: Collection[str]) -> dict[str, object] | None:
-        """The newest record of one of *actions*: a decision made before it had a setting of its
-        own. For the services themselves — nothing of it is shown to anybody."""
+    async def last_of(self, actions: Collection[str]) -> str | None:
+        """Which of *actions* was written last: a decision made before it had a setting of its own.
+        For the services themselves — nothing of it is shown to anybody."""
         return await self.audit_logs.last_of(actions)
 
     async def count_all(self, actor_user_id: int) -> int:

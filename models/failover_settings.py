@@ -47,8 +47,6 @@ class FailoverSettings:
     # Включить» (services/failover_start.py). None: not known — written by a bot before this field,
     # or damaged — and the audit is asked (RelayFailoverService.decided).
     off: bool | None = None
-    # The same about the subscription's second update URL alone.
-    backup_off: bool | None = None
 
     @classmethod
     def parse(cls, raw: str | None) -> FailoverSettings:
@@ -64,11 +62,7 @@ class FailoverSettings:
             value = data.get(key)
             return value if type(value) is int and value in NUMBERS[key] else default
 
-        def decision(key: str) -> bool | None:
-            value = data.get(key)
-            return value if isinstance(value, bool) else None
-
-        fails, order = number("fails", 3), data.get("order")
+        fails, order, off = number("fails", 3), data.get("order"), data.get("off")
         return cls(
             enabled=data.get("enabled") is True, dns=data.get("dns") is True, proxy=data.get("proxy") is True,
             backup=data.get("backup") is True,
@@ -76,7 +70,7 @@ class FailoverSettings:
             # Not readable: nothing returns by itself.
             back=number("back", 0),
             order=tuple(i for i in order if type(i) is int)[:MAX_ORDER] if isinstance(order, list) else (),
-            off=decision("off"), backup_off=decision("backup_off"),
+            off=off if isinstance(off, bool) else None,
         )
 
     def dump(self) -> str:

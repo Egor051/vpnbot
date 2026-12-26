@@ -78,17 +78,15 @@ class AuditLogRepository:
             for row in rows
         ]
 
-    async def last_of(self, actions: Collection[str]) -> dict[str, object] | None:
-        """The newest entry of one of *actions* (its ``action`` and ``details``), or None."""
+    async def last_of(self, actions: Collection[str]) -> str | None:
+        """Which of *actions* was written last; None: none of them."""
         wanted = sorted(actions)
         cursor = await self.db.conn.execute(
-            f"SELECT id, action, details_json FROM audit_log WHERE action IN ({','.join('?' for _ in wanted)}) "
-            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            f"SELECT action FROM audit_log WHERE action IN ({','.join('?' for _ in wanted)}) ORDER BY created_at DESC, id DESC LIMIT 1",
             tuple(wanted),
         )
         row = await cursor.fetchone()
-        return None if row is None else {
-            "action": str(row["action"]), "details": self._safe_details(row["details_json"], int(row["id"]))}
+        return None if row is None else str(row["action"])
 
     async def list_recent_for_entity(
         self,

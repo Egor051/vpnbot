@@ -15,8 +15,8 @@ THE SWITCHES (:class:`models.failover_settings.FailoverSettings`, one JSON in sc
   relays in Russia choose their upstream; the bot moves the DNS names (services/fallback_auto.py);
 * ``proxy`` — SOCKS5 links go through a relay in Russia, by a DNS name;
 * ``backup`` — subscriptions carry a second update URL, through a relay in Russia;
-* ``off``, ``backup_off`` — the admin switched it off by hand: the bot, which switches the
-  failover on by itself (services/failover_start.py), leaves it alone.
+* ``off`` — the admin switched it off by hand: the bot, which switches the failover on by itself
+  (services/failover_start.py), leaves it alone.
 
 WHERE A RELAY FORWARDS (services/relay_topology.py checks every change). While the failover is
 in use, every EXTERNAL relay is ready to be the spare server: it forwards to the origin name —
@@ -82,9 +82,9 @@ PROXY_LABELS = ("px", "proxy", "relay-px")
 # A relay whose change failed is not tried again by the bot itself for this long.
 SYNC_BACKOFF_SECONDS = 1800.0
 MAX_TRACKED = 64
-# What the audit calls the admin's two «off» (:meth:`RelayFailoverService.decided`).
+# What the audit calls the two sides of the switch (:meth:`RelayFailoverService.decided`).
+ON_ACTION = "relay_failover_enabled"
 OFF_ACTION = "relay_failover_disabled"
-BACKUP_ACTION = "relay_failover_backup_url"
 
 Progress = Callable[[str, str], Awaitable[None]]
 
@@ -422,22 +422,14 @@ class RelayFailoverService:
         return after
 
     async def decided(self) -> FailoverSettings:
-        """The settings with the admin's decisions known. A bot before those fields (or a damaged
-        value) left them out: the audit says, once — the last of «on» and «off», and what the
-        backup address was set to."""
+        """The settings with the admin's decision known. A bot before that field (or a damaged
+        value) left it out: the last of «on» and «off» in the audit says, once."""
         async with self._lock:
             config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
-            if config.off is not None and config.backup_off is not None:
+            if config.off is not None:
                 return config
-            off, backup_off = config.off, config.backup_off
-            if off is None:
-                last = None if config.enabled or config.dns else await self.audit.last_of(("relay_failover_enabled", OFF_ACTION))
-                off = last is not None and last["action"] == OFF_ACTION
-            if backup_off is None:
-                last = None if config.backup else await self.audit.last_of((BACKUP_ACTION,))
-                set_to = last["details"].get("after") if last is not None and isinstance(last["details"], Mapping) else None
-                backup_off = isinstance(set_to, Mapping) and set_to.get("backup") is False
-            config = replace(config, off=off, backup_off=backup_off)
+            on = config.enabled or config.dns
+            config = replace(config, off=not on and await self.audit.last_of((ON_ACTION, OFF_ACTION)) == OFF_ACTION)
             await self._save(config)
             return config
 
@@ -664,20 +656,19 @@ class RelayFailoverService:
         """«✅ Включить», both halves of the failover: the wish is written first, then every relay is brought there — the
         external ones before the internal, so an upstream is ready before it is chosen. A
         relay that failed is tried again by the bot (:meth:`relay_status`). Subscriptions
-        without a second update URL get it on the way, where a relay can serve it.
+        without a second update URL get it on the way, where a relay can serve it — the plan said
+        so, and what the relay can do with it.
 
-        By the bot itself (None, services/failover_start.py): what the admin switched off stays
-        off, the backup address alone too."""
+        By the bot itself (None, services/failover_start.py) that URL is only offered: nobody has
+        seen that risk yet."""
         plan = await self.plan(actor_user_id)
         if plan.problem is not None:
             raise InvalidOperation("нечего включать", key=plan.problem)
-        config = await self.decided()
-        keep_off = actor_user_id is None and config.backup_off is True
-        backup = config.backup or (plan.adds_backup is not None and not keep_off)
-        # Nor does it take back a half that is on and cannot work for a while (the token was deleted).
-        dns = plan.dns or (actor_user_id is None and config.dns)
-        after = await self._update(actor_user_id, "relay_failover_enabled", enabled=True, dns=dns, off=False,
-                                   backup=backup, backup_off=keep_off)
+        dns, backup = plan.dns, self.config.backup or plan.adds_backup is not None
+        if actor_user_id is None:
+            # Nor is a half that is on taken back while it cannot work for a while (the token was deleted).
+            dns, backup = dns or self.config.dns, self.config.backup
+        after = await self._update(actor_user_id, ON_ACTION, enabled=True, dns=dns, off=False, backup=backup)
         if after.off:
             return ()
         return await self.apply_all(actor_user_id, on_progress=on_progress)
@@ -703,7 +694,7 @@ class RelayFailoverService:
             raise InvalidOperation("у подписки нет публичного порта", key="rf_err_no_sub_port")
         if on and self.backup_candidate(await self.relays_repo.list_all()) is None:
             raise InvalidOperation("нет внутреннего relay с DNS-именем", key="rf_err_no_named_internal")
-        await self._update(actor_user_id, BACKUP_ACTION, backup=on, backup_off=not on)
+        await self._update(actor_user_id, "relay_failover_backup_url", backup=on)
         outcomes = await self.apply_all(actor_user_id, on_progress=on_progress) if on else ()
         await self.refresh()
         return outcomes

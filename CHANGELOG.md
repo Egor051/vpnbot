@@ -26,7 +26,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **«🛡 Отказоустойчивость» switches itself on** (docs/failover.md#it-switches-itself-on), on servers that already run
   too: the relays' own choice once there is a relay in Russia and one abroad, the DNS names once the token and the
   origin are there. It moves no name and no relay's traffic, changes no threshold and leaves SOCKS5 through a relay
-  off. One message says what is on, what is not ready and why, and whether the subscriptions got a backup address.
+  off. One message says what is on, what is not ready and why. The subscriptions' backup address is offered in it with a
+  button, after what a relay can do with it; it is not added by itself.
   «⏹ Выключить» is remembered: after it nothing is switched on before «▶️ Включить» — also when it was pressed before
   this update (the audit tells).
 - **The bot asks once where a new relay stands**, in Russia or abroad, with the country of its address as a hint.

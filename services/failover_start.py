@@ -22,6 +22,9 @@ and was not reported, so a bot restarted half-way goes on; ``told`` — the halv
 about; ``why`` — the reasons already told; ``asked`` — the relays whose place was asked; ``unsent``
 — messages nobody received yet.
 
+THE SUBSCRIPTION'S SECOND ADDRESS is not switched on with the rest: whoever has root on the relay can
+get at the subscriptions through it, so the message offers it with a button and says that first.
+
 A relay without a place: the bot never guesses. It asks once, with two buttons and the country of
 the relay's address as a hint.
 """
@@ -68,6 +71,8 @@ RELAY_OPS = frozenset({"relay_deploy", TRACK_KIND})
 MOVES_MAIN = frozenset({"domain", "ipchange"})
 
 SETUP, ADD_RELAY = "admin:ft:setup", "admin:relay:add"
+# «✅ Добавить резервный адрес»: behind the TOTP gate, and only ever switches it on.
+BACKUP = ("btn_rf_backup_turn_on", "admin:ft:bk:ok")
 
 # Raises when nobody received the message.
 Notify = Callable[[str, InlineKeyboardMarkup | None], Awaitable[None]]
@@ -145,7 +150,8 @@ class _State:
     told: tuple[bool, bool] | None = None
     why: tuple[str, ...] = ()
     asked: tuple[int, ...] = ()
-    unsent: tuple[str, ...] = ()
+    # (the text, whether the subscription's second address is offered under it)
+    unsent: tuple[tuple[str, bool], ...] = ()
 
     @classmethod
     def parse(cls, raw: str | None) -> _State:
@@ -162,13 +168,14 @@ class _State:
             return tuple(v for v in value if type(v) is kind)[-limit:] if isinstance(value, list) else ()
 
         told = items("told", bool, 2)
+        unsent = tuple((m[0], m[1]) for m in items("unsent", list, MAX_UNSENT) if [type(part) for part in m] == [str, bool])
         return cls(owed=data.get("owed") is True, told=(told[0], told[1]) if len(told) == 2 else None,
-                   why=items("why", str, MAX_WHY), asked=items("asked", int, MAX_ASKED), unsent=items("unsent", str, MAX_UNSENT))
+                   why=items("why", str, MAX_WHY), asked=items("asked", int, MAX_ASKED), unsent=unsent)
 
     def dump(self) -> str:
         return json.dumps({
             "owed": self.owed, "told": None if self.told is None else list(self.told), "why": list(self.why[-MAX_WHY:]),
-            "asked": list(self.asked[-MAX_ASKED:]), "unsent": list(self.unsent[-MAX_UNSENT:]),
+            "asked": list(self.asked[-MAX_ASKED:]), "unsent": [list(message) for message in self.unsent[-MAX_UNSENT:]],
         }, sort_keys=True)
 
 
@@ -292,7 +299,6 @@ class FailoverStart:
     async def _switch_on(self, plan: FailoverPlan) -> None:
         """The same path as «▶️ Включить», also for a half that is on and works only now. A relay that
         failed is no reason to stop: the wish is written, and it is tried again."""
-        had_backup = self.failover.config.backup
         await self._edit(owed=True)
         try:
             outcomes = await self.failover.enable(None)
@@ -312,10 +318,11 @@ class FailoverStart:
         news = gained or any(reason not in before.why for reason in why)
         if failed:
             self._back_off()
-        text = await self._report(plan, on, outcomes, new_backup=config.backup and not had_backup) if news else None
+        # Offered once, with the first relay in Russia that works.
+        offer = on[0] and not (before.told or on[1:])[0] and plan.adds_backup is not None
         told = on if before.told is None else (on[0] or before.told[0], on[1] or before.told[1])
         await self._edit(owed=False, told=told, why=_added(before.why, why) if failed else (),
-                         unsent=(*before.unsent, text) if text else before.unsent)
+                         unsent=(*before.unsent, (await self._report(plan, on, outcomes, offer=offer), offer)) if news else before.unsent)
         if not await self._flush():
             self._later(AGAIN_SECONDS)
 
@@ -329,7 +336,7 @@ class FailoverStart:
         state = await self._load()
         if all(reason in state.why for reason in why):
             return
-        await self._edit(why=_added(state.why, why), unsent=(*state.unsent, text))
+        await self._edit(why=_added(state.why, why), unsent=(*state.unsent, (text, False)))
         if not await self._flush():
             self._later(AGAIN_SECONDS)
 
@@ -401,7 +408,7 @@ class FailoverStart:
 
     # ── what is said ──────────────────────────────────────────────────────────
 
-    async def _report(self, plan: FailoverPlan, on: tuple[bool, bool], outcomes: Sequence[RelayOutcome], *, new_backup: bool) -> str:
+    async def _report(self, plan: FailoverPlan, on: tuple[bool, bool], outcomes: Sequence[RelayOutcome], *, offer: bool) -> str:
         """One message: what is on, what is not and why, the subscription's second address."""
         needs = [Need("ft_need_place", {"name": r.name}) for r in await self._placeless()]
         # A relay that is not ready is among the outcomes, with the reason.
@@ -421,24 +428,22 @@ class FailoverStart:
                 f"❌ {code(o.relay)}: {h(say(error_said(o.error))) if o.error is not None else '?'}" for o in failed)]
         if needs:
             lines += ["", t("ft_when_rest"), *(f"• {n.text}" for n in needs)]
-        if (backup := await self._backup(new=new_backup)) is not None:
-            lines += ["", backup]
-        return "\n".join(lines)
+        return "\n".join([*lines, *await self._backup(plan, offer=offer)])
 
-    async def _backup(self, *, new: bool) -> str | None:
-        """The second address of the subscription: added, or why it is not."""
+    async def _backup(self, plan: FailoverPlan, *, offer: bool) -> list[str]:
+        """The second address of the subscription: on, offered with its risk, or why there is none."""
         config = self.failover.config
         if self.failover.settings.subscription_public_port <= 0:
-            return None
-        if not config.backup:
-            return t("ft_auto_backup_off" if config.backup_off else "ft_auto_backup_none")
+            return []
+        if offer:
+            assert plan.adds_backup is not None
+            waits = [t("rf_backup_after_reissue", host=code(plan.uncovered))] if plan.uncovered else []
+            return ["", t("ft_auto_backup_offer", host=code(plan.adds_backup)), *waits, t("rf_backup_risk")]
+        if not config.backup and plan.adds_backup is None:
+            return ["", t("ft_auto_backup_none")]
         relays = await self.failover.relays_repo.list_all()
-        host, uncovered, name = self.failover.backup_host, self.failover.backup_uncovered(relays), self.failover.backup_candidate(relays)
-        if host is None and uncovered is None and name is not None:
-            line = t("ft_auto_backup_waits", host=code(name))  # its relay does not forward the port yet
-        else:
-            line = backup_line(config, host=host, uncovered=uncovered, cert_known=self.failover.coverage.names is not None)
-        return "\n".join([t("ft_auto_backup_new"), line, t("ft_auto_backup_risk")]) if new else line
+        return ["", backup_line(config, host=self.failover.backup_host, uncovered=self.failover.backup_uncovered(relays),
+                                cert_known=self.failover.coverage.names is not None)]
 
     async def _ask(self) -> bool:
         """«Где стоит relay?» — once per relay. False: nobody received it."""
@@ -458,7 +463,8 @@ class FailoverStart:
     async def _flush(self) -> bool:
         """What waits to be sent, the oldest first. False: Telegram took none of the rest."""
         while waiting := (await self._load()).unsent:
-            if not await self._send(self.notify, waiting[0], section_keyboard()):
+            text, offer = waiting[0]
+            if not await self._send(self.notify, text, section_keyboard(*([BACKUP] if offer else []))):
                 return False
             await self._edit(unsent=waiting[1:])
         return True
