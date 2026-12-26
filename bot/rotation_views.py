@@ -86,7 +86,7 @@ def compromise_text(p: Preview, pending_users: int, notice: str | None = None) -
     counts = {"hy2": p.hy2_keys, "socks5": p.socks5, "subs": p.subs, "reality": p.count("xray"), "totp": p.totp}
     for cat in CATEGORIES:
         mark = "☑️" if cat in p.categories else "⬜"
-        lines.append(f"{mark} {t(f'cmp_cat_{cat}')}" + (f" — {counts[cat]}" if cat in p.categories else ""))
+        lines.append(f"{mark} {t(f'cmp_cat_{cat}')}" + (f" — {counts[cat]}" if cat in p.categories and cat in counts else ""))
     lines.append("")
     lines.append(t("cmp_preview_line", users=len(p.users)) if p.categories else t("cmp_preview_none"))
     if pending_users:

@@ -245,7 +245,7 @@ async def test_the_compromise_run_is_behind_totp(ui: Any) -> None:
     callback = FakeCallback("cmp:go:3")
     await admin_rotation.compromise_go(callback, _fsm(), ui.services)  # type: ignore[arg-type]
     assert ui.wizard.started == [("compromise", {"hy2": True, "socks5": True, "subs": False, "reality": False,
-                                                 "totp": False})]
+                                                 "totp": False, "rescue": False})]
 
 
 async def test_the_one_broadcast_after_a_compromise(ui: Any) -> None:

@@ -148,6 +148,10 @@ PROTECTED_RE = re.compile(r"(?:ssh|sshd)(?:@.*)?\.(?:service|socket)|systemd-(?:
 # It reboots the server the moment it starts: only its timer may be started.
 REBOOT_UNIT = "even-day-reboot.service"
 BOT_UNIT = "vpn-bot.service"
+# The rescue bot (docs/rescue-bot.md); one poll takes 25 s.
+RESCUE_HELPER = "/usr/local/sbin/vpn-bot-rescue"
+RESCUE_FILE = "/etc/vpn-bot/rescue/bot.json"
+RESCUE_SILENT = 120
 MANAGED_LIST = "deploy/managed-units.list"
 UNIT_ENV = (
     ("XRAY_SERVICE_NAME", "xray"), ("HYSTERIA2_SERVICE_NAME", "hysteria-server"),
@@ -1084,6 +1088,22 @@ def check_reboot(ctx: Any, items: Items) -> None:
                                          pkgs=f" ({', '.join(pkgs[:8])})" if pkgs else ""), fix=("reboot",))
 
 
+def check_rescue(ctx: Any, items: Items) -> None:
+    """The rescue bot, where a superadmin connected one: does it run and reach Telegram."""
+    if not lib.host_path(RESCUE_FILE).exists():
+        return
+    rc, out = ctx.run(["vpn-bot-rescue" if lib.SELFTEST else RESCUE_HELPER, "status"], timeout=60)
+    try:
+        said = json.loads(out) if rc == 0 else None
+    except ValueError:
+        said = None
+    ago = said.get("polled_ago") if isinstance(said, dict) else None
+    if isinstance(said, dict) and said.get("active") is True and not said.get("problem") and isinstance(ago, int) and ago < RESCUE_SILENT:
+        items.add("green", "rescue", phrase("rescue_bot_works", "the rescue bot runs and reaches Telegram"))
+        return
+    items.add("red", "rescue", phrase("rescue_bot_does_not_work", "the rescue bot does not work: nobody would write that the main bot is down — «🛟 Rescue bot» says why"))
+
+
 def check_legacy_env(ctx: Any, items: Items) -> None:
     legacy = [name for name in LEGACY_RELAY_ENV if name in app_env()]
     if legacy:
@@ -1254,7 +1274,7 @@ def check_core(ctx: Any, items: Items) -> None:
 
 CHECKS = (
     check_root_dir, check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
-    check_legacy_env, check_netplan, check_core,
+    check_rescue, check_legacy_env, check_netplan, check_core,
 )
 
 

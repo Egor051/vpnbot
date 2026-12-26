@@ -48,6 +48,7 @@ REQUIRED = {
     "cert_state": "vpn-bot-cert's adopted domain",
     "acme_cron": "acme.sh renews",
     "totp_key": "totp.key",
+    "rescue": "the rescue bot: its token, whom it answers, their TOTP secrets",
     "relay_ssh": "the relays' management SSH key (pinned host keys: relays.host_key, in db)",
     "cf_token": "the Cloudflare token",
     "amnezia": "the WARP account and config",

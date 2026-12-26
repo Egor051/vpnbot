@@ -90,6 +90,7 @@ async def main() -> None:
         ssh_port_task: asyncio.Task[None] | None = None
         ufw_deadman_task: asyncio.Task[None] | None = None
         wizard_task: asyncio.Task[None] | None = None
+        rescue_task: asyncio.Task[None] | None = None
         ip_drift_task: asyncio.Task[None] | None = None
         domain_counter_task: asyncio.Task[None] | None = None
         # Protocols removed from the host: every backend loop below asks this on
@@ -224,6 +225,9 @@ async def main() -> None:
             # `update` restarts the bot itself — and starts the daily self-check.
             if services.wizard is not None:
                 wizard_task = asyncio.create_task(wizard_loop(services.wizard), name="setup-wizard")
+            # Whom the rescue bot answers, kept up to date (docs/rescue-bot.md).
+            if services.rescue is not None:
+                rescue_task = asyncio.create_task(services.rescue.loop(), name="rescue-bot-access")
             # The main server's address (docs/ip-change.md): at startup, then every
             # IP_DRIFT_CHECK_INTERVAL seconds; a drift alerts the superadmins once.
             if settings.ip_drift_check_interval > 0 and services.ip_change is not None:
@@ -353,6 +357,9 @@ async def main() -> None:
             if ufw_deadman_task is not None:
                 ufw_deadman_task.cancel()
                 await asyncio.gather(ufw_deadman_task, return_exceptions=True)
+            if rescue_task is not None:
+                rescue_task.cancel()
+                await asyncio.gather(rescue_task, return_exceptions=True)
             if wizard_task is not None:
                 wizard_task.cancel()
                 await asyncio.gather(wizard_task, return_exceptions=True)

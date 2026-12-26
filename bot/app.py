@@ -39,7 +39,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -114,6 +114,7 @@ from services.retention import DataRetentionService
 from services.notes import NotesService
 from services.online_clients import OnlineClientsService
 from services.first_setup import FirstSetupService, host_ipv4s
+from services.heartbeat import Heartbeat
 from services.protocol_install import ProtocolInstallService
 from services.protocol_modules import ProtocolModulesService
 from services.protocol_uninstall import ProtocolUninstallService, UninstallRegistry
@@ -130,6 +131,7 @@ from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.servers import ServerService
 from services.ssh_port import SshPortMonitor
+from services.rescue import RescueService
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
@@ -1357,6 +1359,27 @@ async def _build_app(
         public_address=ip_change_service.public_ipv4,
     )
 
+    # «🛟 Бот-спасатель» (services/rescue.py, docs/rescue-bot.md): a bot of its own that works while
+    # this one does not. Here: its token, and the superadmins with their second factor.
+    async def _rescue_probe(token: str) -> tuple[int, str]:
+        async with Bot(token, session=bot_session(settings)) as other:
+            me = await other.get_me()
+        return me.id, me.username or ""
+
+    async def _rescue_language(admin_id: int) -> str | None:
+        admin = await users_repo.get_by_id(admin_id)
+        return admin.language if admin is not None else None
+
+    async def _rescue_may_offer() -> bool:
+        return await first_setup_service.current() is None and not first_setup_service.nothing_installed()
+
+    rescue_service = RescueService(
+        users=user_service, audit=audit_service, store=db, totp=totp_service, admin_ids=settings.admin_ids, language=_rescue_language,
+        runner=PrivilegedHelperRunner(shell=shell, use_sudo=settings.privilege_helpers_enabled),
+        bot_token=settings.bot_token, api_base=settings.telegram_api_base, probe=_rescue_probe, may_offer=_rescue_may_offer,
+    )
+    totp_service.changed = superadmins.changed = rescue_service.poke
+
     services = Services(
         settings=settings,
         db=db,
@@ -1418,6 +1441,7 @@ async def _build_app(
         settings_params=settings_params_service,
         drift=drift_service,
         repair=repair_service,
+        rescue=rescue_service,
         subscription_switch=subscription_switch_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
@@ -1446,6 +1470,8 @@ async def _build_app(
     )
     # «Технические подробности» of what a helper said, at the end of the message (bot/details.py).
     bot.session.middleware(DetailsMiddleware())
+    # The sign of life the rescue bot watches: every answered getUpdates (services/heartbeat.py).
+    bot.session.middleware(Heartbeat())
     # What the bot shows while an update is handled: the prompts of the typed steps (bot/input_prompt.py).
     bot.session.middleware(ShownMessagesMiddleware())
     key_expiry_service.bot = bot
@@ -1503,6 +1529,7 @@ async def _build_app(
         bot=bot, admin_ids=settings.admin_ids, can_start=not settings.privilege_helpers_enabled
     )
     ssh_port_monitor.bot = bot
+    rescue_service.bot = bot
     relay_hardening_monitor.bot = bot
     sshd_override_monitor.bot = bot
     personal_key_monitor.bot = bot
@@ -1615,6 +1642,7 @@ async def _build_app(
     dp.include_router(admin_params.router)
     dp.include_router(admin_drift.router)
     dp.include_router(admin_repair.router)
+    dp.include_router(admin_rescue.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(admin_routing.router)

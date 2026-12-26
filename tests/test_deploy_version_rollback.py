@@ -431,6 +431,23 @@ def test_the_plan_names_the_data_loss_and_the_backups_time(lab: Lab) -> None:
     assert "[deploy:skip tests]" in proc.stdout, "a version rollback does not run the tests again"
 
 
+@pytest.mark.parametrize(("python", "works"), [
+    pytest.param("exit 0", True, id="works"), pytest.param("exit 1", False, id="a-library-is-gone"), pytest.param("", False, id="no-interpreter"),
+])
+def test_a_broken_venv_is_built_anew_instead_of_stopping_the_way_back(lab: Lab, python: str, works: bool) -> None:
+    venv = lab.tmp / "venv" / "bin"
+    venv.mkdir(parents=True)
+    if python:
+        (venv / "python").write_text(f"#!/bin/sh\n{python}\n", encoding="utf-8")
+        (venv / "python").chmod(0o755)
+    proc = lab.run(f'VENV="{lab.tmp}/venv"\nif prod_venv_works; then echo works; else echo broken; fi\n')
+    assert proc.stdout.strip().endswith("works" if works else "broken"), proc.stderr
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    block = text[text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1'):]
+    build = block.index('    python3 -m venv "$VENV"\n')
+    assert block.index("  arm_rollback") < build < block.index('cp -a "$VENV" "$VENV_PREV"') < block.index("install_prod_deps")
+
+
 def test_phase2_is_the_deploys_shape() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     block = text[text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1'):]

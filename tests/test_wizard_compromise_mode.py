@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -135,3 +136,27 @@ def test_nothing_ticked_is_refused(host: CompromiseHost) -> None:
     events = run_phase(host, 87, "compromise", "plan")
     assert outcome(events) == "failed"
     assert "nothing ticked" in next(e for e in events if e["event"] == "plan")["text"]
+
+
+def test_the_rescue_bot_is_switched_off_and_its_token_deleted(host: CompromiseHost) -> None:
+    events, _bot = _run(host, 95, "rescue=1")
+    assert outcome(events) == "succeeded", events
+    assert "vpn-bot-rescue" not in host.calls.read_text()
+    host.write("/etc/vpn-bot/rescue/bot.json", "{}", 0o600)
+    token = host.file("/etc/vpn-bot/rescue/bot.json")
+    host.stub("vpn-bot-rescue", f'rm -f "{token}"\n')
+    with FakeBot(host, 96, ANSWERS):
+        events = run_phase(host, 96, "compromise", "plan", "rescue=1")
+        assert "@BotFather" in next(e for e in events if e["event"] == "plan")["text"]
+        events = run_phase(host, 96, "compromise", "execute", "rescue=1")
+    assert outcome(events) == "succeeded", events
+    assert not token.exists() and "vpn-bot-rescue off" in host.calls.read_text()
+    assert host.keys() == [OLD_KEY] and host.reality()["privateKey"] == PRIV
+
+
+def test_a_rescue_token_that_stays_fails_the_run(host: CompromiseHost) -> None:
+    host.write("/etc/vpn-bot/rescue/bot.json", "{}", 0o600)
+    host.stub("vpn-bot-rescue", "echo no permission\nexit 1\n")
+    events, _bot = _run(host, 97, "rescue=1")
+    assert outcome(events) != "succeeded"
+    assert "no permission" in json.dumps(events)

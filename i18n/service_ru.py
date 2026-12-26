@@ -286,6 +286,7 @@ CODES: dict[str, str] = {
     "say_check_egress": "выход в интернет",
     "say_check_root_dir": "права корневого каталога",
     "say_check_legacy_env": "устаревшие настройки",
+    "say_check_rescue": "бот-спасатель",
     "say_check_netplan": "netplan",
     "say_check_backup_dir": "каталог копий",
     "say_word_create": "создать",
@@ -2849,6 +2850,14 @@ PHRASES: dict[str, str] = {
     "svc_drift_config_link": "{path} — ссылка на {link}, а не файл: новая конфигурация встала бы на место ссылки",
     # «🔧 Починить» (vpn-bot-wizard-repair)
     "svc_repair_warp_host_held": "WARP забрал собственный трафик сервера, и остановить его не удалось: выключите его в «📡 WARP-туннель»",
+    # the rescue bot (docs/rescue-bot.md)
+    "svc_rescue_bot_switched_off_token_deleted": "  бот-спасатель: выключается, его токен и секреты TOTP суперадминов удаляются с сервера",
+    "svc_rescue_bot_not_connected": "  бот-спасатель: не подключён, удалять нечего",
+    "svc_rescue_bot_leaked_token_lives_until": "  бот-спасатель: пока вы не подключите его заново, за основным ботом никто не следит; утёкший токен работает, пока вы не отзовёте его у @BotFather (/revoke)",
+    "svc_rescue_bot_token_not_deleted": "токен бота-спасателя не удалился: {why}",
+    "svc_rescue_bot_works": "бот-спасатель работает и связывается с Telegram",
+    "svc_rescue_bot_does_not_work": "бот-спасатель не работает: если основной бот сломается, об этом никто не напишет. Причину покажет «🛟 Бот-спасатель»",
+    "svc_rescue_bot_token_admins": "бот-спасатель: его токен, кому он отвечает, их секреты TOTP",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

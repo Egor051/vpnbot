@@ -19,6 +19,7 @@ the TOTP key file, a leftover claim file) and asks the bot for the rest (service
                    (services/reality_rotation.py — kept, never undone here)
           Each item is atomic and is NOT undone by a rollback: an undo would bring the leaked
           secret back. Who must re-import what is recorded as it goes (``compromise_notice``).
+  (the rescue bot's part — off, its token deleted — is the helper's alone)
   verify  every TOTP secret decrypts with the key file; nothing of a ticked category is left
           with its old secret (the counts)
 
@@ -57,7 +58,7 @@ from services.wizard_asks import AskResponder, item, load_json
 logger = logging.getLogger(__name__)
 
 MODE = "compromise"
-CATEGORIES = ("hy2", "socks5", "subs", "reality", "totp")
+CATEGORIES = ("hy2", "socks5", "subs", "reality", "totp", "rescue")
 META_NOTICE = "compromise_notice"
 NOTIFY_DELAY_SECONDS = 0.05
 MAX_BUTTONS = 8

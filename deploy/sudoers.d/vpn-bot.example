@@ -132,6 +132,17 @@ Cmnd_Alias VPN_BOT_UFW = \
 Cmnd_Alias VPN_BOT_WIZARD = \
     /usr/local/sbin/vpn-bot-wizard launch *
 
+# The rescue bot (docs/rescue-bot.md): the bot stores its token and the list of superadmins
+# (both on stdin, never in argv), switches it on and off and sends one test message. The
+# helper takes exactly these verbs; `run` belongs to its unit, `forget` to the root shell.
+Cmnd_Alias VPN_BOT_RESCUE = \
+    /usr/local/sbin/vpn-bot-rescue configure, \
+    /usr/local/sbin/vpn-bot-rescue access, \
+    /usr/local/sbin/vpn-bot-rescue on, \
+    /usr/local/sbin/vpn-bot-rescue off, \
+    /usr/local/sbin/vpn-bot-rescue status, \
+    /usr/local/sbin/vpn-bot-rescue test *
+
 # The bot's TLS certificate (docs/certificate.md): the bot only READS its status —
 # pinned to exactly `status --json`, no wildcard. Every change (issue, renew, adopt,
 # deploy) is a run of the wizard's `cert` mode, i.e. VPN_BOT_WIZARD above; acme.sh calls
@@ -153,4 +164,4 @@ Cmnd_Alias VPN_BOT_SITE = \
 Cmnd_Alias VPN_BOT_DOMAIN_STATS = \
     /usr/local/sbin/vpn-bot-domain-stats --json
 
-vpn-bot ALL=(root) NOPASSWD: VPN_BOT_SOCKS5, VPN_BOT_XRAY, VPN_BOT_AWG, VPN_BOT_MTPROTO, VPN_BOT_UNINSTALL, VPN_BOT_WARP, VPN_BOT_WARP_SPLIT, VPN_BOT_SSH_PORT, VPN_BOT_UFW, VPN_BOT_WIZARD, VPN_BOT_CERT, VPN_BOT_SITE, VPN_BOT_DOMAIN_STATS
+vpn-bot ALL=(root) NOPASSWD: VPN_BOT_SOCKS5, VPN_BOT_XRAY, VPN_BOT_AWG, VPN_BOT_MTPROTO, VPN_BOT_UNINSTALL, VPN_BOT_WARP, VPN_BOT_WARP_SPLIT, VPN_BOT_SSH_PORT, VPN_BOT_UFW, VPN_BOT_WIZARD, VPN_BOT_RESCUE, VPN_BOT_CERT, VPN_BOT_SITE, VPN_BOT_DOMAIN_STATS

@@ -282,6 +282,7 @@ CODES: dict[str, str] = {
     "say_check_failed_units": "failed_units",
     "say_check_egress": "egress",
     "say_check_root_dir": "root_dir",
+    "say_check_rescue": "rescue",
     "say_check_legacy_env": "old_env",
     "say_check_netplan": "netplan",
     "say_check_backup_dir": "backup_dir",
@@ -2846,6 +2847,14 @@ PHRASES: dict[str, str] = {
     "svc_drift_config_link": "{path} is a link to {link}, not a file: the new configuration would replace the link",
     # «🔧 Починить» (vpn-bot-wizard-repair)
     "svc_repair_warp_host_held": "WARP took the server's own traffic and could not be stopped: switch it off in «📡 WARP tunnel»",
+    # the rescue bot (docs/rescue-bot.md)
+    "svc_rescue_bot_switched_off_token_deleted": "  the rescue bot: switched off, its token and the superadmins' TOTP secrets deleted from this host",
+    "svc_rescue_bot_not_connected": "  the rescue bot: not connected — nothing to delete",
+    "svc_rescue_bot_leaked_token_lives_until": "  the rescue bot: nobody watches the main bot until you connect it again; the leaked token works until you revoke it at @BotFather (/revoke)",
+    "svc_rescue_bot_token_not_deleted": "the rescue bot's token was not deleted: {why}",
+    "svc_rescue_bot_works": "the rescue bot runs and reaches Telegram",
+    "svc_rescue_bot_does_not_work": "the rescue bot does not work: nobody would write that the main bot is down — «🛟 Rescue bot» says why",
+    "svc_rescue_bot_token_admins": "the rescue bot: its token, whom it answers, their TOTP secrets",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

@@ -1,0 +1,35 @@
+[Unit]
+Description=vpn-bot rescue bot: tells the superadmins when the main bot does not work (docs/rescue-bot.md)
+Documentation=file:///opt/vpn-service/docs/rescue-bot.md
+# On purpose nothing of vpn-bot.service here: this one lives when that one does not.
+After=network-online.target
+Wants=network-online.target
+# The token the main bot stored; without it there is nothing to run.
+ConditionPathExists=/etc/vpn-bot/rescue/bot.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# The system's python3 and the standard library: no venv, no database, no project code.
+ExecStart=/usr/local/sbin/vpn-bot-rescue run
+Restart=always
+RestartSec=10
+StateDirectory=vpn-bot-rescue
+StateDirectoryMode=0700
+RuntimeDirectory=vpn-bot-rescue
+RuntimeDirectoryMode=0700
+UMask=0077
+MemoryMax=64M
+# The server is out of memory: this one is the last to be closed.
+OOMScoreAdjust=-900
+Nice=5
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelModules=true
+RestrictRealtime=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
