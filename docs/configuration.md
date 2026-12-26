@@ -375,8 +375,7 @@ uuid/secret/label, the usual `xray_tcp_*` / `xray_http_*` / `hy2_*` prefix — w
 link points at the relay's host instead of the main host. Topology, DNS and the
 limitations are in [docs/relay.md](relay.md).
 
-**Relays are managed in the admin panel, not here** (🛡 Админ-панель → 🧩 Протоколы и маршрутизация →
-🛰 Relay — one screen; stored in the `relays` table): name, host for links, source IPs, the marker in key names,
+**Relays are managed in the admin panel, not here** (🛡 Админ-панель → 🛰 Relay — one screen; stored in the `relays` table): name, host for links, source IPs, the marker in key names,
 on/off, the relay's agent, several relays at once. See
 [docs/relay.md](relay.md#managing-relays-in-the-admin-panel). What is handed out through each server, main
 included, is «🖥 Серверы» ([servers.md](servers.md)): kept in the database, no `.env` variable.

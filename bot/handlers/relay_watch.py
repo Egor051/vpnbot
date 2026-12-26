@@ -47,7 +47,7 @@ def watch_screen(view: WatchView, notice: str = "") -> tuple[str, InlineKeyboard
         rows.append(_row(t("btn_main_watch_off"), f"rwatch:off:{relay.id}"))
     elif view.state == "off":
         rows.append(_row(t("btn_main_watch_on"), f"rwatch:on:{relay.id}"))
-    rows.append(_row(t("btn_relay_page"), f"admin:relay:{relay.id}"))
+    rows.append(_row(t("btn_back"), f"admin:relay:{relay.id}"))
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 

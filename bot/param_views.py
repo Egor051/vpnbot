@@ -144,7 +144,7 @@ def menu_keyboard(view: ParamsView) -> InlineKeyboardMarkup:
     rows.append([InlineKeyboardButton(text=t("btn_wizard_cert"), callback_data=nav.enter(nav.PARAMS, "cert:menu")),
                  InlineKeyboardButton(text=t("btn_wizard_relay_ssh_port"), callback_data=nav.enter(nav.PARAMS, "admin:sshp"))])
     rows.append(_row(t("btn_modules"), nav.enter(nav.PARAMS, "admin:modules")))
-    rows.append(_row(t("btn_cert_back"), "admin:grp:ops"))
+    rows.append(_row(t("btn_cert_back"), "admin:panel"))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

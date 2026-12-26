@@ -335,7 +335,7 @@ def step_verify(ctx: Any) -> int:
         # the run).
         _, bot_ok = lib.restart_env_readers(ctx)
         restarted = "; " + (phrase("bot_restarts_read_new_env", "the bot restarts to read the new .env") if bot_ok
-                            else phrase("restart_bot_read_new_env", "restart the bot to read the new .env"))
+                            else phrase("restart_bot_read_new_env", "the bot did not restart and still has the settings from before the install: «🔄 Restart the bot» in the rescue bot helps"))
     ctx.event("result", text=phrase("works_check_green", "{proto} works: {count} check(s) green{restarted}",
                                     proto=ctx.params['proto'], count=len(checks), restarted=restarted), verdict="ok")
     return 0

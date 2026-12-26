@@ -18,7 +18,7 @@ TOTP `wizard_reboot`). Его план — проверка, по пункту �
 |---|---|---|
 | `reboot_required` | — | `/var/run/reboot-required` и пакеты, которые его просят (жёлтый) — только информация: ребут, который просит суперадмин, выполняется |
 | `kernel` | — | ядро, которое загрузит GRUB: `GRUB_DEFAULT` из `/etc/default/grub` (`saved` → `saved_entry` из `/boot/grub/grubenv`), найденное в `/boot/grub/grub.cfg` (заголовки, id `$menuentry_id_option`, пути подменю `1>2`); без `grub.cfg` — `/boot/vmlinuz`. Неизвестное — жёлтый |
-| `dkms` | AmneziaWG здесь используется (`awg0.conf`, `out-warp.conf`, модуль загружен или его знает dkms), а `dkms status` не говорит, что amneziawg `installed` для ЭТОГО ядра — awg0 и WARP после загрузки не поднимутся (сначала `dkms autoinstall -k <ядро>`); нет dkms; ядро неизвестно | AmneziaWG не используется или модуль для ядра собран |
+| `dkms` | AmneziaWG здесь используется (`awg0.conf`, `out-warp.conf`, модуль загружен или его знает dkms), а `dkms status` не говорит, что amneziawg `installed` для ЭТОГО ядра — awg0 и WARP после загрузки не поднимутся (сначала [«🔧 Собрать модуль AmneziaWG»](repair.ru.md#модуль-amneziawg)); нет dkms; ядро неизвестно | AmneziaWG не используется или модуль для ядра собран |
 | `busy` | другой юнит `vpn-bot-wizard-*`, `vpn-bot-deploy.service`, `vpn-relay-update.service`, занята блокировка деплоя `/run/vpn-bot-deploy.lock` | ничего не выполняется |
 | `dpkg` | занята блокировка dpkg (работает пакетный менеджер: ребут оставит недонастроенные пакеты) | — |
 
@@ -46,7 +46,7 @@ boot id, по которому отчитался в последний раз (
 | Пункт | Красный | Жёлтый | Зелёный |
 |---|---|---|---|
 | `boot` | — | GRUB загрузил не то ядро, которое ждала проверка; ребут всё ещё требуется | boot id, ядро, uptime |
-| `module` | AmneziaWG используется, а `/sys/module/amneziawg` нет | — | загружен или не используется |
+| `module` | AmneziaWG используется, а `/sys/module/amneziawg` нет | нет модуля для самого нового из установленных ядер | загружен или не используется |
 | `listeners`, `warp`, `warp:rule`, `warp:clients_nat`, `warp:egress`, `failed_units` | собственные проверки самопроверки ([wizard.ru.md](wizard.ru.md#-самопроверка-только-чтение)): слушающие порты против набора файрвола, таблица и правила WARP против намерения, egress прокси, упавшие юниты |||
 | `egress` | собственный выход ХОСТА (`ip -4 route get 1.1.1.1`, поиск маршрута) идёт через `out-warp` — критерий самого warp-failsafe; маршрута нет | — | через WAN |
 | `failsafe` | warp-failsafe снёс WARP при этой загрузке («reverting» в `journalctl -b -t warp-failsafe`) | включён и (пока) ничего не записал | «healthy», или WARP не развёрнут / юнит не включён |

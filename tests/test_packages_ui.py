@@ -176,7 +176,7 @@ def test_a_reboot_notice() -> None:
     notice = PackagesNotice("reboot", needed, PackagesSettings())
     assert actions(notice) == ["wiz:start:reboot", "pkg:h:main"]
     blocked = PackagesNotice("reboot_blocked", replace(needed, reboot_blocked=True, reboot_why="no module"), PackagesSettings())
-    assert "no module" in nv.notice_text(blocked) and actions(blocked) == ["pkg:h:main"], "nothing to reboot into"
+    assert "no module" in nv.notice_text(blocked) and actions(blocked) == ["wiz:start:selfcheck", "pkg:h:main"], "nothing to reboot into: the module first"
     relay = replace(pv_host(3), reboot_required=True, reboot_reasons=("glibc",))
     notice = PackagesNotice("reboot", relay, PackagesSettings())
     assert actions(notice) == ["pkg:h:3"]

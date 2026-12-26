@@ -140,6 +140,8 @@ def _state_rows(notice: PackagesNotice) -> list[list[InlineKeyboardButton]]:
     rows = []
     if notice.kind == "reboot_skipped":
         rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{target}:{host.repair_scope}"))
+    elif notice.kind == "reboot_blocked" and host.relay_id is None:
+        rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     elif notice.kind == "reboot" and host.relay_id is None:
         rows.append(_row(t("btn_packages_reboot"), "wiz:start:reboot"))
     elif notice.kind == "updates":

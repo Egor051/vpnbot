@@ -64,8 +64,6 @@ MODE = "postboot"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 UPTIME = "/proc/uptime"
 REBOOT_STATE = "reboot.json"
-AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
-AWG_MODULE = "/sys/module/amneziawg"
 FAILSAFE_UNIT = "warp-failsafe.service"
 # What is enabled since Z11-030; a host the deploy has not reached yet still has the
 # service enabled directly.
@@ -106,10 +104,6 @@ def reboot_state() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def awg_used() -> bool:
-    return any(lib.host_path(p).exists() for p in AWG_CONFS) or lib.host_path(AWG_MODULE).exists()
-
-
 # --------------------------------------------------------------------------- #
 def check_boot(ctx: Any, items: Any) -> None:
     rc, kernel = ctx.run(["uname", "-r"])
@@ -132,12 +126,10 @@ def check_boot(ctx: Any, items: Any) -> None:
 
 
 def check_module(ctx: Any, items: Any) -> None:
-    if not awg_used():
+    if not selfcheck.awg_used():
         items.add("green", "module", phrase("amneziawg_not_used_host", "AmneziaWG is not used on this host"))
-    elif lib.host_path(AWG_MODULE).exists():
-        items.add("green", "module", phrase("amneziawg_kernel_module_loaded", "the amneziawg kernel module is loaded"))
     else:
-        items.add("red", "module", phrase("amneziawg_kernel_module_not_loaded_awg0", "the amneziawg kernel module is NOT loaded — awg0 and WARP are down (dkms status; modprobe amneziawg)"))
+        selfcheck.check_awg_module(ctx, items)
 
 
 def check_egress(ctx: Any, items: Any) -> None:

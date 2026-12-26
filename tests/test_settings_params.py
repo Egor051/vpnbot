@@ -353,7 +353,7 @@ def test_zero_is_said_in_words() -> None:
 async def test_from_the_menu_to_the_run(world: World) -> None:
     menu = await world.press("prm:menu")
     buttons = _callbacks(menu.message.edits[-1][1])
-    assert {"prm:g:anomaly", "ipc:menu~m", "dom:menu~m", "cert:menu~m", "admin:sshp~m", "admin:modules~m", "admin:grp:ops"} <= set(buttons)
+    assert {"prm:g:anomaly", "ipc:menu~m", "dom:menu~m", "cert:menu~m", "admin:sshp~m", "admin:modules~m", "admin:panel"} <= set(buttons)
     group = await world.press("prm:g:anomaly")
     assert "15 мин" in group.message.edits[-1][0] and "prm:rstg:anomaly" in _callbacks(group.message.edits[-1][1])
     card = await world.press("prm:p:ANOMALY_CHECK_INTERVAL")

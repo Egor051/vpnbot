@@ -1,7 +1,7 @@
 # ⚙️ Parameters
 
 The thresholds, intervals and terms that used to be changed in `.env` on the server are changed in the bot:
-«🛡 Админ-панель → 🛠 Обслуживание → ⚙️ Параметры». Superadmins only; a TOTP code before they are applied, when it is
+«🛡 Админ-панель → ⚙️ Параметры». Superadmins only; a TOTP code before they are applied, when it is
 on (`wizard_settings`).
 
 `.env` stays the only source of the values: the bot reads it, the wizard's root helper changes it. The database holds

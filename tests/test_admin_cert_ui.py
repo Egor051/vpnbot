@@ -371,3 +371,13 @@ async def test_a_token_set_on_the_certificate_screen_clears_the_fallbacks_zones(
     await admin_cert.cert_token_input(FakeMessage(NEW), state, world.services)  # type: ignore[arg-type]
     assert fb.token_file.load() == NEW
     assert ZONE not in fb.service._zones
+
+
+def test_an_adopted_certificate_another_domain_writes_over_can_be_adopted_again() -> None:
+    from bot.cert_views import screen_keyboard
+    from services.cert import CertStatus
+
+    data = report(adopted=True)
+    assert "cert:go:adopt" not in _callbacks(screen_keyboard(CertStatus(raw=data)))
+    data["problems"] = [{"level": "red", "key": "writer", "text": "copies over the bot's"}]
+    assert "cert:go:adopt" in _callbacks(screen_keyboard(CertStatus(raw=data)))

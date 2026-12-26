@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«↩️ Вернуть»: a protocol the bot removed comes back** (docs/protocol-uninstall.md, «Bringing a protocol back»): files,
+  packages, accounts and services return from the backup of the removal, whose sha256 must match; of `.env` only the
+  protocol's own switch. A service that does not come up takes all of it away again. A removal that broke off half-way
+  offers both ways on: to its end, or back. It used to be a list of commands in the report.
+- **«🔧 Собрать модуль AmneziaWG»** under the self-check (docs/repair.md): the amneziawg kernel module is built for the
+  running kernel and the newest one installed, kernel headers included, without a reboot. The self-check has an item for
+  it, the messages about a blocked reboot have the button «🩺 Самопроверка».
+- **One page of what needs no console** (docs/zero-cli.md): what is done from the bot, what the rescue bot does, what
+  stays in the console and why.
 - **The bot installs a relay itself** (docs/relay.md, «The bot installs a relay»): «➕ Добавить relay» takes the address and
   the root password from the hoster, or the bot's public key pasted at the hoster's when the server is created; the line
   for the console stays as the third way. The server's key is confirmed by its fingerprint first, everything that stands
@@ -83,7 +92,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The alert about the host state has the same buttons** and the whole list as a file, instead of a path on the
   server. A relay's failed update names its stops in the same words (agent 21).
 
-- **«⚙️ Параметры» on «🛠 Обслуживание»** (docs/parameters.md): 46 thresholds, intervals, terms and limits of `.env`
+- **«⚙️ Параметры» in the admin panel** (docs/parameters.md): 46 thresholds, intervals, terms and limits of `.env`
   are changed from the bot — what each does, its value now and by default, the allowed range, what restarts. Changes
   gather in a draft and are applied in one run (TOTP): the new file is checked by the real `load_settings` before it
   reaches the disk, exactly the chosen lines change, and the previous file comes back when the bot does not start with
@@ -117,6 +126,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **No text of the bot sends to the console any more** but for the cases listed with a reason in
+  `i18n/console_allowed.txt`: the hints about failed programs, the WARP alerts (now with «🩺 Самопроверка» and
+  «📡 WARP-туннель» under them), the confirmations of the SSH port and of the firewall, a protocol that did not switch. The
+  list has no place for «later» any more: `tests/test_no_console.py` refuses it.
+- **«🛰 Relay» and «⚙️ Параметры» are on the first page of the admin panel**: every new screen is at most three taps away
+  (`tests/test_three_taps.py`). «🛰 Relay» stays in «🧩 Протоколы и маршрутизация» too.
 - **One view of progress everywhere** (docs/wizard.md#progress-one-view): ✅ 🔄 ⚪ steps with a counter, and stars
   that move by themselves every 3 s with the percentage beside them. There were three: the list of steps, «Состояние:
   ⏳ выполняется (шаг: …)» for the packages, the self-check, the dump, the certificate, the backup, the rollback and

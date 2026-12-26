@@ -265,7 +265,7 @@ scripts/vpn-pkg-update:1186	free_space_unknown	«📦 Пакеты»; масте
 scripts/vpn-pkg-update:1189	mib_free_least_mib_needed	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which} — at least {minimum} MiB are needed	на {which} свободно {free} МиБ, а нужно не меньше {minimum} МиБ
 scripts/vpn-pkg-update:1193	mib_free	«📦 Пакеты»; мастер → пакеты	{free} MiB free on {which}	на {which} свободно {free} МиБ
 scripts/vpn-pkg-update:1246	missing_4	«📦 Пакеты»; мастер → пакеты	missing	нет
-scripts/vpn-pkg-update:1252	amneziawg_not_installed_dkms_after_reboot	«📦 Пакеты»; мастер → пакеты	amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first	для ядра {newest} нет модуля amneziawg ({dkms}). После перезагрузки в это ядро не поднимутся awg0 и WARP. Сначала выполните на сервере dkms autoinstall -k {newest}
+scripts/vpn-pkg-update:1274	amneziawg_not_installed_dkms_after_reboot	«📦 Пакеты»; мастер → пакеты	amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; «🩺 Self-check» → «🔧 Build the AmneziaWG module» repairs it	для ядра {newest} нет модуля amneziawg ({dkms}): после перезагрузки в это ядро AmneziaWG и WARP не поднимутся. Починит «🩺 Самопроверка» → «🔧 Собрать модуль AmneziaWG»
 scripts/vpn-pkg-update:1253	nothing_built	«📦 Пакеты»; мастер → пакеты	nothing built	сборки нет
 scripts/vpn-pkg-update:1412	restart_needrestart_runs_old_library	«📦 Пакеты»; мастер → пакеты	restart {unit} (needrestart: it runs an old library)	перезапускаю {unit}: он работает на старой библиотеке
 scripts/vpn-pkg-update:1417	restart_failed	«📦 Пакеты»; мастер → пакеты	restart {unit} failed: {out}	{unit} не перезапустился: {out}
@@ -377,7 +377,7 @@ scripts/vpn-bot-cert:1628	no_acme_sh_cron_line_root	«🔐 Сертификат�
 scripts/vpn-bot-cert:1633	acme_sh_still_calls_old_hook	«🔐 Сертификат»	{name}: acme.sh still calls the old hook ({reloadcmd}) — adopt it («Принять текущий сертификат»): then every reader of the registry gets the renewal	{name}: acme.sh после продления запускает старый скрипт ({reloadcmd}). Нажмите «Принять текущий сертификат»: тогда новый сертификат получат все службы
 scripts/vpn-bot-cert:1636	acme_sh_reloadcmd_renewal_does_not	«🔐 Сертификат»	{name}: acme.sh's reloadcmd is {reloadcmd} — a renewal does not reach every reader; adopt it («Принять текущий сертификат»)	{name}: после продления acme.sh запускает {reloadcmd}, и новый сертификат получат не все службы. Нажмите «Принять текущий сертификат»
 scripts/vpn-bot-cert:1637	empty	«🔐 Сертификат»	empty	ничего
-scripts/vpn-bot-cert:1645	acme_sh_also_copies_domain_certificate	«🔐 Сертификат»	{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; remove its install-cert (or the domain)	{dir}: этот домен acme.sh при продлении перезапишет файлы бота ({hit}). Уберите у него install-cert или удалите домен
+scripts/vpn-bot-cert:1645	acme_sh_also_copies_domain_certificate	«🔐 Сертификат»	{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; «🔁 Adopt the current certificate» stops that	{dir}: acme.sh при продлении этого домена перезапишет файлы бота ({hit}). Уберёт это «🔁 Принять текущий сертификат»
 scripts/vpn-bot-cert:1651	days_left_until	«🔐 Сертификат»	{name}: {days} days left (until {not_after})	{name}: осталось дней: {days} (до {not_after})
 scripts/vpn-bot-cert:1655	san_does_not_cover_hysteria2_sni	«🔐 Сертификат»	{name}: the SAN ({san}) does not cover HYSTERIA2_SNI={sni}	{name}: в сертификате есть {san}, но нет имени Hysteria2 ({sni})
 scripts/vpn-bot-cert:1660	missing_2	«🔐 Сертификат»	{name}: {path} is missing	{name}: файла {path} нет
@@ -1634,9 +1634,9 @@ scripts/wizard/vpn-bot-wizard-domain:1238	verify_from_outside	Мастер на�
 scripts/wizard/vpn-bot-wizard-domain:1245	verify_passed_but_dead_man_could	Мастер настройки: смена домена	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
 scripts/wizard/vpn-bot-wizard-domain:1247	checked_from_outside	Мастер настройки: смена домена	checked from outside	проверено снаружи
 scripts/wizard/vpn-bot-wizard-domain:1254	subscription_endpoint_restarted	Мастер настройки: смена домена	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-domain:1254	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1255	restart_vpn_bot_subscription_read_env	Мастер настройки: смена домена	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
 scripts/wizard/vpn-bot-wizard-domain:1255	bot_restarts_read_env	Мастер настройки: смена домена	the bot restarts to read .env	бот перезапустится и прочитает .env
-scripts/wizard/vpn-bot-wizard-domain:1255	restart_bot_read_env	Мастер настройки: смена домена	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-domain:1256	restart_bot_read_env	Мастер настройки: смена домена	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
 scripts/wizard/vpn-bot-wizard-domain:1259	both_names_work	Мастер настройки: смена домена	{old} + {new}: both names work	{old} + {new}: работают оба домена
 scripts/wizard/vpn-bot-wizard-domain:1260	gone_stays	Мастер настройки: смена домена	{old} is gone, {new} stays	домен {old} убран, остаётся {new}
 scripts/wizard/vpn-bot-wizard-domain:1278	new_acme_sh_domain_moved_aside	Мастер настройки: смена домена	the new acme.sh domain {name} moved aside	новый домен acme.sh убран в {name}
@@ -1774,9 +1774,9 @@ scripts/wizard/vpn-bot-wizard-ipchange:664	verify_from_outside	Мастер на
 scripts/wizard/vpn-bot-wizard-ipchange:671	verify_passed_but_dead_man_could	Мастер настройки: смена IP	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
 scripts/wizard/vpn-bot-wizard-ipchange:673	checked_from_outside	Мастер настройки: смена IP	checked from outside	проверено снаружи
 scripts/wizard/vpn-bot-wizard-ipchange:679	subscription_endpoint_restarted	Мастер настройки: смена IP	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-ipchange:679	restart_vpn_bot_subscription_read_env	Мастер настройки: смена IP	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-ipchange:911	restart_vpn_bot_subscription_read_env	Мастер настройки: смена IP	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
 scripts/wizard/vpn-bot-wizard-ipchange:680	bot_restarts_read_env	Мастер настройки: смена IP	the bot restarts to read .env	бот перезапустится и прочитает .env
-scripts/wizard/vpn-bot-wizard-ipchange:680	restart_bot_read_env	Мастер настройки: смена IP	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-ipchange:912	restart_bot_read_env	Мастер настройки: смена IP	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
 scripts/wizard/vpn-bot-wizard-ipchange:691	nothing_roll_back_host	Мастер настройки: смена IP	nothing to roll back on this host	на сервере возвращать нечего
 scripts/wizard/vpn-bot-wizard-ipchange:691	already_rolled_back	Мастер настройки: смена IP	already rolled back	всё уже возвращено
 scripts/wizard/vpn-bot-wizard-ipchange:703	warp	Мастер настройки: смена IP	WARP {table}: {before}	WARP {table}: {before}
@@ -1857,8 +1857,6 @@ scripts/wizard/vpn-bot-wizard-postboot:119	boot_kernel_up_min	Мастер на�
 scripts/wizard/vpn-bot-wizard-postboot:126	reboot_gate_expected_grub_booted_another	Мастер настройки: проверка после ребута	 — the reboot's gate expected {want}: GRUB booted another kernel	. Ожидалось ядро {want}, а загрузилось другое
 scripts/wizard/vpn-bot-wizard-postboot:130	reboot_still_required_var_run_reboot	Мастер настройки: проверка после ребута	; a reboot is still required (/var/run/reboot-required)	; всё ещё нужна перезагрузка
 scripts/wizard/vpn-bot-wizard-postboot:136	amneziawg_not_used_host	Мастер настройки: проверка после ребута	AmneziaWG is not used on this host	AmneziaWG на этом сервере не используется
-scripts/wizard/vpn-bot-wizard-postboot:138	amneziawg_kernel_module_loaded	Мастер настройки: проверка после ребута	the amneziawg kernel module is loaded	модуль ядра amneziawg загружен
-scripts/wizard/vpn-bot-wizard-postboot:140	amneziawg_kernel_module_not_loaded_awg0	Мастер настройки: проверка после ребута	the amneziawg kernel module is NOT loaded — awg0 and WARP are down (dkms status; modprobe amneziawg)	модуль ядра amneziawg НЕ загружен: awg0 и WARP не работают. На сервере: dkms status, затем modprobe amneziawg
 scripts/wizard/vpn-bot-wizard-postboot:147	host_has_no_route_no_default	Мастер настройки: проверка после ребута	the host has no route to {egress_probe} (no default route?)	у сервера нет выхода в интернет (проверка {egress_probe})
 scripts/wizard/vpn-bot-wizard-postboot:153	host_own_egress_goes_through_state	Мастер настройки: проверка после ребута	the host's own egress goes through {dev} — the state warp-failsafe exists for (SSH and the backends' replies leave through the tunnel)	собственный трафик сервера идёт через {dev}, то есть через туннель. SSH и ответы служб тоже уходят туда
 scripts/wizard/vpn-bot-wizard-postboot:156	host_leaves_via_probe_route_lookup	Мастер настройки: проверка после ребута	the host leaves via {dev} (probe {egress_probe}, a route lookup — no packet sent)	сервер выходит в интернет через {dev} (проверка маршрута до {egress_probe})
@@ -1909,7 +1907,7 @@ scripts/wizard/vpn-bot-wizard-protocol:322	exit_3	Мастер настройк�
 scripts/wizard/vpn-bot-wizard-protocol:323	verify	Мастер настройки: установка протокола	verify: {bad}	проверка: {bad}
 scripts/wizard/vpn-bot-wizard-protocol:328	verify_ok_but_install_could_not	Мастер настройки: установка протокола	verify ok, but the install could not be committed: {crest}	проверка прошла, но закрепить установку не удалось: {crest}
 scripts/wizard/vpn-bot-wizard-protocol:337	bot_restarts_read_new_env	Мастер настройки: установка протокола	the bot restarts to read the new .env	бот перезапустится и прочитает новый .env
-scripts/wizard/vpn-bot-wizard-protocol:338	restart_bot_read_new_env	Мастер настройки: установка протокола	restart the bot to read the new .env	перезапустите бота, чтобы он прочитал новый .env
+scripts/wizard/vpn-bot-wizard-protocol:338	restart_bot_read_new_env	Мастер настройки: установка протокола	the bot did not restart and still has the settings from before the install: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает с настройками до установки: поможет «🔄 Перезапустить бота» в боте-спасателе
 scripts/wizard/vpn-bot-wizard-protocol:339	works_check_green	Мастер настройки: установка протокола	{proto} works: {count} check(s) green{restarted}	{proto} работает, проверок пройдено: {count}{restarted}
 scripts/wizard/vpn-bot-wizard-protocol:348	rolled_back_nothing_install_left	Мастер настройки: установка протокола	rolled back: nothing of this install is left	установка отменена, следов не осталось
 scripts/wizard/vpn-bot-wizard-protocol:349	nothing_roll_back	Мастер настройки: установка протокола	nothing to roll back	возвращать нечего
@@ -2009,9 +2007,9 @@ scripts/wizard/vpn-bot-wizard-reality:972	public_key_2	Мастер настро
 scripts/wizard/vpn-bot-wizard-reality:972	shortid_3	Мастер настройки: ротация REALITY	shortId {new_sid}{grace}	shortId {new_sid}{grace}
 scripts/wizard/vpn-bot-wizard-reality:972	old_works_until_grace	Мастер настройки: ротация REALITY	 (the old {old_sid} works until «Завершить переходный период»)	 (старый {old_sid} работает до «Завершить переходный период»)
 scripts/wizard/vpn-bot-wizard-reality:982	subscription_endpoint_restarted	Мастер настройки: ротация REALITY	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-reality:983	restart_vpn_bot_subscription_read_env	Мастер настройки: ротация REALITY	restart vpn-bot-subscription to read .env	перезапустите vpn-bot-subscription, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-reality:986	restart_vpn_bot_subscription_read_env	Мастер настройки: ротация REALITY	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
 scripts/wizard/vpn-bot-wizard-reality:984	bot_restarts_read_env	Мастер настройки: ротация REALITY	the bot restarts to read .env	бот перезапустится и прочитает .env
-scripts/wizard/vpn-bot-wizard-reality:985	restart_bot_read_env	Мастер настройки: ротация REALITY	restart the bot to read .env	перезапустите бота, чтобы он прочитал .env
+scripts/wizard/vpn-bot-wizard-reality:988	restart_bot_read_env	Мастер настройки: ротация REALITY	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
 scripts/wizard/vpn-bot-wizard-reality:993	nothing_roll_back_host	Мастер настройки: ротация REALITY	nothing to roll back on this host	на сервере возвращать нечего
 scripts/wizard/vpn-bot-wizard-reality:993	already_rolled_back	Мастер настройки: ротация REALITY	already rolled back	всё уже возвращено
 scripts/wizard/vpn-bot-wizard-reality:1006	dead_man_2	Мастер настройки: ротация REALITY	 (by the dead-man)	 (автоматически)
@@ -2033,7 +2031,7 @@ scripts/wizard/vpn-bot-wizard-reboot:301	amneziawg_used_here_but_dkms_not	Мас
 scripts/wizard/vpn-bot-wizard-reboot:303	amneziawg_used_here_kernel_grub_boots	Мастер настройки: безопасный ребут	AmneziaWG is used here and the kernel GRUB boots is unknown — nothing proves the module is built for it	AmneziaWG используется, но неизвестно, какое ядро загрузится. Нет гарантии, что он заработает
 scripts/wizard/vpn-bot-wizard-reboot:308	amneziawg_installed_dkms	Мастер настройки: безопасный ребут	amneziawg is installed by dkms for {target}	модуль amneziawg собран для ядра {target}
 scripts/wizard/vpn-bot-wizard-reboot:311	nothing	Мастер настройки: безопасный ребут	nothing	ничего
-scripts/wizard/vpn-bot-wizard-reboot:312	amneziawg_not_installed_dkms_awg0_warp	Мастер настройки: безопасный ребут	amneziawg is NOT installed for {target} (dkms: {known}) — awg0 and WARP would not come back; run `dkms autoinstall -k {target}` first	модуль amneziawg НЕ собран для ядра {target} (есть: {known}): awg0 и WARP не поднимутся. Сначала выполните dkms autoinstall -k {target}
+scripts/wizard/vpn-bot-wizard-reboot:312	amneziawg_not_installed_dkms_awg0_warp	Мастер настройки: безопасный ребут	amneziawg is NOT installed for {target} (dkms: {known}) — awg0 and WARP would not come back; «🩺 Self-check» → «🔧 Build the AmneziaWG module» repairs it	модуль amneziawg не собран для ядра {target} (есть: {known}): AmneziaWG и WARP не поднимутся. Починит «🩺 Самопроверка» → «🔧 Собрать модуль AmneziaWG»
 scripts/wizard/vpn-bot-wizard-reboot:320	deploy_lock	Мастер настройки: безопасный ребут	the deploy lock {deploy_lock}	обновление бота ({deploy_lock})
 scripts/wizard/vpn-bot-wizard-reboot:322	running_now	Мастер настройки: безопасный ребут	running now: {busy}	сейчас работает: {busy}
 scripts/wizard/vpn-bot-wizard-reboot:324	no_wizard_run_deploy_relay_update	Мастер настройки: безопасный ребут	no wizard run, deploy or relay update is running	мастер и обновления сейчас не работают
@@ -2220,7 +2218,7 @@ scripts/wizard/vpn-bot-wizard-selfcheck:212	protos_from_addr_probe_probe_resolve
 scripts/wizard/vpn-bot-wizard-selfcheck:213	protos_from_addr_leave_via_iface		{{protos}} from {{addr}} leave via {{iface}}, but {{addr}} is not the tunnel address {{tunnel}} and nothing masquerades it there (-o {{iface}} -j MASQUERADE) — WARP drops the packets	—
 scripts/wizard/vpn-bot-wizard-selfcheck:214	selective_split_protos_from_addr_reach		selective split: {{protos}} from {{addr}} reach the listed prefixes via {{iface}} (probe {{probe_in}}) and the rest via {{wan}} with MASQUERADE (probe {{probe}})	—
 scripts/wizard/vpn-bot-wizard-selfcheck:215	full_tunnel_protos_from_addr_leave		full tunnel: {{protos}} from {{addr}} leave via {{iface}} (probe {{probe}})	—
-scripts/wizard/vpn-bot-wizard-selfcheck:216	obsolete_env_not_read_bot_relays		obsolete in .env, not read by the bot (relays live in the database): {{names}} — delete them	—
+scripts/wizard/vpn-bot-wizard-selfcheck:223	obsolete_env_not_read_bot_relays_2		obsolete in .env, not read by the bot (relays live in the database): {{names}} — «🧹 Remove the old lines of .env» takes them out	—
 scripts/wizard/vpn-bot-wizard-selfcheck:217	no_obsolete_relay_variables_env		no obsolete RELAY_* variables in .env	—
 scripts/wizard/vpn-bot-wizard-selfcheck:218	iface_gets_address_dhcp_dhcp4_file		{{iface}} gets its address by DHCP (dhcp4 in {{file}}): a new address from the hoster is taken up by itself	—
 scripts/wizard/vpn-bot-wizard-selfcheck:219	iface_has_static_address_file_addresses_2		{{iface}} has a static address in {{file}} ({{addresses}}): it is fixed for good. If the hoster moves the server to another IP, the server stays with the old one and offline, and only the hoster's panel helps then	—
@@ -2233,6 +2231,10 @@ scripts/wizard/vpn-bot-wizard-selfcheck:280	not_firewall_set_not_declared_closed
 scripts/wizard/vpn-bot-wizard-selfcheck:283	listener_check_gave_no_verdict_exit	Мастер настройки: самопроверка	listener check gave no verdict (exit {rc})	проверка портов не дала результата (код {rc})
 scripts/wizard/vpn-bot-wizard-selfcheck:745	root_dir_fine	Мастер настройки: самопроверка	the permissions of / are as they should be	права корневого каталога / в порядке
 scripts/wizard/vpn-bot-wizard-selfcheck:747	root_dir_wrong	Мастер настройки: самопроверка	/ is {owner} {mode} (want root:root 0755): services that do not run as root cannot start	/ сейчас {owner} {mode} (нужно root:root 0755): службы, которые работают не от root, не запускаются
+scripts/wizard/vpn-bot-wizard-selfcheck:783	amneziawg_kernel_module_not_loaded_awg0	Мастер настройки: самопроверка	the amneziawg kernel module is NOT loaded — awg0 and WARP are down; «🔧 Build the AmneziaWG module» under this report repairs it	модуль ядра amneziawg не загружен: AmneziaWG и WARP не работают. Починит «🔧 Собрать модуль AmneziaWG» под этим отчётом
+scripts/wizard/vpn-bot-wizard-selfcheck:788	amneziawg_not_installed_dkms_after_reboot	Мастер настройки: самопроверка	amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; «🩺 Self-check» → «🔧 Build the AmneziaWG module» repairs it	для ядра {newest} нет модуля amneziawg ({dkms}): после перезагрузки в это ядро AmneziaWG и WARP не поднимутся. Починит «🩺 Самопроверка» → «🔧 Собрать модуль AmneziaWG»
+scripts/wizard/vpn-bot-wizard-selfcheck:789	nothing_built	Мастер настройки: самопроверка	nothing built	сборки нет
+scripts/wizard/vpn-bot-wizard-selfcheck:791	amneziawg_kernel_module_loaded	Мастер настройки: самопроверка	the amneziawg kernel module is loaded	модуль ядра amneziawg загружен
 scripts/wizard/vpn-bot-wizard-selfcheck:754	systemctl_failed_did_not_answer_exit	Мастер настройки: самопроверка	systemctl --failed did not answer (exit {rc})	systemctl не показал сломанные службы (код {rc})
 scripts/wizard/vpn-bot-wizard-selfcheck:759	failed_units_2	Мастер настройки: самопроверка	failed units: {failed}	не работают службы: {failed}
 scripts/wizard/vpn-bot-wizard-selfcheck:762	no_failed_units	Мастер настройки: самопроверка	no failed units	сломанных служб нет
@@ -2423,6 +2425,16 @@ scripts/wizard/vpn-bot-wizard-repair:602	repair_disk_never	Мастер наст
 scripts/wizard/vpn-bot-wizard-repair:621	repair_disk_partly	Мастер настройки: починить	not everything was freed: {out}	освободилось не всё: {out}
 scripts/wizard/vpn-bot-wizard-repair:634	repair_root	Мастер настройки: починить	/ becomes root:root 0755 again. The files in it are not touched	/ снова станет root:root 0755. Файлы в нём не затрагиваются
 scripts/wizard/vpn-bot-wizard-repair:636	repair_root_units	Мастер настройки: починить	Then these start: {units}	Затем запустятся: {units}
+scripts/wizard/vpn-bot-wizard-repair:736	repair_awg_no_dkms	Мастер настройки: починить	dkms does not answer: the module was not set up from its package, and the bot does not set it up	dkms не отвечает: модуль ставили не из пакета, и бот его не собирает
+scripts/wizard/vpn-bot-wizard-repair:743	amneziawg_not_used_host	Мастер настройки: починить	AmneziaWG is not used on this host	AmneziaWG на этом сервере не используется
+scripts/wizard/vpn-bot-wizard-repair:746	repair_awg_fine	Мастер настройки: починить	the module is built and loaded already	модуль уже собран и загружен
+scripts/wizard/vpn-bot-wizard-repair:750	repair_awg_headers	Мастер настройки: починить	The kernel headers are installed: {names}	Ставятся заголовки ядра: {names}
+scripts/wizard/vpn-bot-wizard-repair:752	repair_awg_build	Мастер настройки: починить	The module is built for: {names}. It takes a few minutes	Собирается модуль для: {names}. Это занимает несколько минут
+scripts/wizard/vpn-bot-wizard-repair:754	repair_awg_load	Мастер настройки: починить	The module is loaded and awg0 starts. The server does not reboot	Модуль загружается, awg0 запускается. Сервер не перезагружается
+scripts/wizard/vpn-bot-wizard-repair:765	repair_awg_no_headers	Мастер настройки: починить	the headers of {kernel} were not installed: {why}	заголовки ядра {kernel} не установились: {why}
+scripts/wizard/vpn-bot-wizard-repair:769	repair_awg_not_built	Мастер настройки: починить	the module was not built for {kernel}: {why}	модуль для ядра {kernel} не собрался: {why}
+scripts/wizard/vpn-bot-wizard-repair:775	repair_awg_not_loaded	Мастер настройки: починить	the module was not loaded: {why}	модуль не загрузился: {why}
+scripts/wizard/vpn-bot-wizard-repair:789	repair_awg_left	Мастер настройки: починить	there is still no module for {names}	модуля всё ещё нет для {names}
 scripts/wizard/vpn-bot-wizard-repair:662	repair_unit_again	Мастер настройки: починить	{unit} is marked as failed again	{unit} снова помечен как упавший
 scripts/wizard/vpn-bot-wizard-repair:673	repair_helpers_left	Мастер настройки: починить	still not as in the bot's version: {names}	всё ещё не как в версии бота: {names}
 scripts/wizard/vpn-bot-wizard-repair:730	drift_refused	Мастер настройки: починить	{why}. Nothing was changed	{why}. Ничего не изменено
@@ -2485,6 +2497,34 @@ scripts/wizard/vpn-bot-wizard-subscription:500	already_rolled_back	Мастер 
 scripts/wizard/vpn-bot-wizard-subscription:508	settings_env_not_restored	Мастер настройки: подписка	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
 scripts/wizard/vpn-bot-wizard-subscription:521	sub_rollback_failed	Мастер настройки: подписка	not everything could be put back: {why}	вернулось не всё: {why}
 scripts/wizard/vpn-bot-wizard-subscription:523	drift_rolled_back	Мастер настройки: подписка	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-protoback:110	back_not_removed	Мастер настройки: возврат протокола	the bot did not remove this protocol: there is nothing to bring back	бот не удалял этот протокол: возвращать нечего
+scripts/wizard/vpn-bot-wizard-protoback:121,123	back_no_archive	Мастер настройки: возврат протокола	the removal left no record of its backup	удаление не записало, где его копия
+scripts/wizard/vpn-bot-wizard-protoback:127	back_archive_gone	Мастер настройки: возврат протокола	the backup {path} is not there any more	копии {path} больше нет
+scripts/wizard/vpn-bot-wizard-protoback:129,135,152,213	back_archive_changed	Мастер настройки: возврат протокола	the backup {path} is not as the removal left it	копия {path} не такая, какой её оставило удаление
+scripts/wizard/vpn-bot-wizard-protoback:245	drift_refused	Мастер настройки: возврат протокола	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-protoback:251	back_plan_from	Мастер настройки: возврат протокола	From the backup of the removal, {day} UTC:	Из копии, сделанной при удалении, {day} UTC:
+scripts/wizard/vpn-bot-wizard-protoback:252	back_plan_files	Мастер настройки: возврат протокола	  files: {count}	  файлы: {count}
+scripts/wizard/vpn-bot-wizard-protoback:254	back_plan_packages	Мастер настройки: возврат протокола	  packages are installed: {names}	  ставятся пакеты: {names}
+scripts/wizard/vpn-bot-wizard-protoback:256	back_plan_accounts	Мастер настройки: возврат протокола	  system accounts: {names}	  системные учётные записи: {names}
+scripts/wizard/vpn-bot-wizard-protoback:258	back_plan_units	Мастер настройки: возврат протокола	  services start: {names}	  запускаются службы: {names}
+scripts/wizard/vpn-bot-wizard-protoback:260	back_plan_env	Мастер настройки: возврат протокола	  .env: {key} as it was, the rest of the file stays	  .env: {key} как было, остальное не меняется
+scripts/wizard/vpn-bot-wizard-protoback:261	back_plan_keys	Мастер настройки: возврат протокола	The keys of the users do not come back: they were revoked before the removal. Issue them again.	Ключи пользователей не вернутся: доступ сняли ещё до удаления. Их нужно выдать заново.
+scripts/wizard/vpn-bot-wizard-protoback:262	back_plan_restart	Мастер настройки: возврат протокола	The bot restarts at the end, for about a minute.	В конце бот перезапустится, примерно на минуту.
+scripts/wizard/vpn-bot-wizard-protoback:285,311	back_step_failed	Мастер настройки: возврат протокола	{what}: {why}	{what}: {why}
+scripts/wizard/vpn-bot-wizard-protoback:285	exit_3	Мастер настройки: возврат протокола	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-protoback:298	back_what_files	Мастер настройки: возврат протокола	the files did not come back	файлы не вернулись
+scripts/wizard/vpn-bot-wizard-protoback:309	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
+scripts/wizard/vpn-bot-wizard-protoback:311	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
+scripts/wizard/vpn-bot-wizard-protoback:340	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
+scripts/wizard/vpn-bot-wizard-protoback:347,357,366	back_what_unit	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
+scripts/wizard/vpn-bot-wizard-protoback:390	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-protoback:425	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-protoback:440	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
+scripts/wizard/vpn-bot-wizard-protoback:449	back_done	Мастер настройки: возврат протокола	The protocol is back and its services run. Issue the users their keys again	Протокол вернулся, его службы работают. Выдайте пользователям ключи заново
+scripts/wizard/vpn-bot-wizard-protoback:459	nothing_roll_back_host	Мастер настройки: возврат протокола	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-protoback:460	already_rolled_back	Мастер настройки: возврат протокола	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-protoback:497	back_rollback_left	Мастер настройки: возврат протокола	not everything went back: {names}	вернулось не всё: {names}
+scripts/wizard/vpn-bot-wizard-protoback:501	back_rolled_back	Мастер настройки: возврат протокола	the protocol stays removed, as before; its backup is kept	протокол остаётся удалённым, как и был; копия сохранена
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—
@@ -2547,9 +2587,9 @@ scripts/wizard/vpn-bot-wizard-site:409	replaced_version_kept	Мастер нас
 scripts/wizard/vpn-bot-wizard-site:412	dropped_3	Мастер настройки: сайт	dropped {dropped}	удалены старые версии: {dropped}
 scripts/wizard/vpn-bot-wizard-site:421	xray_spider_x_pool_path_new	Мастер настройки: сайт	XRAY_SPIDER_X_POOL: {count} path(s) of the new site; {src}; {brc}	список spiderX: путей нового сайта {count}; {src}; {brc}
 scripts/wizard/vpn-bot-wizard-site:423	subscription_endpoint_restarted	Мастер настройки: сайт	the subscription endpoint restarted	сервер подписок перезапущен
-scripts/wizard/vpn-bot-wizard-site:423	restart_vpn_bot_subscription_read	Мастер настройки: сайт	restart vpn-bot-subscription to read it	перезапустите vpn-bot-subscription, чтобы он прочитал список
+scripts/wizard/vpn-bot-wizard-site:423	restart_vpn_bot_subscription_read	Мастер настройки: сайт	vpn-bot-subscription did not restart and still has the old list: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старым списком: причину покажет «🩺 Самопроверка»
 scripts/wizard/vpn-bot-wizard-site:424	bot_restarts_read	Мастер настройки: сайт	the bot restarts to read it	бот перезапустится и прочитает его
-scripts/wizard/vpn-bot-wizard-site:424	restart_bot_read	Мастер настройки: сайт	restart the bot to read it	перезапустите бота, чтобы он прочитал его
+scripts/wizard/vpn-bot-wizard-site:424	restart_bot_read	Мастер настройки: сайт	the bot did not restart and still has the old list: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старым списком: поможет «🔄 Перезапустить бота» в боте-спасателе
 scripts/wizard/vpn-bot-wizard-site:433	rolled_back_site_one_plan_found	Мастер настройки: сайт	rolled back: the site is the one the plan found	возвращён сайт, который был до запуска
 scripts/wizard/vpn-bot-wizard-site:434	nothing_roll_back	Мастер настройки: сайт	nothing to roll back	возвращать нечего
 scripts/wizard/vpn-bot-wizard-site:436	rollback_incomplete_exit	Мастер настройки: сайт	rollback incomplete (exit {rc}): {rollback_errors}	установка отменена не полностью (код {rc}): {rollback_errors}

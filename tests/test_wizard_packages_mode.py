@@ -217,7 +217,7 @@ def test_a_new_kernel_without_amneziawg_blocks_the_reboot(host: PkgWizardHost) -
     events = run_phase(host, 7, "packages", "execute", "scope=all")
     assert outcome(events) == "succeeded"
     texts = {key: text for _level, key, text in items(events)}
-    assert "BLOCKED" in texts["dkms"] and "dkms autoinstall -k 5.15.0-131-generic" in texts["dkms"]
+    assert "BLOCKED" in texts["dkms"] and "«🔧 Build the AmneziaWG module»" in texts["dkms"]
     result = event(events, "result")
     assert result["reboot_blocked"] is True and result["reasons"] == "kernel"
 

@@ -810,6 +810,7 @@ WIZARD_HELPERS = [
     "vpn-bot-wizard-drift",
     "vpn-bot-wizard-repair",
     "vpn-bot-wizard-subscription",
+    "vpn-bot-wizard-protoback",
     "vpn-bot-domain-stats",
     "vpn-bot-cert",
     "vpn-bot-protocol-install",

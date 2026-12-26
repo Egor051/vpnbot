@@ -2,8 +2,8 @@
 
 A text of the four catalogues that asks a person to do something on a server — run a command, edit
 .env, restart the bot, read a journal — fails here: such a step is a button, or the bot does it by
-itself. What cannot be one is listed in i18n/console_allowed.txt with the reason; what will be one,
-there too, with the pull request that brings the button.
+itself. What cannot be one is listed in i18n/console_allowed.txt with the reason. The list has no
+place for «a later pull request will do it»: that debt is paid, and a text starts with its button.
 
 A command named in a text is not always an instruction: «проверит sshd -t» says what the bot does,
 «apt-get upgrade failed» what happened. So a command counts unless its sentence tells of a doer or
@@ -25,8 +25,8 @@ from i18n import en, ru, service_en, service_ru
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = ROOT / "i18n/console_allowed.txt"
 CATALOGUES = {"ru": (ru.STRINGS, service_ru.STRINGS), "en": (en.STRINGS, service_en.STRINGS)}
-FOREVER, DEBT = "[постоянные]", "[долг]"
-DEBT_REASON = re.compile(r"PR-(?:[2-9]|1[01]): \S.*")  # the pull requests of the «no console» plan
+FOREVER = "[постоянные]"
+LATER = re.compile(r"(?i)\bPR-?\d|\bпока\b|\bпотом\b|\bвременн|\bпозже\b|\bдолг\b|\bTODO\b")  # not a reason: a promise
 
 _TAG = re.compile(r"</?[a-z][^>]*>")
 _BUTTON = re.compile(r"«(?:[^«»]|«[^«»]*»)*»")
@@ -172,11 +172,12 @@ def test_the_list_has_nothing_to_spare(entries: list[tuple[str, str, str]]) -> N
     assert sorted(set(keys)) == sorted(keys), "a key is listed twice"
 
 
-def test_every_entry_has_a_reason_and_every_debt_its_pull_request(entries: list[tuple[str, str, str]]) -> None:
-    assert {section for section, _key, _reason in entries} <= {FOREVER, DEBT}
+def test_every_entry_is_permanent_and_has_a_reason(entries: list[tuple[str, str, str]]) -> None:
+    sections = [line.strip() for line in ALLOWED.read_text(encoding="utf-8").splitlines() if line.startswith("[")]
+    assert sections == [FOREVER], "only what stays in the console for good is listed: a text gets its button in the same pull request"
+    assert {section for section, _key, _reason in entries} == {FOREVER}
     assert not [key for _section, key, reason in entries if not reason]
-    assert not [f"{key} | {reason}" for section, key, reason in entries if section == DEBT and not DEBT_REASON.fullmatch(reason)]
-    assert not [key for section, key, reason in entries if section == FOREVER and DEBT_REASON.match(reason)]
+    assert not [f"{key} | {reason}" for _section, key, reason in entries if LATER.search(reason)]
 
 
 @pytest.mark.parametrize("text", [
@@ -253,7 +254,10 @@ def test_what_the_bot_does_is_not_an_instruction(language: str, text: str) -> No
 
 
 def test_the_list_is_read_by_sections() -> None:
-    source = f"# a comment\n\n{FOREVER}\nkey_a | why\n\n{DEBT}\nkey_b | PR-4: the screen\nkey_c\n"
-    assert list(listed(source)) == [(FOREVER, "key_a", "why"), (DEBT, "key_b", "PR-4: the screen"), (DEBT, "key_c", "")]
-    assert DEBT_REASON.fullmatch("PR-4: the screen")
-    assert not any(DEBT_REASON.fullmatch(reason) for reason in ("", "later", "PR-1: this one", "PR-12: none", "PR-4:"))
+    source = f"# a comment\n\n{FOREVER}\nkey_a | why\n\n[another]\nkey_b | the screen\nkey_c\n"
+    assert list(listed(source)) == [(FOREVER, "key_a", "why"), ("[another]", "key_b", "the screen"), ("[another]", "key_c", "")]
+
+
+@pytest.mark.parametrize("reason", ["PR-12: the screen", "пока так", "исправим потом", "временно", "TODO"])
+def test_a_promise_is_not_a_reason(reason: str) -> None:
+    assert LATER.search(reason) and not LATER.search("секрет в .env, бот секреты не правит")

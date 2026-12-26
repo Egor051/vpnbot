@@ -17,6 +17,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from adapters.privileged_helpers import (
@@ -47,6 +48,9 @@ _INSTALLED_ROUTES_RE = re.compile(r"Installed:\s*(\d+)\s+routes")
 class WarpError(ServiceError):
     """User-facing WARP failure (shown verbatim in the admin panel)."""
 
+
+# The alerts that need a hand; the rest say that it has passed.
+TROUBLES = ("down", "degraded", "routes-missing")
 
 # The unit that re-installs the WARP policy rules, the hysteria fwmark rule
 # included, after something removed them (deploy/warp-routes-reassert.service).
@@ -559,7 +563,11 @@ class WarpManager:
     async def _broadcast_admins(self, text: str, kind: str) -> None:
         if self.bot is None:
             return
-        keyboard = with_ok()
+        rows = []
+        if kind in TROUBLES:  # the text names them: the check, then its repair
+            rows = [[InlineKeyboardButton(text=t("wizard_mode_selfcheck"), callback_data="wiz:start:selfcheck")],
+                    [InlineKeyboardButton(text=t("btn_warp"), callback_data="admin:warp")]]
+        keyboard = with_ok(InlineKeyboardMarkup(inline_keyboard=rows))
         for admin_id in self._settings.admin_ids:
             try:
                 await self.bot.send_message(admin_id, text, reply_markup=keyboard)

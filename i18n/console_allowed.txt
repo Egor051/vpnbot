@@ -1,5 +1,6 @@
 # Тексты бота, которые просят что-то сделать на сервере в консоли. Обычно такого не должно быть: есть кнопка или
 # бот делает это сам. По этому списку tests/test_no_console.py отличает известное исключение от новой просьбы.
+# Раздел один: то, что останется в консоли навсегда. Записать «пока так, потом исправим» нельзя: тест не даст.
 # Одна строка: ключ | причина. Лишняя строка (ключа нет или текст уже исправлен) тоже валит тест.
 # Правило для авторов: CONTRIBUTING.md, раздел «No Console».
 
@@ -64,43 +65,3 @@ relay_sshd_override_step | название шага, который выпол�
 svc_apt_get_update | название шага, который выполняет хелпер
 svc_dpkg_configure_a | название шага, который выполняет хелпер
 svc_apt_get_fix_broken | название шага, который выполняет хелпер
-
-[долг]
-# PR-5: «🔧 Починить» в самопроверке.
-say_hint_disk_full | PR-5: «🔧 Починить» → место на диске
-say_hint_refused | PR-5: «🔧 Починить» → упавшие службы
-say_hint_permission | PR-5: «🔧 Починить» → права файлов
-say_hint_unit_failed | PR-5: «Показать причину» под упавшей службой
-module_uninstall_failed_rollback_incomplete | PR-5: самопроверка с «🔧 Починить» вместо ручной проверки
-warp_alert_down_observer | PR-5: «🔧 Починить» → WARP
-warp_alert_degraded | PR-5: «🔧 Починить» → WARP
-warp_alert_routes_missing | PR-5: «🔧 Починить» → WARP
-svc_amneziawg_kernel_module_not_loaded_awg0 | PR-5: «🔧 Починить» → модуль amneziawg
-svc_amneziawg_not_installed_dkms_after_reboot | PR-5: «🔧 Починить» → модуль amneziawg
-svc_amneziawg_not_installed_dkms_awg0_warp | PR-5: «🔧 Починить» → модуль amneziawg
-svc_legacy_relay_env | PR-5: «🔧 Починить» убирает устаревшие строки .env
-svc_hy2_auth_healthz_does_not_answer | PR-5: «🔧 Починить» → упавшие службы
-svc_acme_sh_also_copies_domain_certificate | PR-5: «🔧 Починить» → «🔐 Сертификат»
-svc_restart_vpn_bot_subscription_read | PR-5: службу перезапускает «🔧 Починить»
-svc_restart_vpn_bot_subscription_read_env | PR-5: службу перезапускает «🔧 Починить»
-
-# PR-6: бот-спасатель.
-ssh_port_confirm_failed | PR-6: «📄 Лог» бота
-ufw_confirm_failed | PR-6: «📄 Лог» бота
-module_firewall_failed | PR-6: «📄 Лог» бота
-module_uninstall_purge_failed | PR-6: «📄 Лог» бота
-err_protocol_rights_off | PR-6: «🔄 Перезапустить»
-err_protocol_cleanup_off | PR-6: «🔄 Перезапустить»
-svc_restart_bot_read | PR-6: «🔄 Перезапустить»
-svc_restart_bot_read_env | PR-6: «🔄 Перезапустить»
-svc_restart_bot_read_new_env | PR-6: «🔄 Перезапустить»
-
-# PR-9: диагностика доступа к relay.
-say_hint_no_dns | PR-9: бот сам проверяет, откуда адрес доступен
-say_hint_timeout | PR-9: бот сам проверяет, откуда адрес доступен
-say_hint_no_route | PR-9: бот сам проверяет, откуда адрес доступен
-relay_check_failed_pairing | PR-9: бот сам проверяет, кто до кого достучался
-
-# PR-11: остаток.
-module_uninstall_helper_timeout | PR-11: ход и лог удаления протокола в боте
-module_uninstall_report_rollback | PR-11: откат удаления протокола кнопкой

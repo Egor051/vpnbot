@@ -213,6 +213,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_rescue.rescue_test": "safe: the rescue bot sends one test message to the one who pressed",
     "admin_rescue.rescue_start": "safe: starts the service of the rescue bot a superadmin has connected",
     "admin_rescue.rescue_off": "view: the confirmation; «Выключить» under it is gated (rescue_change)",
+    "admin_modules.admin_module_back": "view: the plan of bringing a removed protocol back, read-only; «Применить» under it is gated (wizard_protoback)",
     "admin_repair.repair_go": "view: the plan of a repair, read-only; «Применить» under it is gated (wizard_repair)",
     "admin_repair.repair_unit_go": "view: the plan of a repair, read-only; «Применить» under it is gated (wizard_repair)",
     "admin_repair.repair_unit_why": "view: a failed unit's last journal lines, from the report",

@@ -346,7 +346,8 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
         end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)],
-               "repair": lambda: [repair_end(run)], "subscription": lambda: [subscription_end(run)]}.get(run.mode)
+               "repair": lambda: [repair_end(run)], "subscription": lambda: [subscription_end(run)],
+               "protoback": lambda: [protoback_end(run)]}.get(run.mode)
         lines += ["", *(end() if end is not None else [t("wizard_failed_hint")])]
     if run.mode == "repair" and snap.report:
         # The report the repair was started from, with its item checked again.
@@ -441,6 +442,7 @@ def progress_keyboard(run: WizardRun, snap: StatusSnapshot | None = None) -> Inl
 RUN_SCREENS = {
     "cert": ("btn_wizard_cert", "cert:menu"),
     "protocol": ("btn_modules", "admin:modules"),
+    "protoback": ("btn_modules", "admin:modules"),
     "site": ("btn_wizard_site", "site:menu"),
     "backup": ("btn_wizard_backup", "bkp:menu"),
     "restore": ("btn_wizard_backup", "bkp:menu"),
@@ -459,6 +461,13 @@ def subscription_end(run: WizardRun) -> str:
     if run.phase == "plan":
         return t("sub_end_missing" if run.params.get("action") == "on" else "sub_end_unchanged")
     return t("sub_end_back" if run.state == "rolled_back" else "sub_end_failed")
+
+
+def protoback_end(run: WizardRun) -> str:
+    """After «↩️ Вернуть» that did not bring the protocol back: what the server is like now."""
+    if run.phase == "plan":
+        return t("back_end_unchanged")
+    return t("back_end_removed" if run.state == "rolled_back" else "back_end_failed")
 
 
 def plan_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
@@ -486,6 +495,11 @@ def repair_rows(run: WizardRun, snap: StatusSnapshot | None) -> list[list[Inline
     return [*remove_row("main", scope, listed), _row(t("btn_packages_repair"), f"pkg:fix:main:{scope}")]
 
 
+def names_selfcheck(run: WizardRun, snap: StatusSnapshot | None) -> bool:
+    """The result sends to «🩺 Самопроверка»: the button is right under it."""
+    return snap is not None and run.mode != "selfcheck" and t("wizard_mode_selfcheck") in final_text(run, snap)
+
+
 def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[BackupChoice] | None = None,
                    snap: StatusSnapshot | None = None) -> InlineKeyboardMarkup:
     """The result: its log (and the dump's file), and «⬅️ Назад» to the wizard. The listing of
@@ -503,7 +517,7 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "subscription" and run.state == "failed" and run.phase == "plan" and run.params.get("action") == "on":
         # What is missing is put right there.
         rows += [_row(t("btn_wizard_cert"), "cert:menu"), _row(t("btn_modules"), "admin:modules")]
-    if retired_only(run) or (run.mode == "repair" and snap is not None and not snap.report_whole):
+    if retired_only(run) or (run.mode == "repair" and snap is not None and not snap.report_whole) or names_selfcheck(run, snap):
         rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact and not stopped:

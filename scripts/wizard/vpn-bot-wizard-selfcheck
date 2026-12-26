@@ -32,6 +32,8 @@ bot (FIX_*, docs/repair.md); a failed unit comes with whose it is and why it fai
                on with nobody bound to the tunnel address is yellow.
   root_dir     / itself is 0755 root:root: otherwise every service that does not run as root is
                down (nothing below / can be reached)
+  module       only while AmneziaWG is used: its kernel module is loaded, and dkms has it for the
+               newest kernel installed (else a reboot into it leaves awg0 and WARP down)
   failed_units `systemctl --failed`; each unit is ours (managed), WARP's (warp), one that only a
                reboot may restart (protected: ssh, the network, the resolver, dbus) or
                somebody else's (foreign), with the last lines of its journal
@@ -153,6 +155,11 @@ RESCUE_HELPER = "/usr/local/sbin/vpn-bot-rescue"
 RESCUE_FILE = "/etc/vpn-bot/rescue/bot.json"
 RESCUE_SILENT = 120
 MANAGED_LIST = "deploy/managed-units.list"
+# AmneziaWG: a kernel module dkms builds anew for every kernel. awg0 and WARP need it.
+AWG_CONFS = ("/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/out-warp.conf", "/etc/amnezia/amneziawg/out-warp.conf")
+AWG_MODULE = "/sys/module/amneziawg"
+_DKMS_RE = re.compile(r"^amneziawg[/,]\s*([^,:]+),\s*([^,:]+),\s*([^,:]+):\s*([a-z]+)")
+_KERNEL_RE = re.compile(r"vmlinuz-(\d[A-Za-z0-9.+~_-]{0,80})")
 UNIT_ENV = (
     ("XRAY_SERVICE_NAME", "xray"), ("HYSTERIA2_SERVICE_NAME", "hysteria-server"),
     ("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth"), ("SOCKS5_SERVICE_NAME", "danted"),
@@ -213,7 +220,7 @@ MESSAGES = {
     "warp_egress_warp_no_nat": "{protos} from {addr} leave via {iface}, but {addr} is not the tunnel address {tunnel} and nothing masquerades it there (-o {iface} -j MASQUERADE) — WARP drops the packets",
     "warp_egress_selective_ok": "selective split: {protos} from {addr} reach the listed prefixes via {iface} (probe {probe_in}) and the rest via {wan} with MASQUERADE (probe {probe})",
     "warp_egress_full_ok": "full tunnel: {protos} from {addr} leave via {iface} (probe {probe})",
-    "legacy_relay_env": "obsolete in .env, not read by the bot (relays live in the database): {names} — delete them",
+    "legacy_relay_env": "obsolete in .env, not read by the bot (relays live in the database): {names} — «🧹 Remove the old lines of .env» takes them out",
     "legacy_relay_env_none": "no obsolete RELAY_* variables in .env",
     "netplan_dhcp": "{iface} gets its address by DHCP (dhcp4 in {file}): a new address from the hoster is taken up by itself",
     "netplan_static": "{iface} has a static address in {file} ({addresses}): it is fixed for good. If the hoster moves the server to another IP, the server stays with the old one and offline, and only the hoster's panel helps then",
@@ -749,6 +756,43 @@ def check_root_dir(ctx: Any, items: Items) -> None:
                                         owner=f"{_owner(st)}:{_group(st)}", mode=format(mode, "04o")), fix=("root_dir",))
 
 
+def awg_used() -> bool:
+    return any(lib.host_path(p).exists() for p in AWG_CONFS) or lib.host_path(AWG_MODULE).exists()
+
+
+def dkms_states(ctx: Any) -> dict[str, str] | None:
+    """kernel → dkms's word on the amneziawg module for it; None: dkms does not answer."""
+    rc, out = ctx.run(["dkms", "status"], timeout=60)
+    if rc != 0:
+        return None
+    return {m.group(2).strip(): m.group(4) for line in out.splitlines() if (m := _DKMS_RE.match(line.strip()))}
+
+
+def newest_kernel() -> str:
+    try:
+        names = os.listdir(lib.host_path("/boot"))
+    except OSError:
+        return ""
+    found = [m.group(1) for name in names if (m := _KERNEL_RE.fullmatch(name))]
+    return max(found, key=lambda k: [int(part) for part in re.findall(r"\d+", k)], default="")
+
+
+def check_awg_module(ctx: Any, items: Items) -> None:
+    """Silent where AmneziaWG is not used."""
+    if not awg_used():
+        return
+    if not lib.host_path(AWG_MODULE).exists():
+        items.add("red", "module", phrase("amneziawg_kernel_module_not_loaded_awg0", "the amneziawg kernel module is NOT loaded — awg0 and WARP are down; «🔧 Build the AmneziaWG module» under this report repairs it"),
+                  fix=("awg_module",))
+        return
+    states, newest = dkms_states(ctx), newest_kernel()
+    if states is not None and newest and states.get(newest) != "installed":
+        items.add("yellow", "module", phrase("amneziawg_not_installed_dkms_after_reboot", "amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; «🩺 Self-check» → «🔧 Build the AmneziaWG module» repairs it",
+                                             newest=newest, dkms=states.get(newest) or phrase("nothing_built", "nothing built")), fix=("awg_module",))
+        return
+    items.add("green", "module", phrase("amneziawg_kernel_module_loaded", "the amneziawg kernel module is loaded"))
+
+
 def check_failed_units(ctx: Any, items: Items) -> None:
     rc, out = ctx.run(["systemctl", "--failed", "--plain", "--no-legend", "--no-pager"])
     if rc != 0:
@@ -1281,7 +1325,7 @@ def check_core(ctx: Any, items: Items) -> None:
 
 
 CHECKS = (
-    check_root_dir, check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
+    check_root_dir, check_listeners, check_awg_module, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
     check_rescue, check_legacy_env, check_netplan, check_core,
 )
 

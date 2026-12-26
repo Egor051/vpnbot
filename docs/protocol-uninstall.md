@@ -55,8 +55,13 @@ from the host.
    users with their uid/gid and password hash, unmasks/re-enables/restarts the units
    that were enabled/active. The report says which step failed and whether the rollback was
    complete; UFW was never changed, so there is nothing of it to put back.
-4. **Report**: removed / already absent / skipped / errors, the backup, the manual
-   rollback command. A second apply on a removed protocol is "nothing to do".
+4. **Report**: removed / already absent / skipped / errors, the backup, and the button
+   [«↩️ Вернуть»](#bringing-a-protocol-back). A second apply on a removed protocol is "nothing to do".
+
+A removal that broke off (no memory, a reboot of the server), or whose rollback did not finish, leaves the name of its
+archive beside it, in `/var/backups/vpn-bot/uninstall/<proto>.pending`. The bot offers both ways on: «🗑 Удалить с
+сервера» brings the removal to its end, «↩️ Вернуть» puts everything back. A second attempt remembers the first
+archive: only that one has everything.
 
 Log: `/var/log/vpn-bot-uninstall.log`. Audit: `protocol_uninstalled`,
 `protocol_uninstall_failed` (plan sha256, backup, step).
@@ -119,8 +124,8 @@ The marker is the source of truth. The bot reads it at start and after an apply:
 startup reconcile, the Xray/AWG/Hysteria2 stats collectors, the Hysteria2 health
 probe, the anomaly detector, the subscription composition and the protocol
 availability skip the protocol; BackendHealth reports it as **UNINSTALLED** (never
-degraded); **Enable** answers "the protocol was removed from the server; it has to
-be reinstalled" and, for Xray / Hysteria2 / SOCKS5, offers **♻️ Переустановить**
+degraded); **Enable** answers that the protocol was removed, names «↩️ Вернуть» and,
+for Xray / Hysteria2 / SOCKS5, offers **♻️ Переустановить**
 ([protocol-install.md](protocol-install.md#reinstall)). `protocol_modules.uninstalled_*` mirrors the marker for the panel;
 a mismatch at start is logged as a warning and the database follows the marker.
 
@@ -129,9 +134,24 @@ scan, keeps its `MANAGED_HOST_FILES` gate shut (the danted drop-in is
 `gate=SOCKS5`), skips its `OUT_OF_REPO_HELPERS` and `WARP_ONESHOTS` entries and
 lists the removed protocols in the Phase 1 report.
 
-## Manual rollback (runbook)
+## Bringing a protocol back
 
-As root, from the backup named in the report (or the newest
+**↩️ Вернуть: …** in **Protocol modules** stands by every removed protocol while the archive of its removal is there.
+It is the wizard's `protoback` mode (`vpn-bot-wizard-protoback`): the plan → «✅ Применить» (TOTP `wizard_protoback`) →
+the check → on a failure all of it goes again.
+
+- **The archive** is the one the removal itself named, and only when its sha256 matches. A replaced, foreign or missing
+  archive is refused, and nothing changes.
+- **What returns**: the files, the package in the same version (the current one when Ubuntu's archive no longer has
+  it), the accounts with their old ids and passwords, the mask, the autostart and the running services, as before.
+- **`.env`**: only this protocol's switch. The rest of the file may have changed since and is left alone.
+- **The check**: every service that ran before the removal runs again. Then the marker goes, the bot restarts,
+  switches the module on and converges the firewall.
+- **The users' keys do not return**: their access was revoked before the removal. Issue them again.
+
+### Without the bot
+
+When there is no bot on the server, the same is done as root from the backup (the newest
 `/var/backups/vpn-bot/uninstall/<proto>-*.tar.gz`):
 
 ```bash

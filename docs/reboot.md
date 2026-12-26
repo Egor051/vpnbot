@@ -18,7 +18,7 @@ TOTP `wizard_reboot`). Its plan is the gate, one item per check — a red one bl
 |---|---|---|
 | `reboot_required` | — | `/var/run/reboot-required` with the packages that asked (yellow) — information only: a reboot the superadmin asks for is a reboot |
 | `kernel` | — | the kernel GRUB boots next: `GRUB_DEFAULT` of `/etc/default/grub` (`saved` → `saved_entry` of `/boot/grub/grubenv`), resolved in `/boot/grub/grub.cfg` (titles, `$menuentry_id_option` ids, submenu paths `1>2`); no `grub.cfg` → `/boot/vmlinuz`. Unknown is yellow |
-| `dkms` | AmneziaWG is used here (`awg0.conf`, `out-warp.conf`, the module loaded, or dkms knows it) and `dkms status` does not say amneziawg is `installed` for THAT kernel — awg0 and WARP would not come back (`dkms autoinstall -k <kernel>` first); dkms missing; the kernel unknown | AmneziaWG not used here, or the module installed for it |
+| `dkms` | AmneziaWG is used here (`awg0.conf`, `out-warp.conf`, the module loaded, or dkms knows it) and `dkms status` does not say amneziawg is `installed` for THAT kernel — awg0 and WARP would not come back ([«🔧 Собрать модуль AmneziaWG»](repair.md#the-amneziawg-module) first); dkms missing; the kernel unknown | AmneziaWG not used here, or the module installed for it |
 | `busy` | another `vpn-bot-wizard-*` unit, `vpn-bot-deploy.service`, `vpn-relay-update.service`, the deploy lock `/run/vpn-bot-deploy.lock` held | nothing runs |
 | `dpkg` | the dpkg lock is held (a package manager runs: a reboot leaves half-configured packages) | — |
 
@@ -45,7 +45,7 @@ pass on a host only records the boot.
 | Item | Red | Yellow | Green |
 |---|---|---|---|
 | `boot` | — | GRUB booted another kernel than the gate expected; a reboot is still required | the boot id, the kernel, the uptime |
-| `module` | AmneziaWG used and `/sys/module/amneziawg` missing | — | loaded, or not used |
+| `module` | AmneziaWG used and `/sys/module/amneziawg` missing | no module for the newest kernel installed | loaded, or not used |
 | `listeners`, `warp`, `warp:rule`, `warp:clients_nat`, `warp:egress`, `failed_units` | the self-check's own checks ([wizard.md](wizard.md#-самопроверка-read-only)): the listeners against the firewall set, WARP's table and rules against the intent, the egress of the proxies, failed units |||
 | `egress` | the HOST's own way out (`ip -4 route get 1.1.1.1`, a route lookup) goes through `out-warp` — warp-failsafe's own criterion; no route | — | via the WAN |
 | `failsafe` | warp-failsafe tore WARP down at this boot («reverting» in `journalctl -b -t warp-failsafe`) | enabled and nothing logged (yet) | «healthy», or WARP not deployed / the unit not enabled |

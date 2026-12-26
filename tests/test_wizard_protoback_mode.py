@@ -1,0 +1,197 @@
+"""«↩️ Вернуть» (scripts/wizard/vpn-bot-wizard-protoback, docs/protocol-uninstall.md): the REAL
+vpn-bot-protocol-uninstall takes a protocol off a fake host, the REAL wizard puts it back from the
+backup of that removal. The host and its stubs are those of tests/test_protocol_uninstall_helper.py."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_protocol_uninstall_helper import BUILDERS, EXIT_ROLLED_BACK, STUBS, Host, _stub
+from test_wizard_helpers import LAUNCHER
+
+pytestmark = pytest.mark.timeout(120)
+
+MARKERS = "etc/vpn-bot/uninstalled"
+BACKUPS = "var/backups/vpn-bot/uninstall"
+
+
+class BackHost(Host):
+    def __init__(self, tmp: Path) -> None:
+        super().__init__(tmp)
+        # The wizard gives its commands an environment of their own: the stubs carry theirs.
+        known = f'export ST="{self.st}" CALLS="{self.calls}" ROOTFS="{self.root.resolve()}"\n'
+        tar = '[[ -f "$ST/fail_tar" ]] && exit 2\nPATH=/usr/bin:/bin exec tar "$@"\n'
+        for name, body in {**STUBS, "tar": tar}.items():
+            _stub(self.bin / name, known + body)
+
+    def wizard(self, run: int, phase: str, proto: str) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp), "LANG": "C.UTF-8", "VPN_BOT_WIZARD_SELFTEST": "1",
+               "VPN_BOT_WIZARD_ROOT": str(self.root), "VPN_BOT_WIZARD_SELFTEST_BIN": str(self.bin)}
+        return subprocess.run([sys.executable, "-I", str(LAUNCHER), "run", "--mode", "protoback", "--run", str(run), "--phase", phase,
+                               "--param", f"proto={proto}"], env=env, capture_output=True, text=True, timeout=110, check=False)
+
+    def events(self, run: int) -> list[dict[str, Any]]:
+        path = self.p(f"var/lib/vpn-bot-wizard/{run}.status")
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def said(self, run: int) -> str:
+        return "\n".join(str(e.get("text")) for e in self.events(run) if e["event"] in ("plan", "result"))
+
+    def outcome(self, run: int) -> str:
+        return next(str(e.get("outcome")) for e in reversed(self.events(run)) if e["event"] == "finished")
+
+    def steps(self, run: int) -> dict[str, str]:
+        return next(dict(e["steps"]) for e in reversed(self.events(run)) if e["event"] == "steps")
+
+    def remove(self, proto: str) -> dict[str, Any]:
+        proc, report = self.apply(proto)
+        assert proc.returncode == 0 and report["ok"], proc.stdout + proc.stderr
+        return report
+
+    def back(self, proto: str, run: int = 1) -> str:
+        assert self.wizard(run, "plan", proto).returncode == 0, self.said(run)
+        self.wizard(run, "execute", proto)
+        return self.outcome(run)
+
+    def stand(self) -> dict[str, Any]:
+        """The host without the wizard's own files."""
+        found = self.snapshot()
+        found["tree"] = {rel: value for rel, value in found["tree"].items()
+                         if not rel.startswith(("var/lib", "var/log", "run", MARKERS)) and rel not in ("etc/vpn-bot", "var/backups/vpn-bot")}
+        return found
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> BackHost:
+    return BackHost(tmp_path)
+
+
+@pytest.mark.parametrize("proto", list(BUILDERS))
+def test_a_removed_protocol_comes_back_as_it_was(host: BackHost, proto: str) -> None:
+    BUILDERS[proto](host)
+    before = host.stand()
+    host.remove(proto)
+    gone = host.stand()
+    assert gone != before
+    assert host.wizard(1, "plan", proto).returncode == 0, host.said(1)
+    assert host.stand() == gone, "the plan changed the server"
+    assert set(host.steps(1).values()) == {"wait"}
+    assert host.wizard(1, "execute", proto).returncode == 0, host.said(1)
+    assert host.outcome(1) == "succeeded" and set(host.steps(1).values()) == {"ok"}
+    after = host.stand()
+    assert after["units"] == before["units"]
+    assert after["passwd"] == before["passwd"] and after["group"] == before["group"] and after["pkgs"] == before["pkgs"]
+    assert after["tree"] == before["tree"]
+    assert not host.p(f"{MARKERS}/{proto}").exists() and list(host.p(BACKUPS).glob("*.tar.gz")), "the backup is kept"
+    assert any(call.startswith("systemctl try-restart --no-block vpn-bot.service") for call in host.calls_of("systemctl"))
+
+
+def test_only_its_own_line_of_env_goes_back(host: BackHost) -> None:
+    BUILDERS["socks5"](host)
+    host.remove("socks5")
+    env = host.p("opt/vpn-service/.env")
+    env.write_text(env.read_text(encoding="utf-8") + "WEEKLY_REPORT_HOUR=9\n", encoding="utf-8")
+    assert "SOCKS5_ENABLED=true" not in env.read_text(encoding="utf-8")
+    assert host.back("socks5") == "succeeded", host.said(1)
+    text = env.read_text(encoding="utf-8")
+    assert "SOCKS5_ENABLED=true" in text and text.endswith("WEEKLY_REPORT_HOUR=9\n") and "BOT_TOKEN=x" in text
+
+
+def test_what_a_removal_left_half_way_goes_back(host: BackHost) -> None:
+    """The step failed and its own rollback did not finish: no marker, but the record beside the backups."""
+    BUILDERS["xray"](host)
+    before = host.stand()
+    host.flag("fail_systemctl_start_xray.service", "once")
+    proc, report = host.apply("xray", fail="files")
+    assert proc.returncode != 0 and report["rollback_errors"], report
+    assert host.p(f"{BACKUPS}/xray.pending").is_file() and not host.p(f"{MARKERS}/xray").exists()
+    assert host.back("xray") == "succeeded", host.said(1)
+    after = host.stand()
+    assert after["units"] == before["units"] and after["tree"] == before["tree"]
+    assert not host.p(f"{BACKUPS}/xray.pending").exists()
+
+
+def test_a_removal_that_rolled_itself_back_leaves_nothing_to_return(host: BackHost) -> None:
+    BUILDERS["xray"](host)
+    proc, _ = host.apply("xray", fail="files")
+    assert proc.returncode == EXIT_ROLLED_BACK
+    assert not host.p(f"{BACKUPS}/xray.pending").exists()
+    assert host.wizard(1, "plan", "xray").returncode != 0
+    assert "did not remove this protocol" in host.said(1)
+
+
+@pytest.mark.parametrize("harm", ["bytes", "gone", "elsewhere"])
+def test_a_backup_that_is_not_the_removals_is_refused(host: BackHost, harm: str) -> None:
+    BUILDERS["xray"](host)
+    report = host.remove("xray")
+    archive = host.p(report["backup"])
+    if harm == "bytes":
+        with archive.open("ab") as fh:
+            fh.write(b"\0")
+    elif harm == "gone":
+        archive.unlink()
+    else:
+        marker = host.p(f"{MARKERS}/xray")
+        marker.write_text(json.dumps({**json.loads(marker.read_text(encoding="utf-8")), "backup": "/tmp/xray-20261105T100000Z.tar.gz"}), encoding="utf-8")
+    gone = host.stand()
+    assert host.wizard(1, "plan", "xray").returncode != 0
+    assert "Nothing was changed" in host.said(1) and host.stand() == gone
+
+
+def test_a_backup_replaced_after_the_plan_is_refused(host: BackHost) -> None:
+    BUILDERS["xray"](host)
+    report = host.remove("xray")
+    gone = host.stand()
+    assert host.wizard(1, "plan", "xray").returncode == 0
+    with host.p(report["backup"]).open("ab") as fh:
+        fh.write(b"\0")
+    assert host.wizard(1, "execute", "xray").returncode != 0
+    assert host.outcome(1) == "rolled_back" and host.stand() == gone
+
+
+@pytest.mark.parametrize(("proto", "flag"), [
+    ("xray", "fail_tar"), ("xray", "fail_systemctl_start_xray.service"), ("socks5", "fail_apt_install"),
+], ids=["files", "service", "package"])
+def test_a_return_that_fails_leaves_the_protocol_removed(host: BackHost, proto: str, flag: str) -> None:
+    BUILDERS[proto](host)
+    host.remove(proto)
+    gone = host.stand()
+    assert host.wizard(1, "plan", proto).returncode == 0
+    host.flag(flag)
+    assert host.wizard(1, "execute", proto).returncode != 0
+    assert host.outcome(1) == "rolled_back", host.said(1)
+    after = host.stand()
+    assert after["tree"] == gone["tree"] and after["passwd"] == gone["passwd"] and after["pkgs"] == gone["pkgs"]
+    assert {u: s.get("active") for u, s in after["units"].items()} == {u: s.get("active") for u, s in gone["units"].items()}
+    assert host.p(f"{MARKERS}/{proto}").is_file(), "it can be tried again"
+    host.st.joinpath(flag).unlink()
+    assert host.back(proto, run=2) == "succeeded", host.said(2)
+
+
+def test_a_number_taken_by_another_account_stops_it(host: BackHost) -> None:
+    BUILDERS["mtproto"](host)
+    host.remove("mtproto")
+    host.passwd = [*(host.st / "passwd").read_text(encoding="utf-8").splitlines(), "newcomer:x:999:999::/nonexistent:/usr/sbin/nologin"]
+    host._flush_accounts()
+    assert host.back("mtproto") == "rolled_back"
+    assert "its number belongs to newcomer now" in host.said(1)
+
+
+def test_a_password_hash_stays_out_of_the_log(host: BackHost) -> None:
+    BUILDERS["socks5"](host)
+    host.remove("socks5")
+    assert host.back("socks5") == "succeeded"
+    shadow = (host.st / "shadow").read_text(encoding="utf-8")
+    assert "vpn_socks_543375855_6f32b9b9:$6$salt$hash988:" in shadow
+    for path in host.p("var/log").rglob("*"):
+        assert not path.is_file() or "$6$salt" not in path.read_text(encoding="utf-8", errors="replace"), path
+
+
+def test_the_helper_is_executable() -> None:
+    assert os.access(LAUNCHER.parent / "vpn-bot-wizard-protoback", os.X_OK)

@@ -112,6 +112,7 @@ extend-include = [
     "scripts/wizard/vpn-bot-wizard-drift",
     "scripts/wizard/vpn-bot-wizard-repair",
     "scripts/wizard/vpn-bot-wizard-subscription",
+    "scripts/wizard/vpn-bot-wizard-protoback",
     "scripts/wizard/vpn-bot-wizard-site",
     "scripts/wizard/vpn-bot-wizard-snapshot",
     "scripts/wizard/vpn-bot-wizard-update",

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from models.dto import ShellResult
+from services.notices import OK_CALLBACK
 from warp.health import HealthSnapshot, WarpHealthMonitor
 from warp.manager import WarpManager, _noop_route
 from warp.state import WarpState
@@ -432,8 +433,12 @@ async def test_observer_down_notification_makes_no_route_promise() -> None:
     manager.bot = AsyncMock()
     await manager._notify_tunnel_down()
     text = manager.bot.send_message.call_args.args[1]
-    assert "Маршруты сняты" not in text
-    assert "warp-routes.service" in text
+    assert "Маршруты сняты" not in text and "маршруты на месте" in text
+    markup = manager.bot.send_message.call_args.kwargs["reply_markup"]
+    assert [row[0].callback_data for row in markup.inline_keyboard] == ["wiz:start:selfcheck", "admin:warp", OK_CALLBACK]
+    await manager._notify_tunnel_recovered()
+    markup = manager.bot.send_message.call_args.kwargs["reply_markup"]
+    assert [row[0].callback_data for row in markup.inline_keyboard] == [OK_CALLBACK], "nothing to do"
 
 
 async def test_legacy_down_notification_keeps_route_wording() -> None:

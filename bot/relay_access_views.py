@@ -88,5 +88,5 @@ def pairing_access_keyboard(report: AccessReport, pairing_id: int) -> InlineKeyb
 def relay_access_keyboard(report: AccessReport, relay: Relay) -> InlineKeyboardMarkup:
     base = f"admin:relay:{relay.id}"
     rows = [_row(t("btn_relay_via_off"), f"{base}:ag:hub")] if report.kind == access.THROUGH and not relay.via_hub else []
-    rows += [_row(t("btn_relay_access_again"), f"{base}:access"), _row(t("btn_relay_page"), base)]
+    rows += [_row(t("btn_relay_access_again"), f"{base}:access"), _row(t("btn_back"), base)]
     return InlineKeyboardMarkup(inline_keyboard=rows)

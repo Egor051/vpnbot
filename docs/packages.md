@@ -191,7 +191,7 @@ empty, that reboot is **skipped** — systemd logs a failed condition,
 not an error — and the next slot is five days later (`Persistent=false`). A reboot in the middle of dpkg
 would leave half-configured packages. It is skipped as well while the newest installed kernel is not the
 running one and amneziawg, where it is used, is not installed by DKMS for it: awg0 and WARP would not come
-back. That is asked at the slot, not read from the last report: once `dkms autoinstall -k <kernel>` has built
+back. That is asked at the slot, not read from the last report: once «🔧 Собрать модуль AmneziaWG» has built
 the module, the next slot reboots. A relay's slot asks the same engine
 ([relay.md](relay.md#scheduled-reboot)). Check: `systemctl cat even-day-reboot.service` shows the
 `ExecCondition=` line; `journalctl -u even-day-reboot.service` shows a skipped run with its reason. A reboot skipped because the
@@ -330,7 +330,7 @@ On a relay the question about the removal needs agent 24; an older one says «�
 
 awg0 and out-warp (WARP) live on the amneziawg kernel module, built by DKMS. Before any reboot into a
 new kernel, its DKMS state is checked: not `installed` for it — **the reboot is blocked**, with the reason
-and the command (`dkms autoinstall -k <kernel>`). The safe reboot's own gate refuses it too (it checks the
+and «🩺 Самопроверка», which has «🔧 Собрать модуль AmneziaWG» under it ([repair.md](repair.md#the-amneziawg-module)). The safe reboot's own gate refuses it too (it checks the
 kernel GRUB boots next).
 
 ### After the run

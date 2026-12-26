@@ -11,6 +11,7 @@ def modules_panel_keyboard(
     uninstalled: frozenset[str] = frozenset(),
     env_off: frozenset[str] = frozenset(),
     not_installed: frozenset[str] = frozenset(),
+    returnable: frozenset[str] = frozenset(),
 ) -> InlineKeyboardMarkup:
     """One row per protocol: its state and the action it allows.
 
@@ -23,7 +24,8 @@ def modules_panel_keyboard(
     allow it (services/protocol_availability.py); the panel used to show «✅ Выключить» for
     a protocol ``.env`` had switched off, i.e. claim it was on. 📦 not on the host
     (``not_installed``: services/protocol_install.py, no uninstall marker) → «📦 Установить»,
-    a run of the wizard's «protocol» mode — the toggle has nothing to switch yet.
+    a run of the wizard's «protocol» mode — the toggle has nothing to switch yet. A removed
+    protocol whose backup is there (``returnable``) has «↩️ Вернуть» on a row of its own.
     """
     rows: list[list[InlineKeyboardButton]] = []
     by_name = {m.name: m for m in modules}
@@ -31,6 +33,8 @@ def modules_panel_keyboard(
         module = by_name.get(name)
         enabled = module.enabled if module else True
         label = PROTOCOL_DISPLAY.get(name, name)
+        if name in returnable:
+            rows.append([InlineKeyboardButton(text=t("btn_module_back", label=label), callback_data=nav.cb(f"admin:module:back:{name}"))])
         if name in not_installed and name not in uninstalled:
             rows.append([
                 InlineKeyboardButton(text=f"📦 {label}", callback_data="noop"),

@@ -1642,7 +1642,7 @@ def problems(r: Mapping[str, Any]) -> list[dict[str, str]]:
             continue
         hit = sorted(set(other["real_paths"].values()) & registry_paths())
         if hit:
-            add("red", "writer", phrase("acme_sh_also_copies_domain_certificate", "{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; remove its install-cert (or the domain)",
+            add("red", "writer", phrase("acme_sh_also_copies_domain_certificate", "{dir}: acme.sh also copies this domain's certificate to {hit} on its renewals — over the bot's; «🔁 Adopt the current certificate» stops that",
                                         dir=other['dir'], hit=', '.join(hit)))
     days = dom["days_left"]
     if days is not None:

@@ -4,7 +4,7 @@ A **relay** is a second entry point into this server: a small VPS (here: in Russ
 that forwards client traffic at L4 to the main server. A key issued "via relay" is an
 ordinary key whose link points at the relay instead of the main host. There can be
 **several relays**. They live in ONE table (`relays` in `vpn.db`) and on ONE screen of the
-bot: **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay** (the setup wizard's
+bot: **🛡 Админ-панель → 🛰 Relay** (the setup wizard's
 «🛰 Relay» opens the same screen). With no relay in the table the feature is invisible.
 
 **One model.** How a relay is managed is a property of the relay, not a separate entity:
@@ -883,7 +883,7 @@ When the way leads through another relay, UDP cannot be checked from the main se
 
 ## Installing a relay with one command
 
-**🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay → ➕ Добавить relay** (or the wizard's
+**🛡 Админ-панель → 🛰 Relay → ➕ Добавить relay** (or the wizard's
 «🛰 Relay», the same screen) asks three things and, for the way «⌨️ Строка для консоли», shows **one line** to paste on
 the relay ([the bot can do all of it itself](#the-bot-installs-a-relay)):
 
@@ -1482,7 +1482,7 @@ offset**, so main and the relays never go down together: 01:00 UTC +
 
 ## Managing relays in the admin panel
 
-SUPERADMIN only. **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay** — ONE screen for
+SUPERADMIN only. **🛡 Админ-панель → 🛰 Relay** — ONE screen for
 every relay; the setup wizard's «🛰 Relay» opens it too (it has no list of its own). «⬅️ Назад» leads
 back to where the screen was opened from — at any depth (a relay's page, its steps, the codes,
 «🛡 Отказоустойчивость», «🛡 Довести»): the origin rides in the buttons of the message (`~w` in the callback data,

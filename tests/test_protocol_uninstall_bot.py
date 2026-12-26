@@ -245,7 +245,7 @@ async def test_a_removed_protocol_is_off_and_cannot_be_enabled(tmp_path: Path) -
         with pytest.raises(InvalidOperation) as err:
             await w.modules.enable_protocol("socks5", ADMIN)
         assert err.value.key == "module_enable_blocked_uninstalled"
-        assert t("module_enable_blocked_uninstalled") == "Протокол удалён с сервера, нужна переустановка."
+        assert "«↩️ Вернуть»" in t("module_enable_blocked_uninstalled") and len(t("module_enable_blocked_uninstalled")) <= 200, "it is an alert"
         await w.modules.enable_protocol("xray", ADMIN)
     finally:
         await w.db.close()
@@ -603,13 +603,15 @@ def test_report_texts() -> None:
                          removed=({"kind": "dir", "item": "/usr/local/etc/xray", "detail": ""},))
     text = uninstall_report_text(ok)
     assert t("module_uninstall_ok", label=PROTOCOL_DISPLAY["xray"], purged=3) in text
-    assert "/b.tar.gz" in text and "tar -xzf /b" in text
+    assert "/b.tar.gz" in text and "tar -xzf" not in text, "a button instead of the command"
+    assert t("module_uninstall_report_back", label=PROTOCOL_DISPLAY["xray"]) in text
     rb = UninstallReport(protocol="awg", ok=False, failed_step="ufw", rolled_back=True, errors=("boom",))
     assert "UFW" in uninstall_report_text(rb) and "boom" in uninstall_report_text(rb)
     bad = UninstallReport(protocol="awg", ok=False, failed_step="users", rolled_back=True,
                           rollback_errors=("ufw allow 11880/udp",), rollback_command="tar")
     assert t("module_uninstall_failed_rollback_incomplete", label=PROTOCOL_DISPLAY["awg"],
              step=t("module_uninstall_step_users")) in uninstall_report_text(bad)
+    assert t("module_uninstall_back_now", label=PROTOCOL_DISPLAY["awg"]) in uninstall_report_text(bad)
 
 
 # --------------------------------------------------------------------------- #
@@ -774,3 +776,30 @@ def test_proxy_type_backends_are_mapped() -> None:
 
     assert BACKEND_OF["socks5"] is ProxyAccessType.SOCKS5 and BACKEND_OF["mtproto"] is ProxyAccessType.MTPROTO
     assert set(BACKEND_OF) == set(PROTOCOL_NAMES)
+
+
+@pytest.mark.parametrize(("rc", "stderr"), [(124, "timeout"), (137, "")], ids=["no_answer", "killed"])
+async def test_a_removal_cut_off_offers_both_ways_on(tmp_path: Path, rc: int, stderr: str) -> None:
+    from adapters.shell_runner import TIMEOUT_RETURNCODE
+
+    w = await _world(tmp_path)
+    try:
+        services = SimpleNamespace(users=w.users, modules=w.modules, protocol_uninstall=w.service,
+                                   protocol_install=SimpleNamespace(returnable=frozenset, missing=frozenset))
+        w.runner.plans = [_plan()]
+        await handlers.admin_module_uninstall_plan(_Callback("admin:module:uninst:xray"), services)  # type: ignore[arg-type]
+        real = w.runner.run
+
+        async def cut(helper: object, args: list[str], **kw: object) -> object:
+            if args[0] != "apply":
+                return await real(helper, args, **kw)  # type: ignore[arg-type]
+            return ShellResult(args=(), returncode=TIMEOUT_RETURNCODE if rc == 124 else rc, stdout="", stderr=stderr)
+
+        w.runner.run = cut  # type: ignore[method-assign, assignment]
+        go = _Callback("admin:module:uninst:xray:x:" + "a" * 12)
+        await handlers.admin_module_uninstall_exec(go, services)  # type: ignore[arg-type]
+        text, kb = go.message.sent[-1]
+        assert "прервалось на полпути" in text and "«↩️ Вернуть»" in text and "/var/log" not in text
+        assert {"admin:module:back:xray", "admin:module:uninst:xray"} <= {data for _, data in _buttons(kb)}
+    finally:
+        await w.db.close()

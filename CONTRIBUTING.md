@@ -235,7 +235,9 @@ reads all four catalogues, in both languages, and fails on such a text.
 2. **No button, but the bot can do it** — make the step a wizard mode or a helper's command, then see 1.
 3. **It cannot be a button** (no agent on the relay, a secret, the check that you can still log in): a line
    `key | reason` in the section `[постоянные]` of `i18n/console_allowed.txt`.
-4. **The button comes in a later pull request**: the section `[долг]`, `key | PR-N: what replaces the text`.
+
+There is no list of «a later pull request will do it»: the button comes with the text, or in a pull request before it.
+What stays in the console for good, and why: [docs/zero-cli.md](docs/zero-cli.md).
 
 What the bot itself does is not a request: «Бот проверит sshd -t» and «apt-get upgrade failed» pass. If the test cannot
 tell a step's name from a command, that is a permanent exception with the reason. A line whose key is gone or whose text

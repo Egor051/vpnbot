@@ -13,13 +13,16 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from bot.keyboards.admin_modules import modules_panel_keyboard
-from bot.wizard_views import final_text, plan_text, progress_text
+from bot.wizard_views import final_keyboard, final_text, plan_text, progress_text
+from i18n import t
 from repositories.protocol_modules import PROTOCOL_NAMES, ProtocolModule
 from services.errors import InvalidOperation
 from services.protocol_install import HOST_PROBES, ProtocolInstallError, ProtocolInstallService
@@ -350,3 +353,63 @@ async def test_a_reinstall_switches_the_module_back_on(tmp_path: Path) -> None:
     modules.enabled = True
     note = await svc.after_success(_run("succeeded", "execute", active=False))
     assert firewall.reasons == ["installing xray"] and note == "UFW: +443/tcp (xray)"
+
+
+# --------------------------------------------------------------------------- #
+# «↩️ Вернуть»: the backup of a removal goes back (docs/protocol-uninstall.md)
+# --------------------------------------------------------------------------- #
+class _Marked(_Registry):
+    """A registry whose markers name their backup, all but *bare*."""
+
+    def __init__(self, removed: set[str], bare: str = "") -> None:
+        super().__init__(removed)
+        self.bare = bare
+
+    def marker(self, name: str) -> Any:
+        return SimpleNamespace(backup="" if name == self.bare else "/b.tar.gz") if name in self.removed else None
+
+
+def test_the_return_is_offered_for_a_removal_with_a_backup_or_without_an_end(tmp_path: Path) -> None:
+    def service(root: Path | None) -> ProtocolInstallService:
+        return ProtocolInstallService(wizard=None, users=_Users(), registry=_Marked({"awg", "mtproto"}, bare="mtproto"), root=root)  # type: ignore[arg-type]
+
+    assert service(tmp_path).returnable() == {"awg"}
+    _lay(tmp_path, "/var/backups/vpn-bot/uninstall/hysteria2.pending", "/var/backups/vpn-bot/uninstall/other.pending")
+    assert service(tmp_path).returnable() == {"awg", "hysteria2"}
+    assert service(None).returnable() == frozenset(), "without a root nothing is read"
+    modules = [ProtocolModule(name=n, enabled=False) for n in PROTOCOL_NAMES]
+    rows = [[b.callback_data for b in row] for row in modules_panel_keyboard(modules, returnable=frozenset({"awg"})).inline_keyboard]
+    assert [row for row in rows if "admin:module:back:awg" in row] == [["admin:module:back:awg"]]
+    assert not any("admin:module:back:xray" in row for row in rows)
+
+
+async def test_the_return_starts_with_its_plan_for_a_superadmin_only(world: World, tmp_path: Path) -> None:
+    svc = ProtocolInstallService(wizard=world.service(), users=_Users(), registry=_Marked({"awg"}), root=tmp_path)  # type: ignore[arg-type]
+    with pytest.raises(InvalidOperation):
+        await svc.start_back(ADMIN + 1, "awg", chat_id=1, message_id=2)
+    run = await svc.start_back(ADMIN, "awg", chat_id=1, message_id=2)
+    assert (run.mode, run.phase, run.params["proto"]) == ("protoback", "plan", "awg")
+
+
+async def test_the_return_button_shows_the_run_in_place_of_the_panel(tmp_path: Path, _private: None) -> None:
+    import bot.handlers.admin_modules as handlers
+    from test_admin_fallback_ui import FakeCallback
+
+    services = _handler_world(tmp_path)
+    assert services.wizard.hooks["protoback"] == services.protocol_install.after_success, "the module comes on, the firewall follows"
+    cb = FakeCallback("admin:module:back:awg")
+    cb.from_user.id = ADMIN
+    await handlers.admin_module_back(cb, services)  # type: ignore[arg-type]
+    assert services.wizard.inner.started == [("protoback", {"chat_id": cb.message.chat.id, "message_id": cb.message.message_id})]
+    assert cb.message.edits
+
+
+@pytest.mark.parametrize(("state", "phase", "key"), [
+    ("failed", "plan", "back_end_unchanged"), ("rolled_back", "execute", "back_end_removed"), ("failed", "execute", "back_end_failed"),
+])
+def test_a_return_that_failed_says_what_the_server_is_like_now(state: str, phase: str, key: str) -> None:
+    run = replace(_run(state, phase, active=False), mode="protoback")
+    snap = parse_status("")
+    assert t(key) in final_text(run, snap)
+    data = [b.callback_data for row in final_keyboard(run, snap=snap).inline_keyboard for b in row]
+    assert "admin:modules" in data and ("wiz:start:selfcheck" in data) is (key == "back_end_failed")
