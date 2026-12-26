@@ -796,10 +796,12 @@ class FallbackService:
 
     def vpn_ports(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """What a relay has to forward for others' clients: TCP XRAY_PUBLIC_PORT (+
-        SUBSCRIPTION_PUBLIC_PORT when the subscription has a public port), UDP HYSTERIA2_PORT."""
+        SUBSCRIPTION_PUBLIC_PORT when the subscription is on and has a public port), UDP
+        HYSTERIA2_PORT. Switched off, the port stays in .env and nobody listens on it."""
         tcp = [self.settings.xray_public_port]
-        if self.settings.subscription_public_port > 0 and self.settings.subscription_public_port not in tcp:
-            tcp.append(self.settings.subscription_public_port)
+        subscription = self.settings.subscription_public_port if self.settings.subscription_enabled else 0
+        if subscription > 0 and subscription not in tcp:
+            tcp.append(subscription)
         return tuple(sorted(tcp)), (self.settings.hysteria2_port,)
 
     def suggest_origin(self) -> str | None:
