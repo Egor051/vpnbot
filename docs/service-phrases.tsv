@@ -2296,7 +2296,7 @@ scripts/wizard/vpn-bot-wizard-drift:767,876	drift_gone	Мастер настро
 scripts/wizard/vpn-bot-wizard-drift:780	drift_beaten	Мастер настройки: привести к репозиторию	It is not from the repository and wins over it:	Файл не из репозитория и перебивает его значения:
 scripts/wizard/vpn-bot-wizard-drift:782	drift_beaten_move	Мастер настройки: привести к репозиторию	The file goes to {attic}, the values of the repository take effect	Файл переедет в {attic}, заработают значения репозитория
 scripts/wizard/vpn-bot-wizard-drift:784	drift_networkd_later	Мастер настройки: привести к репозиторию	systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot	systemd-networkd не перезапускается (это могло бы оборвать сеть): изменение подействует после перезагрузки
-scripts/wizard/vpn-bot-wizard-drift:810	drift_mask_later	Мастер настройки: привести к репозиторию	{unit} is not switched off yet, the next update does it	
+scripts/wizard/vpn-bot-wizard-drift:810	drift_mask_later	Мастер настройки: привести к репозиторию	{unit} is not switched off yet, the next update does it	{unit} ещё не выключена, это сделает следующее обновление
 scripts/wizard/vpn-bot-wizard-drift:832	drift_mismatch	Мастер настройки: привести к репозиторию	The file is right, but the running system does not follow it:	Файл правильный, но система по нему не работает:
 scripts/wizard/vpn-bot-wizard-drift:834	drift_mismatch_apply	Мастер настройки: привести к репозиторию	The settings are applied again; no file changes	Настройки применятся ещё раз, файлы не меняются
 scripts/wizard/vpn-bot-wizard-drift:844	drift_git_status	Мастер настройки: привести к репозиторию	git status failed: {out}	не удалось узнать, какие файлы изменены: {out}
