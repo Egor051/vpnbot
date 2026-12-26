@@ -61,12 +61,13 @@ disk, not in a backup, not on a relay.
 Presses and messages that piled up while the rescue bot
 was down are not carried out after its start. While an update, a rollback, a run of the setup wizard or a
 reboot goes, a restart and a rollback are refused with what goes. During a restart the rescue bot holds the locks
-of the deploy and of the wizard itself, so an update does not begin in the middle. «📊 Статус» and «📄 Лог» always work.
+of the deploy and of the wizard itself, so an update does not begin in the middle; a rollback holds both until it is
+over. «📊 Статус» and «📄 Лог» always work.
 
 ## When it writes by itself
 
-The main bot notes every answer of Telegram in `/run/vpn-bot/heartbeat`, at most every 30 seconds. No note for
-3 minutes, while nothing of the list above goes and the rescue bot itself is online: one message with the cause
+The main bot notes every answer of Telegram in `/run/vpn-bot/heartbeat`, at most every 30 seconds. 3 minutes
+after the last note, while nothing of the list above goes and the rescue bot itself is online: one message with the cause
 and the buttons. When the bot answers again: one more, with how long it took.
 
 That catches a bot that hangs while its unit counts as running. An ordinary update, a scheduled reboot and a
