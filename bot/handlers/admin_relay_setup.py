@@ -404,11 +404,14 @@ def _final(setup: Setup, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
 
 @router.callback_query(F.data.regexp(_ID + r":end(:any)?$"))
 async def setup_end(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«⏹ Закончить»; «⏹ Закончить без ufw» leaves the server without its firewall, for good: with the code."""
     try:
         if not await _guard(callback, services):
             return
-        await state.clear()
         service, setup_id, anyway = _service(services), int(_parts(callback)[1]), _parts(callback)[-1] == "any"
+        if anyway and not await require_totp(callback, state, services, action="relay_setup"):
+            return
+        await state.clear()
         setup = await service.setup()
         await safe_callback_answer(callback)
         async with working(callback.message, title_of(setup) if setup is not None else t("relay_connect_title"), t("rsetup_work_end")):

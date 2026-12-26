@@ -285,6 +285,24 @@ async def test_the_end_without_a_firewall_is_the_admins_own_word(bench: Bench) -
         assert t("rsetup_ended_no_ufw" if stage == rs.ENDED else "rsetup_left_no_ufw") in text
 
 
+async def test_the_end_without_a_firewall_needs_the_code(bench: Bench) -> None:
+    """The plain end puts the firewall back and asks for none; without it the server stays open."""
+    totp = FakeTotp(enabled=True)
+    services, state = _services(bench, totp), fsm()
+    bench.server.runs, bench.server.ufw_returns = [{"state": "failed", "code": "step_files", "rolled_back": "yes"}], False
+    await bench.installed()
+    await ui.setup_end(press("rset:1:end"), state, services)
+    assert (await _now(bench)).stage == rs.STOPPED and await state.get_state() is None
+    asked = bench.server.did("setup-clean-anyway")
+    anyway = press("rset:1:end:any")
+    await ui.setup_end(anyway, state, services)
+    assert (await state.get_state() or "").startswith("TotpStates:")
+    assert (await _now(bench)).stage == rs.STOPPED and bench.server.did("setup-clean-anyway") == asked == 0
+    totp.elevated = True
+    await ui.setup_end(anyway, state, services)
+    assert (await _now(bench)).stage == rs.ENDED and bench.server.did("setup-clean-anyway") == 1
+
+
 # ── after a stop ─────────────────────────────────────────────────────────────
 async def test_the_buttons_of_a_stop(bench: Bench) -> None:
     bench.server.runs = [{"state": "failed", "code": "step_files", "text": "код 1", "rolled_back": "yes"}]
