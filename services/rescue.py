@@ -108,9 +108,9 @@ def parse_status(raw: str) -> RescueStatus:
         polled_ago=ago if isinstance(ago, int) else None, problem=str(data.get("problem") or ""))
 
 
-def _until(answer: dict[str, Any]) -> int:
-    until = answer.get("until")
-    return until if isinstance(until, int) else 0
+def _number(answer: dict[str, Any], key: str) -> int:
+    value = answer.get(key)
+    return value if type(value) is int else 0
 
 
 class RescueService:
@@ -259,12 +259,13 @@ class RescueService:
         helper keeps the one list of both, so the same code at the same moment works in one of them.
         False: the rescue bot took it. The number is until when no code is taken at all."""
         answer = await self._ask("claim", str(user_id), str(step))
-        return answer.get("ok") is not False, _until(answer)
+        return answer.get("ok") is not False, _number(answer, "until")
 
-    async def wrong_code(self, user_id: int) -> tuple[int, bool]:
-        """A wrong code here counts there too: five guesses in all, and then both bots are closed."""
+    async def wrong_code(self, user_id: int) -> tuple[int, int, bool]:
+        """A wrong code here counts there too: five guesses in all, and then both bots are closed.
+        0 in a row: there is no list of both, or it did not answer."""
         answer = await self._ask("wrong", str(user_id))
-        return _until(answer), answer.get("new") is True
+        return _number(answer, "wrong"), _number(answer, "until"), answer.get("new") is True
 
     async def _ask(self, *args: str) -> dict[str, Any]:
         """{} when there is no rescue bot. Or no answer: a helper that is broken does not lock the main bot."""

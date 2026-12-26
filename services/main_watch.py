@@ -124,6 +124,7 @@ class MainWatchService:
         try:
             await self.relays.main_watch_set(actor_user_id, relay_id, {**config, "greet": actor_user_id})
             await self._choose(relay_id, True)
+            self._later(owed=True)
         finally:
             self._changing.discard(relay_id)
         return await self.view(actor_user_id, relay_id)
@@ -191,8 +192,10 @@ class MainWatchService:
             self.poke()
 
     def _later(self, *, owed: bool) -> None:
-        """A relay that did not take it is asked again by itself: nothing else may ever wake this up,
-        without RELAY_HEALTH_INTERVAL and for a relay that is switched off in the list."""
+        """The next pass by itself, while a relay watches or still owes a change: nothing else may ever
+        wake this up, without RELAY_HEALTH_INTERVAL and for a relay that is switched off in the list.
+        It also finds what tells nobody: a language, a port, the failover switched on. A pass
+        without a difference asks no relay."""
         if self._retry is not None:
             self._retry.cancel()
         self._retry = asyncio.get_running_loop().call_later(RETRY_SECONDS, self.poke) if owed else None
@@ -203,13 +206,16 @@ class MainWatchService:
             self._task = asyncio.create_task(self._run(), name="main-watch-sync")
 
     async def _run(self) -> None:
+        owed = True
         while self._again:
             self._again = False
             try:
                 await self.sync()
+                owed = bool(self._failed) or bool(await self.chosen())
             except Exception:
+                owed = True
                 logger.warning("The relays that watch this server were not brought in line", exc_info=True)
-        self._later(owed=bool(self._failed))
+        self._later(owed=owed)
 
     async def sync(self) -> None:
         managed = await self.relays.managed_relays()
