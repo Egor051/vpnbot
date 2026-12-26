@@ -73,6 +73,11 @@ _AWAY = frozenset({
     "relay_ssh_no_route", "relay_ssh_dns", "relay_ssh_dropped", "relay_ssh_failed", "relay_ssh_hub_down", "relay_ssh_jump_connect",
     "relay_hub_route_no_hub",
 })
+# ssh errors after which the command may have run all the same: only its answer is missing.
+_MAYBE = frozenset({"relay_ssh_timeout", "relay_ssh_dropped", "relay_ssh_failed", "rsetup_err_answer"})
+# The bot's key has no line of `prepare` there: sshd does not take the key, or it opens root's
+# shell, which knows no such command.
+_NO_LINE = frozenset({"relay_ssh_key_refused", "rsetup_err_answer"})
 
 
 class SetupError(InvalidOperation):
@@ -136,6 +141,8 @@ class Setup:
     confirmed: bool = False
     pairing: int | None = None
     done: list[str] = field(default_factory=list)
+    # `prepare` was sent, and nobody knows yet what came of it.
+    asked: bool = False
     # The bot's key works there: no password is needed any more.
     keyed: bool = False
     launched: bool = False
@@ -295,7 +302,7 @@ class RelaySetup:
         await self._save()
         report = await self.access.who_reaches(actor, host, port, on_stage=on_stage)
         if report.way is not None and setup.stage == ADDRESS and (setup.ssh_host, setup.ssh_port) == (host, port):
-            setup.via, setup.ip = report.way, report.ip
+            setup.via, setup.ip, setup.ssh_host = report.way, report.ip, report.target
             setup.stage = HOST_KEY if await self.relays.operator_keys(actor) else OPERATOR
             await self._save()
         return report
@@ -393,7 +400,8 @@ class RelaySetup:
 
     async def _again(self, setup: Setup) -> Setup:
         self.forget()
-        setup.stage, setup.host_key, setup.trusted, setup.keyed, setup.launched, setup.done = ADDRESS, "", False, False, False, []
+        setup.stage, setup.host_key, setup.trusted, setup.asked, setup.keyed = ADDRESS, "", False, False, False
+        setup.launched, setup.done = False, []
         setup.why, setup.args, setup.detail, setup.problems, setup.left, setup.ufw_off = "", {}, "", [], UNTOUCHED, False
         await self._save()
         return setup
@@ -406,7 +414,7 @@ class RelaySetup:
             if setup.relay_id is not None:
                 setup.stage = DONE
             else:
-                if setup.keyed and setup.left != INSTALLED:
+                if (setup.keyed or setup.asked) and setup.left != INSTALLED:
                     cleaned = await self._clean(setup)
                     if setup.left != NOT_ROLLED_BACK:
                         setup.left = UNTOUCHED if cleaned else UNKNOWN
@@ -422,6 +430,8 @@ class RelaySetup:
             async with self.relays.setup_route(setup.ssh_host, setup.ssh_port, setup.via) as via:
                 return (await self._ask(setup, "setup-clean", via)).ok
         except ServiceError as exc:
+            if not setup.keyed and exc.key in _NO_LINE:
+                return True   # `prepare` did not get that far
             logger.info("The setup's line was not taken off the server: %s", exc)
             return False
 
@@ -488,7 +498,7 @@ class RelaySetup:
             # A killed bot closed nothing: the relay in between may still have the address open.
             self.tracked.spawn(self.relays.close_routes(), name="relay-setup-route")
         if setup.stage == RUN:
-            await self._stopped(setup, _Stop("password", UNTOUCHED))
+            await self._stopped(setup, _Stop("password", self._left(setup)))
 
     async def _work(self) -> None:
         setup = self._setup
@@ -531,7 +541,7 @@ class RelaySetup:
     @staticmethod
     def _left(setup: Setup) -> str:
         """What the server is like when an ordinary error ends a step."""
-        return {"login": UNTOUCHED, "prepare": UNTOUCHED, "install": UNKNOWN}.get(setup.step or "", INSTALLED)
+        return {"login": UNTOUCHED, "prepare": UNKNOWN if setup.asked else UNTOUCHED, "install": UNKNOWN}.get(setup.step or "", INSTALLED)
 
     @staticmethod
     def _said(exc: ServiceError) -> dict[str, str]:
@@ -610,16 +620,35 @@ class RelaySetup:
 
     async def _prepare(self, setup: Setup, via: JumpHost | None) -> None:
         """The bot's key gets its ONE restricted line, and answers: the password is of no use from here on."""
-        if not setup.keyed:
-            reply = await self._root(setup, "prepare", via, ufw_off=setup.ufw_off)
+        if not setup.keyed and not (setup.asked and await self._has_line(setup, via)):
+            setup.asked = True
+            await self._save()
+            try:
+                reply = await self._root(setup, "prepare", via, ufw_off=setup.ufw_off)
+            except (ServiceError, _Stop) as exc:
+                # Not let in: nothing was asked. An answer that was lost is looked for next time.
+                setup.asked = isinstance(exc, ServiceError) and exc.key in _MAYBE
+                raise
             if not reply.ok:
+                setup.asked = False
                 raise _Stop(reply.code, UNTOUCHED, args=reply.args, detail=reply.error)
         status = await self._ask(setup, "setup-status", via)
         if not status.ok:
             raise _Stop(status.code, UNTOUCHED, args=status.args, detail=status.error)
-        setup.keyed = True
+        setup.keyed, setup.asked = True, False
         self.forget()
         await self._save()
+
+    async def _has_line(self, setup: Setup, via: JumpHost | None) -> bool:
+        """A `prepare` whose answer was lost may have come to its end. The bot's key opens nothing but
+        the installation then, and a second `prepare` with it would be refused for good."""
+        try:
+            status = await self._ask(setup, "setup-status", via)
+        except ServiceError as exc:
+            if exc.key in _NO_LINE:
+                return False
+            raise
+        return status.ok and "agent" not in status.payload
 
     async def _install(self, setup: Setup, via: JumpHost | None) -> None:
         """scripts/vpn-relay-setup's unit: started once, followed as long as it runs — through a

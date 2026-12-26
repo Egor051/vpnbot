@@ -285,6 +285,23 @@ def test_a_unit_that_has_said_its_verdict_is_waited_for(server: Server, monkeypa
     assert server.ask(request="setup-clean")[0] == 0 and len(waits) == 2
 
 
+# ── what a tool says ─────────────────────────────────────────────────────────
+def test_a_tool_that_talks_too_much_is_read_to_its_end_and_kept_to_the_limit(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server.module, "MAX_SAID", 1000)
+    # More than a pipe holds, in both streams: nobody waits for the other.
+    server.tool("id", "head -c 200000 /dev/zero | tr '\\0' e >&2; head -c 200000 /dev/zero | tr '\\0' o; exit 3")
+    said = server.module.run(["id"], timeout=20)
+    assert (said.returncode, said.stdout, said.stderr) == (3, "o" * 1000, "e" * 1000)
+
+
+def test_a_tool_that_hangs_or_is_not_there_has_its_code(server: Server) -> None:
+    server.tool("id", "echo begun; exec sleep 30")
+    began = time.monotonic()
+    hung = server.module.run(["id"], timeout=0.3)
+    assert (hung.returncode, hung.stdout) == (124, "") and time.monotonic() - began < 10
+    assert server.module.run(["no-such-tool"]).returncode == 127
+
+
 # ── the unit ─────────────────────────────────────────────────────────────────
 def _prepared(server: Server, installer: str = "", *, sha: str | None = None) -> None:
     """Everything up to the unit; the installer is this shell text."""
