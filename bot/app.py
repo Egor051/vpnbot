@@ -632,10 +632,10 @@ async def _build_app(
         vpn_keys_repo,
         {
             VpnKeyType.XRAY: lambda actor, key_id: xray_service.revoke_xray_key_system(
-                key_id, actor_user_id=actor, action="xray_key_revoked"
+                key_id, actor_user_id=actor, action="xray_key_revoked", owed=True
             ),
             VpnKeyType.AWG: lambda actor, key_id: awg_service.revoke_awg_key_system(
-                key_id, actor_user_id=actor, action="awg_key_revoked"
+                key_id, actor_user_id=actor, action="awg_key_revoked", owed=True
             ),
             VpnKeyType.HYSTERIA2: lambda actor, key_id: hysteria_service.revoke_hysteria2_key_system(
                 key_id, actor_user_id=actor, action="hysteria2_key_revoked"
