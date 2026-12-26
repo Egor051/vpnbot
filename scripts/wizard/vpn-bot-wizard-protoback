@@ -249,6 +249,8 @@ def make_plan(ctx: Any) -> dict[str, Any]:
         "units": [{"unit": row["unit"], "active": row.get("active") == "active", "enabled": row.get("file_state", "").startswith("enabled"),
                    "masked": " mask " in f" {row.get('actions', '')} "} for row in units],
         "key": key, "value": switch_then(env_then, key) if key else None,
+        # MTProxy with one secret for everybody (services/mtproto.py): its removal revoked nobody's.
+        "shared": proto == "mtproto" and (switch_then(env_then, "MTPROTO_MODE") or "").lower() != "managed",
     }
 
 
@@ -278,6 +280,9 @@ def step_plan(ctx: Any) -> int:
     if plan["key"]:
         lines.append(phrase("back_plan_env", "  .env: {key} as it was, the rest of the file stays", key=plan["key"]))
     lines += ["", phrase("back_plan_keys", "The keys of the users do not come back: they were revoked before the removal. Issue them again."),
+              *([phrase("back_plan_shared", "⚠️ MTProxy comes back with the same secret, one for everybody (MTPROTO_MODE=static): whoever kept "
+                        "the old link gets in again, a user whose access was revoked too. Only another secret shuts them out, in MTProxy's own "
+                        "settings and in MTPROTO_SECRET. The bot does not change it.")] if plan["shared"] else []),
               phrase("back_plan_restart", "The bot restarts at the end, for about a minute.")]
     ctx.event("steps", steps=dict.fromkeys(STEPS, "wait"), order=list(STEPS))
     ctx.event("plan", text="\n".join(lines), noop=False)

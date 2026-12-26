@@ -2506,34 +2506,35 @@ scripts/wizard/vpn-bot-wizard-protoback:119	back_not_removed	Мастер нас
 scripts/wizard/vpn-bot-wizard-protoback:130,132	back_no_archive	Мастер настройки: возврат протокола	the removal left no record of its backup	удаление не записало, где его копия
 scripts/wizard/vpn-bot-wizard-protoback:136	back_archive_gone	Мастер настройки: возврат протокола	the backup {path} is not there any more	копии {path} больше нет
 scripts/wizard/vpn-bot-wizard-protoback:138,140,157,230	back_archive_changed	Мастер настройки: возврат протокола	the backup {path} is not as the removal left it	копия {path} не такая, какой её оставило удаление
-scripts/wizard/vpn-bot-wizard-protoback:264	drift_refused	Мастер настройки: возврат протокола	{why}. Nothing was changed	{why}. Ничего не изменено
-scripts/wizard/vpn-bot-wizard-protoback:270	back_plan_from	Мастер настройки: возврат протокола	From the backup of the removal, {day} UTC:	Из копии, сделанной при удалении, {day} UTC:
-scripts/wizard/vpn-bot-wizard-protoback:271	back_plan_files	Мастер настройки: возврат протокола	  files: {count}	  файлы: {count}
-scripts/wizard/vpn-bot-wizard-protoback:273	back_plan_packages	Мастер настройки: возврат протокола	  packages are installed: {names}	  ставятся пакеты: {names}
-scripts/wizard/vpn-bot-wizard-protoback:275	back_plan_accounts	Мастер настройки: возврат протокола	  system accounts: {names}	  системные учётные записи: {names}
-scripts/wizard/vpn-bot-wizard-protoback:277	back_plan_units	Мастер настройки: возврат протокола	  services start: {names}	  запускаются службы: {names}
-scripts/wizard/vpn-bot-wizard-protoback:279	back_plan_env	Мастер настройки: возврат протокола	  .env: {key} as it was, the rest of the file stays	  .env: {key} как было, остальное не меняется
-scripts/wizard/vpn-bot-wizard-protoback:280	back_plan_keys	Мастер настройки: возврат протокола	The keys of the users do not come back: they were revoked before the removal. Issue them again.	Ключи пользователей не вернутся: доступ сняли ещё до удаления. Их нужно выдать заново.
-scripts/wizard/vpn-bot-wizard-protoback:281	back_plan_restart	Мастер настройки: возврат протокола	The bot restarts at the end, for about a minute.	В конце бот перезапустится, примерно на минуту.
-scripts/wizard/vpn-bot-wizard-protoback:304,332	back_step_failed	Мастер настройки: возврат протокола	{what}: {why}	{what}: {why}
-scripts/wizard/vpn-bot-wizard-protoback:304	exit_3	Мастер настройки: возврат протокола	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-protoback:319	back_what_files	Мастер настройки: возврат протокола	the files did not come back	файлы не вернулись
-scripts/wizard/vpn-bot-wizard-protoback:330	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
-scripts/wizard/vpn-bot-wizard-protoback:332	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
-scripts/wizard/vpn-bot-wizard-protoback:389	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
-scripts/wizard/vpn-bot-wizard-protoback:396,410,419	repair_unit_down	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
-scripts/wizard/vpn-bot-wizard-protoback:402,406	back_unit_off	Мастер настройки: возврат протокола	{unit} did not go off, as it was	{unit} не удалось выключить, а до удаления он был выключен
-scripts/wizard/vpn-bot-wizard-protoback:443	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-protoback:478	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
-scripts/wizard/vpn-bot-wizard-protoback:529	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
-scripts/wizard/vpn-bot-wizard-protoback:538	back_done	Мастер настройки: возврат протокола	The protocol is back and its services run. Issue the users their keys again	Протокол вернулся, его службы работают. Выдайте пользователям ключи заново
-scripts/wizard/vpn-bot-wizard-protoback:540	back_cert_expired	Мастер настройки: возврат протокола	Hysteria2 has no valid certificate, clients do not connect to it: «🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why	у Hysteria2 нет действующего сертификата, клиенты к нему не подключатся: «🔐 Сертификат и DNS» → «📦 Разложить заново» поможет или покажет причину
-scripts/wizard/vpn-bot-wizard-protoback:543	restart_vpn_bot_subscription_read_env	Мастер настройки: возврат протокола	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
-scripts/wizard/vpn-bot-wizard-protoback:546	restart_bot_read_env	Мастер настройки: возврат протокола	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
-scripts/wizard/vpn-bot-wizard-protoback:558	nothing_roll_back_host	Мастер настройки: возврат протокола	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-protoback:559	already_rolled_back	Мастер настройки: возврат протокола	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-protoback:602	back_rollback_left	Мастер настройки: возврат протокола	not everything went back: {names}	вернулось не всё: {names}
-scripts/wizard/vpn-bot-wizard-protoback:606	back_rolled_back	Мастер настройки: возврат протокола	the protocol stays removed, as before; its backup is kept	протокол остаётся удалённым, как и был; копия сохранена
+scripts/wizard/vpn-bot-wizard-protoback:266	drift_refused	Мастер настройки: возврат протокола	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-protoback:272	back_plan_from	Мастер настройки: возврат протокола	From the backup of the removal, {day} UTC:	Из копии, сделанной при удалении, {day} UTC:
+scripts/wizard/vpn-bot-wizard-protoback:273	back_plan_files	Мастер настройки: возврат протокола	  files: {count}	  файлы: {count}
+scripts/wizard/vpn-bot-wizard-protoback:275	back_plan_packages	Мастер настройки: возврат протокола	  packages are installed: {names}	  ставятся пакеты: {names}
+scripts/wizard/vpn-bot-wizard-protoback:277	back_plan_accounts	Мастер настройки: возврат протокола	  system accounts: {names}	  системные учётные записи: {names}
+scripts/wizard/vpn-bot-wizard-protoback:279	back_plan_units	Мастер настройки: возврат протокола	  services start: {names}	  запускаются службы: {names}
+scripts/wizard/vpn-bot-wizard-protoback:281	back_plan_env	Мастер настройки: возврат протокола	  .env: {key} as it was, the rest of the file stays	  .env: {key} как было, остальное не меняется
+scripts/wizard/vpn-bot-wizard-protoback:282	back_plan_keys	Мастер настройки: возврат протокола	The keys of the users do not come back: they were revoked before the removal. Issue them again.	Ключи пользователей не вернутся: доступ сняли ещё до удаления. Их нужно выдать заново.
+scripts/wizard/vpn-bot-wizard-protoback:283	back_plan_shared	Мастер настройки: возврат протокола	⚠️ MTProxy comes back with the same secret, one for everybody (MTPROTO_MODE=static): whoever kept the old link gets in again, a user whose access was revoked too. Only another secret shuts them out, in MTProxy's own settings and in MTPROTO_SECRET. The bot does not change it.	⚠️ MTProxy вернётся с прежним секретом, а он один на всех (MTPROTO_MODE=static): кто сохранил старую ссылку, снова подключится, даже если доступ у него отозван. Закрыть им вход может только другой секрет — в настройках самого MTProxy и в MTPROTO_SECRET. Бот его не меняет.
+scripts/wizard/vpn-bot-wizard-protoback:286	back_plan_restart	Мастер настройки: возврат протокола	The bot restarts at the end, for about a minute.	В конце бот перезапустится, примерно на минуту.
+scripts/wizard/vpn-bot-wizard-protoback:309,337	back_step_failed	Мастер настройки: возврат протокола	{what}: {why}	{what}: {why}
+scripts/wizard/vpn-bot-wizard-protoback:309	exit_3	Мастер настройки: возврат протокола	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-protoback:324	back_what_files	Мастер настройки: возврат протокола	the files did not come back	файлы не вернулись
+scripts/wizard/vpn-bot-wizard-protoback:335	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
+scripts/wizard/vpn-bot-wizard-protoback:337	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
+scripts/wizard/vpn-bot-wizard-protoback:394	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
+scripts/wizard/vpn-bot-wizard-protoback:401,415,424	repair_unit_down	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
+scripts/wizard/vpn-bot-wizard-protoback:407,411	back_unit_off	Мастер настройки: возврат протокола	{unit} did not go off, as it was	{unit} не удалось выключить, а до удаления он был выключен
+scripts/wizard/vpn-bot-wizard-protoback:448	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-protoback:483	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-protoback:534	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
+scripts/wizard/vpn-bot-wizard-protoback:543	back_done	Мастер настройки: возврат протокола	The protocol is back and its services run. Issue the users their keys again	Протокол вернулся, его службы работают. Выдайте пользователям ключи заново
+scripts/wizard/vpn-bot-wizard-protoback:545	back_cert_expired	Мастер настройки: возврат протокола	Hysteria2 has no valid certificate, clients do not connect to it: «🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why	у Hysteria2 нет действующего сертификата, клиенты к нему не подключатся: «🔐 Сертификат и DNS» → «📦 Разложить заново» поможет или покажет причину
+scripts/wizard/vpn-bot-wizard-protoback:548	restart_vpn_bot_subscription_read_env	Мастер настройки: возврат протокола	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
+scripts/wizard/vpn-bot-wizard-protoback:551	restart_bot_read_env	Мастер настройки: возврат протокола	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
+scripts/wizard/vpn-bot-wizard-protoback:563	nothing_roll_back_host	Мастер настройки: возврат протокола	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-protoback:564	already_rolled_back	Мастер настройки: возврат протокола	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-protoback:607	back_rollback_left	Мастер настройки: возврат протокола	not everything went back: {names}	вернулось не всё: {names}
+scripts/wizard/vpn-bot-wizard-protoback:611	back_rolled_back	Мастер настройки: возврат протокола	the protocol stays removed, as before; its backup is kept	протокол остаётся удалённым, как и был; копия сохранена
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—

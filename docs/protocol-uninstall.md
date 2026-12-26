@@ -156,6 +156,10 @@ the check → on a failure all of it goes again.
 - **A failure** takes away what got only half way too: a package apt did not finish is purged. The removal stays on
   record, so «↩️ Вернуть» can be pressed again.
 - **The users' keys do not return**: their access was revoked before the removal. Issue them again.
+- **MTProxy with a shared secret** (`MTPROTO_MODE=static`) comes back with the old secret. Such access cannot be revoked
+  for one person, so whoever kept the old link can connect again. The plan says so before the confirmation. Only another
+  secret shuts them out: it is changed by hand, in MTProxy's settings and in `MTPROTO_SECRET`
+  ([static mode](proxy.md#mtproto-static-mode)). With `managed` there is no such thing.
 
 ### Without the bot
 

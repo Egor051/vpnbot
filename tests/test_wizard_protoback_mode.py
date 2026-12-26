@@ -291,6 +291,20 @@ def test_a_return_that_fails_leaves_the_protocol_removed(host: BackHost, proto: 
     assert host.back(proto, run=2) == "succeeded", host.said(2)
 
 
+@pytest.mark.parametrize(("proto", "mode", "warned"), [
+    ("mtproto", None, True), ("mtproto", "static", True), ("mtproto", "managed", False), ("socks5", None, False),
+], ids=["static_by_default", "static", "managed", "another_protocol"])
+def test_the_plan_says_that_a_shared_secret_comes_back(host: BackHost, proto: str, mode: str | None, warned: bool) -> None:
+    """In static mode a removal revokes nobody: the old link works again with the proxy."""
+    BUILDERS[proto](host)
+    env = host.p("opt/vpn-service/.env")
+    if mode is not None:
+        env.write_text(env.read_text(encoding="utf-8") + f"MTPROTO_MODE={mode}\n", encoding="utf-8")
+    host.remove(proto)
+    assert host.wizard(1, "plan", proto).returncode == 0, host.said(1)
+    assert ("whoever kept the old link gets in again" in host.said(1)) == warned
+
+
 def test_a_number_taken_by_another_account_stops_it(host: BackHost) -> None:
     BUILDERS["mtproto"](host)
     host.remove("mtproto")

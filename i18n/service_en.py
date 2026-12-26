@@ -2924,6 +2924,7 @@ PHRASES: dict[str, str] = {
     "svc_back_plan_units": "  services start: {names}",
     "svc_back_plan_env": "  .env: {key} as it was, the rest of the file stays",
     "svc_back_plan_keys": "The keys of the users do not come back: they were revoked before the removal. Issue them again.",
+    "svc_back_plan_shared": "⚠️ MTProxy comes back with the same secret, one for everybody (MTPROTO_MODE=static): whoever kept the old link gets in again, a user whose access was revoked too. Only another secret shuts them out, in MTProxy's own settings and in MTPROTO_SECRET. The bot does not change it.",
     "svc_back_plan_restart": "The bot restarts at the end, for about a minute.",
     "svc_back_step_failed": "{what}: {why}",
     "svc_back_what_files": "the files did not come back",
