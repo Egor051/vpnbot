@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (both logs, without secrets), «🔄 Перезапустить бота», «↩️ Откатить версию» (the TOTP code when it is on). Off after
   the deploy; the bot offers it once. Connect it under «🛠 Обслуживание → 🛟 Бот-спасатель». It is part of the full
   backup, of «🚨 Компрометация», of the self-check, and `vpn-bot-totp-reset` knows it.
+- **«🛟 Следить за main» on a relay abroad** (docs/rescue-bot.md, «When the server itself is off»): the relay looks at
+  the main server once a minute and, after five minutes in a row without an answer, writes to the superadmins in the
+  rescue bot's name: the server is gone, or it answers and the VPN on it does not. One message when it is back, with the
+  duration, one reminder after a day. Off until the owner switches it on; it needs the rescue bot and agent 22. The
+  relay only sends. The token reaches it on stdin and is deleted when the watch is switched off or the agent detached.
 - **A rollback of the version repairs the bot's libraries**: a `.venv` that is gone or damaged is built anew instead of
   stopping the rollback.
 

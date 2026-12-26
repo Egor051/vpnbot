@@ -13,6 +13,8 @@ is needed: the standard library and the system's python3 only.
               then this admin cannot roll back — never the other way round)
   on | off    start with the server / stop and FORGET: the token, the list, the secrets
   status      one JSON line for the main bot; never the token, never a secret
+  share       the token and the address of the Bot API as JSON: the main bot hands them to a relay
+              abroad that watches this server (scripts/vpn-relay-watch); {} when there is none
   test ID     one message to this admin: does the link work
   forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
 
@@ -1306,6 +1308,12 @@ def status() -> int:
     return 0
 
 
+def share() -> int:
+    bot = read_private(BOT_FILE)
+    print(json.dumps({key: bot.get(key) for key in ("token", "api_base")} if isinstance(bot, dict) else {}))
+    return 0
+
+
 def test(user: str) -> int:
     bot, admin = read_private(BOT_FILE), load_admins().get(int(user)) if user.isdigit() else None
     if not isinstance(bot, dict) or admin is None:
@@ -1343,13 +1351,13 @@ def main(argv: list[str]) -> int:
         print("vpn-bot-rescue: run as root", file=sys.stderr)
         return 3
     verbs: dict[str, Callable[[], int]] = {"run": serve, "configure": configure, "access": access, "on": lambda: switch(True),
-                                           "off": lambda: switch(False), "status": status}
+                                           "off": lambda: switch(False), "status": status, "share": share}
     try:
         if len(argv) == 1 and argv[0] in verbs:
             return verbs[argv[0]]()
         if len(argv) == 2 and argv[0] in ("test", "forget"):
             return (test if argv[0] == "test" else forget)(argv[1])
-        raise Usage("run | configure | access | on | off | status | test ID | forget ID")
+        raise Usage("run | configure | access | on | off | status | share | test ID | forget ID")
     except Usage as exc:
         print(f"vpn-bot-rescue: {exc}", file=sys.stderr)
         return 2

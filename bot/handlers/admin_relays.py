@@ -314,6 +314,8 @@ def _deletion_notice(report: RelayDeletionReport) -> str:
         text = t("relay_deleted", label=label, count=len(report.deleted_key_ids))
         if report.relay.agent is not None and not report.uninstalled:
             text = f"{text}\n{t('relay_deleted_record_only')}"
+        if report.watch_left:
+            text = f"{text}\n\n{t('main_watch_token_left')}"
         return text
     if report.failed_key_id is not None:
         error = service_error_text(report.failure) if report.failure is not None else t("internal_error")
@@ -2212,7 +2214,10 @@ async def relay_detach_execute(callback: CallbackQuery, state: FSMContext, servi
             await _show_card(callback, services, relay_id, t("relay_detach_uninstall_failed", error=h(service_error_text(exc))))
             return
         key = "relay_detached_uninstalled" if report.uninstalled else "relay_detached"
-        await _show_card(callback, services, relay_id, t(key, label=h(report.relay.label)))
+        text = t(key, label=h(report.relay.label))
+        if report.watch_left:
+            text += "\n\n" + t("main_watch_token_left")
+        await _show_card(callback, services, relay_id, text)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

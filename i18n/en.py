@@ -5108,6 +5108,7 @@ STRINGS: dict[str, str] = {
     "rescue_title": "<b>🛟 Rescue bot</b>",
     "rescue_about": "A second bot on the same server. It works even when the main bot is broken: it writes about the failure, shows the state and the log, restarts "
                     "the main bot or brings an earlier version back. It answers superadmins only.",
+    "rescue_watch_hint": "When the server itself goes off, the rescue bot falls silent too. A relay abroad tells you then: «🛰 Relays → the relay's card → 🛟 Watch main».",
     "rescue_state_off": "⚪ Not connected. It needs a bot of its own: @BotFather makes one in a minute.",
     "rescue_state_ok": "🟢 @{bot} works and watches the main bot.",
     "rescue_state_starting": "🟡 @{bot} is starting. Press «✅ Check» in a minute.",
@@ -5139,6 +5140,37 @@ STRINGS: dict[str, str] = {
     "rescue_err_same": "This is the main bot's token. The rescue bot needs its own: make a second bot at @BotFather and send its token.",
     "rescue_err_refused": "Telegram does not take this token. Copy it at @BotFather once more and send it here.",
     "rescue_err_net": "Telegram did not answer, the token was not checked. Nothing changed. Send the token again in a minute.",
+    # «🛟 Watch main» on a relay abroad (bot/handlers/relay_watch.py, docs/rescue-bot.md).
+    "btn_main_watch": "🛟 Watch main",
+    "btn_main_watch_on": "✅ Switch on",
+    "btn_main_watch_off": "⏹ Switch off",
+    "dangerous_relay_watch": "a relay's watch over the main server: the rescue bot's token on the relay",
+    "main_watch_title": "🛟 <b>Watch over the main server · {name}</b>",
+    "main_watch_about": "When the main server is off altogether, neither the bot nor the rescue bot can write. This relay does then: it looks at the server from outside "
+                        "once a minute, and after five minutes of silence it writes in the rescue bot's name. One message when it goes, one when it is back.\n\n"
+                        "For that the rescue bot's token is kept on the relay too. With it one can send messages in the rescue bot's name, but not control the server.",
+    "main_watch_state_off": "⚪ Off.",
+    "main_watch_state_old_agent": "⚪ The agent on this relay cannot watch yet. Update it first with «⬆️ Update the agent».",
+    "main_watch_state_no_rescue": "⚪ Connect the rescue bot first: the relay writes in its name.",
+    "main_watch_state_pending": "🟡 On, the relay has not reported its first look yet. That takes up to a few minutes.",
+    "main_watch_state_ok": "🟢 On. The relay sees the main server.",
+    "main_watch_state_port": "🟡 On. The relay sees the server, but its VPN port does not answer. If that lasts, it writes by itself.",
+    "main_watch_state_down": "🟡 On. The relay did not reach the main server at its last look. If that lasts, it writes by itself.",
+    "main_watch_state_net": "🟡 On, but the relay's own network does not work now: it cannot judge the main server.",
+    "main_watch_state_token": "🔴 Telegram does not take the rescue bot's token, so the relay cannot write. Replace the token: «🛟 Rescue bot».",
+    "main_watch_state_unsent": "🟡 On, but the last message did not get out: the relay could not reach Telegram. It tries again every minute.",
+    "main_watch_working": "Setting the relay up…",
+    "main_watch_on_done": "✅ On. A test message has arrived in the chat with the rescue bot.",
+    "main_watch_off_done": "✅ Off, the token is deleted on the relay.",
+    "main_watch_off_failed": "🔴 The relay did not answer, the token stays on it for now. The bot deletes it by itself once the relay answers.\n\n{error}",
+    "main_watch_token_left": "⚠️ This relay watched the main server and did not answer: the rescue bot's token is still on it. Revoke the token at @BotFather with /revoke and "
+                             "connect the new one: «🛠 Maintenance → 🛟 Rescue bot → 🔁 Replace the token».",
+    "main_watch_err_location": "Only a relay abroad can watch: one in Russia cannot tell a server that is off from one that is blocked. Where «{name}» stands is said "
+                               "in «🛡 Resilience → ⚙️ Advanced → 🗺 Where the relays stand».",
+    "main_watch_err_no_rescue": "Connect the rescue bot first: «🛠 Maintenance → 🛟 Rescue bot».",
+    "main_watch_err_start": "Relay «{name}» could not write to you, the watch is not on. Open the rescue bot, press «Start» and switch it on again.",
+    "main_watch_err_token": "Telegram does not take the rescue bot's token, the watch is not on. Replace it: «🛠 Maintenance → 🛟 Rescue bot → 🔁 Replace the token».",
+    "main_watch_err_net": "Relay «{name}» could not reach Telegram. The watch is not on and nothing stays on the relay. Try again in a minute or pick another relay.",
 
     # «⚙️ Параметры» (bot/param_views.py, docs/parameters.md): the names and the texts of
     # config/settings_catalog.py's parameters, their groups, the screens.

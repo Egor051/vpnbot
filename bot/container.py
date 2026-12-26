@@ -47,6 +47,7 @@ from services.servers import ServerService
 from services.settings_params import SettingsParamsService
 from services.drift import DriftService
 from services.repair import RepairService
+from services.main_watch import MainWatchService
 from services.rescue import RescueService
 from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
@@ -210,6 +211,8 @@ class Services:
     repair: RepairService | None = None
     # «🛟 Бот-спасатель» (services/rescue.py): its token and whom it answers.
     rescue: RescueService | None = None
+    # «🛟 Следить за main» on a relay abroad (services/main_watch.py).
+    main_watch: MainWatchService | None = None
     # «🔗 All-in-One» on and off (services/subscription_switch.py): the endpoint's switch.
     subscription_switch: SubscriptionSwitchService | None = None
     # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»

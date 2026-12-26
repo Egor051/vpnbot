@@ -39,7 +39,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -131,6 +131,7 @@ from services.relay_personal_key import PersonalKeyMonitor
 from services.relay_sshd_override import SshdOverrideMonitor
 from services.servers import ServerService
 from services.ssh_port import SshPortMonitor
+from services.main_watch import MainWatchService
 from services.rescue import RescueService
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
@@ -1379,6 +1380,15 @@ async def _build_app(
         bot_token=settings.bot_token, api_base=settings.telegram_api_base, probe=_rescue_probe, may_offer=_rescue_may_offer,
     )
     totp_service.changed = superadmins.changed = rescue_service.poke
+    # «🛟 Следить за main» (services/main_watch.py): a relay abroad looks at this server from
+    # outside and writes with the rescue bot's token.
+    main_watch_service = MainWatchService(
+        relays=relay_service, rescue=rescue_service, store=db, settings=settings, main_ipv4=fallback_service.main_ipv4,
+        failover_on=lambda: relay_failover_service.config.enabled,
+    )
+    rescue_service.changed = main_watch_service.poke
+    relay_service.status_listeners.append(main_watch_service.relay_status)
+    wizard_service.add_finish_listener(main_watch_service.wizard_finished)
 
     services = Services(
         settings=settings,
@@ -1442,6 +1452,7 @@ async def _build_app(
         drift=drift_service,
         repair=repair_service,
         rescue=rescue_service,
+        main_watch=main_watch_service,
         subscription_switch=subscription_switch_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
@@ -1627,6 +1638,7 @@ async def _build_app(
     dp.include_router(ssh_port.router)
     dp.include_router(relay_hardening.router)
     dp.include_router(relay_sshd.router)
+    dp.include_router(relay_watch.router)
     dp.include_router(backend_buttons.router)
     dp.include_router(ufw.router)
     dp.include_router(admin_wizard.router)

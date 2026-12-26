@@ -135,6 +135,8 @@ class RescueService:
         self._probe = probe
         self._may_offer = may_offer
         self._helper = helper
+        # Another token, or none: a relay that watches this server has the old one (services/main_watch.py).
+        self.changed: Callable[[], None] | None = None
         self._lock = asyncio.Lock()
         self._changed = asyncio.Event()
         self._configured = False
@@ -182,6 +184,7 @@ class RescueService:
             await self._call("on")
         await self.audit.write(actor_user_id=actor, action="rescue_replaced" if before.configured else "rescue_connected",
                                entity_type=AuditEntityType.SECURITY, entity_id=bot_id, details={"username": username})
+        self._tell()
         return await self.status()
 
     async def start(self, actor: int) -> None:
@@ -200,6 +203,25 @@ class RescueService:
             self._configured, self._sent = False, ""
         await self.audit.write(actor_user_id=actor, action="rescue_disconnected", entity_type=AuditEntityType.SECURITY,
                                entity_id=before.username or None)
+        self._tell()
+
+    def _tell(self) -> None:
+        if self.changed is not None:
+            self.changed()
+
+    async def share(self) -> tuple[str, str] | None:
+        """(token, the Bot API's address) for a relay that writes in the rescue bot's name; None:
+        no rescue bot is connected. Kept nowhere here."""
+        if not self.installed():
+            return None
+        try:
+            data = json.loads(await self._call("share"))
+        except ValueError:
+            raise RescueError("the rescue helper's answer is not JSON", key="rescue_err_helper") from None
+        token = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
+            return None
+        return token, str(data.get("api_base") or "")
 
     async def test(self, actor: int) -> str:
         """One message from the rescue bot to *actor*: "" it arrived, else why not (start, token, net, api)."""

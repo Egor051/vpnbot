@@ -2855,6 +2855,11 @@ PHRASES: dict[str, str] = {
     "svc_rescue_bot_works": "the rescue bot runs and reaches Telegram",
     "svc_rescue_bot_does_not_work": "the rescue bot does not work: nobody would write that the main bot is down — «🛟 Rescue bot» says why",
     "svc_rescue_bot_token_admins": "the rescue bot: its token, whom it answers, their TOTP secrets",
+    # The watch over the main server on a relay (scripts/vpn-relay-agent)
+    "svc_main_watch_no_config": "main-watch-set: no config on stdin",
+    "svc_main_watch_refused": "main-watch-set: {error}",
+    "svc_main_watch_failed": "the watch over the main server was not set up (exit {rc})",
+    "svc_main_watch_not_off": "the watch over the main server was not switched off (exit {rc})",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

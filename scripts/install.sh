@@ -42,7 +42,8 @@
 # --------------------------------------------------------------------------- #
 # WHAT IT DOES (mode "relay", docs/relay.md#installing-a-relay-with-one-command)
 # --------------------------------------------------------------------------- #
-# A relay has NO Telegram bot and never talks to the Telegram API. Its only input
+# A relay has NO Telegram bot; it talks to the Bot API only when the owner switches the watch
+# over the main server on for it (docs/rescue-bot.md), and then only sends. Its only input
 # is the pairing code the bot shows (base64url JSON: v, target_host — the main
 # server's DNS name —, ports, main_pubkey, one_time_token, exp = 30 min). It is read
 # from stdin (never an argv); the token is reduced to its sha256 at once.
@@ -1076,7 +1077,7 @@ preflight_relay() {
   done
   free_mb="$(df -Pm -- /opt 2>/dev/null | awk 'NR == 2 {print $4}')"
   [[ "${free_mb:-0}" -ge "$RELAY_MIN_FREE_MB" ]] || die "мало места: ${free_mb:-?} МБ, нужно ≥ ${RELAY_MIN_FREE_MB} МБ"
-  # No Telegram here: a relay never talks to the Bot API. Only the repository.
+  # No Telegram here: the installer of a relay needs no Bot API. Only the repository.
   case "${INSTALL_REPO:-$DEFAULT_REPO_URL}" in
     file://*) ;;
     *) check_reachable "https://github.com" ;;

@@ -308,8 +308,9 @@ async def main() -> None:
                 logger.warning("Live refresh loops shutdown failed", exc_info=True)
             # The relays' failover brought up to its settings, the DNS names' way back and a
             # check from Russia: the first is taken up again by the next status, the others by
-            # the next pass. A switch cut short here is finished after the start.
-            for background in (getattr(services, name, None) for name in ("relay_failover", "fallback_auto", "ru_checks")):
+            # the next pass. A switch cut short here is finished after the start. The relays that
+            # watch this server: as the first.
+            for background in (getattr(services, name, None) for name in ("relay_failover", "fallback_auto", "ru_checks", "main_watch")):
                 if background is not None:
                     try:
                         await background.shutdown()

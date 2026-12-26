@@ -1,0 +1,216 @@
+"""«🛟 Следить за main»: a relay abroad tells that the main server is gone (docs/rescue-bot.md).
+
+The rescue bot works while the main bot does not, but on the same server. A relay abroad looks at
+the server from outside (scripts/vpn-relay-watch) and writes with the rescue bot's token; it only
+sends. Which relays do is kept in ``schema_meta``; what a relay has is in its status
+(``main_watch``, agent 22+), with a mark of the config it was given. :meth:`MainWatchService.sync`
+brings a relay that differs in line: another token, another superadmin, another address of the
+server, no rescue bot any more. The token passes through here on its way to the agent's stdin and
+is kept nowhere.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from config.settings import Settings
+from models.dto import Relay, WizardRun
+from services.errors import InvalidOperation, ServiceError
+from services.relays import AGENT_MAIN_WATCH, RelayService, agent_older_than, main_watch_report, watches_main
+from services.rescue import RescueService
+
+logger = logging.getLogger(__name__)
+
+META_RELAYS = "main_watch_relays"
+RETRY_SECONDS = 1800.0
+DEFAULT_API = "https://api.telegram.org"
+
+
+class _Meta(Protocol):
+    async def get_meta(self, key: str) -> str | None: ...
+
+    async def set_meta(self, key: str, value: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class WatchView:
+    """What the page says: *state* is no_rescue · old_agent · off · pending · ok · port · down · net ·
+    token · unsent."""
+
+    relay: Relay
+    state: str
+
+    @property
+    def on(self) -> bool:
+        return self.state not in ("no_rescue", "old_agent", "off")
+
+
+class MainWatchService:
+    def __init__(
+        self,
+        *,
+        relays: RelayService,
+        rescue: RescueService,
+        store: _Meta,
+        settings: Settings,
+        main_ipv4: Callable[[], Awaitable[str | None]],
+        failover_on: Callable[[], bool],
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.relays = relays
+        self.rescue = rescue
+        self.store = store
+        self.settings = settings
+        self._main_ipv4 = main_ipv4
+        self._failover_on = failover_on
+        self._monotonic = monotonic
+        self._failed: dict[int, float] = {}
+        self._task: asyncio.Task[None] | None = None
+        self._again = False
+
+    async def chosen(self) -> set[int]:
+        try:
+            data: Any = json.loads(await self.store.get_meta(META_RELAYS) or "[]")
+        except ValueError:
+            data = []
+        return {i for i in data if type(i) is int} if isinstance(data, list) else set()
+
+    async def _choose(self, relay_id: int, on: bool) -> None:
+        there = {relay.id for relay in await self.relays.managed_relays()}
+        ids = (await self.chosen() & there) | ({relay_id} if on else set())
+        await self.store.set_meta(META_RELAYS, json.dumps(sorted(ids if on else ids - {relay_id})))
+
+    # ---------------------------------------------------------------- the page
+    async def view(self, actor_user_id: int, relay_id: int) -> WatchView:
+        relay = await self.relays.get(actor_user_id, relay_id)
+        report = main_watch_report(relay) or {}
+        if not watches_main(relay):
+            if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
+                return WatchView(relay, "old_agent")
+            if not (await self.rescue.status()).configured:
+                return WatchView(relay, "no_rescue")
+            return WatchView(relay, "pending" if relay_id in await self.chosen() else "off")
+        error, seen = report.get("error"), str(report.get("seen") or "")
+        if error:
+            return WatchView(relay, "token" if error == "token" else "unsent")
+        return WatchView(relay, seen if seen in ("ok", "port", "down", "net") else "pending")
+
+    async def enable(self, actor_user_id: int, relay_id: int) -> WatchView:
+        """The relay greets *actor_user_id* in the rescue bot first: it proves that it can write."""
+        relay = await self.relays.get(actor_user_id, relay_id)
+        if not relay.external:
+            raise InvalidOperation("not a relay abroad", key="main_watch_err_location", params={"name": relay.name})
+        if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
+            raise InvalidOperation("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+        config = await self._config(relay)
+        if config is None:
+            raise InvalidOperation("no rescue bot", key="main_watch_err_no_rescue")
+        await self.relays.main_watch_set(actor_user_id, relay_id, {**config, "greet": actor_user_id})
+        await self._choose(relay_id, True)
+        return await self.view(actor_user_id, relay_id)
+
+    async def disable(self, actor_user_id: int, relay_id: int) -> WatchView:
+        """Off here first: a relay that does not answer is asked again by :meth:`sync`."""
+        relay = await self.relays.get(actor_user_id, relay_id)
+        await self._choose(relay_id, False)
+        if watches_main(relay):
+            await self.relays.main_watch_off(actor_user_id, relay_id)
+        return await self.view(actor_user_id, relay_id)
+
+    # ---------------------------------------------------------------- what a relay is told
+    async def _config(self, relay: Relay) -> dict[str, Any] | None:
+        """None: no rescue bot is connected."""
+        shared = await self.rescue.share()
+        if shared is None:
+            return None
+        token, api_base = shared
+        status = (relay.agent.last_status or {}) if relay.agent is not None else {}
+        host = await self._main_ipv4() or _ipv4(status.get("live_target"))
+        if host is None:
+            raise InvalidOperation("нет IPv4 main", key="fb_err_no_main_ipv4")
+        tcp = status.get("tcp")
+        forwarded = [p for p in tcp if type(p) is int] if isinstance(tcp, list) else []
+        port = self.settings.xray_public_port
+        config: dict[str, Any] = {
+            "token": token,
+            # A Bot API server of our own on this host is out of a relay's reach.
+            "api_base": api_base if api_base.startswith("https://") else DEFAULT_API,
+            "name": relay.name, "host": host, "port": port if port in forwarded or not forwarded else forwarded[0],
+            "ssh": list(dict.fromkeys((self.settings.ssh_port, 22))),
+            "admins": [{"id": i, "lang": await self.rescue.language(i) or "ru"} for i in sorted(self.rescue.admin_ids)],
+            "failover": self._failover_on(),
+        }
+        mark = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+        return {**config, "mark": mark}
+
+    async def _bring(self, relay: Relay, chosen: AbstractSet[int]) -> None:
+        """This relay as it should be. Nothing is asked of one that is."""
+        on = watches_main(relay)
+        wanted = relay.id in chosen and relay.external
+        if (not on and not wanted) or agent_older_than(relay.agent, AGENT_MAIN_WATCH):
+            return
+        config = await self._config(relay) if wanted else None
+        if config is None:
+            if on:
+                await self.relays.main_watch_off(None, relay.id)
+        elif not on or (main_watch_report(relay) or {}).get("mark") != config["mark"]:
+            await self.relays.main_watch_set(None, relay.id, config)
+
+    # ---------------------------------------------------------------- in line
+    async def relay_status(self, relay: Relay, payload: Mapping[str, Any]) -> None:
+        """A kept status (a listener of services/relays.py)."""
+        if isinstance(payload.get("main_watch"), Mapping) and (watches_main(relay) or relay.id in await self.chosen()):
+            self.poke()
+
+    async def wizard_finished(self, run: WizardRun) -> None:
+        """The server has another address, or is another one."""
+        if run.mode in ("ipchange", "domain", "restore", "settings"):
+            self.poke()
+
+    def poke(self) -> None:
+        self._again = True
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run(), name="main-watch-sync")
+
+    async def _run(self) -> None:
+        while self._again:
+            self._again = False
+            try:
+                await self.sync()
+            except Exception:
+                logger.warning("The relays that watch this server were not brought in line", exc_info=True)
+
+    async def sync(self) -> None:
+        chosen = await self.chosen()
+        for relay in await self.relays.managed_relays():
+            failed = self._failed.get(relay.id)
+            if failed is not None and self._monotonic() - failed < RETRY_SECONDS:
+                continue
+            try:
+                await self._bring(relay, chosen)
+                self._failed.pop(relay.id, None)
+            except ServiceError as exc:
+                self._failed[relay.id] = self._monotonic()
+                logger.info("Relay %s: its watch over this server was not brought in line: %s", relay.name, exc)
+
+    async def shutdown(self) -> None:
+        task, self._task = self._task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+def _ipv4(value: object) -> str | None:
+    try:
+        return str(ipaddress.IPv4Address(str(value)))
+    except ValueError:
+        return None
