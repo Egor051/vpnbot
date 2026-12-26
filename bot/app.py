@@ -39,11 +39,12 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
+from bot.drift_views import host_alert_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
 from bot.messages import cap_telegram_html, send_html_or_plain
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
@@ -136,6 +137,7 @@ from services.relay_health import broadcast_to_admins, build_relay_health_superv
 from services.cert import CertService
 from services.cert_coverage import CertCoverage, WildcardOffer
 from services.settings_params import SettingsParamsService
+from services.drift import DriftService
 from services.site import SiteService
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
@@ -899,7 +901,7 @@ async def _build_app(
     relay_drill_service = RelayDrillService(relays=relay_service, fallback=fallback_service, users=user_service, store=db, settings=settings)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
-    host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids)
+    host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids, keyboard=host_alert_keyboard)
     # The SSH port migration (docs/host-state.md#the-ssh-port): one message per step
     # to the superadmins; «Подтвердить» runs the root helper — through sudo in the
     # helper model (exact-path grant), directly as root otherwise.
@@ -1143,6 +1145,13 @@ async def _build_app(
         audit=audit_service,
         clock=clock,
         protocol_on=protocol_install_service.follow,
+    )
+
+    # «⚠️ Что разошлось» (services/drift.py, docs/drift.md): what stopped an update — brought to
+    # the repository by the wizard's «drift» runs, or left as it is for one update.
+    drift_service = DriftService(
+        store=db, users=user_service, wizard=wizard_service, clock=clock,
+        answer_dir=settings.helper_staging_root / "wizard",
     )
 
     # «🌐 Смена IP» (services/ip_change.py, docs/ip-change.md): the address drift detector
@@ -1394,6 +1403,7 @@ async def _build_app(
         first_setup=first_setup_service,
         ip_change=ip_change_service,
         settings_params=settings_params_service,
+        drift=drift_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
         postboot=postboot_service,
@@ -1588,6 +1598,7 @@ async def _build_app(
     dp.include_router(admin_packages.router)
     dp.include_router(admin_schedule.router)
     dp.include_router(admin_params.router)
+    dp.include_router(admin_drift.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(admin_routing.router)

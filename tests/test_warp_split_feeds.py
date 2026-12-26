@@ -325,7 +325,7 @@ class TestCap:
             assert shell.apply_calls == []
             assert result.blocked_reason is not None
             assert "google-goog-google-cloud" in result.blocked_reason
-            assert "WARP_SPLIT_MAX_PREFIXES" in result.blocked_reason
+            assert "«⚙️ Parameters → 🌐 WARP»" in result.blocked_reason, "where the limit is changed: a button, not .env"
             assert "turn the subtraction off" in result.blocked_reason
         finally:
             await db.close()

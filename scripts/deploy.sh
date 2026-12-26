@@ -211,6 +211,22 @@
 #             exception covers exactly a host copy that is the rendering of the ports
 #             ssh listens on now; a hand edit of those files still needs the knob.
 #
+#   DRIFT_ACCEPTED=<code>:<hash>[,<code>:<hash>…]   (default: empty)
+#     What:   Narrows ALLOW_UNIT_DRIFT=1 and ALLOW_BACKEND_CONFIG_DRIFT=1 to the findings
+#             it names (the code and the hash of their [deploy:stop …] lines, "Stops"
+#             below): another finding, or one whose file changed since, still stops the
+#             deploy. Without one of those knobs it does nothing; empty, they cover
+#             everything they are for.
+#     When:   The bot's «➡️ Оставить как есть и обновить» sets it to what its screen showed.
+#     Risk:   None of its own — it only ever makes a bypass smaller.
+#
+#   PHASE1_REUSE_STAMP=1
+#     What:   Lets a PHASE1_ONLY run rely on the Phase 1 stamp like a real deploy does:
+#             the tests of the same commit are not run again within PHASE1_STAMP_TTL,
+#             every other gate is.
+#     When:   The bot's «⬆️ Обновить бота»: a plan after a finding was fixed.
+#     Risk:   As for the stamp itself (docs/deployment.md «The Phase 1 stamp»).
+#
 #   DEPLOY_REF=<tag|main|sha>   (relay only; default: the newest release tag)
 #     What:   The revision a RELAY deploys (docs/relay.md, "Which revision a relay
 #             deploys"). Unset: the newest release tag vX.Y[.Z[.W]], by the rule the
@@ -322,12 +338,13 @@ ROLLBACK_ARCHIVE="${ROLLBACK_ARCHIVE:-}"
 ROLLBACK_LIST="${ROLLBACK_LIST:-0}"
 DEPLOY_ROLLBACK="${DEPLOY_ROLLBACK:-0}"
 # The Phase 1 stamp (run_checkout_tests, docs/deployment.md «The Phase 1 stamp»): a
-# fully green PHASE1_ONLY run writes it; a real deploy of the same commit, constraints,
-# python and role within PHASE1_STAMP_TTL seconds skips the test gate. FORCE_TESTS=1
-# always runs it.
+# PHASE1_ONLY run whose tests passed writes it; a real deploy of the same commit,
+# constraints, python and role within PHASE1_STAMP_TTL seconds skips the test gate —
+# and so does a PHASE1_ONLY run with PHASE1_REUSE_STAMP=1. FORCE_TESTS=1 always runs it.
 # Test fence: under DEPLOY_SELFTEST=1 an unset path never exists (the suite runs as
 # root on the host, next to the real stamp); a suite sets its own.
 FORCE_TESTS="${FORCE_TESTS:-0}"
+PHASE1_REUSE_STAMP="${PHASE1_REUSE_STAMP:-0}"
 case "${DEPLOY_SELFTEST:-0}" in
   1) PHASE1_STAMP="${PHASE1_STAMP:-/nonexistent/vpn-bot-selftest/phase1-ok}" ;;
   *) PHASE1_STAMP="${PHASE1_STAMP:-/var/lib/vpn-bot-deploy/phase1-ok}" ;;
@@ -646,6 +663,7 @@ OUT_OF_REPO_HELPERS=(
   # .env. Run by the launcher's unit like every mode helper — `required` on main: the screen is
   # on every main host. A relay has no wizard.
   "scripts/wizard/vpn-bot-wizard-settings|/usr/local/sbin/vpn-bot-wizard-settings|required"
+  "scripts/wizard/vpn-bot-wizard-drift|/usr/local/sbin/vpn-bot-wizard-drift|required"
   # «🌐 Смена домена» (docs/domain-change.md): the host's part of a domain change (the
   # certificate through vpn-bot-cert, REALITY serverNames, nginx's server_name, .env; the
   # bot's DNS and relays through the wizard's asks). Run by the launcher's unit like every
@@ -1186,7 +1204,7 @@ CRASH_JOURNAL_LINES="${CRASH_JOURNAL_LINES:-40}"
 # --------------------------------------------------------------------------- #
 log()  { printf '[deploy] %s\n' "$*"; }
 warn() { printf '[deploy][WARN] %s\n' "$*" >&2; }
-die()  { printf '[deploy][FAIL] %s\n' "$*" >&2; deploy_result_failed >&2; exit 1; }
+die()  { printf '[deploy][FAIL] %s\n' "$*" >&2; deploy_stop_of_die "$*" >&2; deploy_result_failed >&2; exit 1; }
 
 # --------------------------------------------------------------------------- #
 # Step and result markers (docs/deployment.md «Step and result markers»)
@@ -1198,6 +1216,7 @@ die()  { printf '[deploy][FAIL] %s\n' "$*" >&2; deploy_result_failed >&2; exit 1
 #   [deploy:warn <code>] <text>                          DEPLOY OK with a finding to show
 #                                                        (upstream_preexisting, flaky_tests,
 #                                                        tests_unlimited)
+#   [deploy:stop <code>] {"file","hash","text",…}        what stopped it (below)
 #   [deploy:result ok|noop]                              green / nothing to deploy
 #   [deploy:result failed step=<name> reason=<class>]    why it stopped
 # Readers: the relay agent's `update` (scripts/vpn-relay-agent) and the setup wizard's
@@ -1243,6 +1262,128 @@ step() {
 step_skip() { printf '[deploy:skip %s] %s\n' "$1" "$2"; }
 deploy_warn_marker() { printf '[deploy:warn %s] %s\n' "$1" "$2"; }
 
+# --------------------------------------------------------------------------- #
+# Stops — what stopped a deploy before any change (docs/deployment.md «Stops»)
+# --------------------------------------------------------------------------- #
+# One line per finding, never translated:
+#   [deploy:stop <code>] {"file": …, "hash": …, "text": …, "host": […], "repo": […]}
+#     file  what it is about ("" = nothing of the host)
+#     hash  the first 16 hex of a sha256 of the finding: the same finding has the same
+#           hash, a changed one another (DRIFT_ACCEPTED below)
+#     text  one line for a person, English, without secrets
+#     host / repo  up to three lines each: what is on the host, what the repo has
+# and, for a file that differs, its whole diff (without secrets):
+#   [deploy:diff <code> <hash>] <file>
+#   | <a line of the diff>
+#   [deploy:diff end]
+# PHASE1_ONLY=1 prints EVERY stop of the checks and goes on (a real deploy stops on the
+# first). The codes are a closed set (tests/test_deploy_stops.py compares it with the bot's
+# texts); a die before Phase 2 names its code in STOP="<code> [<file>]" right before the
+# call. The reasons that say it all by themselves (busy, fetch, dns, egress, no_venv,
+# tests, tests_oom) have no stop line.
+# shellcheck disable=SC2034  # read by the tests and the bot's parity check, not here
+DEPLOY_STOP_CODES=(
+  not_root node_role deploy_args tools_missing app_dir tmp_files dirty_tree branch_held
+  venv_missing disk_space repo_file log_dir env_optimize env_model env_ports model_switch
+  nonroot_setup unit_invalid unit_hardening sudoers unit_drift hy2_auth_unit
+  config_xray config_awg config_hysteria config_unreadable
+  host_file host_mask host_file_legacy ssh_config ssh_port
+  host_check host_beaten host_mismatch host_latent host_effect ufw_plan ufw_listener
+  rollback_archive rollback_refused relay_release relay_ruleset relay_backup other
+)
+DEPLOY_STOPS=0       # stop lines printed so far
+DRIFT_HASH=""; DRIFT_HOST="[]"; DRIFT_REPO="[]"; DRIFT_DIFF=""   # drift_sides' answer
+
+# Which finding a bypass knob (ALLOW_*) covers: DRIFT_ACCEPTED="<code>:<hash>,…" makes an
+# ALLOW_* knob cover exactly these findings — another one, or one that changed since it
+# was shown, still stops the deploy. Empty: the knob covers everything it is for.
+DRIFT_ACCEPTED="${DRIFT_ACCEPTED:-}"
+
+# Is the finding $1 (code) $2 (hash) let through by the knob whose value is $3?
+drift_allowed() {
+  [[ "$3" == "1" ]] || return 1
+  [[ -z "$DRIFT_ACCEPTED" || ",${DRIFT_ACCEPTED}," == *",${1}:${2},"* ]]
+}
+
+# Secrets out of a line: a secret-named field's value, long hex, 32 bytes in base64.
+stop_redact() {
+  LC_ALL=C sed -E \
+    -e 's/([A-Za-z0-9_]*([Tt]oken|TOKEN|[Pp]assword|PASSWORD|[Ss]ecret|SECRET|[Pp]rivate_?[Kk]ey|PRIVATE_KEY|API_KEY)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?)[^][:space:],;"'"'"'}]+/\1***/g' \
+    -e 's/[0-9a-fA-F]{32,}/***/g' -e 's/[A-Za-z0-9+/_-]{43}=/***/g'
+}
+
+# $1 as a JSON string: one line, no control characters, at most $2 (300) bytes.
+json_str() {
+  local v
+  v="$(printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr -d '\000-\037\177' | stop_redact)"
+  v="${v:0:${2:-300}}"
+  v="${v//\\/\\\\}"; v="${v//\"/\\\"}"
+  printf '"%s"' "$v"
+}
+
+stop_hash() { printf '%s\n' "$@" | sha256sum | cut -c1-16; }
+
+# One stop line. $1 code, $2 file, $3 text[, $4 hash][, $5 host, $6 repo: JSON lists].
+deploy_stop() {
+  local hash="${4:-}"
+  [[ -n "$hash" ]] || hash="$(stop_hash "$1" "$2" "$3")"
+  DEPLOY_STOPS=$(( DEPLOY_STOPS + 1 ))
+  printf '[deploy:stop %s] {"file":%s,"hash":"%s","text":%s,"host":%s,"repo":%s}\n' \
+    "$1" "$(json_str "$2")" "$hash" "$(json_str "$3")" "${5:-[]}" "${6:-[]}"
+}
+
+# die's own: a deploy that stops before Phase 2 names the code of its caller's STOP. A
+# reason that says it all has none, nor a die after a stop line of its own.
+deploy_stop_of_die() {
+  (( DEPLOY_RESULT_DONE == 0 )) || return 0
+  case "${PHASE:-preflight}" in preflight) ;; *) return 0 ;; esac
+  if [[ -z "${STOP:-}" ]]; then
+    (( DEPLOY_STOPS == 0 )) || return 0
+    case "$(deploy_fail_reason)" in preflight|checks) ;; *) return 0 ;; esac
+  fi
+  local code="${STOP:-other}"
+  deploy_stop "${code%% *}" "$( [[ "$code" == *' '* ]] && printf '%s' "${code#* }" )" "$1"
+}
+
+# A gate of the checks said no. PHASE1_ONLY=1: the stop line, a warning, and on to the
+# next check; a real deploy: the stop line and die with the same message.
+phase1_stop() {   # $1 code, $2 file, $3 message[, $4 hash, $5 host, $6 repo]
+  deploy_stop "$@"
+  phase1_stop_end "$1${2:+ $2}" "$3"
+}
+# The same for a gate that printed the stop lines of its findings itself.
+phase1_stop_end() {   # $1 what (the report's word), $2 message
+  phase1_would_stop "$1"
+  if [[ "$PHASE1_ONLY" == "1" ]]; then
+    warn "$2"
+    warn "PHASE1_ONLY=1: reported, not fatal in inspection mode — a real deploy stops here"
+    return 0
+  fi
+  die "$2"
+}
+
+# The two sides of a file that differs, through the checkout's deploy/drift-report.py:
+# sets DRIFT_HASH, DRIFT_HOST, DRIFT_REPO (JSON lists of their changed lines) and
+# DRIFT_DIFF (the redacted diff). $1 code, $2 the file's name for the report, $3 the host's
+# copy, $4 the repo's. A checkout without the tool: the hash alone.
+drift_sides() {
+  local tool="${WT:-$APP_DIR}/deploy/drift-report.py" out=""
+  DRIFT_HOST="[]"; DRIFT_REPO="[]"; DRIFT_DIFF=""
+  DRIFT_HASH="$( { printf '%s\n%s\n' "$1" "$2"; cat -- "$3" || true; printf '\n--\n'; cat -- "$4" || true; } 2>/dev/null | sha256sum | cut -c1-16)"
+  [[ -f "$tool" ]] || return 0
+  out="$(python3 -I "$tool" files "$3" "$4" 2>/dev/null)" || return 0
+  { IFS= read -r DRIFT_HOST; IFS= read -r DRIFT_REPO; IFS= read -r -d '' DRIFT_DIFF || true; } <<< "$out"
+  [[ "$DRIFT_HOST" == "["*"]" && "$DRIFT_REPO" == "["*"]" ]] || { DRIFT_HOST="[]"; DRIFT_REPO="[]"; DRIFT_DIFF=""; }
+}
+
+# The whole diff of a finding, for the caller's file. $1 code, $2 hash, $3 file, $4 diff.
+deploy_stop_diff() {
+  [[ -n "$4" ]] || return 0
+  printf '[deploy:diff %s %s] %s\n' "$1" "$2" "$3"
+  printf '%s\n' "$4" | sed 's/^/| /'
+  printf '[deploy:diff end]\n'
+}
+
 # The reason=<class> of a failure now: an explicit DEPLOY_FAIL_REASON, else a failure
 # while the rollback is armed (Phase 2), else the step (a die in `fetch` after the
 # fetch itself worked is a precondition: the fetch sets its own reason).
@@ -1284,6 +1425,11 @@ phase1_flaky_report() {
 if ! [[ "$HY2_AUTH_BIND_TIMEOUT" =~ ^(0|[1-9][0-9]*)$ ]]; then
   warn "HY2_AUTH_BIND_TIMEOUT='${HY2_AUTH_BIND_TIMEOUT}' is not a whole number of seconds — using the default 20"
   HY2_AUTH_BIND_TIMEOUT=20
+fi
+# What an ALLOW_* knob covers (Stops above): a list that does not parse covers nothing, so a
+# deploy that was given one stops here instead of guessing.
+if [[ -n "$DRIFT_ACCEPTED" && ! "$DRIFT_ACCEPTED" =~ ^[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}(,[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}){0,31}$ ]]; then
+  STOP="deploy_args" die "DRIFT_ACCEPTED is not a list of <code>:<16 hex> — nothing was changed"
 fi
 # The same for the stamp's lifetime (0 = never use a stamp).
 if ! [[ "$PHASE1_STAMP_TTL" =~ ^(0|[1-9][0-9]{0,6})$ ]]; then
@@ -1461,7 +1607,7 @@ rollback_now() {
 require_tools() {
   local t missing=()
   for t in "$@"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
-  [[ ${#missing[@]} -eq 0 ]] || die "missing required tools: ${missing[*]}"
+  [[ ${#missing[@]} -eq 0 ]] || STOP="tools_missing" die "missing required tools: ${missing[*]}"
 }
 
 # Free bytes on the filesystem holding $1.
@@ -2633,7 +2779,7 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
 # never a stop. PHASE1_ONLY=1 reports the legacy and ssh drift instead of stopping,
 # like the other drift gates. Fills MH_ROWS for the report.
 managed_host_phase1() {
-  local root="${1%/}" row dst src class state mode owner detail cand msg rc line refs t
+  local root="${1%/}" row dst src class state mode owner detail cand msg rc line refs t blocked=0
   local -a fail=() ssh_drift=() legacy_bad=() retired=() todo=()
   mh_candidate_dir_init
   mh_pristine_prepare
@@ -2664,11 +2810,12 @@ managed_host_phase1() {
           printf '%s\n' "$refs" | sed 's/^/      /' >&2
           fail+=("${dst}: retired, but still named by the line(s) above — remove the reference first, or drop the absent entry")
         fi ;;
-      gate-unit-mismatch) fail+=("${dst}: ${detail}") ;;
-      cannot-render|mask-conflict)
-        if [[ "$PHASE1_ONLY" != "1" ]]; then fail+=("${dst}: ${detail}"); else phase1_would_stop "host file ${dst}"; fi ;;
+      gate-unit-mismatch|cannot-render) fail+=("${dst}: ${detail}") ;;
+      mask-conflict)
+        deploy_stop host_mask "$dst" "$detail"
+        blocked=$(( blocked + 1 )) ;;
       legacy-drift)
-        legacy_bad+=("$dst")
+        legacy_bad+=("${dst}|${src}")
         t="$(mh_opt "$(mh_entry_opts "$dst")" legacy)"
         mh_show_diff "$t" "$src" ;;
       absent|drift|rename)
@@ -2678,7 +2825,7 @@ managed_host_phase1() {
         elif [[ "$state" == "drift" ]]; then mh_show_diff "$dst" "$src"; fi
         log "  would install/update: ${dst} ($(mh_short_diff "$state" "$dst" "$src"))"
         # A migration step of a render=ssh-port file is not a hand edit: no knob.
-        if [[ "$class" == "ssh" && "$state" == "drift" && -z "${MH_SSH_STEP[$dst]:-}" ]]; then ssh_drift+=("$dst"); fi
+        if [[ "$class" == "ssh" && "$state" == "drift" && -z "${MH_SSH_STEP[$dst]:-}" ]]; then ssh_drift+=("${dst}|${src}"); fi
         if cand="$(mh_candidate "$src" "$dst" "$mode")"; then
           todo+=("${class}|${cand}|${dst}")
         else
@@ -2698,39 +2845,50 @@ managed_host_phase1() {
     (( rc == 0 )) || fail+=("${dst} (${class}): the validator refused the repo candidate — see above")
   done
 
-  if (( ${#fail[@]} > 0 )); then
-    for t in "${fail[@]}"; do warn "  ${t}"; done
-    die "host files: Phase 1 refused ${#fail[@]} entr(y/ies) (above) — nothing was changed"
+  if (( ${#fail[@]} + blocked > 0 )); then
+    for t in "${fail[@]}"; do
+      warn "  ${t}"
+      deploy_stop host_file "${t%%[: ]*}" "$t"
+    done
+    phase1_stop_end "host files" "host files: Phase 1 refused $(( ${#fail[@]} + blocked )) entr(y/ies) (above) — nothing was changed"
   fi
 
   if (( ${#legacy_bad[@]} > 0 )); then
-    warn "host files with a legacy name whose content differs from the repo (diff above): ${legacy_bad[*]}"
+    warn "host files with a legacy name whose content differs from the repo (diff above): ${legacy_bad[*]%%|*}"
     warn "  deploy.sh will not merge two different drop-ins: decide which is right, make the repo"
     warn "  copy say so, and remove the legacy file by hand."
-    if [[ "$ALLOW_UNIT_DRIFT" == "1" ]]; then
+    rc=0
+    for t in "${legacy_bad[@]}"; do
+      dst="${t%%|*}"; src="${t#*|}"; t="$(mh_opt "$(mh_entry_opts "$dst")" legacy)"
+      drift_sides host_file_legacy "$t" "$t" "$src"
+      drift_allowed host_file_legacy "$DRIFT_HASH" "$ALLOW_UNIT_DRIFT" && continue
+      rc=1
+      deploy_stop host_file_legacy "$t" "the old name of ${dst} holds other settings than the repo's file" "$DRIFT_HASH" "$DRIFT_HOST" "$DRIFT_REPO"
+      deploy_stop_diff host_file_legacy "$DRIFT_HASH" "$t" "$DRIFT_DIFF"
+    done
+    if (( rc == 0 )); then
       warn "ALLOW_UNIT_DRIFT=1: continuing — those entries are left exactly as they are"
-    elif [[ "$PHASE1_ONLY" == "1" ]]; then
-      phase1_would_stop "host file legacy drift"
-      warn "PHASE1_ONLY=1: reported, not fatal in inspection mode"
     else
-      die "host file legacy drift (set ALLOW_UNIT_DRIFT=1 to deploy anyway and leave it as it is)"
+      phase1_stop_end "host file legacy drift" "host file legacy drift (set ALLOW_UNIT_DRIFT=1 to deploy anyway and leave it as it is)"
     fi
   fi
 
   if (( ${#ssh_drift[@]} > 0 )); then
     if [[ "$ALLOW_SSH_CHANGE" == "1" ]]; then
-      warn "ALLOW_SSH_CHANGE=1: Phase 2 WILL change the ssh configuration: ${ssh_drift[*]}"
+      warn "ALLOW_SSH_CHANGE=1: Phase 2 WILL change the ssh configuration: ${ssh_drift[*]%%|*}"
       warn "  keep a SECOND ssh session open until the deploy reports OK (lockout risk)"
-    elif [[ "$PHASE1_ONLY" == "1" ]]; then
-      phase1_would_stop "ssh configuration drift"
-      warn "ssh configuration differs from the repo (diff above): ${ssh_drift[*]}"
-      warn "  a real deploy refuses this without ALLOW_SSH_CHANGE=1 (not fatal in inspection mode)"
     else
-      warn "ssh configuration differs from the repo (diff above): ${ssh_drift[*]}"
+      warn "ssh configuration differs from the repo (diff above): ${ssh_drift[*]%%|*}"
       warn "  deploy.sh never changes sshd / ssh.socket configuration on its own — a bad one locks you out."
       warn "  host is right: copy the host file byte-for-byte into deploy/host/ssh/ and redeploy"
       warn "  repo is right: open a SECOND ssh session, then: sudo ALLOW_SSH_CHANGE=1 bash scripts/redeploy.sh"
-      die "ssh configuration drift — refusing to deploy without ALLOW_SSH_CHANGE=1; nothing was changed"
+      for t in "${ssh_drift[@]}"; do
+        dst="${t%%|*}"; src="${t#*|}"
+        drift_sides ssh_config "$dst" "$dst" "$src"
+        deploy_stop ssh_config "$dst" "the SSH settings of ${dst} are not the repo's" "$DRIFT_HASH" "$DRIFT_HOST" "$DRIFT_REPO"
+        deploy_stop_diff ssh_config "$DRIFT_HASH" "$dst" "$DRIFT_DIFF"
+      done
+      phase1_stop_end "ssh configuration drift" "ssh configuration drift — refusing to deploy without ALLOW_SSH_CHANGE=1; nothing was changed"
     fi
   fi
 }
@@ -2974,8 +3132,8 @@ ssh_port_phase1() {
   fi
   SSH_PORT_HELPER="${MH_CAND_DIR}/vpn-bot-ssh-port"
   cp "${root}/${SSH_PORT_HELPER_REL}" "$SSH_PORT_HELPER" \
-    || die "cannot copy ${root}/${SSH_PORT_HELPER_REL} into ${MH_CAND_DIR}; nothing was changed"
-  err="$(mktemp)" || die "cannot create a temporary file; nothing was changed"
+    || STOP="tmp_files ${MH_CAND_DIR}" die "cannot copy ${root}/${SSH_PORT_HELPER_REL} into ${MH_CAND_DIR}; nothing was changed"
+  err="$(mktemp)" || STOP="tmp_files ${TMPDIR:-/tmp}" die "cannot create a temporary file; nothing was changed"
   out="$(ssh_port_helper "$root" plan 2>"$err")" && rc=0 || rc=$?
   while IFS= read -r line; do
     if [[ -n "$line" ]]; then warn "  ssh port helper: ${line}"; fi
@@ -3000,12 +3158,8 @@ ssh_port_phase1() {
   if (( rc != 0 )); then
     SSH_PLAN_ACTION="refused"; SSH_PLAN_LISTEN=""
     SSH_PLAN_STATUS="ssh port: REFUSED — ${SSH_PLAN_ERROR:-the helper exited ${rc} (see above)}"
-    if [[ "$PHASE1_ONLY" == "1" ]]; then
-      phase1_would_stop "ssh port"
-      warn "${SSH_PLAN_STATUS} — a real deploy stops here (PHASE1_ONLY=1: not fatal)"
-      return 0
-    fi
-    die "${SSH_PLAN_STATUS} — nothing was changed"
+    phase1_stop ssh_port "$ENV_FILE" "${SSH_PLAN_STATUS} — nothing was changed"
+    return 0
   fi
   log "${SSH_PLAN_STATUS}"
   # A drift of a render=ssh-port file that is exactly the rendering of the ports ssh
@@ -3203,7 +3357,7 @@ ufw_plan_text() {
 # the UFW set). A refused plan, a host without ufw and a public listener that is neither
 # allowed nor declared closed stop here — before any mutation (PHASE1_ONLY=1: reported).
 ufw_phase1() {
-  local root="${1%/}" line
+  local root="${1%/}" line code=ufw_plan stops="$DEPLOY_STOPS"
   local -a fail=()
   [[ "${NODE_ROLE:-main}" == "main" ]] || return 0
   if [[ ! -f "${root}/${UFW_HELPER_REL}" ]]; then
@@ -3213,7 +3367,7 @@ ufw_phase1() {
   mh_candidate_dir_init
   UFW_HELPER="${MH_CAND_DIR}/vpn-bot-ufw-apply"
   cp "${root}/${UFW_HELPER_REL}" "$UFW_HELPER" \
-    || die "cannot copy ${root}/${UFW_HELPER_REL} into ${MH_CAND_DIR}; nothing was changed"
+    || STOP="tmp_files ${MH_CAND_DIR}" die "cannot copy ${root}/${UFW_HELPER_REL} into ${MH_CAND_DIR}; nothing was changed"
   UFW_PLAN_OUT="$(ufw_helper "$root" plan --ssh-ports "$SSH_PLAN_LISTEN" 2>&1)" && UFW_PLAN_RC=0 || UFW_PLAN_RC=$?
   log "UFW (scripts/vpn-bot-ufw-apply plan; docs/host-state.md#the-firewall-ufw):"
   while IFS= read -r line; do log "  ${line}"; done < <(ufw_plan_text "$UFW_PLAN_OUT")
@@ -3222,6 +3376,7 @@ ufw_phase1() {
   elif [[ "$(ufw_kv ufw "$UFW_PLAN_OUT")" != "present" || -n "$(ufw_kv error "$UFW_PLAN_OUT")" ]]; then
     fail+=("ufw: $(ufw_kv error "$UFW_PLAN_OUT") — the main server's firewall is managed by the repo")
   elif [[ "$(ufw_kv listeners "$UFW_PLAN_OUT")" == "fail" ]]; then
+    code=ufw_listener
     fail+=("ufw: a public listener is neither allowed by the set nor declared closed (the 'listener FAIL' lines above): declare it in deploy/host/ufw/extra.list ('main|closed <port>/<proto>|<why>'), allow it there, or stop it")
   elif [[ "$(ufw_kv listeners "$UFW_PLAN_OUT")" == "unknown" ]]; then
     warn "ufw: \`ss\` failed — the listeners are not checked"
@@ -3232,12 +3387,15 @@ ufw_phase1() {
   fi
   (( ${#fail[@]} > 0 )) || return 0
   for line in "${fail[@]}"; do warn "  ${line}"; done
-  if [[ "$PHASE1_ONLY" == "1" ]]; then
-    phase1_would_stop "ufw"
-    warn "PHASE1_ONLY=1: a real deploy stops here (not fatal in inspection mode)"
-    return 0
+  if [[ "$code" == ufw_listener ]]; then
+    # One stop per listener: `listener=FAIL|<proto>|<port>|<address>|<process and why>`.
+    while IFS= read -r line; do
+      [[ "$line" == "listener=FAIL|"* ]] || continue
+      deploy_stop ufw_listener "" "$(ufw_plan_text "$line")"
+    done <<< "$UFW_PLAN_OUT"
   fi
-  die "ufw: ${fail[0]} — nothing was changed"
+  (( DEPLOY_STOPS > stops )) || deploy_stop "$code" "" "${fail[0]}"
+  phase1_stop_end "ufw" "ufw: ${fail[0]} — nothing was changed"
 }
 
 # The Phase 1 report section.
@@ -4140,12 +4298,8 @@ host_invariants_phase1() {
   log "host invariants (scripts/vpn-bot-host-check --pre-install, role ${NODE_ROLE:-main}): the host as Phase 2 would leave it"
   host_invariants_run "$1" phase1
   if (( HC_RC >= 2 )); then
-    if [[ "$PHASE1_ONLY" == "1" ]]; then
-      phase1_would_stop "host invariants (not run)"
-      warn "host invariants: the check could not run (exit ${HC_RC}) — a real deploy stops here (PHASE1_ONLY=1: not fatal)"
-      return 0
-    fi
-    die "host invariants: the check could not run (exit ${HC_RC}, see above) — nothing was changed"
+    phase1_stop host_check "" "host invariants: the check could not run (exit ${HC_RC}, see above) — nothing was changed"
+    return 0
   fi
   for row in "${HC_ROWS[@]}"; do
     sev="$(hc_severity "$row")"
@@ -4165,6 +4319,7 @@ host_invariants_phase1() {
       n_fail=$(( n_fail + 1 ))
       fatal+=("pristine|${dst}")
       warn "  FAIL pristine ${dst} — the host check gave no effect proof for restoring its package default"
+      deploy_stop host_effect "$dst" "no proof that restoring the package default of ${dst} changes nothing"
     fi
   done < <(hc_pristine_restores)
   log "host invariants: $(hc_summary_text)"
@@ -4172,12 +4327,25 @@ host_invariants_phase1() {
   warn "host invariants: ${n_fail} FAIL finding(s) above — BEATEN, MISMATCH, LATENT on an sshd auth key, or a package default without its effect proof"
   warn "  a repo value that is not in effect is not deployed: fix the host (or the repo) and re-run;"
   warn "  a LATENT that is meant to stay goes into deploy/host/accepted-overrides.list (there is no knob)"
-  if [[ "$PHASE1_ONLY" == "1" ]]; then
-    phase1_would_stop "host invariants"
-    warn "PHASE1_ONLY=1: reported, not fatal in inspection mode — a real deploy stops here"
-  else
-    die "host invariants: ${n_fail} fatal finding(s) — nothing was changed$(hc_fatal_brief "${fatal[@]}")"
-  fi
+  for row in "${fatal[@]}"; do
+    [[ "$row" != "pristine|"* ]] || continue   # its stop line is above
+    host_invariant_stop "$row"
+  done
+  phase1_stop_end "host invariants" "host invariants: ${n_fail} fatal finding(s) — nothing was changed$(hc_fatal_brief "${fatal[@]}")"
+}
+
+# The stop line of one FAIL row, "VERDICT|family|key|path|text": the text names the family
+# and the key, `file` is the file the row is about (a BEATEN: the file that wins).
+host_invariant_stop() {
+  local v fam key path text code
+  IFS='|' read -r v fam key path text <<< "$1"
+  case "$v" in
+    BEATEN) code=host_beaten ;;
+    LATENT) code=host_latent ;;
+    *)      if [[ "$fam" == pristine ]]; then code=host_effect; else code=host_mismatch; fi ;;
+  esac
+  [[ "$path" != "-" ]] || path=""
+  deploy_stop "$code" "$path" "${fam} ${key}: ${text}"
 }
 
 # Phase 2, both roles, after the host files (and the role's unit) are installed. A
@@ -4334,7 +4502,7 @@ python_optimize_check() {
   local value
   value="$(env_val PYTHONOPTIMIZE)"
   [[ -z "$value" || "$value" =~ ^0+$ ]] && return 0
-  die "${ENV_FILE} has PYTHONOPTIMIZE=${value}: the bot, vpn-bot-subscription and hy2-auth refuse to start under python -O / PYTHONOPTIMIZE (asserts check their invariants, utils/optimize_guard.py). Remove that line from ${ENV_FILE} and re-run; nothing was changed."
+  phase1_stop env_optimize "$ENV_FILE" "${ENV_FILE} has PYTHONOPTIMIZE=${value}: the bot, vpn-bot-subscription and hy2-auth refuse to start under python -O / PYTHONOPTIMIZE (asserts check their invariants, utils/optimize_guard.py). Remove that line from ${ENV_FILE} and re-run; nothing was changed."
 }
 
 # The stricter .env reader for NODE_ROLE (and nothing on the main path): the sed
@@ -4365,7 +4533,7 @@ resolve_node_role() {
   case "$raw" in
     ""|main) NODE_ROLE="main" ;;
     relay)   NODE_ROLE="relay" ;;
-    *) die "NODE_ROLE='${raw}' in ${ENV_FILE} is not a known host role (main | relay) — refusing to deploy; nothing was changed" ;;
+    *) STOP="node_role ${ENV_FILE}" die "NODE_ROLE='${raw}' in ${ENV_FILE} is not a known host role (main | relay) — refusing to deploy; nothing was changed" ;;
   esac
 }
 
@@ -4384,13 +4552,13 @@ role_guard() {
     relay)
       for u in "$BOT_UNIT" "xray.service"; do
         if [[ "$(systemctl is-active "$u" 2>/dev/null || true)" == "active" ]]; then
-          die "NODE_ROLE=relay in ${ENV_FILE}, but ${u} is active on this host — this looks like the main server. Refusing to deploy a relay over it; nothing was changed"
+          STOP="node_role ${ENV_FILE}" die "NODE_ROLE=relay in ${ENV_FILE}, but ${u} is active on this host — this looks like the main server. Refusing to deploy a relay over it; nothing was changed"
         fi
       done
       ;;
     main)
       if [[ "$(systemctl is-active "$RELAY_UNIT" 2>/dev/null || true)" == "active" ]] && ! unit_exists "$BOT_UNIT"; then
-        die "${RELAY_UNIT} is active and ${BOT_UNIT} does not exist — this looks like a relay, but ${ENV_FILE} has no NODE_ROLE=relay (role resolved: main). Add NODE_ROLE=relay (deploy/relay/relay.env.example) and re-run; nothing was changed"
+        STOP="node_role ${ENV_FILE}" die "${RELAY_UNIT} is active and ${BOT_UNIT} does not exist — this looks like a relay, but ${ENV_FILE} has no NODE_ROLE=relay (role resolved: main). Add NODE_ROLE=relay (deploy/relay/relay.env.example) and re-run; nothing was changed"
       fi
       ;;
   esac
@@ -4780,15 +4948,15 @@ check_hardening_regression() {
   local old="$1" new="$2" k ov nv
   for k in NoNewPrivileges PrivateTmp; do
     ov=$(bool_rank "$(unit_val "$old" "$k")"); nv=$(bool_rank "$(unit_val "$new" "$k")")
-    (( nv < ov )) && die "hardening regression: $k lowered ($(unit_val "$old" "$k" || true) -> $(unit_val "$new" "$k" || true))"
+    (( nv < ov )) && phase1_stop unit_hardening deploy/vpn-bot.service "hardening regression: $k lowered ($(unit_val "$old" "$k" || true) -> $(unit_val "$new" "$k" || true))"
   done
   ov=$(ps_rank "$(unit_val "$old" ProtectSystem)"); nv=$(ps_rank "$(unit_val "$new" ProtectSystem)")
-  (( nv < ov )) && die "hardening regression: ProtectSystem lowered ($(unit_val "$old" ProtectSystem) -> $(unit_val "$new" ProtectSystem))"
+  (( nv < ov )) && phase1_stop unit_hardening deploy/vpn-bot.service "hardening regression: ProtectSystem lowered ($(unit_val "$old" ProtectSystem) -> $(unit_val "$new" ProtectSystem))"
   local new_ps_rank="$nv"
   ov=$(ph_rank "$(unit_val "$old" ProtectHome)"); nv=$(ph_rank "$(unit_val "$new" ProtectHome)")
-  (( nv < ov )) && die "hardening regression: ProtectHome lowered ($(unit_val "$old" ProtectHome) -> $(unit_val "$new" ProtectHome))"
+  (( nv < ov )) && phase1_stop unit_hardening deploy/vpn-bot.service "hardening regression: ProtectHome lowered ($(unit_val "$old" ProtectHome) -> $(unit_val "$new" ProtectHome))"
   if unit_has "$old" ReadWritePaths && (( new_ps_rank == 3 )) && ! unit_has "$new" ReadWritePaths; then
-    die "hardening regression: ReadWritePaths removed while ProtectSystem=strict"
+    phase1_stop unit_hardening deploy/vpn-bot.service "hardening regression: ReadWritePaths removed while ProtectSystem=strict"
   fi
   return 0
 }
@@ -4859,7 +5027,7 @@ check_sudoers_dir() {
     if [[ "$base" == *.* || "$base" == *"~" ]]; then inert="yes"; fi
     log "validating sudoers file ${f} (inert=${inert})"
     if ! visudo -cf "$f" >/dev/null 2>&1; then
-      if [[ "$inert" == "no" ]]; then die "${f} fails visudo -c"
+      if [[ "$inert" == "no" ]]; then phase1_stop sudoers "$f" "${f} fails visudo -c"
       else warn "${f} fails visudo -c (inert: sudo ignores this name)"; fi
     fi
     active="$(grep -vE '^[[:space:]]*[#;]' "$f" 2>/dev/null || true)"
@@ -4871,13 +5039,13 @@ check_sudoers_dir() {
         warn "${f} contains a NOPASSWD: ALL grant (currently inert)"
       elif [[ -n "$hits" ]]; then
         printf '%s\n' "$hits" | sed 's/^/    /' >&2
-        die "${f} gives a project service user (${SUDOERS_SERVICE_USERS[*]}) NOPASSWD: ALL (above) — remove that grant"
+        phase1_stop sudoers "$f" "${f} gives a project service user (${SUDOERS_SERVICE_USERS[*]}) NOPASSWD: ALL (above) — remove that grant"
       else
         warn "${f} contains a NOPASSWD: ALL grant for an account that is not a service user of the project — the operator's decision, not fatal (Z08-021)"
       fi
     fi
     if printf '%s\n' "$active" | grep -E "$shell_re" >/dev/null; then
-      if [[ "$inert" == "no" ]]; then die "${f} grants a generic shell / interpreter command"
+      if [[ "$inert" == "no" ]]; then phase1_stop sudoers "$f" "${f} grants a generic shell / interpreter command"
       else warn "${f} grants a generic shell / interpreter command (currently inert)"; fi
     fi
     if [[ "$inert" == "yes" ]]; then
@@ -5344,15 +5512,12 @@ hy2_auth_unit_phase1() {
     log "hy2-auth unit ${HY2_AUTH_UNIT_DST}: $(hy2_auth_unit_state_text)"
     return 0
   fi
-  [[ -f "$src" ]] || die "the checkout has no ${HY2_AUTH_UNIT_SRC} — the hy2-auth unit cannot be installed; nothing was changed"
+  [[ -f "$src" ]] || STOP="repo_file ${HY2_AUTH_UNIT_SRC}" die "the checkout has no ${HY2_AUTH_UNIT_SRC} — the hy2-auth unit cannot be installed; nothing was changed"
   if [[ -L "$HY2_AUTH_UNIT_DST" ]]; then
     # A mask (-> /dev/null) or a link elsewhere is a decision somebody made by hand.
-    if [[ "$PHASE1_ONLY" == "1" ]]; then
-      phase1_would_stop "hy2-auth unit"
-      warn "hy2-auth unit ${HY2_AUTH_UNIT_DST} is a symlink (-> $(readlink "$HY2_AUTH_UNIT_DST")) — a real deploy stops here"
-      HY2_AUTH_UNIT_STATE="symlink"; return 0
-    fi
-    die "hy2-auth unit ${HY2_AUTH_UNIT_DST} is a symlink (-> $(readlink "$HY2_AUTH_UNIT_DST")), not a unit file — the deploy does not replace it; nothing was changed"
+    HY2_AUTH_UNIT_STATE="symlink"
+    phase1_stop hy2_auth_unit "$HY2_AUTH_UNIT_DST" "hy2-auth unit ${HY2_AUTH_UNIT_DST} is a symlink (-> $(readlink "$HY2_AUTH_UNIT_DST")), not a unit file — the deploy does not replace it; nothing was changed"
+    return 0
   fi
   if [[ ! -e "$HY2_AUTH_UNIT_DST" ]]; then HY2_AUTH_UNIT_STATE="absent"
   elif cmp -s "$src" "$HY2_AUTH_UNIT_DST"; then HY2_AUTH_UNIT_STATE="synced"
@@ -5362,12 +5527,8 @@ hy2_auth_unit_phase1() {
   [[ "$HY2_AUTH_UNIT_STATE" != "synced" ]] || return 0
   out="$(mh_validate_unit "$src" "$HY2_AUTH_UNIT_DST")" && rc=0 || rc=$?
   [[ -z "$out" ]] || printf '%s\n' "$out" | sed 's/^/      /'
-  if (( rc != 0 )); then
-    [[ "$PHASE1_ONLY" == "1" ]] \
-      || die "systemd-analyze verify refuses ${HY2_AUTH_UNIT_SRC} (above) — the hy2-auth unit is not installed; nothing was changed"
-    phase1_would_stop "hy2-auth unit"
-    warn "systemd-analyze verify refuses ${HY2_AUTH_UNIT_SRC} (above) — a real deploy stops here"
-  fi
+  (( rc == 0 )) \
+    || phase1_stop unit_invalid "$HY2_AUTH_UNIT_SRC" "systemd-analyze verify refuses ${HY2_AUTH_UNIT_SRC} (above) — the hy2-auth unit is not installed; nothing was changed"
   return 0
 }
 
@@ -5720,24 +5881,24 @@ rollback_refusal_text() {
 version_rollback_resolve() {
   local name="$ROLLBACK_ARCHIVE" listing member
   [[ "$name" =~ ^backup-[0-9a-f]{7,40}-[0-9]{8}T[0-9]{6}\.tar\.gz$ ]] \
-    || die "ROLLBACK_ARCHIVE='${name}' is not the name of a deploy backup (backup-<tag>-<YYYYmmddTHHMMSS>.tar.gz in ${BACKUP_DIR}); nothing was changed"
+    || STOP="rollback_archive ${BACKUP_DIR}" die "ROLLBACK_ARCHIVE='${name}' is not the name of a deploy backup (backup-<tag>-<YYYYmmddTHHMMSS>.tar.gz in ${BACKUP_DIR}); nothing was changed"
   RB_ARCHIVE="${BACKUP_DIR%/}/${name}"
   [[ -f "$RB_ARCHIVE" && ! -L "$RB_ARCHIVE" ]] \
-    || die "no deploy backup ${RB_ARCHIVE} (rotated away?) — nothing was changed"
+    || STOP="rollback_archive ${RB_ARCHIVE}" die "no deploy backup ${RB_ARCHIVE} (rotated away?) — nothing was changed"
   listing="$(tar -tzf "$RB_ARCHIVE" 2>/dev/null)" \
-    || die "${RB_ARCHIVE} is not a readable tar.gz — nothing was changed"
+    || STOP="rollback_archive ${RB_ARCHIVE}" die "${RB_ARCHIVE} is not a readable tar.gz — nothing was changed"
   backup_facts "$RB_ARCHIVE"
   RB_LIVE_SCHEMA="$(schema_version)"
   rollback_verdict "$RB_LIVE_SCHEMA"
-  [[ "$RB_VERDICT" == "yes" ]] || die "version rollback refused: $(rollback_refusal_text); nothing was changed"
+  [[ "$RB_VERDICT" == "yes" ]] || STOP="rollback_refused ${RB_ARCHIVE}" die "version rollback refused: $(rollback_refusal_text); nothing was changed"
   RB_SHA="$BK_SHA"
   member="./${SYSTEM_UNIT#/}"
   printf '%s\n' "$listing" | grep -Fx "$member" >/dev/null \
-    || die "${RB_ARCHIVE} holds no ${SYSTEM_UNIT} — not a deploy backup of this host; nothing was changed"
+    || STOP="rollback_archive ${RB_ARCHIVE}" die "${RB_ARCHIVE} holds no ${SYSTEM_UNIT} — not a deploy backup of this host; nothing was changed"
   if [[ "$RB_DB" == "restore" ]]; then
     member="./${DB_PATH#/}"
     printf '%s\n' "$listing" | grep -Fx "$member" >/dev/null \
-      || die "${RB_ARCHIVE} holds no ${DB_PATH} although the DB must go back (schema ${RB_LIVE_SCHEMA} -> ${RB_CODE_SCHEMA}); nothing was changed"
+      || STOP="rollback_archive ${RB_ARCHIVE}" die "${RB_ARCHIVE} holds no ${DB_PATH} although the DB must go back (schema ${RB_LIVE_SCHEMA} -> ${RB_CODE_SCHEMA}); nothing was changed"
   fi
   TAG="$(git rev-parse --short "$RB_SHA")"
   return 0
@@ -5817,16 +5978,16 @@ version_rollback_phase1() {
   BRANCH_BEFORE="$(current_branch)"
   BRANCH_BLOCKER="$(branch_blocker)"
   [[ -z "$BRANCH_BLOCKER" ]] \
-    || die "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — the rollback cannot put the live tree on it; nothing was changed"
+    || STOP="branch_held ${BRANCH_BLOCKER}" die "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — the rollback cannot put the live tree on it; nothing was changed"
   refuse_dirty_tree
-  [[ -x "${VENV}/bin/python" ]] || die "prod venv missing at ${VENV}"
+  [[ -x "${VENV}/bin/python" ]] || STOP="venv_missing ${VENV}" die "prod venv missing at ${VENV}"
   need_app=$(( 1073741824 + $(du -sb "$VENV" | awk '{print $1}') ))
   avail_app=$(fs_avail_bytes "$APP_DIR")
-  (( avail_app > need_app )) || die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
+  (( avail_app > need_app )) || STOP="disk_space ${APP_DIR}" die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
   avail_bak=$(fs_avail_bytes "$BACKUP_DIR")
-  (( avail_bak > 1073741824 )) || die "insufficient space on ${BACKUP_DIR} FS: need >1GiB, have $((avail_bak/1024/1024))MiB"
+  (( avail_bak > 1073741824 )) || STOP="disk_space ${BACKUP_DIR}" die "insufficient space on ${BACKUP_DIR} FS: need >1GiB, have $((avail_bak/1024/1024))MiB"
   LOG_DIR="$(env_val LOG_DIR)"; [[ -n "$LOG_DIR" ]] || LOG_DIR="/opt/vpn-service/logs"
-  [[ -d "$LOG_DIR" ]] || die "LOG_DIR ${LOG_DIR} does not exist — the post-start log scan would read nothing"
+  [[ -d "$LOG_DIR" ]] || STOP="log_dir ${LOG_DIR}" die "LOG_DIR ${LOG_DIR} does not exist — the post-start log scan would read nothing"
   BOT_LOG="${LOG_DIR}/bot.log"
 
   step tests
@@ -5834,14 +5995,14 @@ version_rollback_phase1() {
   step checks
   # The privilege model: the archive's unit is the one the target ran with.
   unit_copy="$(version_rollback_unit_copy)"
-  [[ -n "$unit_copy" ]] || die "cannot read the unit from the backup ${RB_ARCHIVE} (${SYSTEM_UNIT}); nothing was changed"
+  [[ -n "$unit_copy" ]] || STOP="rollback_archive ${RB_ARCHIVE}" die "cannot read the unit from the backup ${RB_ARCHIVE} (${SYSTEM_UNIT}); nothing was changed"
   archive_user="$(unit_val "$unit_copy" User)"; [[ -n "$archive_user" ]] || archive_user="root"
   INSTALLED_USER="$(unit_val "$SYSTEM_UNIT" User)"; [[ -n "$INSTALLED_USER" ]] || INSTALLED_USER="root"
   INCOMING_USER="$archive_user"
   if [[ "$INCOMING_USER" == "root" ]]; then MODE="api-root"; else MODE="helper-nonroot"; fi
   if [[ "$INSTALLED_USER" != "$INCOMING_USER" && "$ALLOW_MODEL_SWITCH" != "1" ]]; then
     rm -rf "${unit_copy%/"${SYSTEM_UNIT#/}"}"
-    die "the backup's ${SYSTEM_UNIT} runs as User=${INCOMING_USER}, the installed one as User=${INSTALLED_USER} — a model switch is not a rollback; nothing was changed"
+    STOP="model_switch ${RB_ARCHIVE}" die "the backup's ${SYSTEM_UNIT} runs as User=${INCOMING_USER}, the installed one as User=${INSTALLED_USER} — a model switch is not a rollback; nothing was changed"
   fi
   resolve_backend_units
   HY2_AUTH_UNIT_DST="${SYSTEMD_UNIT_DIR}/${HY2_AUTH_SERVICE_NAME_V:-$HY2_AUTH_DEFAULT_NAME}.service"
@@ -6196,7 +6357,7 @@ settings_env_phase1() {
     pub="$(env_val SUBSCRIPTION_PUBLIC_PORT)"
     bind="$(env_or SUBSCRIPTION_BIND_PORT 8445)"
     if [[ "$pub" =~ ^[0-9]{1,5}$ && "$bind" =~ ^[0-9]{1,5}$ ]] && (( 10#$pub != 0 && 10#$pub == 10#$bind )); then
-      die "${ENV_FILE}: SUBSCRIPTION_PUBLIC_PORT=${pub} is also SUBSCRIPTION_BIND_PORT: vpn-bot-subscription refuses to start on it (its public listener binds every interface, loopback included). Give the public listener another port (or 0 to turn it off) and re-run; nothing was changed."
+      phase1_stop env_ports "$ENV_FILE" "${ENV_FILE}: SUBSCRIPTION_PUBLIC_PORT=${pub} is also SUBSCRIPTION_BIND_PORT: vpn-bot-subscription refuses to start on it (its public listener binds every interface, loopback included). Give the public listener another port (or 0 to turn it off) and re-run; nothing was changed."
     fi
   fi
   return 0
@@ -6458,7 +6619,7 @@ constraints_stamp() {
   # still yield a well-formed stamp — silently one that ignores half the pins.
   # Fail loudly instead; a wrong stamp means testing against the wrong deps.
   for f in "$wt/constraints-hashed.txt" "$wt/constraints-dev-hashed.txt"; do
-    [[ -r "$f" ]] || die "constraints file not readable: ${f} — cannot compute the test venv stamp"
+    [[ -r "$f" ]] || STOP="repo_file ${f#"$wt"/}" die "constraints file not readable: ${f} — cannot compute the test venv stamp"
   done
   cat "$wt/constraints-hashed.txt" "$wt/constraints-dev-hashed.txt" | sha256sum | awk '{print $1}'
 }
@@ -6829,20 +6990,23 @@ fetch_origin_main() {
   # Phase 2 checks the tree out as local main, which is wrong while another worktree has
   # main (branch_blocker). A real deploy stops here, before any mutation; PHASE1_ONLY
   # reports it.
-  [[ -z "$BRANCH_BLOCKER" ]] || phase1_would_stop "branch ${DEPLOY_BRANCH}"
-  if [[ -n "$BRANCH_BLOCKER" && "$PHASE1_ONLY" != "1" ]]; then
-    die "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — Phase 2 could not put the live tree on it; remove that worktree first"
+  if [[ -n "$BRANCH_BLOCKER" ]]; then
+    phase1_stop branch_held "$BRANCH_BLOCKER" "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — Phase 2 could not put the live tree on it; remove that worktree first"
   fi
 }
 
 # A deploy never discards local changes to tracked files: Phase 2's checkout would
 # (it is forced). Both roles, before any mutation.
 refuse_dirty_tree() {
-  local dirty
+  local dirty n
   dirty="$(git status --porcelain)"
   if [[ -n "$dirty" ]]; then
     warn "working tree is not clean:"; printf '%s\n' "$dirty" >&2
-    die "commit, stash, or clean the working tree before deploying"
+    n="$(wc -l <<< "$dirty" | tr -d ' ')"
+    deploy_stop dirty_tree "$APP_DIR" "${n} changed file(s): $(awk 'NR <= 8 { printf "%s%s", (NR > 1 ? ", " : ""), substr($0, 4) }' <<< "$dirty")"
+    # A version rollback's plan stops too: nothing after it could be shown (no target checks).
+    [[ -z "$ROLLBACK_ARCHIVE" ]] || die "commit, stash, or clean the working tree before deploying"
+    phase1_stop_end "dirty tree" "commit, stash, or clean the working tree before deploying"
   fi
 }
 
@@ -6887,9 +7051,9 @@ ensure_python_venv() {
 # The Phase 1 stamp — a real deploy of a commit an inspection just tested skips the tests
 # --------------------------------------------------------------------------- #
 # On a relay with one vCPU the gate takes ~13 minutes, and the recommended flow runs it
-# twice: `CHECK=1 redeploy` (PHASE1_ONLY), then the deploy. A FULLY green PHASE1_ONLY
-# run — the tests passed and nothing a real deploy stops on was reported
-# (PHASE1_WOULD_STOP is empty) — writes PHASE1_STAMP (root, 0600, written atomically):
+# twice: `CHECK=1 redeploy` (PHASE1_ONLY), then the deploy. A PHASE1_ONLY run whose
+# tests passed — whatever its other gates reported: a real deploy runs those again —
+# writes PHASE1_STAMP (root, 0600, written atomically):
 #   version=1 · sha=<the commit tested> · constraints=<constraints_stamp> ·
 #   python=<python3 version> · role=<main|relay> · at=<epoch>
 # A real deploy (not PHASE1_ONLY, not FORCE_TESTS=1) whose commit, constraints, python
@@ -6920,7 +7084,9 @@ phase1_stamp_fields() {
 phase1_stamp_usable() {
   local have want at now age owner mode sha
   PHASE1_STAMP_USED=""
-  [[ "$PHASE1_ONLY" != "1" ]] || return 1   # an inspection always tests (and stamps)
+  # An inspection tests (and stamps) — unless its caller asked for the stamp: the bot's
+  # «Обновить бота» looks again right after a finding was fixed, at the same commit.
+  [[ "$PHASE1_ONLY" != "1" || "$PHASE1_REUSE_STAMP" == "1" ]] || return 1
   if [[ "$FORCE_TESTS" == "1" ]]; then
     log "tests: FORCE_TESTS=1 — running them whatever the Phase 1 stamp says"
     return 1
@@ -6956,8 +7122,7 @@ phase1_stamp_write() {
   local fields dir tmp
   [[ "$PHASE1_ONLY" == "1" && "$TESTS_RAN" == "1" ]] || return 0
   if (( ${#PHASE1_WOULD_STOP[@]} > 0 )); then
-    log "Phase 1 stamp: not written — a real deploy would stop on: ${PHASE1_WOULD_STOP[*]}"
-    return 0
+    log "Phase 1: a real deploy would stop on: ${PHASE1_WOULD_STOP[*]} — the stamp vouches for the tests only"
   fi
   if ! fields="$(phase1_stamp_fields)"; then
     warn "Phase 1 stamp: the fields cannot be read — not written (the deploy runs the tests again)"
@@ -7475,22 +7640,22 @@ relay_resolve_target() {
     RELAY_TARGET_KIND="release"
     RELAY_TARGET_NAME="$(git tag -l --sort=refname 'v*' | relay_latest_release)"
     [[ -n "$RELAY_TARGET_NAME" ]] \
-      || die "relay: no release tag (vX.Y[.Z[.W]]) in the repository — DEPLOY_REF=main to follow main; nothing was changed"
+      || STOP="relay_release" die "relay: no release tag (vX.Y[.Z[.W]]) in the repository — DEPLOY_REF=main to follow main; nothing was changed"
     sha="$(git rev-parse --verify --quiet "refs/tags/${RELAY_TARGET_NAME}^{commit}")" \
-      || die "relay: release tag ${RELAY_TARGET_NAME} does not name a commit; nothing was changed"
+      || STOP="relay_release" die "relay: release tag ${RELAY_TARGET_NAME} does not name a commit; nothing was changed"
   elif [[ "$ref" == "main" ]]; then
     RELAY_TARGET_KIND="main"; RELAY_TARGET_NAME="origin/main"
     sha="$(git rev-parse --verify --quiet 'origin/main^{commit}')" \
-      || die "relay: origin/main does not resolve after the fetch; nothing was changed"
+      || STOP="relay_release" die "relay: origin/main does not resolve after the fetch; nothing was changed"
   else
     [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ && "$ref" != *..* ]] \
-      || die "relay: DEPLOY_REF='${ref}' is not main, a tag name or a commit sha; nothing was changed"
+      || STOP="relay_release" die "relay: DEPLOY_REF='${ref}' is not main, a tag name or a commit sha; nothing was changed"
     if sha="$(git rev-parse --verify --quiet "refs/tags/${ref}^{commit}")"; then
       RELAY_TARGET_KIND="tag"; RELAY_TARGET_NAME="$ref"
     elif [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]] && sha="$(git rev-parse --verify --quiet "${ref}^{commit}")"; then
       RELAY_TARGET_KIND="commit"; RELAY_TARGET_NAME="$ref"
     else
-      die "relay: DEPLOY_REF='${ref}' is no tag and no commit of this repository (after the fetch); nothing was changed"
+      STOP="relay_release" die "relay: DEPLOY_REF='${ref}' is no tag and no commit of this repository (after the fetch); nothing was changed"
     fi
   fi
   RELAY_TARGET_SHA="$sha"
@@ -7510,7 +7675,7 @@ relay_fetch_target() {
     || die "relay: git fetch failed (above) — nothing was changed"
   relay_resolve_target
   if [[ -n "$DEPLOY_HANDOVER_SHA" && "$DEPLOY_HANDOVER_SHA" != "$RELAY_TARGET_SHA" ]]; then
-    die "relay: $(relay_target_text) moved during the handover (${DEPLOY_HANDOVER_SHA:0:12} -> ${RELAY_TARGET_SHA:0:12}) — run the deploy again; nothing was changed"
+    STOP="relay_release" die "relay: $(relay_target_text) moved during the handover (${DEPLOY_HANDOVER_SHA:0:12} -> ${RELAY_TARGET_SHA:0:12}) — run the deploy again; nothing was changed"
   fi
   head="$(git rev-parse HEAD)"
   RELAY_HEAD_BEFORE="$head"
@@ -7539,12 +7704,12 @@ relay_fetch_target() {
       deploy_result_ok noop
       exit 0
     fi
-    (( rc == 1 )) || die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
+    (( rc == 1 )) || STOP="relay_release" die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
     git merge-base --is-ancestor "$head" "$RELAY_TARGET_SHA" && rc=0 || rc=$?
     if (( rc == 1 )); then
-      die "relay: the checkout (${head:0:12}) and $(relay_target_text) (${TAG}) are on different lines of history — a relay never moves sideways; nothing was changed (DEPLOY_REF=<a descendant of ${head:0:12}> to go on)"
+      STOP="relay_release" die "relay: the checkout (${head:0:12}) and $(relay_target_text) (${TAG}) are on different lines of history — a relay never moves sideways; nothing was changed (DEPLOY_REF=<a descendant of ${head:0:12}> to go on)"
     fi
-    (( rc == 0 )) || die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
+    (( rc == 0 )) || STOP="relay_release" die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
   fi
   refuse_dirty_tree
 }
@@ -7555,7 +7720,7 @@ relay_fetch_target() {
 relay_rollback_target_gate() {
   local head="$1" rc
   [[ "$RELAY_TARGET_KIND" == "tag" && "$RELAY_TARGET_NAME" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]] \
-    || die "relay: DEPLOY_ROLLBACK=1 goes back to a RELEASE — DEPLOY_REF must be a release tag vX.Y[.Z[.W]], got '${DEPLOY_REF:-<unset>}'; nothing was changed"
+    || STOP="relay_release" die "relay: DEPLOY_ROLLBACK=1 goes back to a RELEASE — DEPLOY_REF must be a release tag vX.Y[.Z[.W]], got '${DEPLOY_REF:-<unset>}'; nothing was changed"
   if [[ "$head" == "$RELAY_TARGET_SHA" ]]; then
     log "HEAD already at ${RELAY_TARGET_NAME} (${TAG}); nothing to roll back."
     deploy_result_ok noop
@@ -7563,8 +7728,8 @@ relay_rollback_target_gate() {
   fi
   git merge-base --is-ancestor "$RELAY_TARGET_SHA" "$head" && rc=0 || rc=$?
   (( rc == 0 )) || {
-    (( rc == 1 )) || die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
-    die "relay: ${RELAY_TARGET_NAME} (${TAG}) is not behind the checkout (${head:0:12}) — DEPLOY_ROLLBACK=1 only goes back; nothing was changed"
+    (( rc == 1 )) || STOP="relay_release" die "relay: git merge-base failed (exit ${rc}) comparing ${head:0:12} with ${TAG}; nothing was changed"
+    STOP="relay_release" die "relay: ${RELAY_TARGET_NAME} (${TAG}) is not behind the checkout (${head:0:12}) — DEPLOY_ROLLBACK=1 only goes back; nothing was changed"
   }
   warn "DEPLOY_ROLLBACK=1: going BACK from ${head:0:12} to ${RELAY_TARGET_NAME} (${TAG}) — no hand-over (an older deploy.sh never goes backwards), the relay's host files stay as they are"
   return 0
@@ -7589,11 +7754,11 @@ relay_handover() {
   install -d -m 0700 "$HANDOVER_DIR"
   find "$HANDOVER_DIR" -maxdepth 1 -type f -name 'deploy-*.sh' -mmin +1440 -delete 2>/dev/null || true
   script="$(mktemp "${HANDOVER_DIR}/deploy-${TAG}.XXXXXX.sh")" \
-    || die "relay: cannot create a file under ${HANDOVER_DIR}; nothing was changed"
+    || STOP="tmp_files ${HANDOVER_DIR}" die "relay: cannot create a file under ${HANDOVER_DIR}; nothing was changed"
   git show "${RELAY_TARGET_SHA}:scripts/deploy.sh" > "$script" \
-    || die "relay: cannot read scripts/deploy.sh of $(relay_target_text) (${TAG}); nothing was changed"
+    || STOP="relay_release" die "relay: cannot read scripts/deploy.sh of $(relay_target_text) (${TAG}); nothing was changed"
   grep -E '^RELAY_REF_PROTOCOL=1$' "$script" >/dev/null \
-    || die "relay: the deploy.sh of $(relay_target_text) (${TAG}) predates release-based relay deploys (it would deploy origin/main instead) — DEPLOY_REF=main deploys main; nothing was changed"
+    || STOP="relay_release" die "relay: the deploy.sh of $(relay_target_text) (${TAG}) predates release-based relay deploys (it would deploy origin/main instead) — DEPLOY_REF=main deploys main; nothing was changed"
   log "relay: handing over to the deploy.sh of $(relay_target_text) (${TAG}) — the tree is deployed by its own code (${script})"
   if [[ -n "$LOCK_FD" ]]; then
     flock -u "$LOCK_FD" 2>/dev/null || true
@@ -7893,13 +8058,13 @@ relay_phase1() {
   RELAY_RENDER_OUT="$(RELAY_ENV="$ENV_FILE" bash "$WT/scripts/vpn-relay-apply" check --dry-run 2>&1)" && rc=0 || rc=$?
   printf '%s\n' "$RELAY_RENDER_OUT" | sed 's/^/    /'
   if (( rc == 8 )); then
-    die "relay: the ruleset does not render — no SSH port found, and the input filter's drop policy is never installed without one (vpn-relay-apply exit 8, see above); nothing was changed"
+    STOP="relay_ruleset ${ENV_FILE}" die "relay: the ruleset does not render — no SSH port found, and the input filter's drop policy is never installed without one (vpn-relay-apply exit 8, see above); nothing was changed"
   fi
-  (( rc == 0 )) || die "relay: the ruleset does not render from ${ENV_FILE} (vpn-relay-apply exit ${rc}, see above) — fix .env (template: deploy/relay/relay.env.example); nothing was changed"
+  (( rc == 0 )) || STOP="relay_ruleset ${ENV_FILE}" die "relay: the ruleset does not render from ${ENV_FILE} (vpn-relay-apply exit ${rc}, see above) — fix .env (template: deploy/relay/relay.env.example); nothing was changed"
 
   relay_snapshot_prestate "$WT"
   [[ " ${RELAY_UNITS[*]} " == *" ${RELAY_UNIT} "* ]] \
-    || die "relay: the checkout has no ${RELAY_UNIT_SRC} — refusing to deploy a relay without its data plane; nothing was changed"
+    || STOP="repo_file ${RELAY_UNIT_SRC}" die "relay: the checkout has no ${RELAY_UNIT_SRC} — refusing to deploy a relay without its data plane; nothing was changed"
   log "relay pre-state: ${RELAY_UNIT} active=${RELAY_PRE_ACTIVE:-unknown} enabled=${RELAY_PRE_ENABLED:-<not installed>}; table ip ${RELAY_TABLE} ${RELAY_PRE_TABLE}; table inet ${RELAY_INPUT_TABLE} ${RELAY_PRE_INPUT_TABLE} (dead-man ${RELAY_PRE_DEADMAN:-unknown}); net.ipv4.ip_forward=${RELAY_PRE_FORWARD:-unknown}; ${RELAY_CT_MAX_KEY}=${RELAY_PRE_CT_MAX:-unknown}; ${RELAY_CT_EST_KEY}=${RELAY_PRE_CT_EST:-unknown}"
 
   # Every unit of the set Phase 2 installs (deploy/relay/*.service|*.timer), each with
@@ -8290,12 +8455,12 @@ relay_phase2() {
   # The unit set comes from relay_snapshot_prestate (Phase 1: the checkout Phase 2
   # installs); without it there is nothing to back up or install against.
   [[ " ${RELAY_UNITS[*]} " == *" ${RELAY_UNIT} "* ]] \
-    || die "relay: the unit set is not known (relay_snapshot_prestate did not run) — nothing was changed"
+    || STOP="relay_backup" die "relay: the unit set is not known (relay_snapshot_prestate did not run) — nothing was changed"
   step backup
   PREV_SHA="$(git rev-parse HEAD)"
   log "PREV_SHA=${PREV_SHA} (relay)"
 
-  STAGE="$(make_stage_dir)" || die "cannot create the backup stage"
+  STAGE="$(make_stage_dir)" || STOP="relay_backup ${BACKUP_DIR}" die "cannot create the backup stage"
   manifest=()
   log "backing up the relay state (nothing is stopped for it)"
   # The relay's own files — EVERY helper of the relay role (vpn-relay-apply, the
@@ -8318,7 +8483,7 @@ relay_phase2() {
   else
     rm -f "${STAGE}${RELAY_TABLE_DUMP}"
     [[ "$RELAY_PRE_TABLE" != "present" ]] \
-      || die "table ip ${RELAY_TABLE} was present in Phase 1 but cannot be listed now — refusing to go on without its backup; nothing was changed"
+      || STOP="relay_backup" die "table ip ${RELAY_TABLE} was present in Phase 1 but cannot be listed now — refusing to go on without its backup; nothing was changed"
     log "  (absent, skipped) table ip ${RELAY_TABLE}"
   fi
   if nft list table inet "$RELAY_INPUT_TABLE" > "${STAGE}${RELAY_INPUT_DUMP}" 2>/dev/null; then
@@ -8327,17 +8492,17 @@ relay_phase2() {
   else
     rm -f "${STAGE}${RELAY_INPUT_DUMP}"
     [[ "$RELAY_PRE_INPUT_TABLE" != "present" ]] \
-      || die "table inet ${RELAY_INPUT_TABLE} was present in Phase 1 but cannot be listed now — refusing to go on without its backup; nothing was changed"
+      || STOP="relay_backup" die "table inet ${RELAY_INPUT_TABLE} was present in Phase 1 but cannot be listed now — refusing to go on without its backup; nothing was changed"
     log "  (absent, skipped) table inet ${RELAY_INPUT_TABLE}"
   fi
   ARCHIVE="${BACKUP_DIR}/backup-relay-${TAG}-$(date +%Y%m%dT%H%M%S).tar.gz"
-  create_backup_archive "$ARCHIVE" || die "cannot write the backup archive ${ARCHIVE}; nothing was changed"
-  [[ -s "$ARCHIVE" ]] || die "backup archive ${ARCHIVE} is empty; nothing was changed"
-  listing="$(tar -tzf "$ARCHIVE")" || die "cannot list the backup archive ${ARCHIVE}; nothing was changed"
+  create_backup_archive "$ARCHIVE" || STOP="relay_backup ${ARCHIVE}" die "cannot write the backup archive ${ARCHIVE}; nothing was changed"
+  [[ -s "$ARCHIVE" ]] || STOP="relay_backup ${ARCHIVE}" die "backup archive ${ARCHIVE} is empty; nothing was changed"
+  listing="$(tar -tzf "$ARCHIVE")" || STOP="relay_backup ${ARCHIVE}" die "cannot list the backup archive ${ARCHIVE}; nothing was changed"
   for entry in "${manifest[@]}"; do
     # grep reads to EOF (output discarded): no SIGPIPE on the printf under pipefail.
     printf '%s\n' "$listing" | grep -F "$entry" >/dev/null \
-      || die "backup archive is missing ${entry}; nothing was changed"
+      || STOP="relay_backup ${ARCHIVE}" die "backup archive is missing ${entry}; nothing was changed"
   done
   log "backup ${ARCHIVE} verified (${#manifest[@]} entries)"
 
@@ -8495,13 +8660,13 @@ EOF
 relay_deploy() {
   local avail
   [[ -z "$ROLLBACK_ARCHIVE" && "$ROLLBACK_LIST" != "1" ]] \
-    || die "ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only — a relay goes back to its previous release with DEPLOY_ROLLBACK=1 DEPLOY_REF=<tag> (the agent's rollback); nothing was changed"
+    || STOP="deploy_args" die "ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only — a relay goes back to its previous release with DEPLOY_ROLLBACK=1 DEPLOY_REF=<tag> (the agent's rollback); nothing was changed"
   require_tools git flock systemctl tar python3 sha256sum awk df date stat nft sysctl install cmp sed mktemp
-  cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
+  cd "$APP_DIR" || STOP="app_dir ${APP_DIR}" die "APP_DIR ${APP_DIR} not found"
   git worktree prune >/dev/null 2>&1 || true
   install -d -m700 "$BACKUP_DIR"
 
-  exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
+  exec {LOCK_FD}>"$LOCK" || STOP="tmp_files ${LOCK}" die "cannot open lock ${LOCK}"
   flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
   # Only under the lock: a deploy refused as busy must not delete a backup the running
   # one has just pushed past BACKUP_KEEP (or is reading).
@@ -8514,7 +8679,7 @@ relay_deploy() {
   relay_fetch_target
   relay_handover
   avail="$(fs_avail_bytes "$APP_DIR")"
-  (( avail > 1073741824 )) || die "insufficient space on ${APP_DIR} FS for the test venv: need >1024MiB, have $((avail/1024/1024))MiB"
+  (( avail > 1073741824 )) || STOP="disk_space ${APP_DIR}" die "insufficient space on ${APP_DIR} FS for the test venv: need >1024MiB, have $((avail/1024/1024))MiB"
 
   step tests
   run_checkout_tests
@@ -8540,7 +8705,7 @@ relay_deploy() {
 if [[ "${DEPLOY_SELFTEST:-0}" == "1" ]]; then return 0 2>/dev/null || exit 0; fi
 
 step preflight
-[[ "${EUID}" -eq 0 ]] || die "run as root (recommended entry point: sudo bash scripts/redeploy.sh)"
+[[ "${EUID}" -eq 0 ]] || STOP="not_root" die "run as root (recommended entry point: sudo bash scripts/redeploy.sh)"
 
 # Host role — resolved and checked before ANY mutation of either role (HOST ROLE
 # block in the header). A relay leaves here for good; the main path below is the
@@ -8552,16 +8717,16 @@ if [[ "$NODE_ROLE" == "relay" ]]; then
   exit 0
 fi
 [[ "$DEPLOY_ROLLBACK" != "1" ]] \
-  || die "DEPLOY_ROLLBACK=1 applies to a relay only — the main server goes back with ROLLBACK_ARCHIVE=<backup> (docs/version-rollback.md); nothing was changed"
+  || STOP="deploy_args" die "DEPLOY_ROLLBACK=1 applies to a relay only — the main server goes back with ROLLBACK_ARCHIVE=<backup> (docs/version-rollback.md); nothing was changed"
 # DEPLOY_REF picks a relay's release; the main server always deploys origin/main on
 # local main, so any other value is a mistake that must not pass silently.
 [[ -z "$DEPLOY_REF" || "$DEPLOY_REF" == "main" ]] \
-  || die "DEPLOY_REF=${DEPLOY_REF} applies to a relay only — the main server always deploys origin/main (on local main); unset it. Nothing was changed"
+  || STOP="deploy_args" die "DEPLOY_REF=${DEPLOY_REF} applies to a relay only — the main server always deploys origin/main (on local main); unset it. Nothing was changed"
 
 require_tools git sqlite3 flock systemd-analyze systemctl tar visudo python3 sha256sum \
               awk df du date journalctl stat tail
 
-cd "$APP_DIR" || die "APP_DIR ${APP_DIR} not found"
+cd "$APP_DIR" || STOP="app_dir ${APP_DIR}" die "APP_DIR ${APP_DIR} not found"
 git worktree prune >/dev/null 2>&1 || true
 install -d -m700 "$BACKUP_DIR"
 # The version rollback's list (read-only, no lock, before the rotation touches a file).
@@ -8571,7 +8736,7 @@ if [[ "$ROLLBACK_LIST" == "1" ]]; then
 fi
 
 # Serialize against parallel deploys (lock lives outside the systemd RuntimeDirectory).
-exec {LOCK_FD}>"$LOCK" || die "cannot open lock ${LOCK}"
+exec {LOCK_FD}>"$LOCK" || STOP="tmp_files ${LOCK}" die "cannot open lock ${LOCK}"
 flock -n "$LOCK_FD" || { DEPLOY_FAIL_REASON=busy; die "another deploy already holds ${LOCK}"; }
 # Also rotate at start so a series of failures does not pile up — but only under the
 # lock: a deploy refused as busy must not delete the archive a running ROLLBACK_ARCHIVE
@@ -8681,7 +8846,7 @@ fi
 step fetch
 fetch_origin_main
 
-[[ -x "${VENV}/bin/python" ]] || die "prod venv missing at ${VENV}"
+[[ -x "${VENV}/bin/python" ]] || STOP="venv_missing ${VENV}" die "prod venv missing at ${VENV}"
 
 # SSL/certifi on the LIVE venv (current deps), for the report — never a gate here: the
 # new deps are probed in Phase 2 right after their install (assert_venv_ssl).
@@ -8693,20 +8858,20 @@ fi
 
 need_app=$(( 1073741824 + $(du -sb "$VENV" | awk '{print $1}') ))   # 1GiB + room for .venv.prev
 avail_app=$(fs_avail_bytes "$APP_DIR")
-(( avail_app > need_app )) || die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
+(( avail_app > need_app )) || STOP="disk_space ${APP_DIR}" die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
 avail_bak=$(fs_avail_bytes "$BACKUP_DIR")
-(( avail_bak > 1073741824 )) || die "insufficient space on ${BACKUP_DIR} FS: need >1GiB, have $((avail_bak/1024/1024))MiB"
+(( avail_bak > 1073741824 )) || STOP="disk_space ${BACKUP_DIR}" die "insufficient space on ${BACKUP_DIR} FS: need >1GiB, have $((avail_bak/1024/1024))MiB"
 
-[[ -f "${APP_DIR}/deploy/managed-units.list" ]]  || die "deploy/managed-units.list is missing (refusing to guess a unit set)"
-[[ -f "${APP_DIR}/deploy/log-scan-ignore.txt" ]] || die "deploy/log-scan-ignore.txt is missing"
+[[ -f "${APP_DIR}/deploy/managed-units.list" ]]  || STOP="repo_file deploy/managed-units.list" die "deploy/managed-units.list is missing (refusing to guess a unit set)"
+[[ -f "${APP_DIR}/deploy/log-scan-ignore.txt" ]] || STOP="repo_file deploy/log-scan-ignore.txt" die "deploy/log-scan-ignore.txt is missing"
 
 # The bot logs to a FILE, not journald, so the post-deploy log scan reads
 # ${LOG_DIR}/bot.log. If that directory is missing or empty we would silently
 # scan nothing and always come up green — a false all-clear that is worse than
 # no scan. Refuse to deploy blind. (Resolved from .env; default matches the code.)
 LOG_DIR="$(env_val LOG_DIR)"; [[ -n "$LOG_DIR" ]] || LOG_DIR="/opt/vpn-service/logs"
-[[ -d "$LOG_DIR" ]] || die "LOG_DIR ${LOG_DIR} does not exist — the post-deploy log scan would read nothing; refusing to deploy blind"
-[[ -n "$(ls -A "$LOG_DIR" 2>/dev/null)" ]] || die "LOG_DIR ${LOG_DIR} is empty — no bot.log to scan; refusing to deploy blind"
+[[ -d "$LOG_DIR" ]] || STOP="log_dir ${LOG_DIR}" die "LOG_DIR ${LOG_DIR} does not exist — the post-deploy log scan would read nothing; refusing to deploy blind"
+[[ -n "$(ls -A "$LOG_DIR" 2>/dev/null)" ]] || STOP="log_dir ${LOG_DIR}" die "LOG_DIR ${LOG_DIR} is empty — no bot.log to scan; refusing to deploy blind"
 BOT_LOG="${LOG_DIR}/bot.log"
 
 # Tests in an isolated worktree + a separate test venv (never the prod venv) ---
@@ -8739,13 +8904,13 @@ python_optimize_check
 api="no";     [[ "$XRAY_APPLY_MODE" == "api" ]] && api="yes"
 helpers="no"; is_true "$PRIV_HELPERS" && helpers="yes"
 if [[ "$api" == "yes" && "$helpers" == "yes" ]]; then
-  die "incompatible .env: XRAY_APPLY_MODE=api and PRIVILEGE_HELPERS_ENABLED=true are mutually exclusive (the bot refuses to start). Fix ${ENV_FILE} before deploying."
+  phase1_stop env_model "$ENV_FILE" "incompatible .env: XRAY_APPLY_MODE=api and PRIVILEGE_HELPERS_ENABLED=true are mutually exclusive (the bot refuses to start). Fix ${ENV_FILE} before deploying."
 fi
 if [[ "$api" == "yes" && "$INCOMING_USER" != "root" ]]; then
-  die "the PR unit runs as User=${INCOMING_USER} but ${ENV_FILE} has XRAY_APPLY_MODE=api (requires root). This PR changes the privilege model. Update .env: set XRAY_APPLY_MODE=restart (or reload) and PRIVILEGE_HELPERS_ENABLED=true, then re-run."
+  phase1_stop env_model "$ENV_FILE" "the PR unit runs as User=${INCOMING_USER} but ${ENV_FILE} has XRAY_APPLY_MODE=api (requires root). This PR changes the privilege model. Update .env: set XRAY_APPLY_MODE=restart (or reload) and PRIVILEGE_HELPERS_ENABLED=true, then re-run."
 fi
 if [[ "$helpers" == "yes" && "$INCOMING_USER" == "root" ]]; then
-  die "the PR unit runs as User=root but ${ENV_FILE} has PRIVILEGE_HELPERS_ENABLED=true (requires non-root). Update .env or the unit so they agree, then re-run."
+  phase1_stop env_model "$ENV_FILE" "the PR unit runs as User=root but ${ENV_FILE} has PRIVILEGE_HELPERS_ENABLED=true (requires non-root). Update .env or the unit so they agree, then re-run."
 fi
 # .env values the bot normalises or refuses: MTPROTO_SECRET's format, the
 # subscription's two ports (settings_env_phase1 above).
@@ -8754,15 +8919,16 @@ settings_env_phase1 "$WT"
 # Model-switch gate ---------------------------------------------------------
 if [[ -n "$INSTALLED_USER" && "$INSTALLED_USER" != "$INCOMING_USER" ]]; then
   if [[ "$ALLOW_MODEL_SWITCH" != "1" ]]; then
-    die "model switch ${INSTALLED_USER} -> ${INCOMING_USER} is NOT a backward-compatible deploy. Migrate the host first, then re-run with ALLOW_MODEL_SWITCH=1. This script never migrates the host."
-  fi
-  warn "ALLOW_MODEL_SWITCH=1: verifying target-model preconditions before stopping the bot"
-  if [[ "$MODE" == "helper-nonroot" ]]; then
-    python3 -I "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
-      --unit "$WT/deploy/vpn-bot.service" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
-      || die "target helper-nonroot preconditions are not met — run deploy/setup-nonroot-helper-mode.sh first"
+    phase1_stop model_switch "$SYSTEM_UNIT" "model switch ${INSTALLED_USER} -> ${INCOMING_USER} is NOT a backward-compatible deploy. Migrate the host first, then re-run with ALLOW_MODEL_SWITCH=1. This script never migrates the host."
   else
-    [[ "$INCOMING_USER" == "root" ]] || die "target api-root requires User=root in the incoming unit"
+    warn "ALLOW_MODEL_SWITCH=1: verifying target-model preconditions before stopping the bot"
+    if [[ "$MODE" == "helper-nonroot" ]]; then
+      python3 -I "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
+        --unit "$WT/deploy/vpn-bot.service" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
+        || phase1_stop nonroot_setup "" "target helper-nonroot preconditions are not met — run deploy/setup-nonroot-helper-mode.sh first"
+    elif [[ "$INCOMING_USER" != "root" ]]; then
+      phase1_stop model_switch "$SYSTEM_UNIT" "target api-root requires User=root in the incoming unit"
+    fi
   fi
 fi
 
@@ -8775,9 +8941,10 @@ if [[ -n "$sa_out" ]]; then
   # unit slip through as "clean" under pipefail.
   if printf '%s\n' "$sa_out" | grep -iE 'Unknown lvalue|Invalid|Failed to parse|not a valid' >/dev/null; then
     printf '%s\n' "$sa_out" >&2
-    die "systemd-analyze verify reported errors in deploy/vpn-bot.service"
+    phase1_stop unit_invalid deploy/vpn-bot.service "systemd-analyze verify reported errors in deploy/vpn-bot.service"
+  else
+    warn "systemd-analyze verify warnings (advisory, not fatal):"; printf '%s\n' "$sa_out" >&2
   fi
-  warn "systemd-analyze verify warnings (advisory, not fatal):"; printf '%s\n' "$sa_out" >&2
 fi
 
 # Hardening non-regression only makes sense within the same model.
@@ -8794,7 +8961,7 @@ if [[ "$MODE" == "helper-nonroot" ]]; then
   log "helper-nonroot pre-start validation (deploy/check-nonroot-helper-mode.py)"
   python3 -I "$WT/deploy/check-nonroot-helper-mode.py" --mode pre-start --repo "$APP_DIR" \
     --unit "$WT/deploy/vpn-bot.service" --sudoers "$SUDOERS_FILE" --db "$DB_PATH" \
-    || die "helper-nonroot preconditions failed"
+    || phase1_stop nonroot_setup "" "helper-nonroot preconditions failed"
 else
   log "api-root model: sudoers optional, no file-ownership checks"
 fi
@@ -8846,13 +9013,19 @@ if [[ ${#drift[@]} -gt 0 ]]; then
     printf '    install -m0644 %s %s\n' "$src" "$dst" >&2
     printf '    systemctl daemon-reload && systemctl restart %s\n' "$unit" >&2
   done
-  if [[ "$ALLOW_UNIT_DRIFT" == "1" ]]; then
+  unit_drift_stops=0
+  for d in "${drift[@]}"; do
+    src="${WT}/${d%%|*}"; dst="${d##*|}"
+    drift_sides unit_drift "$dst" "$dst" "$src"
+    drift_allowed unit_drift "$DRIFT_HASH" "$ALLOW_UNIT_DRIFT" && continue
+    unit_drift_stops=1
+    deploy_stop unit_drift "$dst" "the unit $(basename "$dst") is not the repo's, and the deploy does not install it" "$DRIFT_HASH" "$DRIFT_HOST" "$DRIFT_REPO"
+    deploy_stop_diff unit_drift "$DRIFT_HASH" "$dst" "$DRIFT_DIFF"
+  done
+  if (( unit_drift_stops == 0 )); then
     warn "ALLOW_UNIT_DRIFT=1: continuing despite the drift above"
-  elif [[ "$PHASE1_ONLY" == "1" ]]; then
-    phase1_would_stop "unit drift"
-    warn "PHASE1_ONLY=1: drift reported (above and in the report) but not fatal in inspection mode"
   else
-    die "unit drift detected (set ALLOW_UNIT_DRIFT=1 to deploy vpn-bot anyway and apply the rest by hand)"
+    phase1_stop_end "unit drift" "unit drift detected (set ALLOW_UNIT_DRIFT=1 to deploy vpn-bot anyway and apply the rest by hand)"
   fi
 fi
 
@@ -8877,12 +9050,17 @@ hy2_auth_unit_phase1 "$WT"
 # policy as the helpers) and the checker reports it as INFO.
 BACKEND_CONFIG_RC=0
 BACKEND_CONFIG_OUT=""
+backend_stops=()
 if [[ -f "$WT/deploy/backend-config-sync.py" ]]; then
   log "backend config drift (deploy/backend-config-sync.py check)"
+  backend_stops_file="$(mktemp)" || STOP="tmp_files ${TMPDIR:-/tmp}" die "cannot create a temporary file; nothing was changed"
   BACKEND_CONFIG_OUT="$(python3 -I "$WT/deploy/backend-config-sync.py" check \
     --repo-root "$WT" --xray-config "$XRAY_CONF" --awg-config "$AWG_CONF" \
-    --hysteria-config "$HYSTERIA_CONF" 2>&1)" \
+    --hysteria-config "$HYSTERIA_CONF" --stops "$backend_stops_file" 2>&1)" \
     || BACKEND_CONFIG_RC=$?
+  # One "<code>|<hash>|<file>|<host>|<repo>" per backend that differs (JSON lists).
+  readarray -t backend_stops < "$backend_stops_file"
+  rm -f -- "$backend_stops_file"
   printf '%s\n' "$BACKEND_CONFIG_OUT" >&2
   case "$BACKEND_CONFIG_RC" in
     0) ;;
@@ -8898,13 +9076,17 @@ if [[ -f "$WT/deploy/backend-config-sync.py" ]]; then
       warn "      update deploy/xray/config.skeleton.json / deploy/awg/awg0.conf.example"
       warn "      or deploy/hysteria/config.yaml (that one is a full config, not a skeleton)"
       warn "  see docs/backend-config-sync.md for the ownership table."
-      if [[ "$ALLOW_BACKEND_CONFIG_DRIFT" == "1" ]]; then
+      backend_stopped=0
+      for d in "${backend_stops[@]}"; do
+        IFS='|' read -r bs_code bs_hash bs_file bs_host bs_repo <<< "$d"
+        drift_allowed "$bs_code" "$bs_hash" "$ALLOW_BACKEND_CONFIG_DRIFT" && continue
+        backend_stopped=1
+        deploy_stop "$bs_code" "$bs_file" "the structure of ${bs_file} is not the repo's" "$bs_hash" "$bs_host" "$bs_repo"
+      done
+      if (( backend_stopped == 0 && ${#backend_stops[@]} > 0 )); then
         warn "ALLOW_BACKEND_CONFIG_DRIFT=1: continuing despite the drift above"
-      elif [[ "$PHASE1_ONLY" == "1" ]]; then
-        phase1_would_stop "backend config drift"
-        warn "PHASE1_ONLY=1: drift reported (above and in the report) but not fatal in inspection mode"
       else
-        die "backend config drift detected (set ALLOW_BACKEND_CONFIG_DRIFT=1 to deploy anyway)"
+        phase1_stop_end "backend config drift" "backend config drift detected (set ALLOW_BACKEND_CONFIG_DRIFT=1 to deploy anyway)"
       fi
       ;;
     *)
@@ -8912,7 +9094,7 @@ if [[ -f "$WT/deploy/backend-config-sync.py" ]]; then
       # not reach a verdict (unparseable live config, missing skeleton). That is not
       # drift to be waived — an unreadable config.json is a broken data plane, and
       # the bot's own writer would fail on it too.
-      die "backend-config-sync.py check could not run (exit ${BACKEND_CONFIG_RC}) — see its output above"
+      phase1_stop config_unreadable "" "backend-config-sync.py check could not run (exit ${BACKEND_CONFIG_RC}): $(sed -n 's/^.*FAIL: //p' <<< "$BACKEND_CONFIG_OUT" | tail -n 1)"
       ;;
   esac
 else

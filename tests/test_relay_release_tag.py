@@ -436,7 +436,7 @@ def test_redeploy_forwards_deploy_ref() -> None:
 def _main_guard() -> str:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     start = text.index("# DEPLOY_REF picks a relay's release;")
-    return text[start : text.index("\n", text.index("|| die", start)) + 1]
+    return text[start : text.index("\n", text.index('|| STOP="deploy_args" die', start)) + 1]
 
 
 def test_the_main_server_refuses_a_deploy_ref_other_than_main() -> None:

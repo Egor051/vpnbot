@@ -148,6 +148,7 @@ INSTALL_HELPERS=(
   scripts/wizard/vpn-bot-wizard-core
   scripts/wizard/vpn-bot-wizard-packages
   scripts/wizard/vpn-bot-wizard-settings
+  scripts/wizard/vpn-bot-wizard-drift
   scripts/vpn-bot-domain-stats
   scripts/vpn-bot-cert
   scripts/vpn-bot-protocol-install

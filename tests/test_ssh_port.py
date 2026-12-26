@@ -1205,7 +1205,7 @@ def test_inspection_mode_reports_a_refusal(tmp_path: Path) -> None:
     host = Deploy(tmp_path, "relay", listening=(22,), env="SSH_PORT=443\n")
     proc = host.deploy(PHASE1 + "ssh_port_report_block\n", PHASE1_ONLY="1")
     assert proc.returncode == 0, proc.stdout
-    assert "a real deploy stops here (PHASE1_ONLY=1: not fatal)" in proc.stdout
+    assert "PHASE1_ONLY=1: reported, not fatal in inspection mode — a real deploy stops here" in proc.stdout
     assert "cannot-render" in proc.stdout and "PHASE1-OK" in proc.stdout
 
 

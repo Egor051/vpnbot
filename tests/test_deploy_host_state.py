@@ -578,7 +578,8 @@ def test_ssh_drift_is_only_reported_in_inspection_mode(tmp_path: Path) -> None:
     lab, dst = _ssh_lab(tmp_path)
     proc = lab.run(PHASE1, PHASE1_ONLY="1")
     assert proc.returncode == 0, proc.stdout
-    assert "a real deploy refuses this without ALLOW_SSH_CHANGE=1" in proc.stdout
+    assert "refusing to deploy without ALLOW_SSH_CHANGE=1" in proc.stdout
+    assert "PHASE1_ONLY=1: reported, not fatal in inspection mode" in proc.stdout
     assert _read(dst) == "PasswordAuthentication yes\n"
 
 

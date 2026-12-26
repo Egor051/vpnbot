@@ -552,7 +552,9 @@ was reported is kept in the database, so a restart does not repeat it. INFO, OK,
 ACCEPTED never alert; a reported LATENT that turns INFO (ssh.socket's `addresses.conf`, once the
 check knows it as [generator output](#generator-output)) is dropped from what was reported, without
 a message. In the Russian interface the alert names the verdict and the family in words, and the
-check's own row, as it is in `last.json`, is in the collapsed «Технические подробности».
+check's own row, as it is in `last.json`, is in the collapsed «Технические подробности». Under the alert:
+«🔧 Привести: …» for the files the bot can fix and «📄 Весь список» as a file
+([drift.md](drift.md#the-alert-about-the-host-state)).
 
 A **relay** runs no bot. Its verdict is in its journal (`journalctl -u vpn-bot-host-check`, the
 failed unit) and in Phase 1 of every relay deploy (`CHECK=1` shows it without deploying). The bot

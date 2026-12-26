@@ -147,7 +147,11 @@ sudo systemctl restart xray                                    # окно выб
 #   обновите deploy/xray/config.skeleton.json или deploy/awg/awg0.conf.example
 ```
 
-`ALLOW_BACKEND_CONFIG_DRIFT=1` проходит гейт насквозь. Задаётся в командной строке обёртки —
+Из бота то же самое делают кнопки «⚠️ Что разошлось»: «🔧 Привести к репозиторию» (Xray, Hysteria2) и «➡️ Оставить
+как есть и обновить» ([drift.ru.md](drift.ru.md)).
+
+`ALLOW_BACKEND_CONFIG_DRIFT=1` проходит гейт насквозь (вместе с `DRIFT_ACCEPTED=<код>:<хэш>` — только для этого
+расхождения). Задаётся в командной строке обёртки —
 `sudo ALLOW_BACKEND_CONFIG_DRIFT=1 bash scripts/redeploy.sh`, — а она передаёт его в `deploy.sh`
 (список пробрасываемых переменных и ручной fallback — в разделе Deploy [README](../README.md)).
 Применять только осознанно: расхождение уже известно и безопасно, либо вы деплоите ровно тот

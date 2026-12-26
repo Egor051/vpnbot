@@ -409,7 +409,7 @@ class WarpSplitFeedService:
         else:
             cause = f"the merged list came to {exc.count} prefixes (limit {exc.limit})"
         return (
-            f"{cause}. Nothing was applied. Either raise WARP_SPLIT_MAX_PREFIXES, "
+            f"{cause}. Nothing was applied. Either raise the limit of the prefixes in «⚙️ Parameters → 🌐 WARP», "
             "or turn the subtraction off and take the base source whole."
         )
 

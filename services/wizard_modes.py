@@ -50,6 +50,16 @@ _TAG_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
 # "labels" exactly (scripts/vpn-pkg-update --risk).
 _LABELS_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg](?:,[a-z0-9][a-z0-9+.-]{1,54}:[ryg])*")
 MAX_LABELS = 40
+# "accept": the findings one update leaves as they are (deploy.sh's stop lines), code:hash,… or "";
+# "path": one absolute path of plain characters or "" — the lib's "accept" and "path" exactly.
+_ACCEPT_RE = re.compile(r"[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}(?:,[a-z][a-z0-9_]{1,31}:[0-9a-f]{16})*")
+MAX_ACCEPT = 24
+_PATH_RE = re.compile(r"/[A-Za-z0-9._@:+/-]{1,250}")
+# The findings «🔧 Привести к репозиторию» fixes: the lib's DRIFT_CODES.
+DRIFT_CODES = (
+    "config_xray", "config_hysteria", "unit_drift", "host_file_legacy", "host_mask", "hy2_auth_unit",
+    "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
+)
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -63,7 +73,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -148,6 +158,16 @@ class ParamSpec:
             if not isinstance(value, str) or not settings_param.valid(value):
                 raise WizardParamError(f"{name}: не параметры", key="wizard_param_invalid", params={"name": name})
             return value
+        if self.kind == "accept":
+            if not isinstance(value, str) or (value and (
+                    not _ACCEPT_RE.fullmatch(value) or value.count(",") >= MAX_ACCEPT)):
+                raise WizardParamError(f"{name}: не список расхождений", key="wizard_param_invalid", params={"name": name})
+            return value
+        if self.kind == "path":
+            if not isinstance(value, str) or (value and (
+                    not _PATH_RE.fullmatch(value) or ".." in value or "//" in value)):
+                raise WizardParamError(f"{name}: не путь", key="wizard_param_invalid", params={"name": name})
+            return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
 
@@ -199,7 +219,21 @@ MODES: dict[str, WizardMode] = {
         read_only=False,
         dangerous=True,
         needs_confirmation=True,
-        params={"force": ParamSpec("bool", "0")},
+        params={"force": ParamSpec("bool", "0"), "accept": ParamSpec("accept", "")},
+    ),
+    # «🔧 Привести к репозиторию» (docs/drift.md): one finding that stopped an update, brought to
+    # origin/main's version. Started from the update's «⚠️ Что разошлось» screen and from the
+    # host check's alert, not from the menu.
+    "drift": WizardMode(
+        key="drift",
+        helper="vpn-bot-wizard-drift",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        # `origin`: the update run whose screen it came from (0: the host check's alert).
+        params={"code": ParamSpec("enum", "config_xray", choices=DRIFT_CODES), "path": ParamSpec("path", ""),
+                "origin": ParamSpec("int", "0", maximum=2_000_000_000)},
+        menu=False,
     ),
     # «🔐 Сертификат и DNS» (docs/certificate.md): issue / renew / adopt / deploy through the
     # root helper vpn-bot-cert — a plan with the diff first, TOTP, then apply → verify.

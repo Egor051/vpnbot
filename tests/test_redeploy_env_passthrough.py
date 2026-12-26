@@ -212,6 +212,17 @@ def test_every_allowlisted_name_is_forwarded(tmp_path: Path) -> None:
     assert proc.stdout == _expected_stdout(" ".join(words))
 
 
+def test_a_kept_difference_reaches_deploy_sh_with_its_hash(tmp_path: Path) -> None:
+    """«➡️ Оставить как есть» (docs/drift.md): the knob never travels without the finding it was
+    given for, and the plan's CHECK relies on the stamp."""
+    kept = {"ALLOW_UNIT_DRIFT": "1", "DRIFT_ACCEPTED": "unit_drift:0123456789abcdef", "PHASE1_REUSE_STAMP": "1"}
+    proc = _source(tmp_path, LAUNCH, CHECK="1", **kept)
+    assert proc.returncode == 0, proc.stderr
+    argv = _argv(tmp_path)
+    assert {"PHASE1_ONLY=1", *(f"{name}={value}" for name, value in kept.items())} <= set(argv)
+    assert not [word for word in argv if word.startswith("ALLOW_") and word != "ALLOW_UNIT_DRIFT=1"]
+
+
 def test_empty_allowlisted_variable_is_not_forwarded(tmp_path: Path) -> None:
     proc = _source(tmp_path, LAUNCH, ALLOW_UNIT_DRIFT="", SCHEMA_WAIT_TIMEOUT="")
     assert proc.returncode == 0, proc.stderr

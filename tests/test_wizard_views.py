@@ -198,8 +198,9 @@ def test_a_failed_update_shows_the_deploys_cause() -> None:
 
         text = final_text(run(mode="update", state="failed", active=False), snap)
         assert t("deploy_reason_tests") in text and t("deploy_step_tests") in text
+        assert t("deploy_fail_log") in text
     assert "FAILED tests/test_a.py::test_b - &lt;boom&gt;" in text
-    assert "/root/deploy-20261118T120000Z.log" in text
+    assert "/root/" not in text, "the log is behind «📄 Лог»"
 
 
 def test_a_successful_update_shows_the_deploys_warning() -> None:

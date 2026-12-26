@@ -255,8 +255,9 @@ under `systemd-run`, which does not inherit the caller's environment, so the wra
 an explicit allowlist (`DEPLOY_ENV_PASSTHROUGH` in `scripts/redeploy.sh`, the authority), each
 name only when it is set and non-empty: every `ALLOW_*` gate bypass `deploy.sh` reads
 (`ALLOW_MODEL_SWITCH`, `ALLOW_UNIT_DRIFT`, `ALLOW_BACKEND_CONFIG_DRIFT`, `ALLOW_SCHEMA_DOWNGRADE`,
-`ALLOW_SSH_CHANGE`), the timeouts `SCHEMA_WAIT_TIMEOUT` and `HY2_AUTH_BIND_TIMEOUT`, the Phase 1
-test knobs `FORCE_TESTS`, `PHASE1_STAMP_TTL`, `PHASE1_TEST_MEMORY_MAX` and `PHASE1_TEST_SWAP_MAX`,
+`ALLOW_SSH_CHANGE`), `DRIFT_ACCEPTED` (which differences they may leave, [docs/drift.md](docs/drift.md)), the
+timeouts `SCHEMA_WAIT_TIMEOUT` and `HY2_AUTH_BIND_TIMEOUT`, the Phase 1 test knobs `FORCE_TESTS`,
+`PHASE1_STAMP_TTL`, `PHASE1_REUSE_STAMP`, `PHASE1_TEST_MEMORY_MAX` and `PHASE1_TEST_SWAP_MAX`,
 `DEPLOY_REF` (the revision a relay deploys) and `ROLLBACK_ARCHIVE` / `DEPLOY_ROLLBACK` (a version
 rollback, [docs/version-rollback.md](docs/version-rollback.md)). An `ALLOW_*` the wrapper does not know — a typo, or a new flag missing
 from the list — stops it before it does anything, with the accepted names. The `deploy.sh env:`
@@ -448,6 +449,7 @@ startup. Current tables:
 | [docs/miniapp.md](docs/miniapp.md) | «🧩 Мини-апп»: the editor of the templates as a page inside Telegram on GitHub Pages — what the owner switches on once, what the page gets and sends back, Telegram's limits, an own domain by a wizard, the way back. |
 | [docs/wizard.md](docs/wizard.md) | The setup wizard (fixed root helper modes in their own systemd unit: plan → apply → verify → rollback; self-check, diagnostic dump, update) and the superadmins' TOTP second factor, its emergency reset. |
 | [docs/parameters.md](docs/parameters.md) | «⚙️ Параметры»: the thresholds, intervals, terms and limits of `.env` changed from the bot — a draft, one «before → after», one run that checks the file with the real `load_settings`, restarts what reads it and puts the previous one back when the bot does not come up. |
+| [docs/drift.md](docs/drift.md) | «⚠️ Что разошлось»: an update stopped because the server differs from the repository — every stop with its code, both sides and the choices: «🔧 Привести к репозиторию» (a backup, a check, an automatic rollback) or «➡️ Оставить как есть и обновить» for one run. |
 | [docs/dns.md](docs/dns.md) | «🌐 DNS-записи»: zones → records → a record, plan → «✅ Применить» (TOTP `dns_record`) → verify → rollback, the bot's own records (🤖, a «это сломает …» step), what depends on a record (🔗), 429 backoff, the one service API over Cloudflare. |
 | [docs/certificate.md](docs/certificate.md) | The TLS certificate: `vpn-bot-cert` (the registry of readers, atomic deploy with a rollback per group, issue / renew / adopt), «🔐 Сертификат и DNS», the bot's one Cloudflare token and the DNS records it owns (always `proxied=false`). |
 | [docs/site.md](docs/site.md) | The decoy site: `vpn-bot-site` (an archive unpacked and checked in isolation, one atomic swap of the docroot, the last five versions kept, verify of every page over h2 with a rollback), «🌐 Сайт», `XRAY_SPIDER_X_POOL` following the site's pages. |
