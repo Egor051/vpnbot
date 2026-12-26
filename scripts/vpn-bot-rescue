@@ -853,15 +853,21 @@ class Host:
         rc, out = run(["git", "-C", str(hp(APP_DIR)), "describe", "--tags", "--always", sha])
         return out.strip() if rc == 0 and re.fullmatch(r"[\w.+-]{4,60}", out.strip()) else sha[:7]
 
-    def start_rollback(self, archive: str) -> bool:
+    def start_rollback(self, archive: str) -> bool | None:
+        """The unit holds the wizard's lock until the rollback is over: no restore of a backup begins
+        meanwhile (the deploy's lock is deploy.sh's own). It gets it from this process, which has
+        looked with both in hand. None: something began since the version was confirmed."""
         if not ARCHIVE_RE.fullmatch(archive):
             return False
-        with contextlib.suppress(OSError):
-            hp(ROLLBACK_LOG).unlink()
-        rc, out = run(["systemd-run", "--quiet", "--collect", f"--unit={ROLLBACK_UNIT}", "--property=OOMPolicy=continue",
-                       f"--property=StandardOutput=append:{ROLLBACK_LOG}", f"--property=StandardError=append:{ROLLBACK_LOG}",
-                       "--setenv=REDEPLOY_ATTACH=pipe", f"--setenv=ROLLBACK_ARCHIVE={archive}",
-                       "/bin/bash", f"{hp(APP_DIR)}/scripts/redeploy.sh"])
+        with maintenance() as free:
+            if not free or self.busy(locks=False):
+                return None
+            with contextlib.suppress(OSError):
+                hp(ROLLBACK_LOG).unlink()
+            rc, out = run(["systemd-run", "--quiet", "--collect", f"--unit={ROLLBACK_UNIT}", "--property=OOMPolicy=continue",
+                           f"--property=StandardOutput=append:{ROLLBACK_LOG}", f"--property=StandardError=append:{ROLLBACK_LOG}",
+                           "--setenv=REDEPLOY_ATTACH=pipe", f"--setenv=ROLLBACK_ARCHIVE={archive}",
+                           "flock", "-w", "30", str(hp(WIZARD_LOCK)), "/bin/bash", f"{hp(APP_DIR)}/scripts/redeploy.sh"])
         if rc != 0:
             log(f"the rollback did not start (exit {rc}): {out.strip()[-300:]}")
         return rc == 0
@@ -888,7 +894,7 @@ class Watch:
 
     def step(self, now: float, beat: float | None, *, busy: Callable[[], str], online: bool) -> str:
         if beat is not None and now - beat < BEAT_FRESH:
-            self.floor = now
+            self.floor = max(self.floor, beat)   # the silence counts from the bot's last sign of life
             if self.told:
                 self.told = False
                 return "up"
@@ -1223,13 +1229,16 @@ class Rescue:
             return
         self.edit(admin, shown, tr(admin.lang, "menu"), self.menu(admin))
 
+    def _busy_text(self, lang: str) -> str:
+        """Something began since the button was pressed."""
+        return tr(lang, "busy", busy=tr(lang, f"busy_{self.host.busy() or 'deploy'}"))
+
     def restart(self, admin: Admin, message: int) -> None:
         self.edit(admin, message, tr(admin.lang, "restart_working"), [])
         log(f"superadmin {admin.id} restarts {BOT_UNIT}")
         started = self.host.restart()
         if started is None:
-            busy = tr(admin.lang, f"busy_{self.host.busy() or 'deploy'}")
-            self.edit(admin, message, tr(admin.lang, "busy", busy=busy), self.menu(admin))
+            self.edit(admin, message, self._busy_text(admin.lang), self.menu(admin))
         elif started and self.wait_for_beat(boottime()):
             self.edit(admin, message, tr(admin.lang, "restart_ok"), self.menu(admin, ok=True))
         else:
@@ -1362,9 +1371,10 @@ class Rescue:
             self.save(rollback=None)
             self.edit(admin, message, tr(admin.lang, "rollback_no_state"), self.menu(admin))
             return
-        if not self.host.start_rollback(backup["name"]):
+        started = self.host.start_rollback(backup["name"])
+        if not started:
             self.save(rollback=None)
-            self.edit(admin, message, tr(admin.lang, "rollback_not_started"), self.menu(admin))
+            self.edit(admin, message, self._busy_text(admin.lang) if started is None else tr(admin.lang, "rollback_not_started"), self.menu(admin))
 
     def rollback_end(self) -> None:
         """The rollback that runs is over: said once, by whichever process sees it."""

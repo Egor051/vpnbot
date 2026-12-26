@@ -271,6 +271,7 @@ def test_the_offset_is_stored_before_the_update_is_handled(lab: Lab, monkeypatch
     pytest.param(("ApiError", 409, "Conflict"), 30.0, "conflict", id="another-poller"),
     pytest.param(("ApiError", 429, "Too Many Requests", 77), 77.0, "flood", id="flood"),
     pytest.param(("ApiError", 401, "Unauthorized"), 300.0, "token", id="revoked"),
+    pytest.param(("ApiError", 502, "Bad Gateway"), 15.0, "api", id="server-error"),
     pytest.param(("NetError", "timeout"), 10.0, "net", id="no-network"),
 ])
 def test_a_failed_poll_waits_and_goes_on(lab: Lab, error: tuple[Any, ...], wait: float, problem: str) -> None:
@@ -661,6 +662,19 @@ def test_one_message_when_the_bot_is_silent_and_one_when_it_is_back(lab: Lab) ->
     assert len(lab.api.shown()) == 4 and "снова работает" in lab.api.shown()[2][1]
 
 
+@pytest.mark.parametrize("gone", [pytest.param(False, id="the_mark_stays"), pytest.param(True, id="the_mark_is_gone")])
+def test_the_three_minutes_count_from_the_last_sign_of_life(lab: Lab, gone: bool) -> None:
+    _live(lab, 5, beats=True)
+    last = lab.host.beat
+    lab.host.beat = None if gone else last
+    while not lab.api.shown():
+        lab.clock.go(25)
+        lab.get()
+        lab.bot.look()
+        assert lab.clock.boot - last < 400
+    assert lab.mod.DOWN_SECONDS <= lab.clock.boot - last < lab.mod.DOWN_SECONDS + 25
+
+
 def test_an_ordinary_deploy_a_reboot_and_a_lost_network_are_no_alert(lab: Lab) -> None:
     lab.host.now_busy = "deploy"
     _live(lab, 40, beats=False)
@@ -855,6 +869,7 @@ def test_the_list_of_versions_and_the_unit_of_the_rollback(mod: ModuleType, tmp_
              f"[rollback:backup name={OLD_BACKUP} created=2026-11-01T10:00:00Z sha={'b' * 40} eligible=no db=- reason=current bytes=5]",
              "[rollback:backup name=../../etc/passwd created=x sha=x eligible=yes db=keep reason=ok bytes=5]"]
     _stub(mod, "systemd-run", f"echo \"$@\" >> {tmp_path}/calls\ncat <<'EOF'\n" + "\n".join(lines) + "\nEOF")
+    _stub(mod, "systemctl", 'case "$1" in is-system-running) echo running;; list-units) ;; *) echo ActiveState=inactive;; esac')
     host = mod.Host()
     assert [b["name"] for b in host.backups() or []] == [BACKUP]
     assert host.start_rollback(BACKUP) and not host.start_rollback("x; reboot")
@@ -863,6 +878,42 @@ def test_the_list_of_versions_and_the_unit_of_the_rollback(mod: ModuleType, tmp_
     assert f"--unit={mod.ROLLBACK_UNIT}" in begun and f"--setenv=ROLLBACK_ARCHIVE={BACKUP}" in begun and "--wait" not in begun
     _stub(mod, "systemd-run", "exit 1")
     assert host.backups() is None and not host.start_rollback(BACKUP)
+
+
+def test_a_rollback_keeps_the_wizard_out_until_it_is_over(mod: ModuleType, tmp_path: Path) -> None:
+    """The unit's own command, run here in place of systemd: a restore of a backup writes the same files."""
+    _stub(mod, "systemctl", 'case "$1" in is-system-running) echo running;; list-units) ;; *) echo ActiveState=inactive;; esac')
+    _stub(mod, "systemd-run", 'while [ "${1#--}" != "$1" ]; do shift; done; "$@" </dev/null >/dev/null 2>&1 &')
+    lock, script = mod.hp(mod.WIZARD_LOCK), mod.hp(f"{mod.APP_DIR}/scripts/redeploy.sh")
+    script.parent.mkdir(parents=True, exist_ok=True)
+    mod.os.mkfifo(tmp_path / "end")
+    script.write_text(f"flock -n {lock} true && echo free > {tmp_path}/seen || echo held > {tmp_path}/seen\ncat {tmp_path}/end\n", encoding="utf-8")
+    assert mod.Host().start_rollback(BACKUP) is True
+    with open(tmp_path / "end", "w", encoding="ascii"):   # opens when the rollback has come to its end
+        assert (tmp_path / "seen").read_text(encoding="ascii").split() == ["held"]
+        with mod.maintenance() as free:
+            assert not free
+    with open(lock, "w", encoding="ascii") as again:
+        mod.fcntl.flock(again, mod.fcntl.LOCK_EX)   # free once it is over
+
+
+@pytest.mark.parametrize("what", ["deploy", "wizard", "unit"])
+def test_no_rollback_begins_beside_what_began_after_the_code(lab: Lab, mod: ModuleType, tmp_path: Path, what: str) -> None:
+    begun = "active" if what == "unit" else "inactive"
+    _stub(mod, "systemctl", f'case "$1" in list-units) ;; is-system-running) echo running;; *) echo ActiveState={begun};; esac')
+    _stub(mod, "systemd-run", f"echo begun >> {tmp_path}/calls")
+    real, lab.host.start_rollback = mod.Host(), lambda archive: real.start_rollback(archive)   # type: ignore[method-assign]
+    lab.press("rb")
+    lab.press(lab.button("rb:"))
+    confirm = lab.button("rb:yes")
+    if what == "unit":
+        lab.press(confirm)
+    else:
+        with open(mod.hp(mod.DEPLOY_LOCK if what == "deploy" else mod.WIZARD_LOCK), "w", encoding="ascii") as held:
+            mod.fcntl.flock(held, mod.fcntl.LOCK_EX)
+            lab.press(confirm)
+    assert not (tmp_path / "calls").exists() and not lab.bot.state.get("rollback")
+    assert lab.api.last()[0] == mod.tr("ru", "busy", busy=mod.tr("ru", "busy_deploy"))
 
 
 # --------------------------------------------------------------------------- #
