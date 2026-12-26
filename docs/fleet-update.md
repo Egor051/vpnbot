@@ -26,7 +26,9 @@ and about how long it takes:
 Every server runs all the tests, tens of minutes on 1 vCPU, so the whole run takes hours. The VPN works meanwhile, but
 for the short restart of the services at the end of each server's update.
 
-When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again.
+When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When it
+comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that one was
+not confirmed.
 
 ## The order
 
