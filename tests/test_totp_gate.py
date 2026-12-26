@@ -228,7 +228,7 @@ async def test_protocol_removal_stops_at_the_gate(monkeypatch: pytest.MonkeyPatc
 
         async def apply(self, name: str, sha: str, actor: int, **_: Any) -> Any:
             applied.append(name)
-            return SimpleNamespace()
+            return SimpleNamespace(rollback_errors=())
 
     class Modules:
         async def get_all(self) -> list[Any]:

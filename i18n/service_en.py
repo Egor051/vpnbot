@@ -2925,7 +2925,6 @@ PHRASES: dict[str, str] = {
     "svc_back_what_account": "the account {name} did not come back",
     "svc_back_uid_taken": "its number belongs to {name} now",
     "svc_back_what_package": "the package {name} was not installed",
-    "svc_back_what_unit": "{unit} did not start",
     "svc_back_units_down": "these services do not run: {names}",
     "svc_back_done": "The protocol is back and its services run. Issue the users their keys again",
     "svc_back_rollback_left": "not everything went back: {names}",

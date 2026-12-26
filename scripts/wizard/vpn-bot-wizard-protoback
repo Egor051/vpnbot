@@ -344,7 +344,7 @@ def put_units(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
     must(systemctl(ctx, "daemon-reload"), "daemon-reload")
     for row in plan["units"]:
         unit = row["unit"]
-        what = phrase("back_what_unit", "{unit} did not start", unit=unit)
+        what = phrase("repair_unit_down", "{unit} did not start", unit=unit)
         if row["enabled"] and not show(ctx, unit, "UnitFileState").startswith("enabled"):
             journal.setdefault("enabled", []).append(unit)
             save(ctx, JOURNAL_ARTIFACT, journal)
@@ -354,7 +354,7 @@ def put_units(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
         if row["active"] and show(ctx, unit, "ActiveState") != "active":
             journal.setdefault("started", []).append(unit)
             save(ctx, JOURNAL_ARTIFACT, journal)
-            must(systemctl(ctx, "start", "--", unit), phrase("back_what_unit", "{unit} did not start", unit=unit))
+            must(systemctl(ctx, "start", "--", unit), phrase("repair_unit_down", "{unit} did not start", unit=unit))
 
 
 def unmask(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
@@ -363,7 +363,7 @@ def unmask(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
         if row["masked"] and show(ctx, row["unit"], "LoadState") == "masked":
             journal.setdefault("unmasked", []).append(row["unit"])
             save(ctx, JOURNAL_ARTIFACT, journal)
-            must(systemctl(ctx, "unmask", "--", row["unit"]), phrase("back_what_unit", "{unit} did not start", unit=row["unit"]))
+            must(systemctl(ctx, "unmask", "--", row["unit"]), phrase("repair_unit_down", "{unit} did not start", unit=row["unit"]))
 
 
 def write_switch(key: str, value: str | None) -> None:

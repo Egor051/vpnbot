@@ -2928,7 +2928,6 @@ PHRASES: dict[str, str] = {
     "svc_back_what_account": "учётная запись {name} не вернулась",
     "svc_back_uid_taken": "её номер занят: {name}",
     "svc_back_what_package": "пакет {name} не установился",
-    "svc_back_what_unit": "{unit} не запустилась",
     "svc_back_units_down": "эти службы не работают: {names}",
     "svc_back_done": "Протокол вернулся, его службы работают. Выдайте пользователям ключи заново",
     "svc_back_rollback_left": "вернулось не всё: {names}",

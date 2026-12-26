@@ -2516,7 +2516,7 @@ scripts/wizard/vpn-bot-wizard-protoback:298	back_what_files	Мастер нас�
 scripts/wizard/vpn-bot-wizard-protoback:309	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
 scripts/wizard/vpn-bot-wizard-protoback:311	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
 scripts/wizard/vpn-bot-wizard-protoback:340	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
-scripts/wizard/vpn-bot-wizard-protoback:347,357,366	back_what_unit	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
+scripts/wizard/vpn-bot-wizard-protoback:347,357,366	repair_unit_down	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
 scripts/wizard/vpn-bot-wizard-protoback:390	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
 scripts/wizard/vpn-bot-wizard-protoback:425	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
 scripts/wizard/vpn-bot-wizard-protoback:440	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
