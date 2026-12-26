@@ -133,6 +133,30 @@ def test_a_removal_that_rolled_itself_back_leaves_nothing_to_return(host: BackHo
     assert "did not remove this protocol" in host.said(1)
 
 
+def test_a_log_that_is_there_stays(host: BackHost) -> None:
+    """A service has written to it since, and a large one is not copied for the way back either."""
+    BUILDERS["xray"](host)
+    host.remove("xray")
+    log = host.p("var/log/xray/access.log")
+    log.parent.mkdir()
+    log.write_text("since\n", encoding="utf-8")
+    assert host.back("xray") == "succeeded", host.said(1)
+    assert log.read_text(encoding="utf-8") == "since\n"
+    assert host.p("var/log/xray/error.log").read_text(encoding="utf-8") == "e\n"
+    assert not list(host.p("var/backups/vpn-bot").rglob("backup-*.tar.gz"))
+
+
+@pytest.mark.parametrize(("unit", "words"), [
+    ("vpn-bot-subscription.service", "vpn-bot-subscription did not restart"), ("--no-block", "the bot did not restart"),
+], ids=["subscription", "bot"])
+def test_a_reader_of_env_that_did_not_restart_is_named(host: BackHost, unit: str, words: str) -> None:
+    BUILDERS["xray"](host)
+    host.remove("xray")
+    host.flag(f"fail_systemctl_try-restart_{unit}")
+    assert host.back("xray") == "succeeded", host.said(1)
+    assert "The protocol is back" in host.said(1) and host.said(1).count("did not restart") == 1 and words in host.said(1)
+
+
 @pytest.mark.parametrize("harm", ["bytes", "gone", "elsewhere"])
 def test_a_backup_that_is_not_the_removals_is_refused(host: BackHost, harm: str) -> None:
     BUILDERS["xray"](host)
@@ -163,8 +187,8 @@ def test_a_backup_replaced_after_the_plan_is_refused(host: BackHost) -> None:
 
 
 @pytest.mark.parametrize(("proto", "flag"), [
-    ("xray", "fail_tar"), ("xray", "fail_systemctl_start_xray.service"), ("socks5", "fail_apt_install"),
-], ids=["files", "service", "package"])
+    ("xray", "fail_tar"), ("xray", "fail_systemctl_start_xray.service"), ("socks5", "fail_apt_install"), ("socks5", "half_apt_install"),
+], ids=["files", "service", "package", "half_a_package"])
 def test_a_return_that_fails_leaves_the_protocol_removed(host: BackHost, proto: str, flag: str) -> None:
     BUILDERS[proto](host)
     host.remove(proto)

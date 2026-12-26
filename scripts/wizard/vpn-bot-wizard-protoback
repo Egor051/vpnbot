@@ -22,7 +22,6 @@ TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub 
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -127,11 +126,7 @@ def archive_of(proto: str) -> tuple[str, str, str]:
         raise Refused(phrase("back_archive_gone", "the backup {path} is not there any more", path=backup)) from None
     if not stat.S_ISREG(st.st_mode) or (not lib.SELFTEST and (st.st_uid != 0 or st.st_mode & 0o022)):
         raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
-    digest = hashlib.sha256()
-    with hp(backup).open("rb") as fh:
-        while chunk := fh.read(1 << 20):
-            digest.update(chunk)
-    if digest.hexdigest() != wanted:
+    if lib.file_sha256(hp(backup)) != wanted:
         raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
     return record, backup, wanted
 
@@ -188,14 +183,26 @@ def same(member: tarfile.TarInfo) -> bool:
     return stat.S_ISREG(st.st_mode) and st.st_size == member.size and int(st.st_mtime) == int(member.mtime)
 
 
+def stays(member: tarfile.TarInfo) -> bool:
+    """A log that is there: a service has written to it since, it may be large, and nothing needs the
+    old one instead."""
+    return member.name.startswith("var/log/") and not member.isdir() and os.path.lexists(hp(f"/{member.name}"))
+
+
 def account(ctx: Any, db: str, key: str) -> str:
     rc, out = ctx.run(["getent", db, key], timeout=30)
     return str(out).splitlines()[0] if rc == 0 and out.strip() else ""
 
 
-def package_there(ctx: Any, name: str) -> bool:
+def package_state(ctx: Any, name: str) -> str:
+    """dpkg's: "ii" — installed; "iU", "iF", "iH" … — it stopped half way; "" — none of it is there."""
     rc, out = ctx.run(["dpkg-query", "-W", "-f=${db:Status-Abbrev}", name], timeout=30)
-    return rc == 0 and str(out).strip() == "ii"
+    state = str(out).strip()
+    return state if rc == 0 and state[1:2] != "n" else ""
+
+
+def package_there(ctx: Any, name: str) -> bool:
+    return package_state(ctx, name) == "ii"
 
 
 def rows(notes: dict[str, Any], key: str) -> list[dict[str, str]]:
@@ -224,7 +231,7 @@ def make_plan(ctx: Any) -> dict[str, Any]:
     key = SWITCHES.get(proto, "")
     return {
         "proto": proto, "record": record, "backup": backup, "sha256": digest,
-        "files": [m.name for m in members if not m.isdir() and not same(m)],
+        "files": [m.name for m in members if not m.isdir() and not same(m) and not stays(m)],
         "accounts": [name for name in accounts if not account(ctx, "passwd", name)],
         "packages": [row for row in packages if not package_there(ctx, row[0])],
         "units": [{"unit": row["unit"], "active": row.get("active") == "active", "enabled": row.get("file_state", "").startswith("enabled"),
@@ -287,6 +294,8 @@ def must(result: tuple[int, str], text: Any) -> None:
 
 def put_files(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
     _, members, _ = read_archive(plan["backup"])
+    logs = [m.name for m in members if stays(m)]
+    members = [m for m in members if m.name not in set(logs)]
     fresh = [m.name for m in members if not os.path.lexists(hp(f"/{m.name}"))]
     changed = [f"/{m.name}" for m in members if m.isfile() and m.name not in set(fresh) and not same(m)]
     journal["fresh"] = fresh
@@ -294,7 +303,7 @@ def put_files(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
         journal["backup"] = str(lib.backup_paths(ctx.run_id, changed, log=ctx.log))
     save(ctx, JOURNAL_ARTIFACT, journal)
     must(ctx.run(["tar", "-xzf", str(hp(plan["backup"])), "-C", str(hp("/")), "--numeric-owner", "--preserve-permissions", "--xattrs", "--acls",
-                  "--no-overwrite-dir", "--anchored", f"--exclude={META}", f"--exclude={ENV_FILE.lstrip('/')}"], timeout=600),
+                  "--no-overwrite-dir", "--anchored", "--no-wildcards", *(f"--exclude={name}" for name in (META, ENV_FILE.lstrip("/"), *logs))], timeout=600),
          phrase("back_what_files", "the files did not come back"))
 
 
@@ -445,8 +454,15 @@ def step_verify(ctx: Any) -> int:
     ctx.event("steps", steps=dict(states), order=list(STEPS))
     # The running bot still holds the protocol for removed: the new process looks anew. It reports
     # this run, switches the protocol on and lets the firewall follow (services/protocol_install.py).
-    lib.restart_env_readers(ctx)
-    ctx.event("result", text=phrase("back_done", "The protocol is back and its services run. Issue the users their keys again"), verdict="ok")
+    subscription, bot = lib.restart_env_readers(ctx)
+    text = phrase("back_done", "The protocol is back and its services run. Issue the users their keys again")
+    if not subscription:
+        text += "\n" + phrase("restart_vpn_bot_subscription_read_env",
+                              "vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why")
+    if not bot:
+        text += "\n" + phrase("restart_bot_read_env",
+                              "the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps")
+    ctx.event("result", text=text, verdict="ok")
     return 0
 
 
@@ -470,7 +486,7 @@ def step_rollback(ctx: Any) -> int:
     for unit in journal.get("enabled", []):
         tried(systemctl(ctx, "disable", "--", unit), unit)
     for name in journal.get("packages", []):
-        if package_there(ctx, name):
+        if package_state(ctx, name):   # one that stopped half way goes as well
             tried(ctx.run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=600", name], timeout=APT_TIMEOUT,
                           env={"DEBIAN_FRONTEND": "noninteractive"}), name)
     for name in journal.get("accounts", []):

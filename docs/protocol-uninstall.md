@@ -145,8 +145,11 @@ the check → on a failure all of it goes again.
 - **What returns**: the files, the package in the same version (the current one when Ubuntu's archive no longer has
   it), the accounts with their old ids and passwords, the mask, the autostart and the running services, as before.
 - **`.env`**: only this protocol's switch. The rest of the file may have changed since and is left alone.
+- **Logs** in `/var/log` that are on the server already stay as they are: only the missing ones come from the archive.
 - **The check**: every service that ran before the removal runs again. Then the marker goes, the bot restarts,
-  switches the module on and converges the firewall.
+  switches the module on and converges the firewall. When the bot or the subscription does not restart, the result says
+  so and names the button.
+- **A failure** takes away what got only half way too: a package apt did not finish is purged.
 - **The users' keys do not return**: their access was revoked before the removal. Issue them again.
 
 ### Without the bot

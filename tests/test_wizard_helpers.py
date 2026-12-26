@@ -28,6 +28,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tracemalloc
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1362,6 +1364,25 @@ def test_backup_before_a_change_restores(host: Host, lib: ModuleType) -> None:
     assert lib.restore_backup(archive) == ["/etc/example.conf"]
     assert target.read_text(encoding="utf-8") == "before\n"
     assert (target.stat().st_mode & 0o777) == 0o640
+
+
+def test_a_backup_of_a_large_file_does_not_go_through_the_memory(host: Host, lib: ModuleType) -> None:
+    lib.ensure_dirs()
+    target = host.file("/var/log/big.log")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("wb") as fh:
+        fh.truncate(48 << 20)   # sparse
+    tracemalloc.start()
+    try:
+        archive = lib.backup_paths(11, ["/var/log/big.log"])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 << 20
+    with tarfile.open(archive) as tar:
+        manifest = json.loads(tar.extractfile("MANIFEST.json").read())   # type: ignore[union-attr]
+    assert manifest["files"] == {"/var/log/big.log": lib.file_sha256(target)}
+    assert [p.name for p in archive.parent.iterdir()] == [archive.name]
 
 
 def test_a_failed_restore_leaves_no_temp_file(host: Host, lib: ModuleType) -> None:
