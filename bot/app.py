@@ -20,6 +20,7 @@ from bot.fsm.ttl_storage import TTLMemoryStorage
 from adapters import ip_asn
 from adapters.awg_config import AwgConfigAdapter
 from adapters.backup import BackupAdapter
+from adapters.bot_releases import BotRelease, BotReleases
 from adapters.clock import ClockProvider
 from adapters.cloudflare_dns import CLOUDFLARE_API, CloudflareDns, CloudflareTokenFile, doh_resolve_a
 from adapters.hysteria_auth_health import Hysteria2AuthHealthProbe
@@ -39,14 +40,17 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
 from bot.details import DetailsMiddleware
 from bot.drift_views import host_alert_keyboard
 from bot.keyboards.warp_split_sources_keyboard import warp_split_pending_keyboard
+from bot.fleet_notifier import TelegramFleetScreen
+from bot.fleet_views import notice_keyboard as release_notice_keyboard, notice_text as release_notice_text
 from bot.messages import cap_telegram_html, send_html_or_plain
+from bot.progress import current_timer
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
 from bot.packages_notice_views import notice_keyboard as packages_notice_keyboard
 from bot.packages_notice_views import notice_text as packages_notice_text
@@ -104,7 +108,9 @@ from services.key_bundles import KeyBundleService
 from services.key_naming import SingleNames
 from services.key_templates_admin import KeyTemplateService
 from services.errors import ServiceError
+from services.fleet import FleetService, RelayEnd, Server, Tell
 from services.geo_admin import GeoService
+from services.relay_pairing import checkout_of
 from services.miniapp import MiniAppService
 from services.notices import with_ok
 from services.routing_admin import RoutingService
@@ -1282,6 +1288,22 @@ async def _build_app(
     packages_service = PackagesService(store=db, users=user_service, audit=audit_service, wizard=wizard_service,
                                        relays=relay_service, tracked=tracked_ops)
 
+    # «⬆️ Обновить все серверы» (services/fleet.py, docs/fleet-update.md): the relays one after
+    # another, main last; the notice of a new release of the bot.
+    async def _fleet_language(user_id: int) -> str | None:
+        user = await users_repo.get_by_id(user_id)
+        return user.language if user is not None else None
+
+    checkout = Path(__file__).resolve().parents[1]
+    fleet_service = FleetService(
+        store=db, users=user_service, relays=relay_service, wizard=wizard_service, packages=packages_service,
+        releases=BotReleases(lambda: checkout_of(checkout)[:2]), tracked=tracked_ops, audit=audit_service,
+        root=checkout, timer=current_timer(), language=_fleet_language,
+    )
+    packages_service.held = fleet_service.busy
+    wizard_service.add_finish_listener(fleet_service.wizard_finished)
+    wizard_service.add_tick_hook(fleet_service.tick)
+
     # «💾 Бэкап и восстановление» (services/full_backup.py, docs/backup-restore.md): the wizard's
     # read-only «backup» runs (root takes the full snapshot) encrypted with the offsite key and
     # sent — on request and every OFFSITE_BACKUP_INTERVAL —, a restore's upload decrypted,
@@ -1453,6 +1475,7 @@ async def _build_app(
         repair=repair_service,
         rescue=rescue_service,
         main_watch=main_watch_service,
+        fleet=fleet_service,
         subscription_switch=subscription_switch_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
@@ -1549,7 +1572,24 @@ async def _build_app(
     ru_checks.bot = bot
     ufw_deadman_monitor.bot = bot
     warp_manager.bot = bot
-    wizard_service.notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
+    wizard_notifier = TelegramWizardNotifier(bot=bot, service=wizard_service, admin_ids=settings.admin_ids)
+    wizard_service.notifier = wizard_notifier
+    # «⬆️ Обновить все серверы»: its one message; the main server's update is a step in it.
+    fleet_screen = TelegramFleetScreen(bot, fleet_service)
+    fleet_service.screen = fleet_screen.show
+    wizard_notifier.elsewhere_moves, wizard_notifier.elsewhere_over = fleet_screen.wizard_progress, fleet_screen.wizard_finished
+
+    async def _update_relay(actor: int, relay_id: int, tell: Tell) -> RelayEnd:
+        return await admin_relays.update_relay_for_fleet(services, actor, relay_id, tell)
+
+    fleet_service.update_relay = _update_relay
+
+    async def _release_notify(release: BotRelease, behind: list[Server]) -> None:
+        # Raises when no admin got it: the release is then not marked told and is tried again.
+        await deliver_to_admins(bot, settings.admin_ids, cap_telegram_html(release_notice_text(release, behind)),
+                                release_notice_keyboard(release, behind))
+
+    fleet_service.notify = _release_notify
     first_setup_service.notify = SetupNotifier(bot, first_setup_service)
 
     async def _send_document(chat_id: int, data: bytes, filename: str, caption: str) -> bool:
@@ -1642,6 +1682,7 @@ async def _build_app(
     dp.include_router(backend_buttons.router)
     dp.include_router(ufw.router)
     dp.include_router(admin_wizard.router)
+    dp.include_router(admin_fleet.router)
     dp.include_router(admin_cert.router)
     dp.include_router(admin_dns.router)
     dp.include_router(admin_site.router)

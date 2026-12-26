@@ -27,7 +27,9 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, cast
 
 from aiogram import F, Router
@@ -64,9 +66,9 @@ from bot.keyboards.admin_relays import (
     relays_list_keyboard,
     target_keyboard,
 )
-from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.messages import cap_telegram_html, safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import STATES, ProgressMessage, steps_of, working
+from bot.progress import STATES, ProgressMessage, running_step, steps_of, working
 from bot.schedule_views import conflict_line
 from bot.stored_message import StoredMessage
 from bot.resilience import relays_list_line
@@ -85,6 +87,7 @@ from i18n import t
 from models.dto import Relay, RelayPairing
 from services.deploy_result import DEPLOY_STEPS, deploy_warnings_from
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.fleet import DETAIL_MAX, RelayEnd, Tell
 from services.relay_health import LEVEL_ICONS
 from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
@@ -992,6 +995,8 @@ class UpdatePoller:
         self.mine = mine
         self.on_run = on_run
         self.run_seen: dict[str, Any] | None = None  # the pin of this run, once seen running
+        # How it ended (ok · noop · failed), the release it left and the words, for a run of all servers.
+        self.end = RelayEnd("failed")
         self._stop = asyncio.Event()
 
     def stop(self) -> None:
@@ -1200,6 +1205,11 @@ DEPLOY_OP_KIND = "relay_deploy"
 class _DeployScreen(StoredMessage):
     """Where a deploy is shown (bot/stored_message.py), edited through this module."""
 
+    # The view that draws it, once it runs, and what else its stored run says.
+    view: ProgressMessage | None = None
+    end = RelayEnd("failed")
+    extra: Mapping[str, Any] = MappingProxyType({})
+
     async def _edit_own(self, text: str, reply_markup: InlineKeyboardMarkup | None) -> bool:
         return await _progress_edit(self.message, text, reply_markup=reply_markup)
 
@@ -1223,7 +1233,7 @@ async def _store_op(services: Services, relay_id: int, screen: _DeployScreen, *,
     async def store() -> None:
         current = await ops.get(DEPLOY_OP_KIND, str(relay_id))
         kept = dict(current.data) if current is not None and current.started_at == started_at else {}
-        data: dict[str, Any] = {**kept, "command": command}
+        data: dict[str, Any] = {**kept, **screen.extra, "command": command}
         if previous is not None:
             data["previous"] = previous
         await ops.put(TrackedOp(kind=DEPLOY_OP_KIND, target=str(relay_id), started_at=started_at, initiator=actor,
@@ -1273,6 +1283,10 @@ def _success_notice(update: dict[str, Any], *, rollback: bool) -> str:
     if warnings:
         notice += "\n" + deploy_warnings_text(warnings)
     return notice
+
+
+def _good_end(update: Mapping[str, Any], notice: str) -> RelayEnd:
+    return RelayEnd("noop" if update.get("state") == "noop" else "ok", str(update.get("release") or "")[:64], notice)
 
 
 def _done_steps(view: ProgressMessage, poller: UpdatePoller, update: dict[str, Any]) -> bool:
@@ -1330,6 +1344,7 @@ async def _run_update(
         update: dict[str, Any] = raw_update if isinstance(raw_update, dict) else {}
         shown = _done_steps(view, poller, update)
         notice = _success_notice(update, rollback=rollback)
+        poller.end = _good_end(update, notice)
     except NotFound:
         return None
     except RelayDeployDetached as exc:
@@ -1350,6 +1365,8 @@ async def _run_update(
             raise asyncio.CancelledError from exc  # the bot's own stop cut it: no ❌
         shown = _close_failed(view, poller, "")
         notice = t("relay_agent_update_failed", error=h(service_error_text(exc)))
+    if poller.end.state == "failed":
+        poller.end = RelayEnd("failed", detail=notice)
     return _result_text(relay, view, notice, shown=shown, rollback=rollback), rows
 
 
@@ -1447,6 +1464,7 @@ async def _follow_deploy(
             final = update if isinstance(update, dict) else {}
             shown = _done_steps(view, poller, final)
             notice = _success_notice(final, rollback=rollback) + "\n" + t("relay_update_followed")
+            poller.end = _good_end(final, notice)
         elif result.outcome == OUTCOME_UNCONFIRMED:
             await services.relays.abandon_followed(actor, relay.id, command, outcome="unconfirmed",
                                                    cause=(cause.key if cause is not None else None) or "relay_ssh_dropped",
@@ -1461,6 +1479,8 @@ async def _follow_deploy(
     except RelayUpdateFailed as exc:
         notice, shown, rows = await _failed_notice(services, view, poller, relay, exc)
         notice += "\n" + t("relay_update_followed")
+    if poller.end.state == "failed":
+        poller.end = RelayEnd("failed", detail=notice)
     return _result_text(relay, view, notice, shown=shown, rollback=rollback), rows
 
 
@@ -1508,6 +1528,7 @@ async def _relay_update_run(
         view = _update_view(None, relay, rollback=rollback)
         view.edit, view.frame = screen.edit, screen.frame
         view.markup = _update_log_keyboard(relay_id)
+        screen.view = view
         command = "rollback" if rollback else "update"
         started = int(time.time())
         poller = UpdatePoller(
@@ -1530,6 +1551,7 @@ async def _relay_update_run(
                                           started_at=started, confirmed=attach is not None, cause=None,
                                           wait_first=attach is not None, footer=footer, previous=previous,
                                           audited=audited, run=pinned)
+            screen.end = poller.end
             await _show_result(screen, services, relay_id, result)
         else:
             await _store_op(services, relay_id, screen, actor=actor, command=command, started_at=started,
@@ -1543,6 +1565,7 @@ async def _relay_update_run(
             try:
                 result = await _run_update(actor, services, view, poller, relay, rollback=rollback,
                                            started_at=started, previous=previous)
+                screen.end = poller.end
                 await _show_result(screen, services, relay_id, result)
             finally:
                 if polling is not None:
@@ -1605,9 +1628,44 @@ def install_relay_deploy_resumer(bot: Any, services: Services) -> None:
         return
 
     async def resume(op: Any) -> None:
+        if op.data.get("fleet") is True:
+            return   # services/fleet.py goes on with its own run
         await resume_relay_deploy(bot, services, op)
 
     ops.register(DEPLOY_OP_KIND, resume)
+
+
+class _FleetScreen(_DeployScreen):
+    """A relay's update inside «⬆️ Обновить все серверы»: nothing of its own in the chat, only the
+    step that runs, told to the run's message (services/fleet.py)."""
+
+    extra = MappingProxyType({"fleet": True})
+
+    def __init__(self, tell: Tell) -> None:
+        super().__init__()
+        self.tell = tell
+
+    async def frame(self, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+        if self.view is not None and (step := running_step(self.view.steps)) is not None:
+            await self.tell(step.title, step.done, step.total)
+        return True
+
+    async def edit(self, _message: object, text: str, *, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+        return await self.frame(text)
+
+
+async def update_relay_for_fleet(services: Services, actor: int, relay_id: int, tell: Tell) -> RelayEnd:
+    """The update of the relay's own button, for a run of all servers. One that a restart of the bot
+    cut is followed on, never started again."""
+    ops = _tracked(services)
+    op = await ops.get(DEPLOY_OP_KIND, str(relay_id)) if ops is not None else None
+    if op is not None and op.data.get("fleet") is not True:
+        op = None
+    screen = _FleetScreen(tell)
+    if await _relay_update_run(None, actor, relay_id, services, screen=screen, resumed=op) is None:
+        return RelayEnd("busy")
+    end = screen.end
+    return replace(end, detail=cap_telegram_html(end.detail, DETAIL_MAX))
 
 
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:up:ok$"))

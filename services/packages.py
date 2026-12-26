@@ -83,6 +83,7 @@ from services.packages_notices import (
     Told,
     Trouble,
 )
+from services.relay_topology import safest_first
 from services.errors import InvalidOperation, ServiceError
 from services.relays import PACKAGE_SCOPES, SECURITY_SCOPES, RelayDeployDetached
 from services.tracked_ops import (
@@ -724,6 +725,9 @@ class PackagesService:
         # … and the report of a run an admin started, into its own chat; the answer: where it was
         # shown (chat, message), for a correction.
         self.report: Callable[[RelayRunReport], Awaitable[tuple[int, int] | None]] | None = None
+        # «⬆️ Обновить все серверы» goes from server to server now (services/fleet.py): no package is
+        # installed meanwhile.
+        self.held: Callable[[], Awaitable[bool]] | None = None
         if wizard is not None:
             wizard.add_scheduler(self.maybe_auto_main)
             wizard.add_tick_hook(self.tick)
@@ -1076,6 +1080,13 @@ class PackagesService:
         return await self.wizard.start(actor_user_id, WIZARD_MODE, {"scope": "all", "check": "1", "risk": await self._word()},
                                        chat_id=chat_id, message_id=message_id)
 
+    async def _held(self) -> bool:
+        return self.held is not None and await self.held()
+
+    async def _refuse_held(self) -> None:
+        if await self._held():
+            raise InvalidOperation("серверы обновляются", key="packages_err_fleet")
+
     async def _word(self) -> str:
         return labels_word(await self.labels())
 
@@ -1088,6 +1099,7 @@ class PackagesService:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.wizard is None:
             raise ServiceError("мастер не подключён", key="wizard_not_installed")
+        await self._refuse_held()
         return await self.wizard.start(
             actor_user_id, WIZARD_MODE, {"scope": scope, "risk": await self._word(), **({"repair": "1"} if repair else {})},
             chat_id=chat_id, message_id=message_id)
@@ -1152,6 +1164,8 @@ class PackagesService:
     async def maybe_auto_main(self) -> WizardRun | None:
         """The wizard's idle scheduler: the main server's security updates, in the window,
         once a day, when the mode says so and unattended-upgrades does not do it."""
+        if await self._held():
+            return None
         chosen = await self.security.bring_main()
         if chosen is not None:
             return chosen
@@ -1202,16 +1216,13 @@ class PackagesService:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.relays is None or self.tracked is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
+        await self._refuse_held()
         ids = list(dict.fromkeys(int(i) for i in relay_ids))[:QUEUE_MAX]
         return await self._ordered([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
 
     async def _in_order(self, relay_ids: Sequence[int]) -> list[int]:
-        """Whose mistake costs least goes first: a relay abroad nobody goes through, the others, and
-        last the one that carries their traffic. (main is upgraded after all of them.)"""
         assert self.relays is not None
-        busy = await self.relays.carrying_relays()
-        abroad = {relay.id for relay in await self.relays.managed_relays() if relay.external}
-        return sorted(relay_ids, key=lambda i: (i in busy, i not in abroad))
+        return await safest_first(self.relays, relay_ids)
 
     async def _ordered(self, entries: Sequence[QueueEntry]) -> list[QueueEntry]:
         by_id = {e.relay_id: e for e in entries}
@@ -1659,7 +1670,7 @@ class PackagesService:
 
     async def _auto_relays(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
         now = datetime.fromtimestamp(self.clock(), UTC)
-        if not settings.in_window(now) or self.relays is None or self.tracked is None:
+        if not settings.in_window(now) or self.relays is None or self.tracked is None or await self._held():
             return
         async with self._one_chain() as admitted:
             if not admitted:
