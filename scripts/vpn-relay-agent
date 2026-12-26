@@ -101,6 +101,13 @@ everything else is refused with exit 2 before anything is read or changed:
     tcp-probe targets=<ipv4>:<port>[,...]  does an SSH server answer there (at most 4 public
                                           addresses, v23): the TCP connection, the banner, the
                                           time — nothing is sent, read-only
+    setup-status                          the bot's own installation of this relay (v24): what
+                                          /var/lib/vpn-relay-setup says (scripts/vpn-relay-setup),
+                                          before the first hello too; read-only
+    sshd-keyonly                          key-only login now, not with the first update (v24):
+                                          the repo's 00-vpnrelay-keyonly.conf, `sshd -t`, a
+                                          reload, `sshd -T` compared; anything wrong puts the
+                                          old file back. Refused without a personal key
 
 `apply` takes an optional last argument, opt=<ports>|none: which of the forwarded TCP ports
 may fail the check without failing the forward (RELAY_OPTIONAL_TCP_PORTS; a SOCKS5 proxy that
@@ -184,9 +191,10 @@ once, under the deploy lock. A confirmation that never reaches the relay over th
 port closes nothing (the dead-man principle of the input filter). `status` carries the
 migration (`ssh_migration`, from `vpn-bot-ssh-port plan`), so the bot can ask.
 
-Before a successful `hello` only `hello` is accepted. `hello` compares sha256(token)
-with the hash scripts/install.sh stored from the pairing code (constant time), within
-the code's expiry; a repeated `hello` with the SAME token after the pairing answers
+Before a successful `hello` only `hello` and `setup-status` are accepted. `hello` compares
+sha256(token) with the hash scripts/install.sh stored from the pairing code (constant time),
+within the code's expiry — a code the bot itself brought (`by_bot`, scripts/vpn-relay-setup)
+does not expire here; a repeated `hello` with the SAME token after the pairing answers
 again (the bot may retry its checks), any other token is refused.
 
 Output: ONE JSON object on stdout — {"ok": true|false, "cmd": ..., ...}. Exit codes:
@@ -398,7 +406,7 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # 21: a failed `update` / `rollback` names what stopped the deploy: `stops` (deploy.sh «Stops»).
 # 22: the watch over the main server (scripts/vpn-relay-watch): `main-watch-set` (the config on
 # stdin), `main-watch-off`, `main_watch` in `status`.
-AGENT_VERSION = "23"
+AGENT_VERSION = "24"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -427,6 +435,8 @@ ENV_FILE = P("/opt/vpn-service/.env")
 STATE_DIR = P("/etc/vpn-relay")
 PAIRING_FILE = P("/etc/vpn-relay/pairing.json")
 INSTALL_FILE = P("/etc/vpn-relay/install.json")
+# The bot's installation of this relay (scripts/vpn-relay-setup): root only, gone after `hello`.
+SETUP_RUNNER = P("/var/lib/vpn-relay-setup/runner")
 UPSTREAM_STATE = P("/etc/vpn-relay/upstream.resolved")
 VAR_DIR = P("/var/lib/vpn-relay")
 UPDATE_FILE = P("/var/lib/vpn-relay/update.json")
@@ -521,6 +531,7 @@ TABLES = (("ip", "vpnrelay"), ("inet", "vpnrelay_input"))
 HOST_CHECK = "/usr/local/sbin/vpn-bot-host-check"
 HOST_CHECK_STATE = P("/var/lib/vpn-bot-host-check/last.json")
 SSHD_DROPIN_DIR = "/etc/ssh/sshd_config.d"
+KEYONLY_NAME = "00-vpnrelay-keyonly.conf"
 ATTIC = P("/root/attic")
 SSHD_AUTH_KEYS = ("passwordauthentication", "kbdinteractiveauthentication", "permitrootlogin",
                   "permitemptypasswords", "pubkeyauthentication", "authenticationmethods")
@@ -637,6 +648,8 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "main-watch-set": re.compile(r"main-watch-set"),
     "main-watch-off": re.compile(r"main-watch-off"),
     "probe": re.compile(rf"probe(?: deep=(?P<deep>1))? targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
+    "setup-status": re.compile(r"setup-status"),
+    "sshd-keyonly": re.compile(r"sshd-keyonly"),
     "tcp-probe": re.compile(rf"tcp-probe targets=(?P<targets>{_TCP}(?:,{_TCP}){{0,{MAX_TCP_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
@@ -1467,11 +1480,29 @@ def cmd_hello(args: dict[str, str]) -> dict[str, Any]:
             raise Denied(phrase("token_does_not_match_relay_pairing", "token does not match this relay's pairing code"))
         if not data.get("paired_at"):
             exp = data.get("exp")
-            if not isinstance(exp, int) or time.time() > exp + HELLO_GRACE_SECONDS:
+            # by_bot: the code came over the bot's own session to a host key it had pinned (install.sh).
+            if data.get("by_bot") is not True and (not isinstance(exp, int) or time.time() > exp + HELLO_GRACE_SECONDS):
                 raise Denied(phrase("pairing_code_has_expired_issue_new", "the pairing code has expired — issue a new one in the bot and re-run the installer"))
             data["paired_at"] = int(time.time())
             write_json(PAIRING_FILE, data)
+            shutil.rmtree(SETUP_RUNNER.parent, ignore_errors=True)
         return {"paired_at": data["paired_at"], **facts(with_check=False)}
+
+
+def cmd_setup_status(_: dict[str, str]) -> dict[str, Any]:
+    """The installer replaced the setup's line of authorized_keys with this agent's while it still
+    ran: the bot goes on asking the same question."""
+    if not SETUP_RUNNER.is_file():
+        return {"state": "none"}
+    done = run(["python3", "-I", str(SETUP_RUNNER), "status"], timeout=30)
+    try:
+        found = json.loads(done.stdout or "null")
+    except ValueError:
+        found = None
+    if done.returncode != 0 or not isinstance(found, dict):
+        raise Failed(phrase("setup_status_exit", "the installation's state was not read (exit {returncode}): {out}",
+                            returncode=done.returncode, out=tail(done.stderr or done.stdout, 3)))
+    return {key: value for key, value in found.items() if key not in ("ok", "cmd")}
 
 
 def cmd_status(_: dict[str, str]) -> dict[str, Any]:
@@ -2706,6 +2737,45 @@ def cmd_sshd_check(_: dict[str, str]) -> dict[str, Any]:
     return {"sshd_overrides": foreign_overrides(rows), "sshd_drift": sshd_drift(), "host_check_at": when}
 
 
+def cmd_sshd_keyonly(_: dict[str, str]) -> dict[str, Any]:
+    """Key-only login at once — see the module docstring. deploy.sh installs the same file."""
+    require_paired()
+    text = read_text_or_none(APP_DIR / "deploy" / "host" / "ssh" / KEYONLY_NAME)
+    if text is None:
+        raise Failed(phrase("keyonly_not_in_checkout", "the checkout has no deploy/host/ssh/{name}", name=KEYONLY_NAME))
+    with exclusive():
+        require_personal_key(phrase("key_only_login", "key-only login"))
+        dst = P(f"{SSHD_DROPIN_DIR}/{KEYONLY_NAME}")
+        before = read_text_or_none(dst)
+        if before == text and sshd_effective() is not None and not sshd_drift():
+            return {"sshd_keyonly": {"changed": False}}
+        write_atomic(dst, text, 0o644, owner=(0, 0))
+
+        def put_back(why: str) -> Failed:
+            if before is None:
+                dst.unlink(missing_ok=True)
+            else:
+                write_atomic(dst, before, 0o644, owner=(0, 0))
+            back = run(["sshd", "-t"], timeout=20)
+            back = reload_sshd() if back.returncode == 0 else back
+            return Failed(why, extra={"sshd_keyonly": {"rolled_back": back.returncode == 0}})
+
+        tested = run(["sshd", "-t"], timeout=20)
+        if tested.returncode != 0:
+            raise put_back(phrase("keyonly_sshd_t", "sshd -t refuses key-only login (exit {returncode}): {out}",
+                                  returncode=tested.returncode, out=tail(tested.stderr or tested.stdout, 3)))
+        reloaded = reload_sshd()
+        if reloaded.returncode != 0:
+            raise put_back(phrase("reloading_ssh_failed_exit", "reloading ssh failed (exit {returncode}): {out}",
+                                  returncode=reloaded.returncode, out=tail(reloaded.stderr or reloaded.stdout, 3)))
+        if sshd_effective() is None:
+            raise put_back(phrase("sshd_t_failed_after_reload", "sshd -T failed after the reload"))
+        if drift := sshd_drift():
+            raise put_back(phrase("keyonly_beaten", "another file of sshd wins: {keys}",
+                                  keys=", ".join(f"{key} {value['have']}" for key, value in sorted(drift.items()))))
+    return {"sshd_keyonly": {"changed": True}}
+
+
 def cmd_sshd_override_off(args: dict[str, str]) -> dict[str, Any]:
     """Move one foreign sshd override to the attic — see the module docstring."""
     path = args["path"]
@@ -2854,6 +2924,8 @@ COMMANDS = {
     "main-watch-off": cmd_main_watch_off,
     "probe": cmd_probe,
     "tcp-probe": cmd_tcp_probe,
+    "setup-status": cmd_setup_status,
+    "sshd-keyonly": cmd_sshd_keyonly,
 }
 
 

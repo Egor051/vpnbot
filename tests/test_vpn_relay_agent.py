@@ -1581,11 +1581,11 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
 
 
 def test_the_agent_says_its_version() -> None:
-    assert agent.AGENT_VERSION == "23" and "input-filter" in agent.COMMANDS
+    assert agent.AGENT_VERSION == "24" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-plan", "pkg-upgrade", "pkg-status",
             "failover-set", "failover-off", "failover-return", "failover-pin", "failover-drill", "probe",
-            "main-watch-set", "main-watch-off", "tcp-probe"} <= set(agent.COMMANDS)
+            "main-watch-set", "main-watch-off", "tcp-probe", "setup-status", "sshd-keyonly"} <= set(agent.COMMANDS)
 
 
 # --------------------------------------------------------------------------- #
@@ -1864,3 +1864,82 @@ def test_the_verdict_carries_the_host_check_findings() -> None:
     assert v["findings"][1]["path"] == "/etc/systemd/system/even-day-reboot.timer"
     assert any("FAIL BEATEN" in line for line in v["excerpt"]), "the rows are in the excerpt too"
     assert agent.deploy_verdict("[deploy:result ok]\n", 0)["findings"] == []
+
+
+# --------------------------------------------------------------------------- #
+# Agent 24: the bot installs a relay itself — its installation's state, its code, key-only login at once
+# --------------------------------------------------------------------------- #
+def _keyonly_host(host: Host, **kw: Any) -> Path:
+    """A fresh relay: the checkout has the drop-ins, the server only its hoster's cloud-init one."""
+    _override_host(host, **kw).unlink()
+    (dst := host.root / "etc/ssh/sshd_config.d/00-vpnrelay-keyonly.conf").unlink()
+    return dst
+
+
+def test_key_only_login_is_the_file_deploy_installs(host: Host) -> None:
+    dst = _keyonly_host(host)
+    rc, payload = host.run("sshd-keyonly")
+    assert rc == 0 and payload["sshd_keyonly"] == {"changed": True}, payload
+    assert dst.read_text(encoding="utf-8") == (ROOT / "deploy/host/ssh/00-vpnrelay-keyonly.conf").read_text(encoding="utf-8")
+    calls = host.host_calls()
+    assert calls.index("sshd -t") < calls.index("systemctl try-reload-or-restart sshd.service") < calls.index("sshd -T")
+    # Again: nothing is written, nothing reloaded.
+    host.log.unlink()
+    rc, payload = host.run("sshd-keyonly")
+    assert rc == 0 and payload["sshd_keyonly"] == {"changed": False}
+    assert not [c for c in host.host_calls() if c.startswith("systemctl try-reload")]
+
+
+def test_without_an_own_key_the_login_by_password_stays(host: Host) -> None:
+    dst = _keyonly_host(host, keys=KEY_LINE + "# only the agent\n")
+    rc, payload = host.run("sshd-keyonly")
+    assert rc == 4 and not payload["ok"] and not dst.exists()
+    assert not [c for c in host.host_calls() if c.startswith("sshd") or "reload" in c]
+
+
+@pytest.mark.parametrize(("kw", "reloads"), [({"sshd_t_rc": 1}, 0), ({"still_yes": True}, 2)], ids=["sshd-t", "another-file-wins"])
+def test_key_only_login_that_does_not_hold_is_taken_back(host: Host, kw: dict[str, Any], reloads: int) -> None:
+    dst = _keyonly_host(host, **kw)
+    rc, payload = host.run("sshd-keyonly")
+    assert rc == 4 and not dst.exists(), payload
+    assert payload["sshd_keyonly"] == {"rolled_back": not kw.get("sshd_t_rc")}
+    assert len([c for c in host.host_calls() if c.startswith("systemctl try-reload")]) == reloads
+
+
+def test_key_only_login_needs_a_paired_agent(host: Host) -> None:
+    dst = _keyonly_host(host)
+    host.pair()
+    assert host.run("sshd-keyonly")[0] == 3 and not dst.exists()
+
+
+def test_a_code_the_bot_brought_does_not_expire(host: Host) -> None:
+    old = int(time.time()) - agent.HELLO_GRACE_SECONDS - 5
+    host.pair(exp=old)
+    data = json.loads(host.pairing_path.read_text(encoding="utf-8"))
+    for by_bot, rc in (("yes", 3), (1, 3), (True, 0)):
+        host.pairing_path.write_text(json.dumps({**data, "by_bot": by_bot}), encoding="utf-8")
+        assert host.run(f"hello {TOKEN}")[0] == rc, by_bot
+    # …and only with its own token.
+    assert host.run(f"hello {OTHER}")[0] == 3
+
+
+def test_the_agent_answers_for_the_installation_until_the_hello(host: Host) -> None:
+    host.pair()
+    rc, payload = host.run("setup-status")   # the agent's line is there before the bot pairs it
+    assert rc == 0 and payload["state"] == "none" and payload["agent"] == agent.AGENT_VERSION
+    runner = host.root / "var/lib/vpn-relay-setup/runner"
+    runner.parent.mkdir(parents=True)
+    runner.write_text("", encoding="utf-8")
+    host.seam["VPN_RELAY_AGENT_SELFTEST_QUIET"] = "1"
+    stubs = host.stubs
+
+    def with_python() -> None:
+        stubs()
+        host.stub("python3", 'echo \'{"ok": true, "cmd": "setup-status", "state": "running", "step": "files"}\'\n')
+
+    host.stubs = with_python  # type: ignore[method-assign]
+    rc, payload = host.run("setup-status")
+    assert rc == 0 and (payload["state"], payload["step"], payload["cmd"]) == ("running", "files", "setup-status"), payload
+    assert f"python3 -I {runner} status" in host.host_calls()
+    assert host.run(f"hello {TOKEN}")[0] == 0
+    assert not runner.parent.exists()

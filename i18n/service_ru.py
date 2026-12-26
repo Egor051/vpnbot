@@ -2865,6 +2865,12 @@ PHRASES: dict[str, str] = {
     "svc_main_watch_not_off": "слежение за основным сервером не выключено (код {rc})",
     # Which server reaches an address (agent 23).
     "svc_tcp_not_public_ipv4": "{item} — не публичный IPv4-адрес",
+    # scripts/vpn-relay-agent: key-only login at once, the bot's own installation.
+    "svc_setup_status_exit": "состояние установки не прочитано (код {returncode}): {out}",
+    "svc_keyonly_not_in_checkout": "в коде relay нет файла deploy/host/ssh/{name}",
+    "svc_key_only_login": "вход только по ключам",
+    "svc_keyonly_sshd_t": "SSH-сервер не принимает настройку входа только по ключам (код {returncode}): {out}",
+    "svc_keyonly_beaten": "в настройках SSH побеждает другой файл: {keys}",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

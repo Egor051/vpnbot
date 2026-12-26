@@ -2862,6 +2862,12 @@ PHRASES: dict[str, str] = {
     "svc_main_watch_not_off": "the watch over the main server was not switched off (exit {rc})",
     # Which server reaches an address (agent 23).
     "svc_tcp_not_public_ipv4": "{item} is not a public IPv4 address",
+    # scripts/vpn-relay-agent: key-only login at once, the bot's own installation.
+    "svc_setup_status_exit": "the installation's state was not read (exit {returncode}): {out}",
+    "svc_keyonly_not_in_checkout": "the checkout has no deploy/host/ssh/{name}",
+    "svc_key_only_login": "key-only login",
+    "svc_keyonly_sshd_t": "sshd -t refuses key-only login (exit {returncode}): {out}",
+    "svc_keyonly_beaten": "another file of sshd wins: {keys}",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

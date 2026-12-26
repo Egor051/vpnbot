@@ -30,6 +30,7 @@ scripts/vpn-relay-agent:1426	not_paired_yet_hello_first	Карточка relay, 
 scripts/vpn-relay-agent:1438	hello_no_pairing_token_stdin	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	hello: no pairing token on stdin	relay не получил токен подключения
 scripts/vpn-relay-agent:1448	token_does_not_match_relay_pairing	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	token does not match this relay's pairing code	код подключения не подходит к этому relay
 scripts/vpn-relay-agent:1452	pairing_code_has_expired_issue_new	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the pairing code has expired — issue a new one in the bot and re-run the installer	код подключения истёк. Выпустите новый в боте и запустите установщик ещё раз
+scripts/vpn-relay-agent:1503	setup_status_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the installation's state was not read (exit {returncode}): {out}	состояние установки не прочитано (код {returncode}): {out}
 scripts/vpn-relay-agent:1492	target_not_dns_name	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	target: {target} is not a DNS name	{target} — не имя DNS
 scripts/vpn-relay-agent:1498	tcp_where_sshd_listens_forwarding_would	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	tcp {clash} is where sshd listens — forwarding it would lock the bot out	порт {clash} занят SSH. Если пробросить его, бот потеряет доступ к relay
 scripts/vpn-relay-agent:1501	does_not_resolve_ipv4_address_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{target} does not resolve to an IPv4 address on the relay — nothing changed	relay не находит IPv4-адрес для {target}. Ничего не изменено
@@ -107,6 +108,12 @@ scripts/vpn-relay-agent:2560	larger_than_bytes_not_touched	Карточка rela
 scripts/vpn-relay-agent:2565	not_utf_8_not_touched	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is not UTF-8 — not touched	файл {path} не в UTF-8. Он не изменён
 scripts/vpn-relay-agent:2571	key_authorized_keys_behind_command_bot	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	this key is in authorized_keys behind command= (the bot's agent or jump key): it never becomes a shell key	это служебный ключ бота. Ключом для входа он не станет
 scripts/vpn-relay-agent:2591	ssh_keygen_fingerprint_not_key	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	ssh-keygen's fingerprint is not the key's	отпечаток ключа на relay не совпал. Ключ не добавлен
+scripts/vpn-relay-agent:2745	keyonly_not_in_checkout	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the checkout has no deploy/host/ssh/{name}	в коде relay нет файла deploy/host/ssh/{name}
+scripts/vpn-relay-agent:2747	key_only_login	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	key-only login	вход только по ключам
+scripts/vpn-relay-agent:2765	keyonly_sshd_t	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -t refuses key-only login (exit {returncode}): {out}	SSH-сервер не принимает настройку входа только по ключам (код {returncode}): {out}
+scripts/vpn-relay-agent:2679	reloading_ssh_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reloading ssh failed (exit {returncode}): {out}	SSH не перечитал настройки (код {returncode}). {out}
+scripts/vpn-relay-agent:2683	sshd_t_failed_after_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed after the reload	после перезагрузки настроек SSH не показывает их
+scripts/vpn-relay-agent:2774	keyonly_beaten	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	another file of sshd wins: {keys}	в настройках SSH побеждает другой файл: {keys}
 scripts/vpn-relay-agent:2626	path_not_file_directly	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	path: {path} is not a file directly in {sshd_dropin_dir}	{path} — не файл прямо в {sshd_dropin_dir}
 scripts/vpn-relay-agent:2630	repo_own_drop_deploy_host_ssh	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{path} is the repo's own drop-in (deploy/host/ssh/{name}) — not a foreign override	{path} — файл самого проекта ({name}), а не чужая настройка
 scripts/vpn-relay-agent:2636	root_authorized_keys_has_no_key_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	root's authorized_keys has no key without command= (only the agent's / the jump key): with key-only login you would lose your way in — add your own key first	на relay нет вашего личного SSH-ключа. После отключения пароля вы не сможете войти. Сначала добавьте свой ключ
@@ -115,8 +122,6 @@ scripts/vpn-relay-agent:2647	not_file_host	Карточка relay, «Обнов�
 scripts/vpn-relay-agent:2666	put_back_but_sshd_t_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	put back, but sshd -t / reload exit {returncode}	файл возвращён, но SSH его не принял (код {returncode})
 scripts/vpn-relay-agent:2669	put_back_failed_file	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	PUT BACK FAILED: {exc} — the file is at {moved_to}	⚠️ вернуть файл не удалось: {exc}. Он лежит в {moved_to}
 scripts/vpn-relay-agent:2675	sshd_t_failed_without_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -t failed without {name} (exit {returncode}): {out}	без файла {name} SSH не проходит проверку (код {returncode}). {out}
-scripts/vpn-relay-agent:2679	reloading_ssh_failed_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	reloading ssh failed (exit {returncode}): {out}	SSH не перечитал настройки (код {returncode}). {out}
-scripts/vpn-relay-agent:2683	sshd_t_failed_after_reload	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T failed after the reload	после перезагрузки настроек SSH не показывает их
 scripts/vpn-relay-agent:2695	sshd_t_still_shows_without	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	sshd -T still shows {shown} without it	без этого файла настройки SSH не изменились: {shown}
 scripts/vpn-relay-agent:2708	no_deploy_log_known_last_update	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	no deploy log is known for the last update	журнал последнего обновления не найден
 scripts/vpn-relay-agent:2712	cannot_read	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{log} cannot be read: {exc}	журнал {log} не читается: {exc}
@@ -2895,7 +2900,7 @@ services/relays.py:2372	failover_pin		failover-pin to={upstream}	—
 services/relays.py:2379	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
 services/relays.py:2416	probe_deep_1_targets		probe deep=1 targets=	—
 services/relays.py:2416	probe_targets		probe targets=	—
-services/relays.py:2450	tcp_probe_targets	Карточка relay, «Обновить агент»	tcp-probe targets={targets}	—
+services/relays.py:2542	tcp_probe_targets		tcp-probe targets={targets}	—
 services/relays.py:2472	pkg_check_refresh_1		pkg-check refresh=1	—
 services/relays.py:2502	owner_bot_ubuntu		owner: bot | ubuntu	—
 services/relays.py:2508	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
