@@ -225,6 +225,42 @@ def test_prepare_takes_no_request_it_does_not_understand(server: Server, bad: di
     assert rc == 2 and said["code"] == "refused" and not server.keys.exists()
 
 
+UFW = "[ \"$1\" = show ] && echo 'ufw allow OpenSSH'; [ \"$2\" != {} ]"
+
+
+def test_a_ufw_that_does_not_come_back_keeps_the_way_to_try_again(server: Server) -> None:
+    server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    server.tool("ufw", UFW.format("enable"))
+    assert server.act("prepare", ufw_off=True)[0] == 0
+    line = server.keys.read_text(encoding="utf-8")
+    rc, said = server.ask(request="setup-clean")
+    assert rc == server.module.E_FAILED and said["code"] == "ufw_back" and "exit 1" in said["error"]
+    assert server.keys.read_text(encoding="utf-8") == line and server.ask(request="setup-status")[0] == 0
+    server.tool("ufw", UFW.format("nothing"))
+    assert server.ask(request="setup-clean") == (0, {"ok": True, "cmd": "setup-clean", "setup": server.module.VERSION})
+    assert server.keys.read_text(encoding="utf-8") == ""
+
+
+def test_a_ufw_the_admin_gave_up_is_named(server: Server) -> None:
+    server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    server.tool("ufw", UFW.format("enable"))
+    assert server.act("prepare", ufw_off=True)[0] == 0
+    rc, said = server.ask(request="setup-clean-anyway")
+    assert rc == 0 and said["ufw"] == "off" and server.keys.read_text(encoding="utf-8") == ""
+
+
+def test_a_ufw_that_went_half_way_off_is_still_owed(server: Server) -> None:
+    """`disable` passes, `mask` does not, and `enable` neither: the next `prepare` still knows of it."""
+    server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    server.tool("ufw", UFW.format("enable"))
+    server.tool("systemctl", 'case "$1" in is-active|cat) exit 3;; mask) exit 1;; esac')
+    rc, said = server.act("prepare", ufw_off=True)
+    assert rc == server.module.E_FAILED and said["code"] == "ufw_back" and not server.keys.exists()
+    server.write("/etc/ufw/ufw.conf", "ENABLED=no\n")
+    assert server.act("prepare", ufw_off=True)[0] == 0
+    assert server.ask(request="setup-clean")[1]["code"] == "ufw_back"
+
+
 def test_ufw_goes_off_only_with_leave_and_standard_rules_and_comes_back(server: Server) -> None:
     server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
     server.tool("ufw", "[ \"$1\" = show ] && echo 'ufw allow OpenSSH'; exit 0")
@@ -234,6 +270,7 @@ def test_ufw_goes_off_only_with_leave_and_standard_rules_and_comes_back(server: 
     assert [c for c in server.calls if "disable" in c or "mask" in c] == ["ufw --force disable", "systemctl mask ufw.service"]
     assert server.ask(request="setup-clean")[0] == 0
     assert server.calls[-2:] == ["systemctl unmask ufw.service", "ufw --force enable"]
+    assert not (server.root / "var/lib/vpn-relay-setup").exists()
     server.tool("ufw", "echo 'ufw deny from 192.0.2.0/24'")
     rc, said = server.act("prepare", ufw_off=True)
     assert rc == 2 and said["code"] == "refused"

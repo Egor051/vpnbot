@@ -1949,7 +1949,7 @@ class RelayService:
 
     async def _paired(
         self, actor_user_id: int, pairing: RelayPairing, probe: HostKeyProbe, target: Relay | None, via: JumpHost | None,
-        paired: tuple[AgentReply, CheckResult, Relay, tuple[str, ...], tuple[str, ...] | None],
+        paired: tuple[AgentReply, CheckResult, Relay, tuple[str, ...], tuple[str, ...] | None], keys: Sequence[str] | None = None,
     ) -> PairingOutcome:
         """After it: the audit, the operators' keys, the reboot slot, the listeners."""
         reply, checks, relay, added, mismatch = paired
@@ -1975,7 +1975,7 @@ class RelayService:
         # The operators' kept keys go onto the new relay first (agent 10+): its first
         # deploy turns key-only on only with one (docs/relay.md «Adding your SSH key»).
         first_status: Mapping[str, Any] = reply.payload
-        pushed = await self._push_operator_keys(actor_user_id, relay)
+        pushed = await self._push_operator_keys(actor_user_id, relay, keys)
         if pushed is not None:
             first_status = {**first_status, "personal_keys": pushed}
         # Its slot of the scheduled reboot (agent 11+): the bot's order, the spare last.
@@ -2108,18 +2108,19 @@ class RelayService:
         except ServiceError as exc:
             logger.warning("The jump lines were not written: %s", exc)
 
-    async def complete_setup(self, actor_user_id: int, probe: HostKeyProbe, via: JumpHost | None, *,
+    async def complete_setup(self, actor_user_id: int, probe: HostKeyProbe, via: JumpHost | None, *, keys: Sequence[str],
                              on_stage: OnStage = nobody) -> PairingOutcome:
         """:meth:`complete` without the second question: the host key was confirmed before the
         installation and every session since was pinned to it. The relay is added when TCP or UDP
-        passes: the outcome's checks say which one does not."""
+        passes: the outcome's checks say which one does not. *keys*: the lines of the personal keys
+        the confirmed plan showed; no other one goes there."""
         await self.users.require_superadmin(actor_user_id)
         client = self._require_client()
         async with self._lock:
             pairing = await self._pending(probe.pairing_id)
             await self._ensure_name_free(pairing.name)
             paired = await self._pair(client, actor_user_id, pairing, probe, None, via, on_stage, partial=True)
-        return await self._paired(actor_user_id, pairing, probe, None, via, paired)
+        return await self._paired(actor_user_id, pairing, probe, None, via, paired, keys)
 
     async def close_password_login(self, actor_user_id: int, relay_id: int) -> None:
         """``sshd-keyonly``: what the relay's first deploy would do — root's password is of no use
@@ -2704,6 +2705,8 @@ class RelayService:
 
     async def _stop_main_watch(self, relay: Relay) -> bool:
         """A relay the bot forgets must not keep the rescue bot's token; False: it still does."""
+        # Anew: the step before this one asked the relay, and the watch could be switched on meanwhile.
+        relay = await self._require(relay.id)
         if not watches_main(relay):
             return True
         try:
@@ -3088,11 +3091,11 @@ class RelayService:
                 pushes.append(AuthorizedKeyPush(relay, error=exc))
         return pushes
 
-    async def _push_operator_keys(self, actor_user_id: int, relay: Relay) -> int | None:
-        """At the pairing: every kept operator key onto the new relay. Its personal_keys
+    async def _push_operator_keys(self, actor_user_id: int, relay: Relay, only: Sequence[str] | None = None) -> int | None:
+        """At the pairing: every kept operator key (*only*: these lines) onto the new relay. Its personal_keys
         after the last key that went, None when none went (no key kept, an older agent,
         every call failed — logged and audited, the pairing stands)."""
-        keys = kept_keys(await self.relays.operator_ssh_keys())
+        keys = kept_keys(await self.relays.operator_ssh_keys() if only is None else list(only))
         if not keys or relay.agent is None or agent_older_than(relay.agent, AGENT_AUTHORIZED_KEY):
             return None
         personal: int | None = None

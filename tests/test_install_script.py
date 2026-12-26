@@ -847,7 +847,8 @@ def test_install_helpers_are_the_registered_main_helpers() -> None:
 def _checkout_with_helpers(tmp_path: Path) -> str:
     """A fake checkout with every helper the installer installs."""
     lines = ['mkdir -p "$APP_DIR/scripts/wizard" "$APP_DIR/deploy"', 'echo db > "$APP_DIR/scripts/vpn-bot-db-perms"',
-             'echo unit > "$APP_DIR/deploy/vpn-bot.service"']
+             'echo unit > "$APP_DIR/deploy/vpn-bot.service"', 'mkdir -p "$APP_DIR/deploy/host/systemd"',
+             'echo rescue > "$APP_DIR/$INSTALL_RESCUE_UNIT"']
     for src in _install_helpers():
         lines.append(f'echo "{src}" > "$APP_DIR/{src}"')
     return "\n".join(lines) + "\n"
@@ -871,6 +872,24 @@ echo rolled-back
     lines = result.stdout.split()
     assert lines[:6] == ["755"] * 6
     assert lines[-1] == "rolled-back"
+
+
+def test_the_rescue_bot_can_be_connected_before_the_first_deploy(tmp_path: Path) -> None:
+    """The bot offers it on the first day: the unit is there, the file of the deploy, not enabled."""
+    source = _script_var("INSTALL_RESCUE_UNIT")
+    assert (ROOT / source).is_file()
+    assert f'"{source}|/etc/systemd/system/vpn-bot-rescue.service|0644|root:root|unit|main"' in (ROOT / "scripts/deploy.sh").read_text(encoding="utf-8")
+    body = _checkout_with_helpers(tmp_path) + """
+open_log
+install_unit
+unit="${UNIT_PATH%/*}/vpn-bot-rescue.service"
+cat "$unit"; stat -c '%a' "$unit"
+if grep -E '^enabled.*rescue' "$MANIFEST"; then exit 1; fi
+rollback
+[[ -e "$unit" ]] && echo left-behind || echo gone
+"""
+    lines = _ok(_run(tmp_path, body)).stdout.splitlines()
+    assert lines[:2] == ["rescue", "644"] and lines[-1] == "gone"
 
 
 def test_install_unit_skips_helpers_a_checkout_does_not_have(tmp_path: Path) -> None:

@@ -439,6 +439,7 @@ def ufw_off() -> bool:
         return False
     if not usual:
         raise Refused("ufw has rules of its own")
+    write(CONFIG, json.dumps({**read_json(CONFIG), "ufw": True}))   # a stop halfway leaves it to be put back
     for args in (["ufw", "--force", "disable"], ["systemctl", "mask", "ufw.service"]):
         done = run(args, timeout=60)
         if done.returncode != 0:
@@ -447,9 +448,13 @@ def ufw_off() -> bool:
     return True
 
 
-def ufw_back() -> bool:
+def ufw_back() -> None:
+    """Failed("ufw_back"): the server is left without its firewall."""
     run(["systemctl", "unmask", "ufw.service"], timeout=60)
-    return run(["ufw", "--force", "enable"], timeout=60).returncode == 0
+    done = run(["ufw", "--force", "enable"], timeout=60)
+    if done.returncode != 0:
+        raise Failed("ufw_back", f"ufw --force enable: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}")
+    write(CONFIG, json.dumps({**read_json(CONFIG), "ufw": False}))
 
 
 # --------------------------------------------------------------------------- #
@@ -484,7 +489,7 @@ def prepare(data: dict[str, Any]) -> dict[str, Any]:
     before = read_json(CONFIG).get("removed")
     want["removed"] = [*(before if isinstance(before, list) else []), *(line for line in removed if FORCED not in line)][:20]
     want["authorized_keys"] = str(keys)
-    want["ufw"] = read_json(CONFIG).get("ufw") is True or (data.get("ufw_off") is True and ufw_off())
+    want["ufw"] = (data.get("ufw_off") is True and ufw_off()) or read_json(CONFIG).get("ufw") is True
     write(RUNNER, SOURCE)
     write(CONFIG, json.dumps(want))
     for old in (STATE, STAGES, CODE):
@@ -562,20 +567,27 @@ def cmd_log() -> dict[str, Any]:
     return {"log": text}
 
 
-def cmd_clean() -> dict[str, Any]:
+def cmd_clean(anyway: bool = False) -> dict[str, Any]:
+    """The firewall first: while it is not back, the bot's line and what the setup remembers stay for
+    another try. *anyway*: the admin gave it up."""
     if installing():
         raise Refused("an installation is running")
-    config = read_json(CONFIG)
+    config, said = read_json(CONFIG), {}
+    if config.get("ufw") is True:
+        try:
+            ufw_back()
+        except Failed:
+            if not anyway:
+                raise
+            said = {"ufw": "off"}
     keys = Path(str(config.get("authorized_keys") or ""))
     if keys.is_absolute() and keys.is_file():
         lines = [line for line in read_text(keys).splitlines() if FORCED not in line]
         back = [line for line in config.get("removed") or [] if isinstance(line, str) and line not in lines]
         write(keys, "".join(f"{line}\n" for line in [*lines, *back]), like=keys.stat())
-    if config.get("ufw") is True:
-        ufw_back()
     CODE.unlink(missing_ok=True)
     shutil.rmtree(WORK, ignore_errors=True)
-    return {}
+    return said
 
 
 # --------------------------------------------------------------------------- #
@@ -688,7 +700,8 @@ def cmd_run() -> int:
 # --------------------------------------------------------------------------- #
 ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {"preflight": preflight, "prepare": prepare}
 REQUESTS: dict[str, Callable[[], dict[str, Any]]] = {
-    "setup-status": cmd_status, "setup-start": cmd_start, "setup-log": cmd_log, "setup-clean": cmd_clean}
+    "setup-status": cmd_status, "setup-start": cmd_start, "setup-log": cmd_log, "setup-clean": cmd_clean,
+    "setup-clean-anyway": lambda: cmd_clean(anyway=True)}
 SOURCE: str = globals().get("SOURCE", "")   # set by the loader that reads this file from ssh's stdin
 
 

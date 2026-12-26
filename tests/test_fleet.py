@@ -142,6 +142,7 @@ class World:
         self.github: list[dict[str, Any]] | int = [release("v3.7.0")]
         self.ahead: dict[str, int] = {"v3.7.0": 0}
         self.head: str | None = "a" * 40
+        self.tag: str | None = "e" * 40
         self.asked: list[str] = []
         self.packages_run = False
         self.shown: list[str] = []
@@ -177,6 +178,8 @@ class World:
             return Reply(200, self.github, {})
         if url.endswith("/git/ref/heads/main"):
             return Reply(200, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.head}}, {}) if self.head else Reply(502, None, {})
+        if "/git/ref/tags/" in url:
+            return Reply(200, {"object": {"type": "tag", "sha": self.tag}}, {}) if self.tag else Reply(502, None, {})
         base = url.rsplit("/", 1)[1].partition("...")[0]
         return Reply(200, {"ahead_by": self.ahead[base]}, {}) if base in self.ahead else Reply(404, None, {})
 
@@ -303,21 +306,25 @@ async def test_a_release_that_came_out_meanwhile_is_not_what_was_confirmed(world
     assert caught.value.key == "fleet_err_changed" and META_RUN not in world.store.meta
 
 
-async def test_a_commit_that_came_to_main_while_the_plan_was_read_is_not_confirmed(world: World) -> None:
-    head = (await world.fleet.plan(ADMIN)).head
-    world.head = "b" * 40
+@pytest.mark.parametrize("what", ["head", "tag"])
+async def test_code_that_changed_while_the_plan_was_read_is_not_confirmed(world: World, what: str) -> None:
+    code = (await world.fleet.plan(ADMIN)).code
+    assert code == f"{'a' * 12}.{'e' * 12}" and len(go_data("v9999.9999.9999", {RU1}, code)) <= 64
+    setattr(world, "tag" if what == "head" else "head", None)   # not known: says nothing about the other one
+    setattr(world, what, "b" * 40)
     with pytest.raises(FleetError) as caught:
-        await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), head=head[:12])
+        await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
     assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
 
 
+@pytest.mark.parametrize("what, words", [("head", "fleet_fail_branch"), ("tag", "fleet_fail_tag")], ids=["main", "the_tag"])
 @pytest.mark.parametrize("at_main", [False, True], ids=["before_a_relay", "before_main"])
-async def test_a_commit_that_comes_to_main_during_the_run_stops_it(world: World, at_main: bool) -> None:
-    """Every server runs main's scripts as root, a relay's redeploy.sh too: only the confirmed commit was seen."""
+async def test_code_that_changes_during_the_run_stops_it(world: World, at_main: bool, what: str, words: str) -> None:
+    """Every server runs it as root, main's redeploy.sh and the tag's deploy.sh: only the confirmed one was seen."""
     world.gate = asyncio.Event()
     await world.start((HE2, 0) if at_main else (HE2, RU1, 0))
     await world.reached(HE2)
-    world.head = "b" * 40
+    setattr(world, what, "b" * 40)
     world.gate.set()
     world.gate = None
     await world.settle()
@@ -326,14 +333,14 @@ async def test_a_commit_that_comes_to_main_during_the_run_stops_it(world: World,
     assert world.updated == [HE2] and world.wizard.runs == {}
     rest = {} if at_main else {"main": "wait"}
     assert world.run.state == "stopped" and world.states() == {"he2": "ok", left: "fail", **rest}
-    assert t("fleet_fail_branch", name=shown_as) in world.shown[-1]
+    assert t(words, name=shown_as, tag="v3.7.0") in world.shown[-1]
     assert [b.callback_data for row in run_keyboard(world.run).inline_keyboard for b in row] == [f"flt:end:{world.run.id}"]
 
 
 async def test_a_commit_of_main_that_is_not_known_stops_nothing(world: World) -> None:
-    world.head = None
+    world.head = world.tag = None
     await world.start()
-    assert world.run.head == "" and world.updated == [HE2, RU1, HE3]
+    assert (world.run.head, world.run.tag) == ("", "") and world.updated == [HE2, RU1, HE3]
     await world.main_ends()
     assert world.run.state == "done"
 
@@ -485,6 +492,19 @@ async def test_a_relay_that_has_the_release_already_is_not_a_failure(world: Worl
     assert world.run.state == "done" and world.states() == {"he2": "noop"} and t("fleet_line_there") in world.shown[-1]
 
 
+@pytest.mark.parametrize("end", [RelayEnd("ok", "v3.6.0"), RelayEnd("noop")], ids=["rolled_back", "nothing_to_roll_back_to"])
+async def test_a_rollback_that_ran_there_already_is_not_taken_for_the_update(world: World, end: RelayEnd) -> None:
+    """The relay's running deploy is followed on, not started over: what it leaves is another version."""
+    world.ends[HE2] = end
+    await world.start({HE2, HE3})
+    assert world.states() == {"he2": "fail", "he3": "wait"}
+    assert t("fleet_fail_other", name="he2", now="v3.6.0", tag="v3.7.0") in world.shown[-1]
+    del world.ends[HE2]
+    await world.fleet.go_on(ADMIN, world.run.id, AT)
+    await world.settle()
+    assert world.states() == {"he2": "ok", "he3": "ok"}
+
+
 async def test_a_relay_tried_again_still_owes_the_traffic_it_had(world: World) -> None:
     world.relays.traffic[HE2] = [True, False]
     await world.start({HE2})
@@ -557,6 +577,24 @@ async def test_main_waits_for_a_busy_wizard_and_gives_up_in_the_end(world: World
     assert t("fleet_fail_busy", name=t("fleet_main_name")) in world.shown[-1]
 
 
+async def test_code_that_changes_while_main_waits_for_the_wizard_is_not_installed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.wizard.runs[7] = wizard_run(id=7, mode="selfcheck", started_by=None)
+    run = FleetRun(5, ADMIN, *AT, "v3.7.0", [fleet_module.Server(0, "main", "v3.6.0", "v3.7.0")], head="a" * 40)
+    world.store.meta[META_RUN] = run.dump()
+    world.boot()
+
+    async def wait(_event: asyncio.Event, _timeout: float) -> bool:
+        world.head = "b" * 40
+        world.wizard.over(7, mode="selfcheck")
+        return False
+
+    monkeypatch.setattr(world.timer, "wait", wait)
+    await world.fleet.resume()
+    await world.settle()
+    assert world.states() == {"main": "fail"} and list(world.wizard.runs) == [7]
+    assert t("fleet_fail_branch", name=t("fleet_main_name")) in world.shown[-1]
+
+
 # ── what excludes what ────────────────────────────────────────────────────────
 
 
@@ -570,7 +608,11 @@ async def test_a_run_does_not_go_on_while_os_packages_are_installed(world: World
     await world.settle()
     assert world.run.state == "stopped" and world.updated == [HE2] and retry.message.edits == []
     assert retry.alerts == [(t("fleet_err_packages"), True)]
-    world.packages_run = False
+    world.packages_run, world.wizard.runs[7] = False, wizard_run(id=7, mode="packages")   # main's own packages
+    await admin_fleet.fleet_run_button(retry, services)  # type: ignore[arg-type]
+    await world.settle()
+    assert world.run.state == "stopped" and world.updated == [HE2] and len(retry.alerts) == 2
+    world.wizard.over(7, mode="packages")
     del world.ends[HE2]
     await admin_fleet.fleet_run_button(retry, services)  # type: ignore[arg-type]
     await world.settle()
@@ -718,8 +760,8 @@ async def test_from_the_menu_to_the_run(world: World) -> None:
     assert world.fleet.picked(ADMIN) == {HE2} and "flt:plan" in _callbacks(pick.message.edits[-1][1])
     plan = FakeCallback("flt:plan")
     await admin_fleet.fleet_plan(plan, _fsm(), services)  # type: ignore[arg-type]
-    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}, "a" * 40), "flt:menu"]
-    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2}, "a" * 40)), _fsm(), services)  # type: ignore[arg-type]
+    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}, f"{'a' * 12}.{'e' * 12}"), "flt:menu"]
+    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2}, f"{'a' * 12}.{'e' * 12}")), _fsm(), services)  # type: ignore[arg-type]
     await world.settle()
     assert world.updated == [HE2] and world.run.state == "done"
 

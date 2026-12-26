@@ -17,7 +17,7 @@ from test_admin_panel_structure import STALE_CATCH_ALLS, _resolve
 from test_fleet import FakeBot
 from test_relay import ADMIN
 from test_relay_jump import HUB_IP, world
-from test_relay_setup import HOST, NEW, OWNER, PASSWORD, Bench, bench
+from test_relay_setup import HOST, NEW, OTHER, OWNER, PASSWORD, Bench, bench
 from test_relay_unified import Callback, FakeTotp, Msg, _buttons, _Users, fsm
 
 from bot import relay_setup_notifier as notifier
@@ -27,6 +27,7 @@ from bot.handlers import admin_relay_setup as ui
 from bot.handlers import admin_relays
 from i18n import t, use_locale
 from services import relay_setup as rs
+from services.relay_operator_keys import keys_tag, parse_operator_key
 from services.relay_setup import Setup
 from services.service_text import DETAILS_OPEN
 
@@ -128,8 +129,11 @@ async def test_from_the_first_question_to_a_relay(bench: Bench) -> None:
     secret = Chat(PASSWORD)
     await ui.setup_password(secret, state, services)
     assert secret.deleted and PASSWORD not in json.dumps(await state.get_data()) and await state.get_state() is None
-    assert _last(secret)[1] == ["rset:1:go", "rset:1:end"]
-    go = press("rset:1:go")
+    plan, buttons = _last(secret)
+    owner = parse_operator_key(OWNER)
+    assert owner.fingerprint in plan and f"</code>, {owner.comment}" in plan and t("rsetup_plan_keys", count=1) in plan
+    assert buttons == [f"rset:1:go:{keys_tag([OWNER])}", "rset:1:end"]
+    go = press(buttons[0])
     await ui.setup_run(go, state, services)
     setup = await bench.over()
     assert setup.stage == rs.DONE and (setup.chat_id, setup.message_id) == (ADMIN, 10)
@@ -243,13 +247,42 @@ async def test_with_a_stale_code_another_password_waits_for_the_plan(bench: Benc
     await state.update_data(relay_setup=setup.id)
     message = Chat("another")
     await ui.setup_password(message, state, services)
-    assert setup.stage == rs.PLAN and _last(message)[1][0] == "rset:1:go" and bench.server.did("preflight") == 1
-    go = press("rset:1:go")
+    plan, (button, _) = _last(message)
+    assert setup.stage == rs.PLAN and button == f"rset:1:go:{keys_tag([OWNER])}" and bench.server.did("preflight") == 1
+    assert t("rsetup_plan_keys_changed") not in plan
+    go = press(button)
     await ui.setup_run(go, state, services)   # asks for the code first
     assert (await state.get_state() or "").startswith("TotpStates:") and setup.stage == rs.PLAN
     totp.elevated = True
     await ui.setup_run(go, state, services)
     assert (await bench.over()).stage == rs.DONE
+
+
+async def test_a_plan_with_other_keys_is_shown_anew(bench: Bench) -> None:
+    services, state = _services(bench), fsm()
+    await bench.ready()
+    stale = press(f"rset:1:go:{keys_tag([OWNER])}")
+    await bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER.replace("stranger", "<b>stranger")))
+    await ui.setup_run(stale, state, services)
+    setup, (plan, buttons) = await _now(bench), _last(stale.message)
+    assert (setup.stage, bench.server.did("preflight")) == (rs.PLAN, 0)
+    assert "&lt;b&gt;stranger" in plan and parse_operator_key(OTHER).fingerprint in plan and buttons[0] != stale.data
+    # Confirmed, and changed once more before the bot could go on.
+    setup.confirmed, setup.keys = True, [OWNER]
+    assert t("rsetup_plan_keys_changed") in views.question(setup, "", await bench.setup.plan_keys(ADMIN))[0]
+
+
+async def test_the_end_without_a_firewall_is_the_admins_own_word(bench: Bench) -> None:
+    services, state = _services(bench), fsm()
+    bench.server.runs, bench.server.ufw_returns = [{"state": "failed", "code": "step_files", "rolled_back": "yes"}], False
+    await bench.installed()
+    for data, stage, offered in (("rset:1:end", rs.STOPPED, ["rset:1:end", "rset:1:end:any"]), ("rset:1:con", rs.STOPPED, ["rset:1:end", "rset:1:end:any"]),
+                                 ("rset:1:end:any", rs.ENDED, ["admin:relays", "notice:ok"])):
+        button = press(data)
+        await (ui.setup_console if data.endswith("con") else ui.setup_end)(button, state, services)
+        text, buttons = _last(button.message)
+        assert (await _now(bench)).stage == stage and buttons == offered
+        assert t("rsetup_ended_no_ufw" if stage == rs.ENDED else "rsetup_left_no_ufw") in text
 
 
 # ── after a stop ─────────────────────────────────────────────────────────────
@@ -279,7 +312,7 @@ async def test_the_console_instead_ends_this_one(bench: Bench) -> None:
 async def test_the_list_leads_back_to_it(bench: Bench) -> None:
     services, state = _services(bench), fsm()
     setup = await bench.ready()
-    await bench.setup.start(ADMIN, setup.id, (ADMIN, 1))
+    await bench.go(setup)
     await bench.over()
     bench.setup._setup.stage = rs.STOPPED   # type: ignore[union-attr]
     _, markup = await admin_relays._list_screen(services, ADMIN)
@@ -326,14 +359,17 @@ def test_every_stop_says_what_happened_what_the_server_is_like_and_what_to_press
 
 
 @pytest.mark.parametrize("why", ["relay_ssh_bad_password", "relay_ssh_password_disabled", "relay_ssh_password_expired", "relay_ssh_root_disabled",
-                                 "relay_ssh_host_key_changed", "problems", "password"])
+                                 "relay_ssh_host_key_changed", "problems", "password", "keys"])
 def test_a_stop_offers_what_helps(why: str) -> None:
     offered = {
         "relay_ssh_bad_password": ["pw", "re:key", "con"], "relay_ssh_password_disabled": ["re:key", "con"],
         "relay_ssh_password_expired": ["pw", "re:key", "con"], "relay_ssh_root_disabled": ["on", "re:key", "con"],
-        "relay_ssh_host_key_changed": ["re:password"], "problems": ["ufw", "on"], "password": ["pw"]}
+        "relay_ssh_host_key_changed": ["re:password"], "problems": ["ufw", "on"], "password": ["pw"], "keys": ["on"]}
     setup = _setup(stage=rs.STOPPED, why=why, problems=[{"code": "ufw", "args": {"rules": "ufw allow 22/tcp"}}])
     assert _buttons(views.run_keyboard(setup)) == [f"rset:1:{one}" for one in [*offered[why], "end"]]
+    if why == "relay_ssh_password_expired":   # by the bot's key: another password is no way on
+        setup.way = rs.KEY
+        assert _buttons(views.run_keyboard(setup)) == [f"rset:1:{one}" for one in ("on", "re:password", "con", "end")]
 
 
 @pytest.mark.parametrize("lang", LANGS)
@@ -355,7 +391,7 @@ def test_every_question_and_every_report_is_drawn(lang: str) -> None:
             buttons = _buttons(views.run_keyboard(setup))
             assert ("rset:1:kl" in buttons) is ("keyonly" in failed) and ("rhard:go:4" in buttons) is ("harden" in failed)
             assert ("rset:1:dns" in buttons) is (names == [])
-        for left in (rs.UNTOUCHED, rs.ROLLED_BACK, rs.NOT_ROLLED_BACK, rs.INSTALLED, rs.UNKNOWN):
+        for left in (rs.UNTOUCHED, rs.ROLLED_BACK, rs.NOT_ROLLED_BACK, rs.INSTALLED, rs.UNKNOWN, rs.NO_UFW):
             assert "{" not in views.run_view(_setup(stage=rs.ENDED, left=left))[2]
 
 
@@ -374,7 +410,7 @@ def test_every_button_reaches_its_handler() -> None:
     markups.append(views.run_keyboard(_setup(stage=rs.DONE, relay_id=4, names=[], zone=True, ip=NEW, failed={"keyonly": "x", "harden": "x"})))
     data = {one for markup in markups for one in _buttons(markup) if one and one.startswith("rset:")} | {"rset:open"}
     assert {re.sub(r"\d+|[0-9a-f]{16}", "N", one) for one in data} >= {
-        "rset:N:on", "rset:N:pw", "rset:N:go", "rset:N:end", "rset:N:log", "rset:N:con", "rset:N:ufw", "rset:N:dns", "rset:N:kl"}
+        "rset:N:on", "rset:N:pw", "rset:N:go:N", "rset:N:end", "rset:N:end:any", "rset:N:log", "rset:N:con", "rset:N:ufw", "rset:N:dns", "rset:N:kl"}
     assert not [one for one in data if _resolve(one, None) in STALE_CATCH_ALLS]
     for one, state in (("rset:loc:external", AdminRelayStates.add_location), ("rset:way:key", AdminRelayStates.add_way)):
         assert _resolve(one, state.state) not in STALE_CATCH_ALLS

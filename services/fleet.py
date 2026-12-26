@@ -145,7 +145,7 @@ class Server:
     # Traffic passed through the relay before its update: it must after it too.
     passed: bool | None = None
     wizard_run: int | None = None
-    # Why it failed: update · traffic · busy · one of NOT_CONFIRMED; and the words. The words alone: warnings of an update
+    # Why it failed: update · traffic · busy · other · one of NOT_CONFIRMED; and the words. The words alone: warnings of an update
     # that went well.
     why: str = ""
     detail: str = ""
@@ -167,6 +167,8 @@ class FleetRun:
     stop_after: bool = False
     # The commit of main at the confirmation; "": GitHub did not say.
     head: str = ""
+    # What the release's tag pointed at then; "": as well.
+    tag: str = ""
     # What runs on the current server now; not kept.
     doing: Doing | None = field(default=None, compare=False)
 
@@ -203,12 +205,19 @@ class FleetRun:
 @dataclass(frozen=True, slots=True)
 class Plan:
     """*after_tag*: how many commits main gets on top of the release (None: GitHub did not say);
-    *head*: the commit of main ("": as well)."""
+    *head*: the commit of main, *tag*: what the release's tag points at ("": as well)."""
 
     target: str
     servers: tuple[Server, ...]
     after_tag: int | None
     head: str = ""
+    tag: str = ""
+
+    @property
+    def code(self) -> str:
+        """How the two commits begin that this plan showed, main's and the tag's (nothing: not known),
+        for the data of its button."""
+        return f"{self.head[:12]}.{self.tag[:12]}"
 
     @property
     def due(self) -> tuple[Server, ...]:
@@ -220,7 +229,7 @@ class Plan:
 
 
 # A server that was left alone because this is not what was confirmed: only a new plan helps.
-NOT_CONFIRMED = ("release", "branch")
+NOT_CONFIRMED = ("release", "branch", "tag")
 
 
 def choice_of(ids: Collection[int]) -> str:
@@ -339,6 +348,13 @@ class FleetService:
             logger.info("The commit of main is not known: %s", exc)
             return ""
 
+    async def _tag(self, name: str, *, fresh: bool = False) -> str:
+        try:
+            return await self.releases.tag(name, fresh=fresh)
+        except GithubError as exc:
+            logger.info("The commit of %s is not known: %s", name, exc)
+            return ""
+
     async def _ahead(self, base: str, *, fresh: bool = False) -> int | None:
         try:
             return await self.releases.ahead(base, fresh=fresh)
@@ -352,7 +368,7 @@ class FleetService:
         release = await self.latest(fresh=fresh)
         # The commit first: when main moves right after it, what follows sees the newer one and the run
         # stops before its first server. The other way round the main server would pass for up to date.
-        head = await self._head(fresh=fresh)
+        head, tag = await self._head(fresh=fresh), await self._tag(release.tag, fresh=fresh)
         after = await self._ahead(release.tag, fresh=fresh)
         try:
             commit = (await asyncio.to_thread(checkout_of, self.root))[2]
@@ -367,7 +383,7 @@ class FleetService:
             if there and (server.main or "-" not in server.now):
                 server.state = NOOP
             rows.append(server)
-        return Plan(release.tag, tuple(rows), after, head)
+        return Plan(release.tag, tuple(rows), after, head, tag)
 
     # ---------------------------------------------------------------- «Выбрать серверы»
     def picked(self, actor: int) -> frozenset[int]:
@@ -380,34 +396,38 @@ class FleetService:
         self._picked[actor] = frozenset(ids)
 
     # ---------------------------------------------------------------- the superadmin's buttons
-    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str, head: str = "") -> None:
+    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str, code: str = ".") -> None:
         """The plan the admin confirmed (with the code, when TOTP is on) runs. *choice*:
         :func:`choice_of` the servers that plan showed — *ids* may have changed in another message;
-        *head*: how the commit of main began in it ("": it was not known)."""
+        *code*: the commits it showed (:attr:`Plan.code`)."""
         await self.users.require_superadmin(actor)
         async with self._lock:
             run = await self.run()
             if run is not None and run.open:
                 raise FleetError("уже идёт", key="fleet_err_open")
-            active = await self.wizard.active()
-            if active is not None:
-                raise FleetError("мастер занят", key="wizard_busy", params={"id": active.id, "mode": active.mode})
-            if await self.packages.relay_chain_running():
-                raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
+            await self._alone()
             if choice_of(ids) != choice:
                 raise FleetError("выбраны другие серверы", key="fleet_err_choice")
             plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
             if plan.target != target:
                 raise FleetError("вышел новый релиз", key="fleet_err_changed", params={"tag": plan.target})
-            if head and plan.head and not plan.head.startswith(head):
-                raise FleetError("ветка main изменилась", key="fleet_err_moved")
+            if any(now and then and now != then for now, then in zip(plan.code.split("."), code.split("."), strict=True)):
+                raise FleetError("код изменился", key="fleet_err_moved")
             if not plan.due:
                 raise FleetError("нечего обновлять", key="fleet_err_nothing", params={"tag": plan.target})
-            self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers), head=plan.head)
+            self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers), head=plan.head, tag=plan.tag)
             await self._save()
         await self._audit("fleet_update_started", servers=[s.name for s in plan.due], target=plan.target)
         await self._show()
         self._go()
+
+    async def _alone(self) -> None:
+        """Nothing else works on the servers: a run neither starts nor goes on beside it."""
+        active = await self.wizard.active()
+        if active is not None:
+            raise FleetError("мастер занят", key="wizard_busy", params={"id": active.id, "mode": active.mode})
+        if await self.packages.relay_chain_running():
+            raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
 
     async def _mine(self, actor: int, run_id: int, at: Place, *states: str) -> FleetRun:
         """The run of a button; its message is the one the button was pressed in."""
@@ -444,8 +464,7 @@ class FleetService:
                 await self._save()
                 await self._show()
                 raise FleetError("подтверждение устарело", key="fleet_err_old")
-            if await self.packages.relay_chain_running():
-                raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
+            await self._alone()
             server = run.current
             if server is not None and server.state == FAIL:
                 server.state = SKIP if skip else WAIT
@@ -540,6 +559,11 @@ class FleetService:
             if end.state not in (OK, NOOP):
                 await self._failed(server, end.state, end.detail)
                 return
+            # A deploy that ran there already is followed on: it may have been a rollback.
+            if version_of(end.release) != version_of(run.target) if end.release else end.state == NOOP:
+                server.now = end.release or server.now
+                await self._failed(server, "other")
+                return
             server.then = end.release or server.then
             server.detail = end.detail if len(end.detail) <= DETAIL_MAX else ""
             if server.passed is not True:
@@ -561,15 +585,18 @@ class FleetService:
         await self._failed(server, "traffic")
 
     async def _moved(self, run: FleetRun) -> str:
-        """What came out after the confirmation: "release", "branch" or nothing. A run takes hours; a
-        relay takes the newest tag there is when its turn comes, and its redeploy.sh, like all of the
-        main server's update, is main's. GitHub that does not answer stops nothing: the servers ask
+        """What came out after the confirmation: "release", "branch", "tag" (moved to another commit) or
+        nothing. A run takes hours; a relay takes the newest tag there is when its turn comes, wherever
+        it points then, and its redeploy.sh, like all of the main server's update, is main's. GitHub that does not answer stops nothing: the servers ask
         it themselves."""
         try:
             if (await self.latest(fresh=True)).tag != run.target:
                 return "release"
         except FleetError:
             return ""
+        tag = await self._tag(run.target, fresh=True) if run.tag else ""
+        if tag and tag != run.tag:
+            return "tag"
         head = await self._head(fresh=True) if run.head else ""
         return "branch" if head and head != run.head else ""
 
@@ -589,9 +616,6 @@ class FleetService:
                 server.wizard_run = active.id
             else:
                 if server.state == WAIT:
-                    if moved := await self._moved(run):
-                        await self._failed(server, moved)
-                        return True
                     await self._begin(server)
                 waited = 0.0
                 while active is not None:
@@ -602,6 +626,10 @@ class FleetService:
                         raise asyncio.CancelledError
                     waited += WIZARD_INTERVAL
                     active = await self.wizard.active()
+                # Right before the start, not before the wait.
+                if moved := await self._moved(run):
+                    await self._failed(server, moved)
+                    return True
                 try:
                     server.wizard_run = (await self.wizard.start(run.actor, UPDATE_MODE, chat_id=run.chat_id, confirmed=True)).id
                 except ServiceError as exc:

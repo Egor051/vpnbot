@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -346,17 +347,80 @@ async def test_two_admins_at_once_do_not_undo_one_another(world: World) -> None:
     assert await world.watch.chosen() == set() and all(world.host(ip).config is None for ip in (HE2, HE3))
 
 
+async def _one_more_waits(world: World, relay_id: int, done: Callable[[], bool] = lambda: False) -> None:
+    """Until somebody waits for this relay's turn, or *done* without waiting."""
+    async with asyncio.timeout(10):
+        while not done() and not getattr(world.watch._turns.get(relay_id), "_waiters", None):
+            await asyncio.sleep(0)
+
+
 async def test_a_sync_in_the_middle_of_switching_on_leaves_it_on(world: World) -> None:
     he = await world.relay("he2", HE2)
     real = world.watch._choose
 
     async def choose(relay_id: int, on: bool) -> None:
-        await world.watch.sync()   # the kept status of the relay asked for it: it watches, and is not in the list yet
+        world.watch.poke()   # the kept status of the relay asked for it: it watches, and is not in the list yet
+        await _one_more_waits(world, relay_id)
         await real(relay_id, on)
 
     world.watch._choose = choose  # type: ignore[method-assign]
     assert (await world.watch.enable(ADMIN, he.id)).on and world.host(HE2).config is not None
+    assert world.watch._task is not None
+    await world.watch._task
     assert world.sim.requests(HE2, "main-watch") == ["main-watch-set"]
+
+
+async def test_a_sync_under_way_does_not_bring_the_token_back_after_off(world: World) -> None:
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+    asked, go = asyncio.Event(), asyncio.Event()
+
+    async def address() -> str | None:
+        asked.set()
+        await go.wait()
+        return MAIN
+
+    world.watch._main_ipv4 = address
+    world.rescue.token = OTHER
+    world.watch.poke()
+    await asked.wait()   # the pass has read the list and prepares the new token
+    off = asyncio.create_task(world.watch.disable(ADMIN, he.id))
+    await _one_more_waits(world, he.id, off.done)
+    go.set()
+    assert not (await off).on
+    assert world.watch._task is not None
+    await world.watch._task
+    assert world.host(HE2).config is None and await world.watch.chosen() == set()
+    assert world.sim.requests(HE2, "main-watch")[-1] == "main-watch-off"
+    assert not world.watch._turns   # no lock is kept for a relay that nobody changes
+
+
+async def test_a_pass_that_ends_after_a_failed_off_keeps_the_next_try(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+
+    async def sync() -> None:   # this relay was looked at already, another one takes the time
+        world.host(HE2).down = True
+        with pytest.raises(RelaySshError):
+            await world.watch.disable(ADMIN, he.id)
+
+    monkeypatch.setattr(world.watch, "sync", sync)
+    world.watch.poke()
+    assert world.watch._task is not None
+    await world.watch._task
+    assert await world.watch.chosen() == set() and world.host(HE2).config is not None
+    assert world.watch._retry is not None
+
+
+async def test_a_relay_switched_on_while_it_is_being_forgotten_keeps_no_token(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    he = await world.relay("he2", HE2)
+
+    async def security(relay: Relay) -> None:   # the relay is asked for something else first
+        await world.watch.enable(ADMIN, relay.id)
+
+    monkeypatch.setattr(world.relay_service, "_give_security_back", security)
+    report = await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
+    assert not report.watch_left and world.host(HE2).config is None
 
 
 async def test_a_damaged_list_is_an_empty_one(world: World) -> None:

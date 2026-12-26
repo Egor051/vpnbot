@@ -652,7 +652,9 @@ def plan_disk(ctx: Any) -> dict[str, Any]:
     lines: list[str] = []
     todo: list[str] = []
     total = 0
-    if journal > (JOURNAL_KEEP_MB + 1) * MIB:
+    # The history of the whole server goes only while this one sees for itself that space is short:
+    # sudo lets a bot without root ask for this repair at any time (deploy/sudoers.d).
+    if journal > (JOURNAL_KEEP_MB + 1) * MIB and selfcheck.disk_level()[0] != "green":
         total += journal - JOURNAL_KEEP_MB * MIB
         todo.append("journal")
         lines.append(phrase("repair_disk_journal", "The systemd journal: {size} MiB, the newest {keep} MiB stay", size=mib(journal), keep=JOURNAL_KEEP_MB))
@@ -678,7 +680,7 @@ def plan_disk(ctx: Any) -> dict[str, Any]:
 
 def do_disk(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
     said: list[str] = []
-    if "journal" in plan["todo"]:
+    if "journal" in plan["todo"] and selfcheck.disk_level()[0] != "green":
         rc, out = ctx.run(["journalctl", "--rotate", f"--vacuum-size={JOURNAL_KEEP_MB}M"], timeout=120)
         said += [out.strip()[-200:]] if rc != 0 else []
     if "apt" in plan["todo"]:

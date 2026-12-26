@@ -1102,7 +1102,8 @@ def check_perms(ctx: Any, items: Items) -> None:
         items.add("green", "perms", phrase("permissions_as_expected", "permissions as expected: {names}", names=", ".join(ok)))
 
 
-def check_disk(ctx: Any, items: Items) -> None:
+def disk_level() -> tuple[str, list[str]]:
+    """The worst of the filesystems the server lives on, and a line about each."""
     seen: set[int] = set()
     worst = "green"
     lines = []
@@ -1120,6 +1121,11 @@ def check_disk(ctx: Any, items: Items) -> None:
         worst = max(worst, level, key=("green", "yellow", "red").index)
         lines.append(phrase("gib_free", "{raw}: {free} GiB free ({pct}%)",
                             raw=raw, free=format(usage.free / (1 << 30), ".1f"), pct=format(pct, ".0f")))
+    return worst, lines
+
+
+def check_disk(ctx: Any, items: Items) -> None:
+    worst, lines = disk_level()
     items.add(worst, "disk", "; ".join(lines) or phrase("no_filesystem_checked", "no filesystem checked"), fix=("disk",))
 
 

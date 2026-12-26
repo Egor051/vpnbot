@@ -89,7 +89,8 @@ def _place(callback: CallbackQuery) -> rs.Place:
 async def _ask(message: Message, state: FSMContext, services: Services, setup: Setup, *, edit: bool) -> None:
     """The question of a stage before the run; a typed one waits for its answer."""
     await state.clear()
-    text, markup = question(setup, _service(services).public_key())
+    service = _service(services)
+    text, markup = question(setup, service.public_key(), await service.plan_keys(setup.actor) if setup.stage == rs.PLAN else ())
     typed = TYPED.get(setup.stage)
     if typed is not None:
         await state.set_state(typed)
@@ -338,7 +339,7 @@ async def setup_password(message: Message, state: FSMContext, services: Services
 
 
 # ── the run and its stops ────────────────────────────────────────────────────
-@router.callback_query(F.data.regexp(_ID + r":(go|on|ufw|pw|re:(password|key))$"))
+@router.callback_query(F.data.regexp(_ID + r":(go:[0-9a-f]{16}|on|ufw|pw|re:(password|key))$"))
 async def setup_run(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """«✅ Установить» and every button that goes on after a stop."""
     try:
@@ -349,7 +350,16 @@ async def setup_run(callback: CallbackQuery, state: FSMContext, services: Servic
         actor, service, parts = callback.from_user.id, _service(services), _parts(callback)
         setup_id, what, at = int(parts[1]), parts[2], _place(callback)
         if what == "go":
-            setup = await service.start(actor, setup_id, at)
+            try:
+                setup = await service.start(actor, setup_id, at, parts[3])
+            except rs.SetupError as exc:
+                if exc.key != "rsetup_err_keys":
+                    raise
+                await safe_callback_answer(callback, service_error_text(exc), show_alert=True)
+                changed = await service.setup()
+                assert changed is not None
+                await _present(callback, state, services, changed)
+                return
         elif what == "pw":
             setup = await service.another_password(actor, setup_id)
         elif what == "re":
@@ -375,6 +385,10 @@ async def setup_console(callback: CallbackQuery, state: FSMContext, services: Se
         await safe_callback_answer(callback)
         async with working(callback.message, t("relay_connect_title"), t("rsetup_work_end")):
             setup = await service.end(actor, int(_parts(callback)[1]))
+            if setup.stage == rs.STOPPED:
+                text, markup = _final(setup)
+                await safe_edit_message_text(callback.message, text, reply_markup=markup)
+                return
             issued = await services.relays.issue_new(actor, name=setup.name, host=setup.host, target_host=setup.target)
             await service.stands(issued.pairing.id, setup.location)
         await state.clear()
@@ -388,17 +402,17 @@ def _final(setup: Setup, notice: str = "") -> tuple[str, InlineKeyboardMarkup]:
     return "\n\n".join(part for part in (title, notice, footer) if part), run_keyboard(setup)
 
 
-@router.callback_query(F.data.regexp(_ID + r":end$"))
+@router.callback_query(F.data.regexp(_ID + r":end(:any)?$"))
 async def setup_end(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
         await state.clear()
-        service, setup_id = _service(services), int(_parts(callback)[1])
+        service, setup_id, anyway = _service(services), int(_parts(callback)[1]), _parts(callback)[-1] == "any"
         setup = await service.setup()
         await safe_callback_answer(callback)
         async with working(callback.message, title_of(setup) if setup is not None else t("relay_connect_title"), t("rsetup_work_end")):
-            setup = await service.end(callback.from_user.id, setup_id)
+            setup = await service.end(callback.from_user.id, setup_id, anyway=anyway)
         text, markup = _final(setup)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:

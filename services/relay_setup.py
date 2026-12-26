@@ -35,7 +35,7 @@ from models.enums import AuditEntityType
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound, ServiceError
 from services.relay_access import AccessReport
-from services.relay_operator_keys import OperatorKey
+from services.relay_operator_keys import OperatorKey, kept_keys, keys_tag
 from services.relay_pairing import SETUP_TTL_SECONDS
 from services.relay_setup_ssh import RelaySetupClient, SetupReply, valid_password
 from services.relay_ssh import JumpHost, host_key_fingerprint
@@ -66,6 +66,7 @@ OVER = frozenset({DONE, ENDED})
 STEPS = ("login", "prepare", "install", "pair", "keyonly", "harden")
 # What the server is like after a stop.
 UNTOUCHED, ROLLED_BACK, NOT_ROLLED_BACK, INSTALLED, UNKNOWN = "untouched", "rolled_back", "not_rolled_back", "installed", "unknown"
+NO_UFW = "no_ufw"   # ufw was switched off for the installation and does not come back
 _LEFT = {"nothing": UNTOUCHED, "yes": ROLLED_BACK, "no": NOT_ROLLED_BACK}
 # ssh errors that say nothing of the installation: the server is asked again.
 _AWAY = frozenset({
@@ -139,6 +140,8 @@ class Setup:
     trusted: bool = False
     # «✅ Установить» was pressed: a retry does not ask for the plan again.
     confirmed: bool = False
+    # The personal keys that plan showed, their lines: no other one gets onto the server.
+    keys: list[str] = field(default_factory=list)
     pairing: int | None = None
     done: list[str] = field(default_factory=list)
     # `prepare` was sent, and nobody knows yet what came of it.
@@ -355,16 +358,28 @@ class RelaySetup:
             await self._run(setup, at)
         return setup
 
-    async def start(self, actor: int, setup_id: int, at: Place) -> Setup:
-        """«✅ Установить»."""
+    async def plan_keys(self, actor: int) -> list[OperatorKey]:
+        """The personal keys that would get root's shell on the new server: the plan names each one."""
+        return await self.relays.operator_keys(actor)
+
+    async def _new_plan(self, setup: Setup) -> bool:
+        """The personal keys are not those of the confirmed plan any more, and they are not there yet."""
+        return setup.confirmed and "pair" not in setup.done and setup.keys != [k.line for k in await self.plan_keys(setup.actor)]
+
+    async def start(self, actor: int, setup_id: int, at: Place, keys: str) -> Setup:
+        """«✅ Установить». *keys*: keys_tag of the personal keys the plan showed."""
         async with self._lock:
             setup = await self._mine(actor, setup_id, PLAN)
+            kept = [k.line for k in await self.plan_keys(actor)]
+            if keys_tag(kept) != keys:
+                raise SetupError("список ключей изменился", key="rsetup_err_keys")
+            setup.keys = kept
             if setup.pairing is None:
                 pairing = await self.relays.issue_setup(actor, name=setup.name, host=setup.host, target_host=setup.target)
                 setup.pairing = pairing.id
             setup.confirmed = True
         await self._audit("relay_setup_started", name=setup.name, host=setup.host, ssh=f"{setup.ssh_host}:{setup.ssh_port}", way=setup.way,
-                          fingerprint=setup.fingerprint)
+                          fingerprint=setup.fingerprint, keys=[k.fingerprint for k in kept_keys(setup.keys)])
         await self._run(setup, at)
         return setup
 
@@ -406,8 +421,9 @@ class RelaySetup:
         await self._save()
         return setup
 
-    async def end(self, actor: int, setup_id: int) -> Setup:
-        """«⏹ Закончить»: the bot's line goes from the server, the pairing with it."""
+    async def end(self, actor: int, setup_id: int, *, anyway: bool = False) -> Setup:
+        """«⏹ Закончить»: the bot's line goes from the server, the pairing with it. A stop instead: the
+        ufw that was switched off for the installation did not come back. *anyway*: without it."""
         async with self._lock:
             setup = await self._mine(actor, setup_id, ADDRESS, OPERATOR, HOST_KEY, SECRET, PLAN, STOPPED)
             self.forget()
@@ -415,9 +431,14 @@ class RelaySetup:
                 setup.stage = DONE
             else:
                 if (setup.keyed or setup.asked) and setup.left != INSTALLED:
-                    cleaned = await self._clean(setup)
-                    if setup.left != NOT_ROLLED_BACK:
-                        setup.left = UNTOUCHED if cleaned else UNKNOWN
+                    left, detail = await self._clean(setup, anyway)
+                    if left == NO_UFW and not anyway:
+                        setup.stage, setup.why, setup.args, setup.detail, setup.left = STOPPED, "ufw_back", {}, detail, NO_UFW
+                        await self._save()
+                        return setup
+                    # What the stop knew already is not lost to less.
+                    if left not in {NOT_ROLLED_BACK: (UNTOUCHED, UNKNOWN), NO_UFW: (UNKNOWN,)}.get(setup.left, ()):
+                        setup.left = left
                 if setup.pairing is not None:
                     await self.relays.cancel(actor, setup.pairing)
                 setup.stage = ENDED
@@ -425,15 +446,19 @@ class RelaySetup:
         await self._audit("relay_setup_ended", name=setup.name, left=setup.left)
         return setup
 
-    async def _clean(self, setup: Setup) -> bool:
+    async def _clean(self, setup: Setup, anyway: bool) -> tuple[str, str]:
+        """What the server is like after it, and the words of a refusal."""
         try:
             async with self.relays.setup_route(setup.ssh_host, setup.ssh_port, setup.via) as via:
-                return (await self._ask(setup, "setup-clean", via)).ok
+                reply = await self._ask(setup, "setup-clean-anyway" if anyway else "setup-clean", via)
         except ServiceError as exc:
             if not setup.keyed and exc.key in _NO_LINE:
-                return True   # `prepare` did not get that far
+                return UNTOUCHED, ""   # `prepare` did not get that far
             logger.info("The setup's line was not taken off the server: %s", exc)
-            return False
+            return UNKNOWN, ""
+        if reply.code == "ufw_back" or reply.payload.get("ufw") == "off":
+            return NO_UFW, reply.error[:600]
+        return UNTOUCHED if reply.ok else UNKNOWN, ""
 
     async def log(self, actor: int, setup_id: int) -> str:
         """The end of the installation's log on the server."""
@@ -458,6 +483,10 @@ class RelaySetup:
     # ---------------------------------------------------------------- the run
     async def _run(self, setup: Setup, at: Place) -> None:
         self._place(setup, at)
+        if await self._new_plan(setup):
+            setup.stage = PLAN
+            await self._save()
+            return
         if setup.way == PASSWORD and not setup.keyed and self._secret(setup) is None:
             setup.stage = SECRET
             await self._save()
@@ -572,7 +601,7 @@ class RelaySetup:
             except ServiceError as exc:
                 if exc.key == "relay_ssh_bad_password":
                     self.forget()   # one refusal, one question: no second try with the same one
-                if exc.key != "relay_ssh_password_expired" or not renew or password is None:
+                if exc.key != "relay_ssh_password_expired" or not renew:
                     raise
                 await self._renew(setup, password, via, exc)
                 continue
@@ -582,12 +611,14 @@ class RelaySetup:
             return reply
         raise AssertionError("unreachable")
 
-    async def _renew(self, setup: Setup, password: str, via: JumpHost | None, exc: ServiceError) -> None:
+    async def _renew(self, setup: Setup, password: str | None, via: JumpHost | None, exc: ServiceError) -> None:
+        """*password* is None on the way by the bot's key: sshd wants a new one there too."""
         fresh = await self.ssh.renew_password(setup.ssh_host, setup.ssh_port, alias=self._alias(setup), host_key=setup.host_key,
                                               password=password, via=via)
         if fresh is None:
             raise exc
-        self._keep(setup, fresh)
+        if password is not None:
+            self._keep(setup, fresh)
         setup.renewed = "lost"
         await self._save()
         await self._audit("relay_setup_password_renewed", name=setup.name)
@@ -631,7 +662,7 @@ class RelaySetup:
                 raise
             if not reply.ok:
                 setup.asked = False
-                raise _Stop(reply.code, UNTOUCHED, args=reply.args, detail=reply.error)
+                raise _Stop(reply.code, NO_UFW if reply.code == "ufw_back" else UNTOUCHED, args=reply.args, detail=reply.error)
         status = await self._ask(setup, "setup-status", via)
         if not status.ok:
             raise _Stop(status.code, UNTOUCHED, args=status.args, detail=status.error)
@@ -704,9 +735,11 @@ class RelaySetup:
         assert setup.pairing is not None
         relay = await self.relays.setup_relay(setup.pairing)
         if relay is None:
+            if await self._new_plan(setup):
+                raise _Stop("keys", INSTALLED)
             probe = HostKeyProbe(pairing_id=setup.pairing, ssh_host=setup.ssh_host, ssh_port=setup.ssh_port, host_key=setup.host_key,
                                  fingerprint=setup.fingerprint, agent_version=str(await self._agent_version(setup, via)), via=setup.via)
-            outcome = await self.relays.complete_setup(setup.actor, probe, via, on_stage=self._stage)
+            outcome = await self.relays.complete_setup(setup.actor, probe, via, keys=setup.keys, on_stage=self._stage)
             relay, setup.tcp, setup.udp = outcome.relay, outcome.checks.tcp, outcome.checks.udp
             await self._names(setup, outcome.host_mismatch)
             with contextlib.suppress(ServiceError):

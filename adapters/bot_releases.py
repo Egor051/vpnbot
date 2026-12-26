@@ -88,11 +88,19 @@ class BotReleases:
 
     async def head(self, *, fresh: bool = False) -> str:
         """The commit `main` is at: what every update runs, a relay's too (its redeploy.sh)."""
-        body = await self._cached("head", "git/ref/heads/main", {}, fresh=fresh)
+        return await self._ref("heads/main", fresh=fresh)
+
+    async def tag(self, name: str, *, fresh: bool = False) -> str:
+        """What the tag points at (a commit or, for an annotated tag, its object): another answer
+        for the same name — somebody moved the tag."""
+        return await self._ref(f"tags/{name}", fresh=fresh)
+
+    async def _ref(self, ref: str, *, fresh: bool) -> str:
+        body = await self._cached(ref, f"git/ref/{ref}", {}, fresh=fresh)
         found = body.get("object") if isinstance(body, dict) else None
         sha = found.get("sha") if isinstance(found, dict) else None
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise GithubError("GitHub did not name the commit of main")
+            raise GithubError(f"GitHub did not name the commit of {ref}")
         return sha
 
     async def ahead(self, base: str, head: str = "main", *, fresh: bool = False) -> int:

@@ -73,6 +73,9 @@ class SharedCodes(Protocol):
         """One more wrong code: (how many in a row in both bots, 0: not known; until when no code
         is taken; closed just now)."""
 
+    async def second_factor_on(self, user_id: int) -> None:
+        """This user's second factor is about to count: no rollback there without it from now on."""
+
 
 class TotpError(InvalidOperation):
     """A refused TOTP operation; ``key`` is the i18n message."""
@@ -284,11 +287,16 @@ class TotpService:
                 raise TotpError("неверный код", key="totp_invalid_code")
             codes = otp.generate_backup_codes()
             hashed = await asyncio.to_thread(_hash_codes, codes)
+            # The rescue bot first: when this process ends right after the next line, it asks for a
+            # code it cannot check yet, and never lets a rollback through without one.
+            if self.shared is not None:
+                await self.shared.second_factor_on(user_id)
             # Enables exactly the credential whose code was just verified (its
             # ciphertext), never whichever pending one happens to exist by now.
             if not await self.repo.enable(
                 user_id, secret_enc=cred.secret_enc, step=step, codes=hashed, now=self.clock.now()
             ):
+                self.changed()
                 raise TotpError("подключение TOTP сменилось", key="totp_no_enrollment")
         self.elevate(user_id)
         self.changed()
