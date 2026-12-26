@@ -6,7 +6,8 @@ A relay is updated by scripts/deploy.sh in the relay role, whether an operator r
 * **One release rule.** deploy.sh's ``relay_latest_release`` and the agent's
   ``latest_release`` pick the same tag from the same listing — fixed edge cases
   (``v.3.1.0``, pre-releases, leading zeros, ties, huge numbers, non-ASCII digits) and a
-  seeded fuzz — and both read the listing with the same ``git tag`` command.
+  seeded fuzz — and both read the listing with the same ``git tag`` command. The bot's update of
+  all servers asks GitHub for the tags and picks by the same rule (``relay_takes``).
 * **The target** (``relay_resolve_target``, real git): default = the newest release;
   ``DEPLOY_REF=main`` = origin/main; a tag; a commit sha; anything else refused.
 * **Forward only** (``relay_fetch_target``): at the target → nothing to deploy (FORCE
@@ -35,6 +36,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from adapters.bot_releases import relay_takes
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY_SH = ROOT / "scripts" / "deploy.sh"
@@ -117,6 +120,7 @@ def test_the_fixed_cases_pick_the_same_release(tmp_path: Path) -> None:
     for (tags, expected), got in zip(FIXED, deploy, strict=True):
         assert _agent_pick(tags) == expected, tags
         assert got == expected, (tags, got)
+        assert (relay_takes(tags) or None) == _agent_pick(sorted(tags)), tags
 
 
 def _fuzz_tag(rng: random.Random) -> str:
@@ -133,7 +137,7 @@ def test_a_seeded_fuzz_picks_the_same_release(tmp_path: Path) -> None:
     rng = random.Random(20261116)  # noqa: S311 — a reproducible fuzz, not a secret
     listings = [sorted(_fuzz_tag(rng) for _ in range(rng.randint(0, 12))) for _ in range(400)]
     for tags, got in zip(listings, _deploy_pick(listings, tmp_path), strict=True):
-        assert got == _agent_pick(tags), tags
+        assert got == _agent_pick(tags) == (relay_takes(tags) or None), tags
 
 
 def test_both_read_the_same_tag_listing() -> None:

@@ -144,6 +144,9 @@ class World:
         self.ahead: dict[str, int] = {"v3.7.0": 0}
         self.head: str | None = "a" * 40
         self.tag: str | None = "e" * 40
+        # Tags nobody made a release for; the typo is one of the repository.
+        self.more_tags = {"v.3.1.0": "1" * 40, "v3.6.0": "2" * 40, "v3.8.0-rc1": "3" * 40}
+        self.unreadable: Any = None
         self.asked: list[str] = []
         self.packages_run = False
         self.shown: list[str] = []
@@ -179,10 +182,10 @@ class World:
             return Reply(200, self.github, {})
         if url.endswith("/git/ref/heads/main"):
             return Reply(200, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.head}}, {}) if self.head else Reply(502, None, {})
-        if "/git/ref/tags/" in url and self.tag == GONE:
-            return Reply(404, None, {})
-        if "/git/ref/tags/" in url:
-            return Reply(200, {"object": {"type": "tag", "sha": self.tag}}, {}) if self.tag else Reply(502, None, {})
+        if url.endswith("/git/matching-refs/tags/v"):
+            tags = {r["tag_name"]: self.tag for r in self.github if self.tag != GONE} | self.more_tags
+            return Reply(200, self.unreadable or [{"ref": f"refs/tags/{name}", "object": {"type": "tag", "sha": sha}} for name, sha in tags.items()],
+                         {}) if self.tag else Reply(502, None, {})
         base = url.rsplit("/", 1)[1].partition("...")[0]
         return Reply(200, {"ahead_by": self.ahead[base]}, {}) if base in self.ahead else Reply(404, None, {})
 
@@ -370,6 +373,54 @@ async def test_a_tag_deleted_during_the_run_stops_it_even_when_the_releases_are_
     await world.start((HE2, RU1))
     assert world.updated == [HE2] and world.states() == {"he2": "ok", "ru1": "fail"}
     assert t("fleet_fail_tag", name="ru1", tag="v3.7.0") in world.shown[-1]
+
+
+@pytest.mark.parametrize("extra", ["v3.7.1", "v3.7.0.1", "v99.0", "v03.7.0"])
+async def test_a_tag_without_a_release_that_a_relay_would_take_starts_nothing(world: World, extra: str) -> None:
+    """A relay reads the tags, not the releases: it would run the deploy.sh of that one as root."""
+    code = (await world.fleet.plan(ADMIN)).code
+    world.more_tags[extra] = "b" * 40
+    for ask in (world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code), world.fleet.plan(ADMIN, {RU1, 0})):
+        with pytest.raises(FleetError) as caught:
+            await ask
+        assert caught.value.key == "fleet_err_tag" and caught.value.params == {"tag": extra, "release": "v3.7.0"}
+    assert META_RUN not in world.store.meta
+    await world.start({0})   # main does not go by the tags
+    await world.main_ends()
+    assert world.run.state == "done"
+
+
+@pytest.mark.parametrize("releases_known", [True, False], ids=["the_releases_answer", "the_releases_are_silent"])
+async def test_a_tag_without_a_release_that_comes_during_the_run_stops_it(world: World, releases_known: bool) -> None:
+    update = world.fleet.update_relay
+    assert update is not None
+
+    async def and_a_tag(actor: int, relay_id: int, tell: Any) -> RelayEnd:
+        world.more_tags["v3.7.1"] = "b" * 40
+        if not releases_known:
+            world.more_tags["v3.7.0"], world.github = "e" * 40, []
+        return await update(actor, relay_id, tell)
+
+    world.fleet.update_relay = and_a_tag
+    await world.start()
+    assert world.updated == [HE2] and world.wizard.runs == {}
+    assert world.states() == {"he2": "ok", "ru1": "fail", "he3": "wait", "main": "wait"}
+    assert t("fleet_fail_newtag", name="ru1", tag="v3.7.0") in world.shown[-1]
+    assert _callbacks(run_keyboard(world.run)) == [f"flt:end:{world.run.id}"], "nothing to repeat: that tag was not confirmed"
+
+
+async def test_a_list_of_tags_that_cannot_be_read_confirms_nothing(world: World) -> None:
+    """Whoever may push could make it too long to read."""
+    update = world.fleet.update_relay
+    assert update is not None
+
+    async def and_nonsense(actor: int, relay_id: int, tell: Any) -> RelayEnd:
+        world.unreadable = {"message": "too many"}
+        return await update(actor, relay_id, tell)
+
+    world.fleet.update_relay = and_nonsense
+    await world.start((HE2, RU1))
+    assert world.updated == [HE2] and t("fleet_fail_tag", name="ru1", tag="v3.7.0") in world.shown[-1]
 
 
 @pytest.mark.parametrize("what, words", [("head", "fleet_fail_branch"), ("tag", "fleet_fail_tag")], ids=["main", "the_tag"])
