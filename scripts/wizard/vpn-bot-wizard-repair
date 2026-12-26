@@ -810,7 +810,7 @@ class Action:
         self.plan, self.do, self.checks, self.left, self.undo = plan, do, checks, left, undo
         # Shown anew in the report too, without a say in «is it repaired».
         self.also = also
-        # The item's own check decides: red or yellow afterwards = not repaired.
+        # The item's own check decides: red, or this very repair offered again = not repaired.
         self.strict = strict
 
 
@@ -885,17 +885,19 @@ def step_apply(ctx: Any) -> int:
     return 0
 
 
-def recheck(ctx: Any, action: Action) -> int:
+def recheck(ctx: Any, action: Action) -> bool:
     """The item's own check again: its items go into this run, the bot puts them in the report's
-    place (services/wizard.py). How many of them are red."""
+    place (services/wizard.py), and those of a second check in the place of the first. True: it still
+    finds something this repair is for."""
+    ctx.event("recheck")
     items = selfcheck.Items(ctx)
     for check in action.checks:
         check(ctx, items)
-    red = int(items.counts["red"])
+    still = bool(items.counts["red"]) or ctx.params["action"] in items.fixes
     for check in action.also:
         check(ctx, items)
     ctx.event("summary", **items.counts)
-    return red
+    return still
 
 
 def step_verify(ctx: Any) -> int:
@@ -904,8 +906,8 @@ def step_verify(ctx: Any) -> int:
     states = {"repair_do": "ok", "repair_check": "run"}
     steps_event(ctx, states)
     why = action.left(ctx)
-    red = recheck(ctx, action)
-    if not why and action.strict and red:
+    still = recheck(ctx, action)
+    if not why and action.strict and still:
         why = phrase("repair_still_red", "the check still finds it: see the report below")
     if why:
         return fail(ctx, states, "repair_check", why)
