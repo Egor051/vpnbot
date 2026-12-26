@@ -309,6 +309,35 @@ async def test_a_release_newer_than_the_one_kept_since_the_plan_is_seen_at_the_s
     assert caught.value.key == "fleet_err_changed" and world.updated == []
 
 
+async def test_a_release_that_comes_out_during_the_run_stops_it_before_the_next_relay(world: World) -> None:
+    update = world.fleet.update_relay
+    assert update is not None
+
+    async def and_a_release(actor: int, relay_id: int, tell: Any) -> RelayEnd:
+        world.github = [release("v3.8.0"), release("v3.7.0")]
+        return await update(actor, relay_id, tell)
+
+    world.fleet.update_relay = and_a_release
+    await world.start()
+    assert world.updated == [HE2] and world.wizard.runs == {}
+    assert world.states() == {"he2": "ok", "ru1": "fail", "he3": "wait", "main": "wait"}
+    assert t("fleet_fail_release", name="ru1", tag="v3.7.0") in world.shown[-1]
+    assert _callbacks(run_keyboard(world.run)) == [f"flt:end:{world.run.id}"], "nothing to repeat: another version was not confirmed"
+
+
+async def test_github_that_falls_silent_during_the_run_stops_nothing(world: World) -> None:
+    update = world.fleet.update_relay
+    assert update is not None
+
+    async def and_silence(actor: int, relay_id: int, tell: Any) -> RelayEnd:
+        world.github = 503
+        return await update(actor, relay_id, tell)
+
+    world.fleet.update_relay = and_silence
+    await world.start({HE2, HE3})
+    assert world.updated == [HE2, HE3] and world.run.state == "done"
+
+
 async def test_a_restart_in_the_middle_of_a_relay_goes_on_with_it(world: World) -> None:
     world.gate = asyncio.Event()
     await world.start()
