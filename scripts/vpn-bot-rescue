@@ -12,7 +12,9 @@ is needed: the standard library and the system's python3 only.
               second factor is off), the base32 secret, or "" (on, but the secret is not known:
               then this admin cannot roll back — never the other way round)
   on | off    start with the server / stop and FORGET: the token, the list, the secrets
-  claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before
+  claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before,
+              "until" when no code is taken. N = 0: a backup code of the main bot
+  wrong ID    one wrong code in the main bot: {"until", "new"}, five in a row close both bots
   status      one JSON line for the main bot; never the token, never a secret
   test ID     one message to this admin: does the link work
   forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
@@ -21,8 +23,8 @@ The main bot calls everything but `run` and `forget`, as root or through sudo (d
 Nothing from Telegram ever becomes a command: the buttons stand for a fixed list.
 
 FILES. /etc/vpn-bot/rescue (0700): bot.json (the token), admins.json, totp.json (the secrets) —
-0600 each. /var/lib/vpn-bot-rescue/state.json: the offset, what was told, the wrong codes, the
-rollback that runs; steps.json: the last code of each admin, the ONE list of both bots. /run/vpn-bot-rescue/status.json: the last poll. /run/vpn-bot/heartbeat is
+0600 each. /var/lib/vpn-bot-rescue/state.json: the offset, what was told, the
+rollback that runs; steps.json: the last code and the wrong ones of each admin, the ONE list of both bots. /run/vpn-bot-rescue/status.json: the last poll. /run/vpn-bot/heartbeat is
 the main bot's: the CLOCK_BOOTTIME of its last beat, written only while its polling works.
 
 WHO. Only a superadmin, only in a private chat; anybody else gets no answer at all.
@@ -64,7 +66,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 SELFTEST = os.environ.get("VPN_BOT_RESCUE_SELFTEST") == "1"
 ROOT = Path(os.environ.get("VPN_BOT_RESCUE_ROOT", "/")) if SELFTEST else Path("/")
@@ -222,11 +224,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "rollback_code": "🔐 Введите 6 цифр из приложения-аутентификатора — это и есть подтверждение отката. Резервные коды здесь не подходят. "
                          "На ввод 5 минут.",
         "rollback_code_wrong": "🔴 Код не подошёл. Осталось попыток: {left}. Откат не начат. Введите новый код.",
-        "rollback_code_locked": "🔴 Пять неверных кодов подряд: откат отсюда закрыт на {minutes} мин. На сервере ничего не изменилось. "
+        "rollback_code_locked": "🔴 Пять неверных кодов подряд: {minutes} мин коды не принимаются ни здесь, ни в основном боте. На сервере ничего не изменилось. "
                                 "«🔄 Перезапустить бота» работает.",
         "rollback_code_unknown": "🔴 У вас включён код из приложения, но проверить его здесь нельзя: спасатель не получил его от основного бота. "
                                  "Откат не начат. Попробуйте «🔄 Перезапустить бота».",
-        "admin_locked": "⚠️ В боте-спасателе пять раз подряд введён неверный код (пользователь <code>{id}</code>). Откат для него закрыт на {minutes} мин. "
+        "admin_locked": "⚠️ В боте-спасателе пять раз подряд введён неверный код (пользователь <code>{id}</code>). Его коды не принимаются {minutes} мин ни здесь, ни в основном боте. "
                         "Если это не он, отзовите токен спасателя у @BotFather.",
         "rollback_working": "⏳ <b>Возвращаю версию {version}.</b> Это до 15 минут. Напишу, когда закончится, даже если меня перезапустят.",
         "rollback_not_started": "🔴 Откат не начался. На сервере ничего не изменилось. Нажмите «↩️ Откатить версию» ещё раз.",
@@ -319,11 +321,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "rollback_code": "🔐 Type the 6 digits from your authenticator app: that confirms the rollback. Backup codes do not work here. "
                          "You have 5 minutes.",
         "rollback_code_wrong": "🔴 The code did not fit. Tries left: {left}. The rollback has not begun. Type a new code.",
-        "rollback_code_locked": "🔴 Five wrong codes in a row: the rollback is closed here for {minutes} min. Nothing changed on the server. "
+        "rollback_code_locked": "🔴 Five wrong codes in a row: no code is taken for {minutes} min, neither here nor in the main bot. Nothing changed on the server. "
                                 "«🔄 Restart the bot» works.",
         "rollback_code_unknown": "🔴 You use codes from an app, but they cannot be checked here: the main bot has not handed them to the rescue bot. "
                                  "The rollback has not begun. Try «🔄 Restart the bot».",
-        "admin_locked": "⚠️ A wrong code was typed five times in a row in the rescue bot (user <code>{id}</code>). The rollback is closed for them for {minutes} min. "
+        "admin_locked": "⚠️ A wrong code was typed five times in a row in the rescue bot (user <code>{id}</code>). Their codes are not taken for {minutes} min, neither here nor in the main bot. "
                         "If it was not them, revoke the rescue bot's token at @BotFather.",
         "rollback_working": "⏳ <b>Going back to version {version}.</b> Up to 15 minutes. I write when it is over, even if I am restarted.",
         "rollback_not_started": "🔴 The rollback has not begun. Nothing changed on the server. Press «↩️ Roll the version back» again.",
@@ -589,20 +591,59 @@ class Cause:
     detail: str = ""
 
 
-def claim_step(user: int, step: int) -> bool:
-    """*user*'s code of this time step is used up now. Both bots ask here before either of them does
-    anything: the same code entered in both at the same moment works in one."""
+def codes_of(known: Any, user: int) -> dict[str, int]:
+    one = known.get(str(user)) if isinstance(known, dict) else None
+    return {k: v for k, v in one.items() if isinstance(v, int)} if isinstance(one, dict) else {}
+
+
+T = TypeVar("T")
+
+
+def with_codes(user: int, act: Callable[[dict[str, int]], T]) -> T:
+    """*act* on *user*'s line of the ONE list of both bots: "step" of the last code taken, "wrong"
+    codes in a row, "until" when no code is taken. One process at a time; what *act* changed is kept."""
     real = hp(STEPS_FILE)
     real.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(real.with_suffix(".lock"), "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         known = read_private(STEPS_FILE)
-        steps = known if isinstance(known, dict) else {}
-        last = steps.get(str(user))
-        if isinstance(last, int) and step <= last:
-            return False
-        write_private(STEPS_FILE, {**steps, str(user): step})
-    return True
+        one = codes_of(known, user)
+        was = dict(one)
+        result = act(one)
+        if one != was:
+            write_private(STEPS_FILE, {**(known if isinstance(known, dict) else {}), str(user): one})
+    return result
+
+
+def claim_step(user: int, step: int) -> tuple[bool, int]:
+    """(*user*'s code of this time step is taken now, until when no code is). Both bots ask here
+    before either of them does anything: the same code entered in both at the same moment works in
+    one. Step 0 is a backup code of the main bot: used up there, but closed here like any other."""
+    def take(one: dict[str, int]) -> tuple[bool, int]:
+        if (until := one.get("until", 0)) > time.time():
+            return False, until
+        if step and step <= one.get("step", 0):
+            return False, 0
+        one.update(step=max(step, one.get("step", 0)), wrong=0, until=0)
+        return True, 0
+
+    return with_codes(user, take)
+
+
+def wrong_code(user: int) -> tuple[int, int, bool]:
+    """(wrong codes in a row, until when no code is taken, closed just now). Counted for both bots
+    together: five guesses in all, not five in each."""
+    def count(one: dict[str, int]) -> tuple[int, int, bool]:
+        if (until := one.get("until", 0)) > time.time():
+            return 0, until, False
+        wrong = one.get("wrong", 0) + 1
+        if wrong < MAX_CODE_FAILURES:
+            one.update(wrong=wrong, until=0)
+            return wrong, 0, False
+        one.update(wrong=0, until=int(time.time()) + LOCK_SECONDS)
+        return wrong, one["until"], True
+
+    return with_codes(user, count)
 
 
 def lock_held(path: str) -> bool:
@@ -1181,13 +1222,10 @@ class Rescue:
         secret = secrets.get(str(user)) if isinstance(secrets, dict) else None
         return secret if isinstance(secret, str) and SECRET_RE.fullmatch(secret) else ""
 
-    def _tries(self, user: int) -> dict[str, int]:
-        tries = (self.state.get("tries") or {}).get(str(user))
-        return tries if isinstance(tries, dict) else {}
-
-    def _locked(self, user: int) -> int:
-        """How many minutes the rollback is still closed for *user*."""
-        left = self._tries(user).get("until", 0) - time.time()
+    @staticmethod
+    def _locked(user: int) -> int:
+        """How many minutes no code of *user* is taken, neither here nor by the main bot."""
+        left = codes_of(read_private(STEPS_FILE), user).get("until", 0) - time.time()
         return int(left // 60) + 1 if left > 0 else 0
 
     def code(self, admin: Admin, text: str) -> None:
@@ -1197,12 +1235,12 @@ class Rescue:
             del self.codes[admin.id]
             self.edit(admin, message, tr(lang, "expired"), self.menu(admin))
             return
-        tries = dict(self._tries(admin.id))
         secret = self._secret(admin.id)
-        # A code is used up in both bots (the main one: services/rescue.py).
+        # A code is used up, and a wrong one counted, in both bots (the main one: services/rescue.py).
         step = code_step(secret, text, time.time(), admin.step) if secret else None
         try:
-            taken = step is not None and claim_step(admin.id, step)
+            taken = step is not None and claim_step(admin.id, step)[0]
+            wrong, until, closed = (0, 0, False) if taken else wrong_code(admin.id)
         except OSError as exc:
             log(f"{STEPS_FILE} was not written: {exc.strerror}")
             del self.codes[admin.id]
@@ -1210,28 +1248,23 @@ class Rescue:
             return
         if taken:
             del self.codes[admin.id]
-            self._note(admin.id, {"wrong": 0, "until": 0})
             busy = self.busy()
             said = tr(lang, "busy", busy=tr(lang, f"busy_{busy}")) if busy else self.rollback(admin, backup, message)
             if said:
                 self.edit(admin, message, said, self.menu(admin))
             return
-        wrong = tries.get("wrong", 0) + 1
-        if wrong < MAX_CODE_FAILURES:
-            self._note(admin.id, {**tries, "wrong": wrong})
+        if not until:
             self.edit(admin, message, tr(lang, "rollback_code_wrong", left=MAX_CODE_FAILURES - wrong), [[(tr(lang, "btn_cancel"), "menu")]])
             return
         del self.codes[admin.id]
-        self._note(admin.id, {**tries, "wrong": 0, "until": int(time.time()) + LOCK_SECONDS})
-        log(f"{MAX_CODE_FAILURES} wrong codes in a row from {admin.id}: the rollback is closed for {LOCK_SECONDS} s")
-        minutes = LOCK_SECONDS // 60
+        minutes = self._locked(admin.id)
         self.edit(admin, message, tr(lang, "rollback_code_locked", minutes=minutes), self.menu(admin))
+        if not closed:
+            return
+        log(f"{MAX_CODE_FAILURES} wrong codes in a row from {admin.id}: no code is taken for {LOCK_SECONDS} s")
         for other in self.admins.values():
             if other.id != admin.id:
                 self.send(other, tr(other.lang, "admin_locked", id=admin.id, minutes=minutes), [[(tr(other.lang, "btn_ok"), "ok")]])
-
-    def _note(self, user: int, tries: dict[str, int]) -> None:
-        self.save(tries={**(self.state.get("tries") or {}), str(user): tries})
 
     # ---------------------------------------------------------------- the rollback
     def rollback(self, admin: Admin, backup: dict[str, str], message: int) -> str:
@@ -1393,6 +1426,7 @@ def forget(user: str) -> int:
             one["totp"] = False
     write_private(TOTP_FILE, {k: v for k, v in secrets.items() if k != user} if isinstance(secrets, dict) else {})
     write_private(ADMINS_FILE, data)
+    with_codes(int(user), dict.clear)   # the wrong codes were of the secret that is gone
     return 0
 
 
@@ -1433,9 +1467,19 @@ def status() -> int:
 
 def claim(user: str, step: str) -> int:
     """The main bot, before it takes a code: ``claim_step``. A step far from now is none of a code."""
-    if not re.fullmatch(r"[0-9]{1,15}", user) or not re.fullmatch(r"[0-9]{1,12}", step) or abs(int(step) - time.time() // 30) > 3:
+    if not re.fullmatch(r"[0-9]{1,15}", user) or not re.fullmatch(r"[0-9]{1,12}", step) or (int(step) and abs(int(step) - time.time() // 30) > 3):
         raise Usage("not an id and a time step of now")
-    print(json.dumps({"ok": read_private(BOT_FILE) is None or claim_step(int(user), int(step))}))
+    ok, until = (True, 0) if read_private(BOT_FILE) is None else claim_step(int(user), int(step))
+    print(json.dumps({"ok": ok, "until": until}))
+    return 0
+
+
+def wrong(user: str) -> int:
+    """The main bot, after a wrong code: ``wrong_code``."""
+    if not re.fullmatch(r"[0-9]{1,15}", user):
+        raise Usage("not an id")
+    _, until, closed = (0, 0, False) if read_private(BOT_FILE) is None else wrong_code(int(user))
+    print(json.dumps({"until": until, "new": closed}))
     return 0
 
 
@@ -1484,7 +1528,9 @@ def main(argv: list[str]) -> int:
             return (test if argv[0] == "test" else forget)(argv[1])
         if len(argv) == 3 and argv[0] == "claim":
             return claim(argv[1], argv[2])
-        raise Usage("run | configure | access | on | off | status | claim ID STEP | test ID | forget ID")
+        if len(argv) == 2 and argv[0] == "wrong":
+            return wrong(argv[1])
+        raise Usage("run | configure | access | on | off | status | claim ID STEP | wrong ID | test ID | forget ID")
     except Usage as exc:
         print(f"vpn-bot-rescue: {exc}", file=sys.stderr)
         return 2
