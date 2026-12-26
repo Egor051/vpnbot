@@ -31,13 +31,18 @@ class Bundles:
 class World:
     def __init__(self) -> None:
         self.wizard, self.totp, self.followed = Wizard(Store()), Totp(), 0
+        # How many runs there were when the relays were told that the port goes.
+        self.left: list[int] = []
         self.switch = SubscriptionSwitchService(users=Users(), wizard=self.wizard, bundles=Bundles(),  # type: ignore[arg-type]
-                                                relays_follow=self.follow)
+                                                relays_follow=self.follow, relays_leave=self.leave)
         self.settings = SimpleNamespace(subscription_enabled=False, subscription_public_port=0, hysteria2_sni="vpn.example.net", hysteria2_host="")
         self.services = SimpleNamespace(subscription_switch=self.switch, wizard=self.wizard, users=Users(), totp=self.totp, settings=self.settings)
 
     def follow(self) -> None:
         self.followed += 1
+
+    async def leave(self) -> None:
+        self.left.append(len(self.wizard.started))
 
     def on(self, port: int = 2096) -> None:
         self.settings.subscription_enabled, self.settings.subscription_public_port = True, port
@@ -77,6 +82,7 @@ async def test_off_the_section_explains_and_offers_to_switch_on(world: World) ->
 async def test_on_starts_a_plan_that_waits_for_its_confirmation(world: World) -> None:
     await world.press("admin:aio:on")
     assert _started(world) == [("subscription", {"action": "on"}, False)]
+    assert world.left == []
 
 
 async def test_a_code_is_asked_for_switching_off_and_not_for_a_plan(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,6 +111,7 @@ async def test_the_section_switches_off_after_saying_what_stops(world: World) ->
     assert world.wizard.started == []
     await world.press("admin:aio:off:yes")
     assert _started(world) == [("subscription", {"action": "off"}, True)]
+    assert world.left == [0], "the relays do without the port before the run closes it"
 
 
 async def test_on_without_an_address_from_outside_it_says_so_and_offers_one(world: World) -> None:

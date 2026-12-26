@@ -57,11 +57,13 @@ from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL, wo
 from bot.progress import ProgressMessage, Timer, current_timer, steps_of
 from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
+from bot.wizard_start import run_title
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from services.errors import ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
 from services.key_templates import MEMBERS
+from services.subscription_switch import MODE as SWITCH_MODE
 from services.subscription_switch import SubscriptionSwitchService
 from services.tracked_ops import TrackedOp
 from services.wizard import WizardService
@@ -189,7 +191,9 @@ async def _switch(callback: CallbackQuery, services: Services, *, on: bool) -> N
     switch, wizard = _switch_parts(services)
     message = cast(Message, callback.message)
     async with wizard.exclusive():
-        run = await switch.start(callback.from_user.id, on, chat_id=message.chat.id, message_id=message.message_id)
+        # Off: the relays are told first, over SSH.
+        async with working(message, run_title(SWITCH_MODE), t("wizard_step_launch" if on else "sub_off_step_relays")):
+            run = await switch.start(callback.from_user.id, on, chat_id=message.chat.id, message_id=message.message_id)
         await safe_callback_answer(callback, t("wizard_started", id=run.id))
         text, markup = run_view(run, await wizard.snapshot(run.id))
         await safe_edit_message_text(message, text, reply_markup=markup)

@@ -7,6 +7,7 @@ tests/test_failover_migration.py, the screens in tests/test_admin_fallback_ui.py
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import aiosqlite
@@ -293,7 +294,7 @@ class Fallback:
         self.client.replies["status"] = self.status_reply()
         values: dict[str, Any] = dict(
             xray_public_host=MAIN, hysteria2_host=MAIN, hysteria2_sni=ZONE, hysteria2_enabled=True,
-            subscription_public_port=2096,
+            subscription_enabled=True, subscription_public_port=2096,
         )
         values.update(settings)
         self.settings = _settings(self.tmp, **values)
@@ -790,6 +791,8 @@ async def test_the_subscription_header_switch(fb: Fallback) -> None:
     assert (await fb.service.overview(ADMIN)).sub_fallback_url is True
     assert fb.service.suggest_origin() == ORIGIN
     assert fb.service.vpn_ports() == ((443, 2096), (443,))
+    fb.service.settings = replace(fb.settings, subscription_enabled=False)
+    assert fb.service.vpn_ports() == ((443,), (443,)), "its port stays in .env, nobody listens on it"
 
 
 async def test_single_direct_keys_are_counted_without_bundle_children(fb: Fallback) -> None:
