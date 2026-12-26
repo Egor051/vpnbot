@@ -120,6 +120,25 @@ def test_one_message_when_the_server_is_gone_and_one_when_it_is_back(world: Worl
     assert len(back) == 1 and "снова отвечает" in back[0] and "36 мин" in back[0]
 
 
+@pytest.mark.parametrize("between", ["the relay had no network", "the relay was off"])
+def test_two_good_looks_with_a_hole_between_them_are_not_a_return(world: World, between: str) -> None:
+    world.open = set()
+    world.minutes(6)
+    assert len(world.said()) == 1
+    world.open = {443, 54321}
+    world.minutes(1)
+    if between == "the relay was off":
+        world.now += 3600
+    else:
+        world.open, world.net = set(), False
+        world.minutes(1)
+        world.open, world.net = {443, 54321}, True
+    world.minutes(1)
+    assert not world.said(), "the first good look after the hole"
+    world.minutes(1)
+    assert len(world.said()) == 1
+
+
 def test_a_planned_reboot_is_not_worth_a_word(world: World) -> None:
     for _ in range(3):
         world.minutes(2)

@@ -294,10 +294,13 @@ def step(state: Mapping[str, Any], seen: str, now: int) -> tuple[dict[str, Any],
     """(the new counters, what there is to say: down | port | back_* | still_* | ""). No I/O."""
     new = dict(state)
     at = state.get("at")
-    if not isinstance(at, int) or not 0 <= now - at <= GAP_SECONDS or seen != state.get("seen"):
+    gap = not isinstance(at, int) or not 0 <= now - at <= GAP_SECONDS
+    if gap or seen != state.get("seen"):
         new["since"] = now
-    if not isinstance(at, int) or not 0 <= now - at <= GAP_SECONDS or seen in ("ok", "net"):
+    if gap or seen in ("ok", "net"):
         new["bad_since"] = None
+    if gap or seen == "net":   # good looks count in a row, and nobody looked in between
+        new["good"] = 0
     new["at"], new["seen"] = now, seen
     told = str(state.get("told") or "")
     if seen == "net":
@@ -305,7 +308,7 @@ def step(state: Mapping[str, Any], seen: str, now: int) -> tuple[dict[str, Any],
     if seen == "ok":
         if not told:
             return new, ""
-        new["good"] = int(state.get("good") or 0) + 1
+        new["good"] = int(new.get("good") or 0) + 1
         if new["good"] < GOOD_LOOKS:
             return new, ""
         # Up since the first of the good looks.

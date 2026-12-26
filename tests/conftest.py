@@ -614,7 +614,7 @@ class ReportsOfPassedTests:
 def pytest_sessionstart(session: pytest.Session) -> None:
     config = session.config
     reporter = config.pluginmanager.get_plugin("terminalreporter")
-    if reporter is not None and not config.option.durations and not set(config.option.reportchars) & set("APp"):
+    if reporter is not None and config.option.durations is None and not set(config.option.reportchars) & set("APp"):
         config.pluginmanager.register(ReportsOfPassedTests(reporter), "reports-of-passed-tests")
 
 
