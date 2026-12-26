@@ -128,6 +128,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «обновите ключ» to the owners of standalone keys.
     "wizard_ipchange": "dangerous_wizard_ipchange",
     "links_to_name": "dangerous_links_to_name",
+    # «⚙️ Параметры» (bot/handlers/admin_params.py): the run of the draft, a protocol's *_ENABLED.
+    "wizard_settings": "dangerous_wizard_settings",
     "ipc_notice": "dangerous_ipc_notice",
     # «🌐 Смена домена» (bot/handlers/admin_domain.py): a run of the wizard's «domain» mode
     # (its plan and «✅ Применить»), «🏁 Завершить» (after its own confirmation with the

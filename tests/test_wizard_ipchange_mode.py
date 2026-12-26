@@ -239,6 +239,22 @@ def test_execute_changes_the_host_verifies_from_outside_and_restarts(host: IpHos
     assert result["verdict"] == "ok" and f"{OLD} → {NEW}" in result["text"]
 
 
+def test_the_subscription_endpoint_starts_with_the_new_address(host: IpHost) -> None:
+    """The endpoint reads /etc/vpn-bot/env/subscription.env, never .env: a restart without that
+    file cut again would hand clients the old address until the next deploy."""
+    sub_env = host.subscription_env()
+    assert OLD in sub_env.read_text(encoding="utf-8")
+    with FakeBot(host, 7, {"plan": BOT_PLAN, "apply": BOT_OK, "verify": BOT_VERIFY_OK}):
+        assert host.phase(7, "plan").returncode == 0
+        assert host.phase(7, "execute").returncode == 0
+    text = sub_env.read_text(encoding="utf-8")
+    assert NEW in text and OLD not in text
+    assert (sub_env.stat().st_mode & 0o777) == 0o640
+    calls = host.calls.read_text(encoding="utf-8").splitlines()
+    rendered = next(i for i, c in enumerate(calls) if c.startswith("python3 ") and " render subscription " in c)
+    assert rendered < calls.index("systemctl try-restart vpn-bot-subscription.service")
+
+
 def test_a_failed_outside_check_rolls_the_host_back(host: IpHost) -> None:
     with FakeBot(host, 3, {"plan": BOT_PLAN, "apply": BOT_OK, "verify": BOT_VERIFY_FAIL}):
         assert host.phase(3, "plan").returncode == 0

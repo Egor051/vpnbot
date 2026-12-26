@@ -6,6 +6,7 @@ import hashlib
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from services.ip_change import IpOverview, LinksCandidate, LinksOverview, Observation
 from utils.display_time import when
@@ -13,7 +14,7 @@ from utils.formatting import code, h
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def name_tag(name: str) -> str:
@@ -71,7 +72,7 @@ def screen_keyboard(overview: IpOverview) -> InlineKeyboardMarkup:
     if overview.notice_owners:
         rows.append(_row(t("btn_ipc_notify", owners=overview.notice_owners), "ipc:notify"))
     rows.append(_row(t("btn_cert_refresh"), "ipc:menu"))
-    rows.append(_row(t("btn_cert_back"), "wiz:menu"))
+    rows.append(_row(t("btn_cert_back"), nav.way_out(nav.ADDRESS)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

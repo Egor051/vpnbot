@@ -64,7 +64,6 @@ phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
 MODE = "protocol"
 INSTALL_HELPER = "/usr/local/sbin/vpn-bot-protocol-install"
 PLAN_ARTIFACT = "protocol-plan.json"
-BOT_UNIT = "vpn-bot.service"
 # The helper's own budget for an apply (apt-get, a download, `xray run -test`, the
 # certificate's deploy) — under the mode's apply timeout (the lib's MODES), so it is this
 # helper that stops vpn-bot-protocol-install, never the launcher.
@@ -331,10 +330,11 @@ def step_verify(ctx: Any) -> int:
             return 1
     restarted = ""
     if planned.get("env"):
-        # The bot reads .env at start: XRAY_* take effect with a restart. --no-block: this
-        # unit does not wait for the bot it restarts (the new process reports the run).
-        rrc, _ = lib.run_cmd(["systemctl", "try-restart", "--no-block", BOT_UNIT], log=ctx.log)
-        restarted = "; " + (phrase("bot_restarts_read_new_env", "the bot restarts to read the new .env") if rrc == 0
+        # The bot and the subscription endpoint read their environment at start: XRAY_* take
+        # effect with a restart. This unit does not wait for the bot (the new process reports
+        # the run).
+        _, bot_ok = lib.restart_env_readers(ctx)
+        restarted = "; " + (phrase("bot_restarts_read_new_env", "the bot restarts to read the new .env") if bot_ok
                             else phrase("restart_bot_read_new_env", "restart the bot to read the new .env"))
     ctx.event("result", text=phrase("works_check_green", "{proto} works: {count} check(s) green{restarted}",
                                     proto=ctx.params['proto'], count=len(checks), restarted=restarted), verdict="ok")

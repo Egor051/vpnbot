@@ -93,8 +93,6 @@ XRAY_CONFIG = "/usr/local/etc/xray/config.json"       # XRAY_CONFIG_PATH
 XRAY_BOT_LOCK = "/run/vpn-bot/xray/.config.json.lock"
 XRAY_LOCK_WAIT = 60
 XRAY_UNIT = "xray"
-BOT_UNIT = "vpn-bot.service"
-SUBSCRIPTION_UNIT = "vpn-bot-subscription.service"
 PUB_KEYS = ("XRAY_REALITY_PUBLIC_KEY", "XRAY_PUBLIC_KEY")   # config/settings.py: the alias too
 SID_KEY = "XRAY_SHORT_ID"
 SNI_KEYS = ("XRAY_SNI", "XRAY_SERVER_NAME")
@@ -979,12 +977,11 @@ def step_verify(ctx: Any) -> int:
 
 def restart_readers(ctx: Any) -> str:
     """The subscription endpoint and the bot read .env at start."""
-    src, _ = ctx.run(["systemctl", "try-restart", SUBSCRIPTION_UNIT])
-    brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", BOT_UNIT])
+    sub_ok, bot_ok = lib.restart_env_readers(ctx)
     return "; ".join([
-        phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if src == 0
+        phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if sub_ok
         else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"),
-        phrase("bot_restarts_read_env", "the bot restarts to read .env") if brc == 0
+        phrase("bot_restarts_read_env", "the bot restarts to read .env") if bot_ok
         else phrase("restart_bot_read_env", "restart the bot to read .env"),
     ])
 

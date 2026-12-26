@@ -806,6 +806,7 @@ WIZARD_HELPERS = [
     "vpn-bot-wizard-compromise",
     "vpn-bot-wizard-core",
     "vpn-bot-wizard-packages",
+    "vpn-bot-wizard-settings",
     "vpn-bot-domain-stats",
     "vpn-bot-cert",
     "vpn-bot-protocol-install",

@@ -70,21 +70,26 @@ def read_keys(path: str) -> list[str]:
 
 def _open_at_end(text: str) -> bool:
     """Does a value still continue after this physical line (an open quote, or a
-    trailing unescaped backslash — systemd and python-dotenv both join then)?"""
+    trailing unescaped backslash)? As systemd reads it: a quote opens only at the
+    start of the value or right after a closed one, further on (Bob's) it is a character."""
     quote = ""
+    opens = True
     i = 0
     while i < len(text):
         ch = text[i]
         if ch == "\\" and quote != "'":
             if i + 1 == len(text):
                 return True
+            opens = False
             i += 2
             continue
         if quote:
             if ch == quote:
-                quote = ""
-        elif ch in ("'", '"'):
+                quote, opens = "", True
+        elif opens and ch in ("'", '"'):
             quote = ch
+        elif not ch.isspace():
+            opens = False
         i += 1
     return bool(quote)
 

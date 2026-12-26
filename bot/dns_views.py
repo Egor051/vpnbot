@@ -26,7 +26,7 @@ _MAX_DEPENDENTS = 12
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def _cut(value: str, limit: int) -> str:
@@ -97,10 +97,10 @@ def _pager(page: Page[Any], prefix: str) -> list[list[InlineKeyboardButton]]:
         return []
     row: list[InlineKeyboardButton] = []
     if page.page > 1:
-        row.append(InlineKeyboardButton(text="◀️", callback_data=f"{prefix}:{page.page - 1}"))
-    row.append(InlineKeyboardButton(text=f"{page.page}/{page.total_pages}", callback_data=f"{prefix}:{page.page}"))
+        row.append(InlineKeyboardButton(text="◀️", callback_data=nav.cb(f"{prefix}:{page.page - 1}")))
+    row.append(InlineKeyboardButton(text=f"{page.page}/{page.total_pages}", callback_data=nav.cb(f"{prefix}:{page.page}")))
     if page.page < page.total_pages:
-        row.append(InlineKeyboardButton(text="▶️", callback_data=f"{prefix}:{page.page + 1}"))
+        row.append(InlineKeyboardButton(text="▶️", callback_data=nav.cb(f"{prefix}:{page.page + 1}")))
     return [row]
 
 
@@ -162,13 +162,13 @@ def record_keyboard(record: DnsRecord, page: int) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if record.type in EDITABLE_TYPES:
         rows.append([
-            InlineKeyboardButton(text=t("btn_dns_edit_name"), callback_data="dns:e:name"),
-            InlineKeyboardButton(text=t("btn_dns_edit_content"), callback_data="dns:e:content"),
+            InlineKeyboardButton(text=t("btn_dns_edit_name"), callback_data=nav.cb("dns:e:name")),
+            InlineKeyboardButton(text=t("btn_dns_edit_content"), callback_data=nav.cb("dns:e:content")),
         ])
-        ttl_row = [InlineKeyboardButton(text=t("btn_dns_edit_ttl"), callback_data="dns:e:ttl")]
+        ttl_row = [InlineKeyboardButton(text=t("btn_dns_edit_ttl"), callback_data=nav.cb("dns:e:ttl"))]
         if record.type in PROXIABLE_TYPES:
             ttl_row.append(InlineKeyboardButton(
-                text=t("btn_dns_proxy_off") if record.proxied else t("btn_dns_proxy_on"), callback_data="dns:px",
+                text=t("btn_dns_proxy_off") if record.proxied else t("btn_dns_proxy_on"), callback_data=nav.cb("dns:px"),
             ))
         rows.append(ttl_row)
         rows.append(_row(t("btn_dns_delete"), "dns:del"))
@@ -197,7 +197,7 @@ def owned_warning_keyboard() -> InlineKeyboardMarkup:
 
 
 def add_type_keyboard() -> InlineKeyboardMarkup:
-    row = [InlineKeyboardButton(text=rtype, callback_data=f"dns:add:{rtype}") for rtype in EDITABLE_TYPES]
+    row = [InlineKeyboardButton(text=rtype, callback_data=nav.cb(f"dns:add:{rtype}")) for rtype in EDITABLE_TYPES]
     return InlineKeyboardMarkup(inline_keyboard=[row, _row(t("btn_cert_cancel"), "dns:back")])
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import nav
 from i18n import t
 from services.domain_change import SHOW_DAYS, WARN_DAYS, Counter, DomainOverview, grace_days
 from services.service_text import say
@@ -12,7 +13,7 @@ from utils.formatting import code, h
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def counter_lines(counter: Counter, old: str, new: str) -> list[str]:
@@ -70,7 +71,7 @@ def screen_keyboard(overview: DomainOverview) -> InlineKeyboardMarkup:
             rows.append(_row(t("btn_dom_notify", owners=counter.owners_old), "dom:notify"))
         rows.append(_row(t("btn_dom_finish"), "dom:finish"))
     rows.append(_row(t("btn_cert_refresh"), "dom:menu"))
-    rows.append(_row(t("btn_cert_back"), "wiz:menu"))
+    rows.append(_row(t("btn_cert_back"), nav.way_out(nav.DOMAIN)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

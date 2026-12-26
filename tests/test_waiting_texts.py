@@ -49,6 +49,7 @@ EXCEPTIONS = {
     "geo_busy": "another update has a message of its own",
     "backend_attention_start": "a state: the bot reconciles at its next start",
     "backend_check_busy": "another run has a message of its own",
+    "param_group_expiry": "the icon of a group of settings",
     # Under the list of steps itself.
     "relay_update_detached_checking": "the footer of the relay update's own progress",
     # Not about time: an example, a cut value, a quotation.

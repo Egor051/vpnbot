@@ -126,6 +126,18 @@ def test_render_keeps_a_multi_line_value_whole(tmp_path: Path) -> None:
     assert proc.stdout.endswith('A="one\ntwo"\nB=x\\\ny\n')
 
 
+@pytest.mark.parametrize("value", [
+    pytest.param("Bob's", id="an_apostrophe_inside"),
+    pytest.param("a \"b", id="after_a_space"),
+    pytest.param("\\'x", id="an_escaped_quote"),
+])
+def test_a_quote_inside_a_value_takes_no_neighbour_with_it(tmp_path: Path, value: str) -> None:
+    """systemd opens a quote only at the start of a value: the next line is its own entry — here
+    one that must never get into a service's file."""
+    out = _render(tmp_path, "svc", "ONE\n", f"ONE={value}\nBOT_TOKEN=secret\nTWO=it's\n")
+    assert out.stdout.splitlines()[3:] == [f"ONE={value}"]
+
+
 def test_render_is_deterministic(tmp_path: Path) -> None:
     first = _render(tmp_path, "svc", "A\n", "A=1\n").stdout
     assert first == _render(tmp_path, "svc", "A\n", "A=1\n").stdout

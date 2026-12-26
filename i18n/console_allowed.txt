@@ -58,7 +58,6 @@ svc_dpkg_configure_a | название шага, который выполня�
 
 [долг]
 # PR-3: «⚙️ Параметры».
-module_env_off_alert | PR-3: флаг включает кнопка
 svc_nothing_applied_either_raise_warp_split | PR-3: предел меняется в «⚙️ Параметры» → WARP
 
 # PR-4: обновление упёрлось в проверку.

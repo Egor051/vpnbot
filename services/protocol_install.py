@@ -125,16 +125,19 @@ class ProtocolInstallService:
         """A module switched off (a reinstall after an uninstall) is switched on again — that
         converges the firewall too; otherwise the firewall alone follows the module set (the
         protocol is in it again): `vpn-bot-ufw-apply apply`."""
-        proto = run.params.get("proto", "?")
         refresh = getattr(self.registry, "refresh", None)
         if callable(refresh):
             refresh()  # the marker the run removed
-        if self.modules is not None and run.started_by is not None and not await self.modules.is_enabled(proto):
+        return await self.follow(run.params.get("proto", "?"), run.started_by)
+
+    async def follow(self, proto: str, actor: int | None) -> str | None:
+        """*proto* is on the host and on in .env (an install, «⚙️ Параметры»): its module on, the
+        firewall with it."""
+        if self.modules is not None and actor is not None and not await self.modules.is_enabled(proto):
             try:
-                result = await self.modules.enable_protocol(proto, run.started_by)
+                result = await self.modules.enable_protocol(proto, actor)
             except Exception as exc:  # the report says what is left to do
-                logger.warning("protocol install run %d: enabling %s failed (%s: %s)", run.id, proto,
-                               type(exc).__name__, exc)
+                logger.warning("enabling the module %s failed (%s: %s)", proto, type(exc).__name__, exc)
                 return f"module {proto}: not switched on ({type(exc).__name__}) — switch it on in «⚙️ Модули протоколов»"
             summary = getattr(result, "summary", None)
             return f"module {proto}: switched on" + (f"; UFW: {summary}" if summary else "")

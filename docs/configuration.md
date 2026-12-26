@@ -14,6 +14,9 @@ optional with the shown default.
 > ⚠️ **Security-sensitive variables** are marked with 🔒. Never commit them; keep them on
 > the server in `.env` (mode `0600`, root-only).
 
+> 💡 The thresholds, intervals and terms are changed in the bot, without the server's console: «🛠 Обслуживание →
+> ⚙️ Параметры» ([parameters.md](parameters.md)). It edits the same `.env`.
+
 ## Core
 
 | Variable | Required | Default | Description | Example |
