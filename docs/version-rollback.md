@@ -33,7 +33,9 @@ unknown version and cannot be taken. The last 10 backups are kept (`BACKUP_KEEP`
 
 `.venv.prev` exists only while a deploy runs (DEPLOY OK removes it, a rollback moves it back), so
 a version rollback rebuilds the venv from the target's `requirements.txt` + `constraints.txt` —
-the live venv is snapshotted to `.venv.prev` first, and a failure puts it back from disk.
+the live venv is snapshotted to `.venv.prev` first, and a failure puts it back from disk. A `.venv`
+that is gone or damaged does not stop the rollback: it is built anew, and there is nothing to put
+back then.
 
 ## The database: kept, or back to the backup's time
 

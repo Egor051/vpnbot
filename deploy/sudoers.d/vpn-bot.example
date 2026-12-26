@@ -142,6 +142,7 @@ Cmnd_Alias VPN_BOT_RESCUE = \
     /usr/local/sbin/vpn-bot-rescue off, \
     /usr/local/sbin/vpn-bot-rescue status, \
     /usr/local/sbin/vpn-bot-rescue claim *, \
+    /usr/local/sbin/vpn-bot-rescue share, \
     /usr/local/sbin/vpn-bot-rescue test *
 
 # The bot's TLS certificate (docs/certificate.md): the bot only READS its status —

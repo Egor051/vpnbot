@@ -69,8 +69,9 @@ the two conntrack values from `.env` (see [conntrack](#conntrack)) — at runtim
 `/etc/sysctl.d/90-vpn-relay.conf`.
 
 Nothing else from this repository runs there: no `vpn-bot`, no `vpn-bot-subscription`, no
-`hy2_auth`, no database, no Xray, AmneziaWG or WARP, and **no Telegram at all** — the bot's
-`BOT_TOKEN` on a second host would fight the main bot for `getUpdates`. `config/settings.py`
+`hy2_auth`, no database, no Xray, AmneziaWG or WARP, and **no Telegram bot** — the bot's
+`BOT_TOKEN` on a second host would fight the main bot for `getUpdates`. One thing may write to Telegram, and only
+when the owner switched it on: [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off). `config/settings.py`
 is never loaded; the relay has its own minimal `.env`. The forwarding table has no
 `input`/`output` hook (pinned by tests): what comes in to the relay itself is the
 [input filter](#the-input-filter)'s business, and nothing hooks `output`.
@@ -700,6 +701,8 @@ what the installer installs and what the host check expects — never a hard-cod
 | `vpn-relay-resolve.service` | installed verbatim only — its timer runs it; the deploy never starts it |
 | `vpn-relay-failover.timer` | installed verbatim, enabled, started when it is not active |
 | `vpn-relay-failover.service` | installed verbatim only — its timer runs it; without `/etc/vpn-relay/failover.json` (until the bot switches the [failover](failover.md) on) systemd skips the start |
+| `vpn-relay-watch.timer` | installed verbatim, enabled, started when it is not active |
+| `vpn-relay-watch.service` | installed verbatim only — its timer runs it; without `/etc/vpn-relay/watch.json` (until the owner switches [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off) on) systemd skips the start |
 
 A unit whose installed copy already matches is not rewritten: a second deploy reports every
 unit `synced` and changes none of them. The [host invariants](host-state.md#effective-state)
@@ -828,9 +831,11 @@ Not done in this release; what it would take:
 3. the **main server's DNS name** the relay forwards to (the bot offers `XRAY_PUBLIC_HOST`).
 
 The relay installs itself from the line, and the bot connects to it over SSH and manages it from
-then on. The relay has **no Telegram bot and never talks to the Telegram API**: the only thing the
-main server and the relay share is the bot's SSH key, whose line in the relay's `authorized_keys`
-runs nothing but [the agent](#the-agent-vpn-relay-agent).
+then on. The relay has **no Telegram bot and takes no command from Telegram**: the main server reaches
+it with the bot's SSH key, whose line in the relay's `authorized_keys` runs nothing but
+[the agent](#the-agent-vpn-relay-agent). It talks to the Bot API in one case: the owner pressed «🛟 Следить за main»
+on the page of a relay abroad. Then it has the rescue bot's token and sends a message when the main server is gone
+([rescue-bot.md](rescue-bot.md#when-the-server-itself-is-off)).
 
 The same code mechanism **connects an agent to an existing relay** («🔗 Подключить агент» on a
 relay's page, [below](#connecting-an-agent-to-an-existing-relay)): no name is asked, and nothing
@@ -1066,6 +1071,8 @@ The rest goes into «Технические подробности» at the end 
 | `pkg-upgrade scope=security\|all\|nored\|green [repair=1] [risk=…]` | Agent 14 (`repair=1` — agent 16: `dpkg --configure -a` first, [a run that broke off](packages.md#a-run-that-broke-off); `nored`, `green` and `risk=` — agent 19; `security-nored` and `security-green`, the security updates up to a label for the bot's automatic runs, — agent 20). The [network check](#when-the-relays-network-is-broken) first: `dns` / `egress` refuse it (`refused`) before anything changes, as for `update`; an update of the relay running refuses it (`busy`); then `vpn-pkg-update start`, whose own pre-checks (the dpkg lock, `dpkg --audit`, free space) may refuse it too — the upgrade runs in `vpn-pkg-update.service` (`systemd-run`), noninteractive, the changed conffiles kept. Answers `started` (`started_at`, `scope`). |
 | `pkg-security owner=ubuntu\|bot choice=N` | Agent 20. [Who installs the security updates](packages.md#who-installs-the-security-updates) of this relay: `vpn-pkg-security set` under the agent's lock — one file of our own in `/etc/apt/apt.conf.d`, there or not. `choice` — when the admin chose (unix seconds): an older one changes nothing. Answers `packages` with the new `security`. `uninstall` gives the updates back to Ubuntu. |
 | `pkg-status` | Agent 14. The upgrade's `run.json` (state, step, progress, the report) and `unit` (`systemctl is-active vpn-pkg-update.service`), lock-free, read-only — the bot follows it across a lost connection and its own restart. From agent 16 also `alive` (the upgrade's process lives) and `end` (why its unit ended without a verdict). |
+| `main-watch-set` | Agent 22, a relay abroad. The config of [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off) as JSON on stdin (at most 32 KB), the rescue bot's token in it — never in the request; `vpn-relay-watch set` checks and keeps it, `0600`. `failed` says why it was not: `start` (the admin has not opened the bot), `token`, `net`. |
+| `main-watch-off` | Agent 22. The config, the token in it and the counters are deleted. |
 
 **The units** are not a list in the agent. They are read from the checkout by the same rule deploy.sh,
 install.sh and the host check use (`relay_unit_names`): every `deploy/relay/*.service` and `*.timer` of

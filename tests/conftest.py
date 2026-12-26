@@ -587,6 +587,37 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     SESSION_NETWORK_GUARD.uninstall()
 
 
+class _Passed:
+    """What stays of the report of a passed test: enough for the count in the last line."""
+
+    count_towards_summary = True
+
+
+class ReportsOfPassedTests:
+    """pytest's terminal keeps the reports of every test, three for each, until the end: about 2 KB a
+    test, over 20 MB for this suite in the one process of deploy.sh's Phase 1. Nobody reads those of
+    the passed ones unless asked (-rA, -rP, --durations): only their number is printed."""
+
+    passed = _Passed()
+
+    def __init__(self, reporter: Any) -> None:
+        self.stats: dict[str, list[Any]] = reporter.stats
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logfinish(self) -> None:
+        self.stats.get("", []).clear()   # the set-ups and tear-downs that went well
+        passed = self.stats.get("passed", [])
+        if passed:
+            passed[-1] = self.passed
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    config = session.config
+    reporter = config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None and config.option.durations is None and not set(config.option.reportchars) & set("APp"):
+        config.pluginmanager.register(ReportsOfPassedTests(reporter), "reports-of-passed-tests")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     SESSION_NETWORK_GUARD.install()
     config.addinivalue_line(

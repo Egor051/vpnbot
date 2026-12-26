@@ -9,6 +9,7 @@ bot, brings an earlier version back. The users' VPN depends on neither bot.
 - [Connecting it](#connecting-it)
 - [What it can do](#what-it-can-do)
 - [When it writes by itself](#when-it-writes-by-itself)
+- [When the server itself is off](#when-the-server-itself-is-off)
 - [Whom it answers](#whom-it-answers)
 - [What it does not do](#what-it-does-not-do)
 - [How it works](#how-it-works)
@@ -69,6 +70,44 @@ The cause comes from the unit and the last lines of its journal: stopped, hangin
 damaged libraries, an error in the program, the database, the token, the settings, a second copy. The line
 itself is in the folded «Технические подробности».
 
+## When the server itself is off
+
+The rescue bot lives on the same server and cannot tell that it stopped. A relay abroad does: «🛡 Admin panel → 🛰
+Relays → the relay → 🛟 Watch main → ✅ Switch on». It takes a connected rescue bot and an agent of version 22 or
+later. The relay sends a test message first: when that does not arrive, the watch is not on and nothing stays on the
+relay.
+
+Once a minute the relay opens the main server's VPN port (`XRAY_PUBLIC_PORT`) and, when that is silent, its SSH ports
+(`SSH_PORT` and 22). After five minutes in a row:
+
+| What the relay sees | What it writes |
+|---|---|
+| nothing answers, and the relay's own network works (`vpn-relay-netcheck`) | "The main server has not answered": what to check at the hoster, and that the users have nothing to do |
+| SSH answers, the VPN port does not | "The server works, but the VPN on it does not answer", with the button «📊 Status» |
+
+One message with the duration comes when the server is back, one reminder after a day. A scheduled reboot is over in
+less than five minutes. With two relays watching, each signs with its own name. A block of the server in Russia is
+not seen here: the relay stands abroad and reaches the server. A relay in Russia cannot watch: it could not tell one
+from the other.
+
+The failover does not help when the server is off: every way leads to it ([failover.md](failover.md)). The message
+says so: nothing was switched.
+
+The relay only sends (`sendMessage`). One process reads, on the main server, so the buttons answer while that one
+works; there are none under the message about a server that is off. A relay takes no command from Telegram.
+
+The bot hands the rescue bot's token and the superadmins' ids to the relay on the agent's stdin. There they are in
+`/etc/vpn-relay/watch.json` (`0600`, root), the counters in `/var/lib/vpn-relay/watch-state.json`. A new token, another
+list of superadmins and another address of the server are passed on by the bot itself. «⏹ Switch off», disconnecting
+the rescue bot and detaching the agent delete the token on the relay. When the relay does not answer then, the bot
+says that the token is still there. After «⏹ Switch off» it deletes it as soon as the relay answers; a relay that was
+forgotten is out of its reach, and the token has to be revoked at @BotFather.
+
+Whoever gets root on such a relay gets the rescue bot's token: they can send messages in its name and read what is
+written to it. They cannot pose as a superadmin or control the server. So open no links in the rescue bot and type no
+codes there when a message looks unusual; the token is revoked at @BotFather, and the new one, entered with
+«🔁 Replace the token», reaches the relays by itself.
+
 ## Whom it answers
 
 Superadmins only, in a private chat only. Anybody else gets no answer at all. The main bot sends the list, the
@@ -89,7 +128,8 @@ have leaked, revoke it at @BotFather.
 - It runs no command that is sent to it: the buttons stand for a fixed list.
 - It does not reset TOTP and does not change the main bot's token, settings or keys.
 - It does not mend a damaged database: that comes back from a backup ([backup-restore.md](backup-restore.md)).
-- It is no help when the server has no network or is off: that takes the hoster's panel.
+- It is no help when the server has no network or is off: that takes the hoster's panel. A
+  [relay abroad](#when-the-server-itself-is-off) can tell you that it happened.
 
 ## How it works
 
@@ -107,7 +147,8 @@ library: no `.venv`, no database, no project code. Its memory limit is 64 MB. Th
 | `/run/vpn-bot-rescue/status.json` | the last answer of Telegram and what is in the way |
 
 All files are `0600`, owned by root. The token and the secrets reach the program on stdin and are in no audit
-record and no log. The verbs the main bot may use: `configure`, `access`, `on`, `off`, `status`, `test`.
+record and no log. The verbs the main bot may use: `configure`, `access`, `on`, `off`, `status`, `test`, `share`
+(the token for a relay that watches the server).
 
 There is one poll of Telegram. `409` (a second copy) and `429` (the limit) are waited out, a lost network does
 not end the process. The [self-check](wizard.md) (`rescue`) and the host check ([host-state.md](host-state.md))

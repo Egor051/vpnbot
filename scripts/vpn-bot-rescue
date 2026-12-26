@@ -14,6 +14,8 @@ is needed: the standard library and the system's python3 only.
   on | off    start with the server / stop and FORGET: the token, the list, the secrets
   claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before
   status      one JSON line for the main bot; never the token, never a secret
+  share       the token and the address of the Bot API as JSON: the main bot hands them to a relay
+              abroad that watches this server (scripts/vpn-relay-watch); {} when there is none
   test ID     one message to this admin: does the link work
   forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
 
@@ -1431,6 +1433,12 @@ def status() -> int:
     return 0
 
 
+def share() -> int:
+    bot = read_private(BOT_FILE)
+    print(json.dumps({key: bot.get(key) for key in ("token", "api_base")} if isinstance(bot, dict) else {}))
+    return 0
+
+
 def claim(user: str, step: str) -> int:
     """The main bot, before it takes a code: ``claim_step``. A step far from now is none of a code."""
     if not re.fullmatch(r"[0-9]{1,15}", user) or not re.fullmatch(r"[0-9]{1,12}", step) or abs(int(step) - time.time() // 30) > 3:
@@ -1476,7 +1484,7 @@ def main(argv: list[str]) -> int:
         print("vpn-bot-rescue: run as root", file=sys.stderr)
         return 3
     verbs: dict[str, Callable[[], int]] = {"run": serve, "configure": configure, "access": access, "on": lambda: switch(True),
-                                           "off": lambda: switch(False), "status": status}
+                                           "off": lambda: switch(False), "status": status, "share": share}
     try:
         if len(argv) == 1 and argv[0] in verbs:
             return verbs[argv[0]]()
@@ -1484,7 +1492,7 @@ def main(argv: list[str]) -> int:
             return (test if argv[0] == "test" else forget)(argv[1])
         if len(argv) == 3 and argv[0] == "claim":
             return claim(argv[1], argv[2])
-        raise Usage("run | configure | access | on | off | status | claim ID STEP | test ID | forget ID")
+        raise Usage("run | configure | access | on | off | status | share | claim ID STEP | test ID | forget ID")
     except Usage as exc:
         print(f"vpn-bot-rescue: {exc}", file=sys.stderr)
         return 2

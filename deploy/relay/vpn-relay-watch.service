@@ -1,0 +1,28 @@
+# vpnbot L4 relay — a relay abroad watches the main server (docs/rescue-bot.md).
+#
+# One look: TCP to the main server's VPN port, then to its SSH ports; after five minutes of
+# silence one message from the rescue bot. vpn-relay-watch.timer runs it every minute.
+#
+# Without /etc/vpn-relay/watch.json — the bot writes it when the feature is switched on for
+# this relay — systemd skips the start: a relay that does not watch never talks to Telegram.
+#
+# Installed verbatim from deploy/relay/ by scripts/install.sh (relay mode) and by
+# scripts/deploy.sh (role relay) — never started by either: the timer runs it.
+[Unit]
+Description=vpnbot L4 relay: watch the main server
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/usr/local/sbin/vpn-relay-watch
+ConditionPathExists=/etc/vpn-relay/watch.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-relay-watch run
+# The JSON is for the agent; what matters (the server is gone, is back) goes to stderr.
+StandardOutput=null
+# A look takes two minutes at worst; a hung one must not stop the timer for good.
+TimeoutStartSec=4min
+MemoryMax=64M
+# Every minute: only the helper's own lines, not systemd's «Starting… / Finished…» pair.
+LogLevelMax=notice
+SyslogLevel=notice

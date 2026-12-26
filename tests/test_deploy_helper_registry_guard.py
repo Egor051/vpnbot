@@ -541,7 +541,14 @@ def test_relay_helper_is_registered_for_the_relay_role_only() -> None:
         "required",
         "relay",
     )
-    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck", "vpn-relay-failover")
+    # The watch over the main server (docs/rescue-bot.md): a timer and the agent run it.
+    assert registry["vpn-relay-watch"] == (
+        "scripts/vpn-relay-watch",
+        "/usr/local/sbin/vpn-relay-watch",
+        "required",
+        "relay",
+    )
+    relay_only = ("vpn-relay-apply", "vpn-relay-agent", "vpn-relay-reboot", "vpn-relay-netcheck", "vpn-relay-failover", "vpn-relay-watch")
     others = {name: entry[3] for name, entry in registry.items() if name not in relay_only}
     # The host invariants check, the SSH port helper, the OS packages engine and the guard of the
     # security updates run on both roles (vpn-bot-host-check.service, vpn-bot-ssh-port.service,

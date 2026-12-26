@@ -2858,6 +2858,11 @@ PHRASES: dict[str, str] = {
     "svc_rescue_bot_works": "бот-спасатель работает и связывается с Telegram",
     "svc_rescue_bot_does_not_work": "бот-спасатель не работает: если основной бот сломается, об этом никто не напишет. Причину покажет «🛟 Бот-спасатель»",
     "svc_rescue_bot_token_admins": "бот-спасатель: его токен, кому он отвечает, их секреты TOTP",
+    # The watch over the main server on a relay (scripts/vpn-relay-agent)
+    "svc_main_watch_no_config": "relay не получил настройки слежения",
+    "svc_main_watch_refused": "relay не принял настройки слежения: {error}",
+    "svc_main_watch_failed": "слежение за основным сервером не настроено (код {rc})",
+    "svc_main_watch_not_off": "слежение за основным сервером не выключено (код {rc})",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

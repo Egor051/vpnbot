@@ -101,7 +101,7 @@ _REQUEST = re.compile(
     r"hello(?: [A-Za-z0-9_-]{43})?|status|update|update-status|rollback|uninstall|input-confirm|input-filter (?:on|off)|jump-off"
     r"|ssh-port-finish port=[0-9]{1,5} since=[0-9]{1,12}|ssh-port-keep since=[0-9]{1,12}"
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
-    r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|reboot-offset-set minutes=[0-9]{1,3}"
+    r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|main-watch-set|main-watch-off|reboot-offset-set minutes=[0-9]{1,3}"
     rf"|pkg-check(?: refresh=[01])?{_PKG_RISK}|pkg-plan scope={_PKG_SCOPES}{_PKG_RISK}"
     rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1)?{_PKG_RISK}|pkg-status"
     r"|pkg-security owner=(?:bot|ubuntu) choice=[0-9]{1,11}"

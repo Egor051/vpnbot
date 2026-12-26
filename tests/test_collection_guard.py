@@ -115,3 +115,37 @@ def test_the_guard_is_live_in_this_very_run(request: pytest.FixtureRequest) -> N
     impls = request.config.pluginmanager.hook.pytest_collection_modifyitems.get_hookimpls()
     assert any(impl.function is pytest_collection_modifyitems for impl in impls)
     assert max(len(item.nodeid) for item in request.session.items) <= MAX_NODEID_LEN
+
+
+@pytest.mark.parametrize(("args", "kept"), [pytest.param([], 1, id="only-their-number"), pytest.param(["-rA"], 20, id="asked-for")])
+def test_the_reports_of_passed_tests_do_not_pile_up(pytester: pytest.Pytester, args: list[str], kept: int) -> None:
+    """Three reports a test, 2 KB each, until the end of the run: over 20 MB for this suite. Only
+    their number is printed, so only that stays; a failed test keeps its whole report."""
+    pytester.makeconftest(f"""
+        import importlib.util
+        import sys
+
+        _spec = importlib.util.spec_from_file_location("vpnbot_suite_conftest", {str(CONFTEST)!r})
+        _suite = importlib.util.module_from_spec(_spec)
+        sys.modules[_spec.name] = _suite
+        _spec.loader.exec_module(_suite)
+        pytest_sessionstart = _suite.pytest_sessionstart
+    """)
+    pytester.makepyfile(test_inner=textwrap.dedent(f"""
+        import pytest
+
+        @pytest.mark.parametrize("n", range(20))
+        def test_fine(n):
+            pass
+
+        def test_bad():
+            assert 1 == 2
+
+        def test_what_is_kept(request):
+            stats = request.config.pluginmanager.get_plugin("terminalreporter").stats
+            assert len(stats["passed"]) == 20 and len({{id(r) for r in stats["passed"]}}) == {kept}
+            assert len(stats["failed"]) == 1
+    """))
+    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", *args)
+    result.assert_outcomes(passed=21, failed=1)
+    assert "assert 1 == 2" in result.stdout.str()

@@ -51,6 +51,7 @@ RELAY_UNIT_NAMES = {p.name for p in RELAY_UNIT_FILES}
 RESOLVE_TIMER = "vpn-relay-resolve.timer"
 RESOLVE_SERVICE = "vpn-relay-resolve.service"
 FAILOVER_TIMER = "vpn-relay-failover.timer"
+WATCH_TIMER = "vpn-relay-watch.timer"
 FIXTURES = ROOT / "tests" / "fixtures" / "relay"
 MANUAL_UNIT = FIXTURES / "vpn-relay.manual.service"
 CAPTURED_RULESET = FIXTURES / "vpn-relay.nft"
@@ -406,17 +407,18 @@ def test_scan_on_a_relay_sees_only_the_relay_helpers(tmp_path: Path) -> None:
     """The relay data-plane helper, the relay agent (absent-ok: only the installer puts it
     there), the host invariants check and the SSH port helper (both roles run the two), and
     the scheduled reboot's helper (the ExecCondition= of the relay's even-day-reboot.service),
-    the network check (the agent's status and update gate), the OS packages engine (the
+    the network check (the agent's status and update gate), the watch over the main server
+    (its timer, the agent's main-watch-*), the OS packages engine (the
     daily check of both roles, the agent's pkg-* requests) and the guard of the security updates."""
     out = _shared_functions_output(tmp_path, "NODE_ROLE=relay\n", 'scan_out_of_repo_helpers "$APP_DIR"')
     rows = [ln for ln in out.split("\n--SC--\n")[0].splitlines() if "|" in ln]
     assert [r.split("|")[0] for r in rows] == ["vpn-relay-apply", "vpn-relay-agent", "vpn-bot-host-check",
                                                "vpn-bot-ssh-port", "vpn-relay-reboot", "vpn-relay-netcheck",
-                                               "vpn-relay-failover", "vpn-pkg-update", "vpn-pkg-security"]
+                                               "vpn-relay-failover", "vpn-relay-watch", "vpn-pkg-update", "vpn-pkg-security"]
     assert [r.rsplit("|", 2)[1:] for r in rows] == [
         ["absent", "required"], ["absent", "absent-ok"], ["absent", "required"], ["absent", "required"],
         ["absent", "required"], ["absent", "required"], ["absent", "required"], ["absent", "required"],
-        ["absent", "required"],
+        ["absent", "required"], ["absent", "required"],
     ]
 
 
@@ -732,8 +734,8 @@ def test_relay_phase2_migrates_the_hand_installed_relay(tmp_path: Path) -> None:
     mutating = [c for c in sc if c.split()[0] not in {"is-active", "is-enabled"}]
     assert mutating == [
         "daemon-reload", "enable --quiet vpn-relay.service", f"enable --quiet {FAILOVER_TIMER}",
-        f"enable --quiet {RESOLVE_TIMER}", "reload-or-restart vpn-relay.service",
-        f"start {FAILOVER_TIMER}", f"start {RESOLVE_TIMER}",
+        f"enable --quiet {RESOLVE_TIMER}", f"enable --quiet {WATCH_TIMER}", "reload-or-restart vpn-relay.service",
+        f"start {FAILOVER_TIMER}", f"start {RESOLVE_TIMER}", f"start {WATCH_TIMER}",
     ], "the oneshot a timer runs is never started by the deploy; a running relay is reloaded, never stopped"
     assert f"git checkout --quiet --force --detach {TARGET_SHA}" in host.log("git"), "detached at the target"
     assert not any(" -B " in c for c in host.log("git")), "a relay never moves a branch"

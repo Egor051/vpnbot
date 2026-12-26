@@ -1,8 +1,10 @@
 #!/usr/bin/python3 -I
 """vpn-relay-agent — the only thing the main server's bot may run on a relay (docs/relay.md).
 
-The relay has no Telegram bot and never talks to the Telegram API. The bot on the main
-server manages it over SSH with ONE key, whose line in root's authorized_keys is
+The relay has no Telegram bot, and nothing from Telegram reaches it. It talks to the Bot API in
+one case only: the owner switched the watch over the main server on for this relay
+(`main-watch-set`), and then it only sends. The bot on the main server manages it over SSH with
+ONE key, whose line in root's authorized_keys is
 
     restrict,command="/usr/local/sbin/vpn-relay-agent" ssh-ed25519 AAAA... vpn-relay-agent
 
@@ -88,6 +90,11 @@ everything else is refused with exit 2 before anything is read or changed:
                                           then back by itself (vpn-relay-failover drill)
     failover-pin to=<id>                  main's name points at that external relay now: name the
                                           upstream so — the traffic stays; refused when it is not there
+    main-watch-set                        a relay abroad: watch the main server and write to the
+                                          superadmins when it is gone (v22): the config, with the
+                                          rescue bot's token in it, is JSON on stdin — never in the
+                                          request (scripts/vpn-relay-watch, docs/rescue-bot.md)
+    main-watch-off                        no watch any more: the token is deleted here
     probe [deep=1] targets=<host>:<port>/<sni>[,...]
                                           TLS and one HTTP request to each (at most 8) from this
                                           relay's point of view, read-only
@@ -382,7 +389,9 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # 20: who installs the security updates (scripts/vpn-pkg-security, docs/packages.md): `pkg-security`,
 # `security` and `security_risks` in the packages' summary, the scopes security-nored / -green.
 # 21: a failed `update` / `rollback` names what stopped the deploy: `stops` (deploy.sh «Stops»).
-AGENT_VERSION = "21"
+# 22: the watch over the main server (scripts/vpn-relay-watch): `main-watch-set` (the config on
+# stdin), `main-watch-off`, `main_watch` in `status`.
+AGENT_VERSION = "22"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -449,6 +458,9 @@ PKG_MAX = 512 << 10
 # timer); the agent hands it the bot's settings and its state to the bot.
 FAILOVER_HELPER = "/usr/local/sbin/vpn-relay-failover"
 FAILOVER_MAX = 64 << 10
+# The watch over the main server (docs/rescue-bot.md) — installed by the deploy.
+WATCH_HELPER = "/usr/local/sbin/vpn-relay-watch"
+MAX_WATCH_STDIN = 32 << 10
 MAX_BACKUPS = 4
 MAX_PROBES = 8
 # git fetch: tried up to FETCH_TRIES times while its error is the network's, FETCH_PAUSE
@@ -603,6 +615,9 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "failover-return": re.compile(r"failover-return"),
     "failover-pin": re.compile(r"failover-pin to=(?P<to>[a-z0-9][a-z0-9-]{0,31})"),
     "failover-drill": re.compile(r"failover-drill to=(?P<to>[a-z0-9][a-z0-9-]{0,31}) seconds=(?P<seconds>[0-9]{1,3})"),
+    # The config is JSON on stdin (v22): never in the request, the token is in it.
+    "main-watch-set": re.compile(r"main-watch-set"),
+    "main-watch-off": re.compile(r"main-watch-off"),
     "probe": re.compile(rf"probe(?: deep=(?P<deep>1))? targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
@@ -737,7 +752,8 @@ def command_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def run(
-    args: Sequence[str], *, timeout: float | None = 60, check: bool = False, env: dict[str, str] | None = None
+    args: Sequence[str], *, timeout: float | None = 60, check: bool = False, env: dict[str, str] | None = None,
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     if _BIN:
         exe = Path(_BIN) / Path(args[0]).name
@@ -755,7 +771,7 @@ def run(
             timeout=timeout,
             env=command_env(env),
             check=False,
-            stdin=subprocess.DEVNULL,
+            **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}),
         )
     except FileNotFoundError:
         return subprocess.CompletedProcess(list(args), 127, "", f"{args[0]}: not found")
@@ -1309,6 +1325,21 @@ def failover_facts() -> dict[str, Any]:
             "error": str(data.get("error") or "")[:300]}
 
 
+def _watch(*args: str, stdin: str | None = None, timeout: int = 20) -> tuple[int, dict[str, Any]]:
+    """vpn-relay-watch <args>: its exit code and its one JSON object ({} = nothing usable)."""
+    out = run([WATCH_HELPER, *args], timeout=timeout, stdin=stdin)
+    return out.returncode, _pkg_json(out.stdout[:MAX_WATCH_STDIN]) or {}
+
+
+def main_watch_facts() -> dict[str, Any]:
+    """{"enabled": False}, or what the watch sees and which config it has (`mark`). Never the token."""
+    _, data = _watch("status")
+    if data.get("enabled") is not True:
+        return {"enabled": False}
+    return {"enabled": True, **{key: str(data.get(key) or "")[:32] for key in ("mark", "bot", "seen", "told", "error")},
+            **{key: data[key] for key in ("since", "at") if type(data.get(key)) is int}}
+
+
 def fetch_releases(git: list[str]) -> subprocess.CompletedProcess[str]:
     """git fetch of origin and its tags, tried again while its error is the network's
     (FETCH_TRIES); the last attempt's result."""
@@ -1354,6 +1385,7 @@ def facts(*, with_check: bool) -> dict[str, Any]:
         "packages": packages_summary(),
         "optional_tcp": optional_tcp(env),
         "failover": failover_facts(),
+        "main_watch": main_watch_facts(),
     }
     # NO PERSONAL KEY, NO KEY-ONLY (module docstring): the count, and the drift only where
     # the repo's key-only values are expected — with a personal key to log in with.
@@ -1592,6 +1624,33 @@ def cmd_failover_drill(args: dict[str, str]) -> dict[str, Any]:
         require_paired()
         rc, data = _failover("drill", args["to"], args["seconds"], timeout=300)
         return {"failover": _failover_done(rc, data)}
+
+
+def cmd_main_watch_set(_: dict[str, str]) -> dict[str, Any]:
+    """`main-watch-set`: the config from stdin, read with a bound before any lock, to the helper's
+    stdin. It checks the values; what it refuses says nothing of them."""
+    stream = getattr(sys.stdin, "buffer", None)
+    raw = stream.read(MAX_WATCH_STDIN + 1) if stream is not None else b""
+    if not raw or len(raw) > MAX_WATCH_STDIN:
+        raise Refused(phrase("main_watch_no_config", "main-watch-set: no config on stdin"))
+    with exclusive():
+        require_paired()
+        rc, data = _watch("set", stdin=raw.decode("utf-8", errors="replace"), timeout=60)
+    if rc == E_REFUSED:
+        raise Refused(phrase("main_watch_refused", "main-watch-set: {error}", error=str(data.get("error") or "")[:200]))
+    if rc != 0:
+        raise Failed(phrase("main_watch_failed", "the watch over the main server was not set up (exit {rc})", rc=rc),
+                     extra={"main_watch": {"enabled": False, "failed": str(data.get("failed") or "")[:16]}})
+    return {"main_watch": main_watch_facts()}
+
+
+def cmd_main_watch_off(_: dict[str, str]) -> dict[str, Any]:
+    with exclusive():
+        require_paired()
+        rc, _data = _watch("off")
+    if rc != 0:
+        raise Failed(phrase("main_watch_not_off", "the watch over the main server was not switched off (exit {rc})", rc=rc))
+    return {"main_watch": main_watch_facts()}
 
 
 def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
@@ -2704,6 +2763,8 @@ COMMANDS = {
     "failover-return": cmd_failover_return,
     "failover-pin": cmd_failover_pin,
     "failover-drill": cmd_failover_drill,
+    "main-watch-set": cmd_main_watch_set,
+    "main-watch-off": cmd_main_watch_off,
     "probe": cmd_probe,
 }
 
