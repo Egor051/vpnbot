@@ -340,6 +340,18 @@ def test_a_foreign_file_that_wins_goes_to_the_attic(host: DriftHost) -> None:
     assert host.calls_of("sysctl")[0].endswith("/etc/sysctl.d/99-swap-tuning.conf")
 
 
+def test_the_file_whose_values_take_effect_is_part_of_the_plan(host: DriftHost) -> None:
+    ours = "/etc/sysctl.d/99-swap-tuning.conf"
+    host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n")
+    host.put(ours, "vm.swappiness=10\n")
+    host.say("rows", BEATEN)
+    host.plan("host_beaten", FOREIGN_SYSCTL)
+    host.put(ours, "vm.swappiness=20\n")
+    assert host.phase("execute", "host_beaten", FOREIGN_SYSCTL)["outcome"] == "rolled_back"
+    assert "the server changed since the plan was shown" in texts(host.events(5))
+    assert host.file(FOREIGN_SYSCTL).exists() and not host.calls_of("sysctl")
+
+
 def test_a_value_still_beaten_puts_the_file_back(host: DriftHost) -> None:
     host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n")
     host.say("rows", BEATEN)
