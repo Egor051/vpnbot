@@ -17,6 +17,7 @@ from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.errors import InvalidOperation
 from services.ufw import UfwApplier, UfwApplyResult
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ class ProtocolModulesService:
             return False
         return await self._repo.is_enabled(name)
 
-    async def disable_protocol(self, name: str, actor_id: int) -> tuple[int, int]:
+    async def disable_protocol(self, name: str, actor_id: int, *, on_stage: OnStage = nobody) -> tuple[int, int]:
         """Disable a protocol: mark the module disabled, then revoke all backend
         access and delete the DB rows.
 
@@ -104,7 +105,8 @@ class ProtocolModulesService:
         Returns ``(deleted, failed)``: records fully purged, and records whose
         purge raised. Failed records stay in the DB (usually in a *_FAILED state,
         so they are not orphaned) and may still have live access; they are
-        reported via audit and logged with a traceback.
+        reported via audit and logged with a traceback. *on_stage*: ``purge``, the records
+        counted.
         """
         await self._require_superadmin(actor_id)
         now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -116,9 +118,9 @@ class ProtocolModulesService:
             self._proxy_purge_wiring(name)
         await self._repo.set_enabled(name, enabled=False, disabled_by=actor_id, disabled_at=now)
         if name in _VPN_KEY_TYPES:
-            deleted, failed = await self._purge_vpn_keys(name, actor_id)
+            deleted, failed = await self._purge_vpn_keys(name, actor_id, on_stage)
         elif name in _PROXY_TYPES:
-            deleted, failed = await self._purge_proxy_accesses(name, actor_id)
+            deleted, failed = await self._purge_proxy_accesses(name, actor_id, on_stage)
         await self._write_audit(
             actor_id,
             "protocol_disabled",
@@ -177,7 +179,7 @@ class ProtocolModulesService:
             )
         return purger, repo
 
-    async def _purge_vpn_keys(self, name: str, actor_id: int) -> tuple[int, int]:
+    async def _purge_vpn_keys(self, name: str, actor_id: int, on_stage: OnStage) -> tuple[int, int]:
         key_type = VpnKeyType(name)
         purger, repo = self._key_purge_wiring(name)
         statuses: set[VpnKeyStatus] = set(VpnKeyStatus)
@@ -193,7 +195,8 @@ class ProtocolModulesService:
             after_id = batch[-1].id
         deleted = 0
         failed = 0
-        for key_id in ids:
+        for number, key_id in enumerate(ids):
+            on_stage("purge", number, len(ids))
             try:
                 await purger(actor_id, key_id)
                 deleted += 1
@@ -205,7 +208,7 @@ class ProtocolModulesService:
                 )
         return deleted, failed
 
-    async def _purge_proxy_accesses(self, name: str, actor_id: int) -> tuple[int, int]:
+    async def _purge_proxy_accesses(self, name: str, actor_id: int, on_stage: OnStage) -> tuple[int, int]:
         access_type = ProxyAccessType(name)
         purger, repo = self._proxy_purge_wiring(name)
         statuses: set[ProxyAccessStatus] = set(ProxyAccessStatus)
@@ -220,7 +223,8 @@ class ProtocolModulesService:
             after_id = batch[-1].id
         deleted = 0
         failed = 0
-        for access_id in ids:
+        for number, access_id in enumerate(ids):
+            on_stage("purge", number, len(ids))
             try:
                 await purger(actor_id, access_id, "protocol_disabled")
                 deleted += 1

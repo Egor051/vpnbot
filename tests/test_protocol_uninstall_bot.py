@@ -27,6 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 
 import bot.app as app_module
 import bot.handlers.admin_modules as handlers
@@ -489,7 +490,9 @@ async def test_a_successful_apply_records_everything(tmp_path: Path) -> None:
                               "already_absent": [], "skipped": [], "errors": [], "failed_step": "",
                               "rolled_back": False, "rollback_errors": [], "rollback_command": "tar -xzf ..."}
         w.runner.on_apply = lambda: _marker(tmp_path / "uninstalled", "xray", sha256="a" * 64, backup=backup)
-        report = await w.service.apply("xray", "a" * 64, ADMIN)
+        stages = StageLog()
+        report = await w.service.apply("xray", "a" * 64, ADMIN, on_stage=stages)
+        assert stages.keys == ["check", "purge", "remove"] and ("purge", 1, 2) in stages
         assert report.ok and report.purged == 2 and report.backup == backup
         assert w.runner.calls == [["plan", "xray"], ["apply", "xray", "a" * 64]]
         assert w.registry.is_uninstalled("xray") and w.health.is_uninstalled(VpnKeyType.XRAY)
@@ -708,7 +711,7 @@ async def test_the_plan_screen_and_the_confirmed_apply(tmp_path: Path) -> None:
                               "already_absent": [], "skipped": [], "errors": []}
         go = _Callback("admin:module:uninst:xray:x:" + "a" * 12)
         await handlers.admin_module_uninstall_exec(go, services)  # type: ignore[arg-type]
-        assert go.message.sent[0][0] == t("module_uninstall_running")
+        assert len(go.message.sent) == 1, "quick: no progress in between"
         assert t("module_uninstall_ok", label=PROTOCOL_DISPLAY["xray"], purged=2) in go.message.sent[-1][0]
     finally:
         await w.db.close()

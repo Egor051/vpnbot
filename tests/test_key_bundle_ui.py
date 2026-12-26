@@ -280,6 +280,7 @@ class _BundleLifecycle:
         expires_at: str | None = None,
         fingerprint: str | None = None,
         kind: KeyBundleKind = KeyBundleKind.EXTENDED,
+        on_stage: object = None,
     ) -> object:
         self.calls.append(("create", (actor_user_id, note, expires_at, fingerprint)))
         self.kinds.append(kind)
@@ -293,11 +294,11 @@ class _BundleLifecycle:
         self.calls.append(("fingerprint", (bundle_id, fingerprint)))
         return _bundle(bundle_id), 4
 
-    async def revoke_bundle(self, actor_user_id: int, bundle_id: int) -> KeyBundle:
+    async def revoke_bundle(self, actor_user_id: int, bundle_id: int, **_: object) -> KeyBundle:
         self.calls.append(("revoke", bundle_id))
         return _bundle(bundle_id, status=KeyBundleStatus.REVOKED)
 
-    async def delete_bundle(self, actor_user_id: int, bundle_id: int) -> None:
+    async def delete_bundle(self, actor_user_id: int, bundle_id: int, **_: object) -> None:
         self.calls.append(("delete", bundle_id))
 
 

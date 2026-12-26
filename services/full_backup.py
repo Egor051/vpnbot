@@ -720,7 +720,7 @@ class FullBackupService:
         with contextlib.suppress(FileNotFoundError):
             self.upload_path.unlink()
 
-    async def start_restore(self, actor_user_id: int, digest: str, *, chat_id: int, message_id: int,
+    async def start_restore(self, actor_user_id: int, digest: str, *, chat_id: int, message_id: int | None = None,
                             info: SnapshotInfo | None = None) -> WizardRun:
         """A run of the ``restore`` mode on the staged upload: its plan first. SUPERADMIN; the
         TOTP is the handler's; the caller holds the wizard's ``exclusive()``."""

@@ -104,7 +104,7 @@ def _cancel_to_key_card(key: VpnKey, monkeypatch) -> object:  # type: ignore[no-
     async def edit(message: object, text: str, reply_markup: object = None, **kwargs: object) -> None:
         message.edits.append((text, reply_markup))  # type: ignore[attr-defined]
 
-    async def no_views(services, limiter, user_id, keys):  # type: ignore[no-untyped-def]
+    async def no_views(services, limiter, user_id, keys, **_kwargs):  # type: ignore[no-untyped-def]
         return []
 
     monkeypatch.setattr(callbacks_mod, "ensure_private_callback", ok, raising=False)

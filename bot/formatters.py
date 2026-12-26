@@ -1471,7 +1471,7 @@ _TREND_ARROW = {"up": "↑", "down": "↓", "flat": "→"}
 def _online_clients_line(online: OnlineClients) -> str:
     no_data = t("no_data")
     if not online.available:
-        return f"🔗 {t('server_status_online_label')}: {h(t('server_status_online_collecting'))}"
+        return f"🔗 {t('server_status_online_label')}: {h(t('server_status_online_unknown'))}"
     total = no_data if online.total is None else str(online.total)
     wg = no_data if online.wg is None else str(online.wg)
     xray = no_data if online.xray is None else str(online.xray)

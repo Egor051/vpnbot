@@ -286,6 +286,12 @@ def test_selfcheck_on_a_healthy_host_is_all_green(host: Host) -> None:
     steps = [(e["step"], e["state"]) for e in events if e["event"] == "step"]
     assert steps == [("apply", "start"), ("apply", "ok"), ("verify", "start"), ("verify", "ok")]
     assert host.calls_of("systemd-run") == []  # a read-only mode arms no dead-man
+    # The bot's list: one step that counts the checks, closed with the last one.
+    shown = [e for e in events if e["event"] == "steps"]
+    counts = [e["counts"]["checks"] for e in shown]
+    total = counts[0][1]
+    assert counts[:-1] == [[i, total] for i in range(total + 1)] and counts[-1] == [total, total]
+    assert [e["steps"] for e in shown] == [{"checks": "run"}] * (total + 1) + [{"checks": "ok"}]
 
 
 def test_selfcheck_looks_at_the_rescue_bot_where_there_is_one(host: Host) -> None:
@@ -832,6 +838,11 @@ def test_dump_is_redacted_and_judges_errors_by_timestamp(host: Host) -> None:
     assert "live schema_version: 41" in text
     log = host.file("/var/log/vpn-bot-wizard/11.log").read_text(encoding="utf-8")
     assert token not in log
+    # The bot's list: what is being collected, in turn; every one of them done.
+    shown = [e for e in events if e["event"] == "steps"]
+    order = ["dump_versions", "dump_checkout", "dump_units", "dump_logs"]
+    assert [next((k for k in e["order"] if e["steps"][k] == "run"), "") for e in shown if "run" in e["steps"].values()] == order
+    assert shown[-1]["order"] == order and set(shown[-1]["steps"].values()) == {"ok"}
 
 
 def test_dump_shows_the_checkout_commit(host: Host) -> None:

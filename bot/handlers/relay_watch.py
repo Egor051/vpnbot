@@ -19,6 +19,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
+from bot.progress import working
 from bot.totp_gate import require_totp
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
@@ -90,16 +91,18 @@ async def relay_watch_switch(callback: CallbackQuery, state: FSMContext, service
             return
         service, actor, relay_id = _service(services), callback.from_user.id, _relay_id(callback)
         on = str(callback.data).startswith("rwatch:on:")
-        await safe_callback_answer(callback, t("main_watch_working"))
-        try:
-            if on:
-                view, notice = await service.enable(actor, relay_id), t("main_watch_on_done")
-            else:
-                view, notice = await service.disable(actor, relay_id), t("main_watch_off_done")
-        except ServiceError as exc:
-            view, notice = await service.view(actor, relay_id), h(service_error_text(exc))
-            if not on:
-                notice = t("main_watch_off_failed", error=notice)
+        await safe_callback_answer(callback)
+        name = h((await service.view(actor, relay_id)).relay.name)
+        async with working(callback.message, t("main_watch_title", name=name), t("main_watch_working")):
+            try:
+                if on:
+                    view, notice = await service.enable(actor, relay_id), t("main_watch_on_done")
+                else:
+                    view, notice = await service.disable(actor, relay_id), t("main_watch_off_done")
+            except ServiceError as exc:
+                view, notice = await service.view(actor, relay_id), h(service_error_text(exc))
+                if not on:
+                    notice = t("main_watch_off_failed", error=notice)
         text, markup = watch_screen(view, notice)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:

@@ -254,6 +254,18 @@ class AnnouncementRepository:
         rows = await cursor.fetchall()
         return [delivery for row in rows if (delivery := _row_to_delivery(row)) is not None]
 
+    async def count_waiting(self, announcement_id: int, *, retry_failed: bool = False) -> int:
+        """How many deliveries :meth:`list_pending_deliveries` would go through."""
+        cursor = await self.db.conn.execute(
+            """
+            SELECT COALESCE(SUM(status = 'pending'), 0) + COALESCE(SUM(status = 'failed' AND ?), 0)
+            FROM announcement_deliveries WHERE announcement_id = ?
+            """,
+            (1 if retry_failed else 0, announcement_id),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row is not None else 0
+
     async def set_batch_status(self, announcement_id: int, status: str, now: str, *, completed: bool = False) -> None:
         """Update a batch's status, optionally marking it completed, unless already cancelled."""
         await self.db.conn.execute(

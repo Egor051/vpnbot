@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 import pytest_asyncio
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -312,7 +313,9 @@ async def test_the_check_goes_straight_and_through_every_relay(tmp_path: Path, m
     service = ga.GeoService(store=None, routing=None, templates=None, users=SimpleNamespace(require_superadmin=allowed),  # type: ignore[arg-type]
                             audit=None, root=tmp_path, relays=lambda: snapshot, cert_names=lambda: ("sub.example.net", "*.example.net"),  # type: ignore[arg-type]
                             settings=SimpleNamespace(hysteria2_sni="sub.example.net", hysteria2_host="", subscription_public_port=443))  # type: ignore[arg-type]
-    checks = await service.check(1)
+    stages = StageLog()
+    checks = await service.check(1, on_stage=stages)
+    assert stages == [("fetch", number, 3) for number in range(4)]
     assert [(c.relay, c.host, c.same) for c in checks] == [
         (None, "sub.example.net", True), ("he2", "he2.example.net", False), ("ru1", "sub.example.net", False)]
     assert (f"https://sub.example.net/geo/{SECRET}/geoip.dat", "192.0.2.1") in asked and len(asked) == 3 * len(GEO_KINDS)
