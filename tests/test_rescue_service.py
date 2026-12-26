@@ -37,7 +37,7 @@ class Helper:
         self.active = False
         self.fails: set[str] = set()
         self.test = {"ok": True, "error": ""}
-        self.steps: dict[str, int] = {}
+        self.used: set[tuple[str, str]] = set()
 
     async def run(self, path: Path, args: Any, *, input_text: str | None = None, sensitive_values: Any = (), **_: Any) -> ShellResult:
         verb = args[0]
@@ -55,7 +55,10 @@ class Helper:
         elif verb == "status":
             bot = self.files.get("configure")
             out = json.dumps({"configured": bot is not None, "username": (bot or {}).get("username", ""), "enabled": self.active, "active": self.active,
-                              "started": [BOSS], "polled_ago": 3, "problem": "", "steps": self.steps})
+                              "started": [BOSS], "polled_ago": 3, "problem": ""})
+        elif verb == "claim":
+            out = json.dumps({"ok": (args[1], args[2]) not in self.used})
+            self.used.add((args[1], args[2]))
         elif verb == "test":
             out = json.dumps(self.test)
         return ShellResult(args=[], returncode=0, stdout=out, stderr="")
@@ -151,15 +154,23 @@ async def test_the_list_follows_every_change_and_only_a_change(env: Env) -> None
 
 
 async def test_a_code_used_in_one_bot_is_used_in_both(env: Env) -> None:
-    assert await env.service.used_step(BOSS) == 0 and env.helper.calls == [], "no rescue bot: nobody is asked"
+    await env.service.status()
+    env.helper.calls.clear()
+    assert await env.service.claim_step(BOSS, 59_000_001) and env.helper.calls == [], "no rescue bot: nobody is asked"
     await env.service.connect(BOSS, TOKEN)
     env.secrets[BOSS], env.steps[BOSS] = "ABCDEFGHIJKLMNOP", 59_000_000
     await env.service.sync()
     assert env.helper.files["access"]["admins"][0]["step"] == 59_000_000
-    env.helper.steps = {str(BOSS): 59_000_001}
-    assert await env.service.used_step(BOSS) == 59_000_001 and await env.service.used_step(SECOND) == 0
-    env.helper.fails.add("status")
-    assert await env.service.used_step(BOSS) == 0, "the main bot's second factor does not depend on the other one"
+    assert await env.service.claim_step(BOSS, 59_000_001) and await env.service.claim_step(SECOND, 59_000_001)
+    assert not await env.service.claim_step(BOSS, 59_000_001)
+    env.helper.fails.add("claim")
+    assert await env.service.claim_step(BOSS, 59_000_001), "the main bot's second factor does not depend on the other one"
+
+
+async def test_a_code_right_after_the_start_is_asked_about_too(env: Env) -> None:
+    """Before the first look at the helper nobody knows whether there is a rescue bot: the helper does."""
+    env.helper.used = {(str(BOSS), "59000001")}
+    assert not await env.service.claim_step(BOSS, 59_000_001)
 
 
 async def test_nothing_is_written_without_a_rescue_bot(env: Env) -> None:

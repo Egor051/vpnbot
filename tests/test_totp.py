@@ -280,11 +280,11 @@ async def test_a_code_the_rescue_bot_took_is_used_up_here_too(world: tuple[Datab
     clock.t += 30
     taken = otp.time_step(clock.t)
 
-    async def elsewhere(user_id: int) -> int:
+    async def claim_step(user_id: int, step: int) -> bool:
         assert user_id == USER
-        return taken
+        return step > taken
 
-    svc.used_elsewhere = elsewhere
+    svc.claim_step = claim_step
     with pytest.raises(TotpError):
         await svc.verify(USER, otp.totp(key, clock.t), purpose="test")
     assert told == []
