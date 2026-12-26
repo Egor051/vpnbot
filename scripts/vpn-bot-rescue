@@ -14,7 +14,7 @@ is needed: the standard library and the system's python3 only.
   on | off    start with the server / stop and FORGET: the token, the list, the secrets
   claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before,
               "until" when no code is taken. N = 0: a backup code of the main bot
-  wrong ID    one wrong code in the main bot: {"until", "new"}, five in a row close both bots
+  wrong ID    one wrong code in the main bot: {"wrong", "until", "new"}, five in a row close both bots
   status      one JSON line for the main bot; never the token, never a secret
   test ID     one message to this admin: does the link work
   forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
@@ -1478,8 +1478,8 @@ def wrong(user: str) -> int:
     """The main bot, after a wrong code: ``wrong_code``."""
     if not re.fullmatch(r"[0-9]{1,15}", user):
         raise Usage("not an id")
-    _, until, closed = (0, 0, False) if read_private(BOT_FILE) is None else wrong_code(int(user))
-    print(json.dumps({"until": until, "new": closed}))
+    count, until, closed = (0, 0, False) if read_private(BOT_FILE) is None else wrong_code(int(user))
+    print(json.dumps({"wrong": count, "until": until, "new": closed}))
     return 0
 
 
