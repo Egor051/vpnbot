@@ -2,7 +2,7 @@
 
 * ``flt:menu`` — the servers and their versions (a run that is open: its message); ``flt:ntf:<0|1>``
   — the notice of new releases; ``flt:pick`` / ``flt:one:<id>`` — «Выбрать серверы»;
-* ``flt:all`` / ``flt:plan`` — the plan; ``flt:go:<tag>:<its servers>`` — the ONE confirmation of the whole run
+* ``flt:all`` / ``flt:plan`` — the plan; ``flt:go:<tag>:<its servers>:<its commits>`` — the ONE confirmation of the whole run
   (TOTP ``fleet_update``: the code on the plan is it);
 * ``flt:stp:<run>:<0|1>`` stop after the current server · ``flt:rty:<run>`` try again or go on ·
   ``flt:skp:<run>`` leave this one out · ``flt:end:<run>``: the confirmed run's own buttons, no code
@@ -174,7 +174,7 @@ async def _start(message: Message, actor: int, services: Services, data: str) ->
             [InlineKeyboardButton(text=t("btn_back"), callback_data="flt:menu")]]))
 
 
-GO = r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}:[0-9a-f]{12}:(?:[0-9a-f]{12})?\.(?:[0-9a-f]{12})?"
+GO = r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}:[0-9a-f]{12}:[0-3][\w-]{27}"
 
 
 @router.callback_query(F.data.regexp(f"^{GO}$"))
