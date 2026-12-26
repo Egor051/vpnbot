@@ -12,6 +12,7 @@ from i18n import t
 from models.dto import Relay
 from models.failover_settings import FailoverSettings
 from services.failover_outlook import Facts, Line, outlooks
+from services.failover_start import Need, backup_line
 from services.fallback import PROXY_TITLES, FallbackOverview
 from services.relay_drill import DrillOption, DrillReport
 from services.service_text import say
@@ -45,6 +46,18 @@ class Screen:
     facts: Facts
     checks: RuReport | None = None
     drill: DrillReport | None = None
+    # What it waits for before it switches itself on, or on completely (services/failover_start.py).
+    needs: tuple[Need, ...] = ()
+
+    @property
+    def state(self) -> str:
+        overview = self.failover
+        return state_key(overview.settings, dns_ready=overview.dns_ready, internal=bool(overview.internal))
+
+    @property
+    def waits(self) -> bool:
+        """The bot will do the rest by itself: not everything is on, and not by the admin's «⏹»."""
+        return self.state not in ("ft_state_on", "ft_state_off")
 
 
 def role_icon(relay: Relay) -> str:
@@ -71,7 +84,7 @@ def number_text(key: str, value: int) -> str:
 def state_key(config: FailoverSettings, *, dns_ready: bool, internal: bool) -> str:
     """One word for both halves: what the relays in Russia do, what the bot does with the names."""
     if not config.enabled and not config.dns:
-        return "ft_state_off"
+        return "ft_state_off" if config.off else "ft_state_waiting"
     if config.dns and dns_ready:
         return "ft_state_on" if config.enabled or not internal else "ft_state_half_names"
     return "ft_state_no_dns" if not dns_ready else "ft_state_half_relays"
@@ -84,7 +97,7 @@ def relays_list_line(overview: Overview, dns: FallbackOverview) -> str:
     elif dns.mode_on:
         line = t("ft_line_away", spare=h(dns.spare.name if dns.spare is not None else "—"))
     else:
-        line = t({"ft_state_on": "ft_line_on", "ft_state_off": "ft_line_off"}.get(
+        line = t({"ft_state_on": "ft_line_on", "ft_state_off": "ft_line_off", "ft_state_waiting": "ft_line_waiting"}.get(
             state_key(overview.settings, dns_ready=overview.dns_ready, internal=bool(overview.internal)), "ft_line_half"))
     return line + (" " + t("ft_line_unknown", count=len(overview.unknown)) if overview.unknown else "")
 
@@ -172,6 +185,11 @@ def drill_line(report: DrillReport) -> str:
              spare=h(report.spare))
 
 
+def needs_lines(needs: Sequence[Need]) -> list[str]:
+    """«Включится само, когда: …»."""
+    return [t("ft_when"), *(f"• {need.text}" for need in needs)] if needs else [t("ft_soon")]
+
+
 def screen_text(screen: Screen, notice: str | None = None) -> str:
     """The section's screen."""
     overview, facts = screen.failover, screen.facts
@@ -179,7 +197,9 @@ def screen_text(screen: Screen, notice: str | None = None) -> str:
     lines.append(t("ft_title"))
     if not facts.relays:
         return "\n".join([*lines, "", t("ft_nobody")])
-    lines.append(t(state_key(overview.settings, dns_ready=overview.dns_ready, internal=bool(overview.internal))))
+    lines.append(t(screen.state))
+    if screen.waits:
+        lines += needs_lines(screen.needs)
     for relay, country in overview.unknown:
         lines += ["", t("rf_unknown_relay", label=h(relay.label), name=code(relay.name), country=h(country or "?"))]
     if overview.unknown:
@@ -206,16 +226,6 @@ def screen_text(screen: Screen, notice: str | None = None) -> str:
     return "\n".join([*lines, "", *tail] if tail else lines)
 
 
-def _backup_line(overview: Overview) -> str:
-    if not overview.settings.backup:
-        return t("rf_line_backup_off")
-    if overview.backup_host is not None:
-        return t("rf_line_backup_on", host=code(overview.backup_host))
-    if overview.uncovered is not None:
-        return t("rf_line_backup_uncovered" if overview.cert_known else "rf_line_backup_unread", host=code(overview.uncovered))
-    return t("rf_line_backup_none")
-
-
 def more_text(screen: Screen, notice: str | None = None) -> str:
     """«⚙️ Дополнительно»: the thresholds, the names, the token, the addresses, what goes through
     the relays."""
@@ -226,7 +236,8 @@ def more_text(screen: Screen, notice: str | None = None) -> str:
     lines += ["", t("ft_more_names"), _names_now(dns), token_line(dns), origin_line(dns), addresses_line(dns)]
     if not overview.dns_ready or not dns.names:
         lines.append(t("ft_more_setup"))
-    lines += ["", t("ft_more_addresses"), direct_line(dns), _backup_line(overview), sub_header_line(dns)]
+    backup = backup_line(overview.settings, host=overview.backup_host, uncovered=overview.uncovered, cert_known=overview.cert_known)
+    lines += ["", t("ft_more_addresses"), direct_line(dns), backup, sub_header_line(dns)]
     lines += [proxy_line(kind, endpoint) for kind, endpoint in dns.proxies]
     if overview.settings.proxy:
         lines.append(t("rf_line_proxy_on", name=code(overview.proxy_name or "—")))
@@ -267,7 +278,7 @@ def plan_text(plan: FailoverPlan, config: FailoverSettings) -> str:
         if plan.uncovered:
             lines.append(t("rf_backup_after_reissue", host=code(plan.uncovered)))
     if plan.problem is not None:
-        lines += ["", "⛔ " + t(plan.problem)]
+        lines += ["", "⛔ " + t(plan.problem), t("rf_plan_later")]
     return "\n".join(lines)
 
 

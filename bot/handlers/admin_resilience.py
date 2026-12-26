@@ -118,13 +118,15 @@ async def read_screen(services: Services, actor: int) -> Screen:
     alive = {r.id: relay_serves(r, relays, health.last_probe(r.id) if health is not None else None, now=now)
              for r in relays if r.external}
     checks, drills = getattr(services, "ru_checks", None), getattr(services, "relay_drill", None)
+    start = getattr(services, "failover_start", None)
     facts = Facts(
         relays=relays, view=await fallback.view(), main_ipv4=dns.main_ipv4, names=len(dns.names), dns_ready=overview.dns_ready, alive=alive,
         direct_keys=dns.direct_keys, direct_people=dns.direct_people, proxy=overview.settings.proxy,
         backup=overview.settings.backup and overview.backup_host is not None,
     )
     return Screen(overview, dns, facts, checks=checks.last if checks is not None else None,
-                  drill=await drills.last() if drills is not None else None)
+                  drill=await drills.last() if drills is not None else None,
+                  needs=await start.needs() if start is not None else ())
 
 
 async def main_screen(services: Services, actor: int, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
@@ -236,7 +238,9 @@ async def failover_plan(callback: CallbackQuery, services: Services) -> None:
         await safe_callback_answer(callback)
         service = _service(services)
         plan = await service.plan(_actor(callback))
-        markup = back_keyboard() if plan.problem else confirm_keyboard(t("btn_rf_on_ok"), "admin:ft:on:ok")
+        # Nothing to switch on yet: after «⏹ Выключить» the button lets the bot do it by itself later.
+        nothing = plan.problem is not None and not service.config.off
+        markup = back_keyboard() if nothing else confirm_keyboard(t("btn_rf_on_ok"), "admin:ft:on:ok")
         await _edit(callback, plan_text(plan, service.config), markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -266,6 +270,10 @@ async def failover_switch(callback: CallbackQuery, state: FSMContext, services: 
         assert callback.data is not None
         on = callback.data == "admin:ft:on:ok"
         service = _service(services)
+        if on and service.config.off and (await service.plan(_actor(callback))).problem is not None:
+            await service.allow(_actor(callback))
+            await _show(callback, services, t("rf_auto_allowed"))
+            return
         view = await _relays_progress(callback, services, t("rf_progress_on") if on else t("rf_progress_off"))
         keys = {step.key for step in view.steps}
 

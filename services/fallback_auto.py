@@ -28,7 +28,8 @@ A SWITCH CUT SHORT (the bot restarted, Cloudflare down) is finished here, every
 :data:`RETRY_SECONDS`.
 
 WHAT THE ADMINS GET. One message per event. A switch never waits for Telegram: a message that
-reached nobody is kept and sent on a later pass. With ``dns`` off the bot only suggests.
+reached nobody is kept and sent on a later pass. With the failover switched off by the admin the
+bot only suggests; one that is not on yet the bot switches on itself (services/failover_start.py).
 """
 
 from __future__ import annotations
@@ -196,8 +197,9 @@ class FallbackAutoSwitch:
             return
         names, minutes = h(", ".join(r.name for r in edges)), int((now - self._since) // 60)
         if not view.settings.dns:
-            await self._tell_once("cut", "off", t("fb_auto_suggest", relays=names, passes=self._streak, minutes=minutes,
-                                                  spare=h(serving[0].name)), offer=True)
+            if view.settings.off:
+                await self._tell_once("cut", "off", t("fb_auto_suggest", relays=names, passes=self._streak, minutes=minutes,
+                                                      spare=h(serving[0].name)), offer=True)
             return
         report = await self._switch("cut", FAILOVER, view, avoid=self._not_serving(relays, view, serving))
         if report is None or report.spare is None:

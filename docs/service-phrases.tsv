@@ -2506,50 +2506,50 @@ services/domain_change.py:1087	direct_links_5	Мастер настройки: �
 services/domain_change.py:1143	relay_2	Мастер настройки: смена домена	relay {name}: {key}	relay {name}: {key}
 services/domain_change.py:1144	relay_3	Мастер настройки: смена домена	relay {name}	relay {name}
 services/domain_change.py:1181	exit_2	Мастер настройки: смена домена	exit {returncode}	код выхода {returncode}
-services/ip_change.py:426	accepted	Мастер настройки: смена IP	accepted by {actor_user_id}	принял {actor_user_id}
-services/ip_change.py:570	unknown_ask	Мастер настройки: смена IP	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
-services/ip_change.py:596	bot_answer_bytes_over	Мастер настройки: смена IP	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
-services/ip_change.py:643	record_bot_2	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} {old} → {new}	A-запись бота ({purpose}): {name} {old} → {new}
-services/ip_change.py:646	record_bot_not_main_address_not	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} → {content} — not main's address, not touched	A-запись бота ({purpose}): {name} → {content} — это не адрес главного сервера, не трогаем
-services/ip_change.py:652	switched_names_they_point_spare_server	Мастер настройки: смена IP	switched names ({count}): they point at the spare server, not touched; their return to main writes {new}	переключаемые имена ({count}): указывают на запасной сервер, не трогаем; при возврате на main запишется {new}
-services/ip_change.py:660	record_switched_name_could_not_read	Мастер настройки: смена IP	the A record of {name} (a switched name) could not be read — not changed	A-запись {name} (переключаемое имя) не прочиталась — не меняем
-services/ip_change.py:663	switched_names_3	Мастер настройки: смена IP	switched names: {name} {old} → {new}	переключаемые имена: {name} {old} → {new}
-services/ip_change.py:665	switched_names_already	Мастер настройки: смена IP	switched names: {name} already → {new}	переключаемые имена: {name} уже → {new}
-services/ip_change.py:667	switched_names_not_main_old_address	Мастер настройки: смена IP	switched names: {name} → {live} — not main's old address, not touched	переключаемые имена: {name} → {live} — это не старый адрес главного сервера, не трогаем
-services/ip_change.py:670	main_ipv4_set_hand	Мастер настройки: смена IP	main's IPv4 set by hand: {old} → {new}	IPv4 главного сервера, заданный вручную: {old} → {new}
-services/ip_change.py:672	bot_has_no_cloudflare_token_cannot	Мастер настройки: смена IP	the bot has no Cloudflare token: it cannot write the A records — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare, и A-записи он не поменяет — добавьте токен: «🔐 Сертификат и DNS» → токен
-services/ip_change.py:679	direct_links_name_bot_rewrites_links	Мастер настройки: смена IP	direct links: {direct} — a name the bot rewrites; the links themselves do not change	прямые ссылки: {direct} — это имя, его запись меняет бот; сами ссылки остаются прежними
-services/ip_change.py:683	direct_links_point_bot_does_not	Мастер настройки: смена IP	direct links point at {direct} → {old}: the bot does not manage that name — change its A record to {new} by hand	прямые ссылки указывают на {direct} → {old}, а это имя ведёт не бот. Поменяйте его A-запись на {new} вручную
-services/ip_change.py:686	direct_links_not_bot_name	Мастер настройки: смена IP	direct links: {direct} → {answers} (not the bot's name)	прямые ссылки: {direct} → {answers} (имя ведёт не бот)
-services/ip_change.py:692	direct_links_carry_address_xray_public	Мастер настройки: смена IP	direct links carry the address (XRAY_PUBLIC_HOST / HYSTERIA2_HOST): every link changes — subscriptions follow by themselves, standalone keys must be re-imported («📣 Разослать «обновите ключ»» after the run; «🔗 Ссылки на DNS-имя» avoids it next time)	в прямых ссылках стоит сам адрес (XRAY_PUBLIC_HOST / HYSTERIA2_HOST), поэтому сменятся все ссылки. Подписки обновятся сами, отдельные ключи надо добавить заново: после смены нажмите «📣 Разослать «обновите ключ»». Чтобы в следующий раз обойтись без этого, есть «🔗 Ссылки на DNS-имя»
-services/ip_change.py:697	awg_configs_carry_address_awg_endpoint	Мастер настройки: смена IP	AWG configs carry the address (AWG_ENDPOINT_HOST): their owners must re-import them	в конфигах AWG стоит сам адрес (AWG_ENDPOINT_HOST): владельцам надо добавить их заново
-services/ip_change.py:701	keys_whose_links_carry_user_offered	Мастер настройки: смена IP	keys whose links carry {old}: {count} of {count2} user(s) — offered «📣 Разослать» after the run	ключей со старым адресом {old} в ссылке: {count} у {count2} польз. После смены бот предложит «📣 Разослать»
-services/ip_change.py:706	relays_agent_forward_names_re_resolve	Мастер настройки: смена IP	relays: {count} with an agent forward to names and re-resolve them within 5 min (vpn-relay-resolve.timer); verify waits for one to see the new address	relay с агентом: {count}. Они пересылают на имена и увидят новый адрес за 5 минут (vpn-relay-resolve.timer); проверка дождётся первого из них
-services/ip_change.py:709	no_relay_agent_verify_cannot_check_2	Мастер настройки: смена IP	no relay with an agent: verify cannot check from outside (the host's own checks only)	нет relay с агентом: снаружи проверить некому, будут только проверки самого сервера
-services/ip_change.py:712	relay_has_no_agent_if_forwards	Мастер настройки: смена IP	relay {name} has no agent: if it forwards to RELAY_UPSTREAM_IPV4={old}, change it on the relay	relay {name} без агента: если он пересылает на RELAY_UPSTREAM_IPV4={old}, поменяйте адрес на самом relay
-services/ip_change.py:715	relay_source_ips_cover_anomaly_detection	Мастер настройки: смена IP	relay {name}'s source IPs cover {old}: anomaly detection excludes that network — fix them on the relay's card	в IP-адреса источника relay {name} попадает {old}: поиск аномалий эту сеть пропускает. Поправьте их в карточке relay
-services/ip_change.py:717	anomaly_detection_excludes_only_relays_sourc	Мастер настройки: смена IP	anomaly detection: excludes only the relays' source IPs — main's address is in no list	поиск аномалий пропускает только IP-адреса источника relay; адреса главного сервера там нет
-services/ip_change.py:719	wan_egress	Мастер настройки: смена IP	WAN {addresses}, egress {egress}	адрес на интерфейсе {addresses}, из интернета виден {egress}
-services/ip_change.py:720	bot_sees	Мастер настройки: смена IP	the bot sees: {seen}	бот видит: {seen}
-services/ip_change.py:722	egress_probe_sees_not	Мастер настройки: смена IP	the egress probe sees {egress}, not {new}	из интернета сервер виден как {egress}, а не {new}
-services/ip_change.py:755	bot_plan_changed_since_confirmation_start	Мастер настройки: смена IP	the bot's plan changed since the confirmation — start again	после подтверждения план бота изменился. Начните заново
-services/ip_change.py:790	switched_name_2	Мастер настройки: смена IP	{name} → {new} ({change}, a switched name)	{name} → {new} ({change}, переключаемое имя)
-services/ip_change.py:796	main_ipv4_set_hand_2	Мастер настройки: смена IP	main's IPv4 set by hand → {new}	IPv4 главного сервера, заданный вручную → {new}
-services/ip_change.py:837	public_resolvers_2	Мастер настройки: смена IP	{name} → {new} for the public resolvers	{name} → {new}: публичные серверы DNS уже отвечают так
-services/ip_change.py:839	public_resolvers_still_answer	Мастер настройки: смена IP	{name}: the public resolvers still answer {seen}	{name}: публичные серверы DNS ещё отвечают {seen}
-services/ip_change.py:841	no_relay_service_not_checked_from	Мастер настройки: смена IP	no relay service: not checked from outside	управление relay не подключено: снаружи не проверено
-services/ip_change.py:842	not_checked_from_outside_no_relay	Мастер настройки: смена IP	not checked from outside (no relay service)	снаружи не проверено (управление relay не подключено)
-services/ip_change.py:846	no_relay_agent_forwards_name_moved	Мастер настройки: смена IP	no relay with an agent forwards to a name that moved: not checked from outside	ни один relay с агентом не пересылает на переехавшее имя: снаружи не проверено
-services/ip_change.py:848	host_own_checks_only_no_relay	Мастер настройки: смена IP	the host's own checks only — no relay to check from outside	только проверки самого сервера: снаружи проверить некому
-services/ip_change.py:856	agent_did_not_answer	Мастер настройки: смена IP	its agent did not answer ({key})	агент не ответил ({key})
-services/ip_change.py:867	relay_forwards_reaches_tcp	Мастер настройки: смена IP	relay {name} forwards to {new} and reaches {port}/tcp	relay {name} пересылает на {new} и достаёт порт {port}/tcp
-services/ip_change.py:869	relay_sees_reaches	Мастер настройки: смена IP	relay {name} sees {new} and reaches {port}	relay {name} видит {new} и достаёт порт {port}
-services/ip_change.py:870	forwards_resolves_reaches	Мастер настройки: смена IP	forwards to {live}, resolves {resolved}, reaches {new}:{port}: {reaches}	пересылает на {live}, в DNS видит {resolved}, доступ к {new}:{port}: {reaches}
-services/ip_change.py:871	yes		yes	—
-services/ip_change.py:871	no_3	Мастер настройки: смена IP	no	нет
-services/ip_change.py:876	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
-services/ip_change.py:878	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
-services/ip_change.py:892	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
+services/ip_change.py:427	accepted	Мастер настройки: смена IP	accepted by {actor_user_id}	принял {actor_user_id}
+services/ip_change.py:571	unknown_ask	Мастер настройки: смена IP	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
+services/ip_change.py:597	bot_answer_bytes_over	Мастер настройки: смена IP	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
+services/ip_change.py:644	record_bot_2	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} {old} → {new}	A-запись бота ({purpose}): {name} {old} → {new}
+services/ip_change.py:647	record_bot_not_main_address_not	Мастер настройки: смена IP	A record (the bot's, {purpose}): {name} → {content} — not main's address, not touched	A-запись бота ({purpose}): {name} → {content} — это не адрес главного сервера, не трогаем
+services/ip_change.py:653	switched_names_they_point_spare_server	Мастер настройки: смена IP	switched names ({count}): they point at the spare server, not touched; their return to main writes {new}	переключаемые имена ({count}): указывают на запасной сервер, не трогаем; при возврате на main запишется {new}
+services/ip_change.py:661	record_switched_name_could_not_read	Мастер настройки: смена IP	the A record of {name} (a switched name) could not be read — not changed	A-запись {name} (переключаемое имя) не прочиталась — не меняем
+services/ip_change.py:664	switched_names_3	Мастер настройки: смена IP	switched names: {name} {old} → {new}	переключаемые имена: {name} {old} → {new}
+services/ip_change.py:666	switched_names_already	Мастер настройки: смена IP	switched names: {name} already → {new}	переключаемые имена: {name} уже → {new}
+services/ip_change.py:668	switched_names_not_main_old_address	Мастер настройки: смена IP	switched names: {name} → {live} — not main's old address, not touched	переключаемые имена: {name} → {live} — это не старый адрес главного сервера, не трогаем
+services/ip_change.py:671	main_ipv4_set_hand	Мастер настройки: смена IP	main's IPv4 set by hand: {old} → {new}	IPv4 главного сервера, заданный вручную: {old} → {new}
+services/ip_change.py:673	bot_has_no_cloudflare_token_cannot	Мастер настройки: смена IP	the bot has no Cloudflare token: it cannot write the A records — «🔐 Сертификат и DNS» → token	у бота нет токена Cloudflare, и A-записи он не поменяет — добавьте токен: «🔐 Сертификат и DNS» → токен
+services/ip_change.py:680	direct_links_name_bot_rewrites_links	Мастер настройки: смена IP	direct links: {direct} — a name the bot rewrites; the links themselves do not change	прямые ссылки: {direct} — это имя, его запись меняет бот; сами ссылки остаются прежними
+services/ip_change.py:684	direct_links_point_bot_does_not	Мастер настройки: смена IP	direct links point at {direct} → {old}: the bot does not manage that name — change its A record to {new} by hand	прямые ссылки указывают на {direct} → {old}, а это имя ведёт не бот. Поменяйте его A-запись на {new} вручную
+services/ip_change.py:687	direct_links_not_bot_name	Мастер настройки: смена IP	direct links: {direct} → {answers} (not the bot's name)	прямые ссылки: {direct} → {answers} (имя ведёт не бот)
+services/ip_change.py:693	direct_links_carry_address_xray_public	Мастер настройки: смена IP	direct links carry the address (XRAY_PUBLIC_HOST / HYSTERIA2_HOST): every link changes — subscriptions follow by themselves, standalone keys must be re-imported («📣 Разослать «обновите ключ»» after the run; «🔗 Ссылки на DNS-имя» avoids it next time)	в прямых ссылках стоит сам адрес (XRAY_PUBLIC_HOST / HYSTERIA2_HOST), поэтому сменятся все ссылки. Подписки обновятся сами, отдельные ключи надо добавить заново: после смены нажмите «📣 Разослать «обновите ключ»». Чтобы в следующий раз обойтись без этого, есть «🔗 Ссылки на DNS-имя»
+services/ip_change.py:698	awg_configs_carry_address_awg_endpoint	Мастер настройки: смена IP	AWG configs carry the address (AWG_ENDPOINT_HOST): their owners must re-import them	в конфигах AWG стоит сам адрес (AWG_ENDPOINT_HOST): владельцам надо добавить их заново
+services/ip_change.py:702	keys_whose_links_carry_user_offered	Мастер настройки: смена IP	keys whose links carry {old}: {count} of {count2} user(s) — offered «📣 Разослать» after the run	ключей со старым адресом {old} в ссылке: {count} у {count2} польз. После смены бот предложит «📣 Разослать»
+services/ip_change.py:707	relays_agent_forward_names_re_resolve	Мастер настройки: смена IP	relays: {count} with an agent forward to names and re-resolve them within 5 min (vpn-relay-resolve.timer); verify waits for one to see the new address	relay с агентом: {count}. Они пересылают на имена и увидят новый адрес за 5 минут (vpn-relay-resolve.timer); проверка дождётся первого из них
+services/ip_change.py:710	no_relay_agent_verify_cannot_check_2	Мастер настройки: смена IP	no relay with an agent: verify cannot check from outside (the host's own checks only)	нет relay с агентом: снаружи проверить некому, будут только проверки самого сервера
+services/ip_change.py:713	relay_has_no_agent_if_forwards	Мастер настройки: смена IP	relay {name} has no agent: if it forwards to RELAY_UPSTREAM_IPV4={old}, change it on the relay	relay {name} без агента: если он пересылает на RELAY_UPSTREAM_IPV4={old}, поменяйте адрес на самом relay
+services/ip_change.py:716	relay_source_ips_cover_anomaly_detection	Мастер настройки: смена IP	relay {name}'s source IPs cover {old}: anomaly detection excludes that network — fix them on the relay's card	в IP-адреса источника relay {name} попадает {old}: поиск аномалий эту сеть пропускает. Поправьте их в карточке relay
+services/ip_change.py:718	anomaly_detection_excludes_only_relays_sourc	Мастер настройки: смена IP	anomaly detection: excludes only the relays' source IPs — main's address is in no list	поиск аномалий пропускает только IP-адреса источника relay; адреса главного сервера там нет
+services/ip_change.py:720	wan_egress	Мастер настройки: смена IP	WAN {addresses}, egress {egress}	адрес на интерфейсе {addresses}, из интернета виден {egress}
+services/ip_change.py:721	bot_sees	Мастер настройки: смена IP	the bot sees: {seen}	бот видит: {seen}
+services/ip_change.py:723	egress_probe_sees_not	Мастер настройки: смена IP	the egress probe sees {egress}, not {new}	из интернета сервер виден как {egress}, а не {new}
+services/ip_change.py:756	bot_plan_changed_since_confirmation_start	Мастер настройки: смена IP	the bot's plan changed since the confirmation — start again	после подтверждения план бота изменился. Начните заново
+services/ip_change.py:791	switched_name_2	Мастер настройки: смена IP	{name} → {new} ({change}, a switched name)	{name} → {new} ({change}, переключаемое имя)
+services/ip_change.py:797	main_ipv4_set_hand_2	Мастер настройки: смена IP	main's IPv4 set by hand → {new}	IPv4 главного сервера, заданный вручную → {new}
+services/ip_change.py:838	public_resolvers_2	Мастер настройки: смена IP	{name} → {new} for the public resolvers	{name} → {new}: публичные серверы DNS уже отвечают так
+services/ip_change.py:840	public_resolvers_still_answer	Мастер настройки: смена IP	{name}: the public resolvers still answer {seen}	{name}: публичные серверы DNS ещё отвечают {seen}
+services/ip_change.py:842	no_relay_service_not_checked_from	Мастер настройки: смена IP	no relay service: not checked from outside	управление relay не подключено: снаружи не проверено
+services/ip_change.py:843	not_checked_from_outside_no_relay	Мастер настройки: смена IP	not checked from outside (no relay service)	снаружи не проверено (управление relay не подключено)
+services/ip_change.py:847	no_relay_agent_forwards_name_moved	Мастер настройки: смена IP	no relay with an agent forwards to a name that moved: not checked from outside	ни один relay с агентом не пересылает на переехавшее имя: снаружи не проверено
+services/ip_change.py:849	host_own_checks_only_no_relay	Мастер настройки: смена IP	the host's own checks only — no relay to check from outside	только проверки самого сервера: снаружи проверить некому
+services/ip_change.py:857	agent_did_not_answer	Мастер настройки: смена IP	its agent did not answer ({key})	агент не ответил ({key})
+services/ip_change.py:868	relay_forwards_reaches_tcp	Мастер настройки: смена IP	relay {name} forwards to {new} and reaches {port}/tcp	relay {name} пересылает на {new} и достаёт порт {port}/tcp
+services/ip_change.py:870	relay_sees_reaches	Мастер настройки: смена IP	relay {name} sees {new} and reaches {port}	relay {name} видит {new} и достаёт порт {port}
+services/ip_change.py:871	forwards_resolves_reaches	Мастер настройки: смена IP	forwards to {live}, resolves {resolved}, reaches {new}:{port}: {reaches}	пересылает на {live}, в DNS видит {resolved}, доступ к {new}:{port}: {reaches}
+services/ip_change.py:872	yes		yes	—
+services/ip_change.py:872	no_3	Мастер настройки: смена IP	no	нет
+services/ip_change.py:877	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
+services/ip_change.py:879	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
+services/ip_change.py:893	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
 services/reality_rotation.py:193	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
 services/reality_rotation.py:194	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
 services/reality_rotation.py:197	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
@@ -2567,30 +2567,30 @@ services/reality_rotation.py:257	they_store	Мастер настройки: р�
 services/reality_rotation.py:258	no_key_stores_shortid	Мастер настройки: ротация REALITY	no key stores the shortId {old_sid}	ключей с shortId {old_sid} нет
 services/reality_rotation.py:272	key_store_shortid_again	Мастер настройки: ротация REALITY	↩️ {back} key(s) store the shortId {old_sid} again	↩️ ключей возвращено на shortId {old_sid}: {back}
 services/reality_rotation.py:288	tells_user_about_key_imported_hand	Мастер настройки: ротация REALITY	📣 «Разослать» tells {count} user(s) about {count2} key(s) imported by hand	📣 «Разослать» сообщит {count} польз. о {count2} ключах, добавленных вручную
-services/compromise.py:240	hysteria2_active_key_get_new_password	Мастер настройки: компрометация	Hysteria2: {hy2_keys} active key(s) get a new password; live sessions are kicked	Hysteria2: новый пароль у {hy2_keys} активных ключей; живые подключения оборвутся
-services/compromise.py:241	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
-services/compromise.py:244	socks5_active_access_es_get_new	Мастер настройки: компрометация	SOCKS5: {socks5} active access(es) get a new password (the Linux user's and the link)	SOCKS5: новый пароль у {socks5} активных доступов (у пользователя Linux и в ссылке)
-services/compromise.py:245	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
-services/compromise.py:247	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
-services/compromise.py:248	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
-services/compromise.py:250	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
-services/compromise.py:252	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
-services/compromise.py:254	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
-services/compromise.py:262	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
-services/compromise.py:264	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
-services/compromise.py:265	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
-services/compromise.py:282	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
-services/compromise.py:295	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
-services/compromise.py:302	nothing	Мастер настройки: компрометация	nothing	ничего
-services/compromise.py:303	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
-services/compromise.py:306	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
-services/compromise.py:307	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
-services/compromise.py:312	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
-services/compromise.py:329	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
-services/compromise.py:330	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
-services/compromise.py:331	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
-services/compromise.py:334	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
-services/compromise.py:342	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
+services/compromise.py:241	hysteria2_active_key_get_new_password	Мастер настройки: компрометация	Hysteria2: {hy2_keys} active key(s) get a new password; live sessions are kicked	Hysteria2: новый пароль у {hy2_keys} активных ключей; живые подключения оборвутся
+services/compromise.py:242	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
+services/compromise.py:245	socks5_active_access_es_get_new	Мастер настройки: компрометация	SOCKS5: {socks5} active access(es) get a new password (the Linux user's and the link)	SOCKS5: новый пароль у {socks5} активных доступов (у пользователя Linux и в ссылке)
+services/compromise.py:246	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
+services/compromise.py:248	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
+services/compromise.py:249	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
+services/compromise.py:251	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
+services/compromise.py:253	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
+services/compromise.py:255	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
+services/compromise.py:263	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
+services/compromise.py:265	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
+services/compromise.py:266	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
+services/compromise.py:283	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
+services/compromise.py:296	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
+services/compromise.py:303	nothing	Мастер настройки: компрометация	nothing	ничего
+services/compromise.py:304	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
+services/compromise.py:307	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
+services/compromise.py:308	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
+services/compromise.py:313	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
+services/compromise.py:330	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
+services/compromise.py:331	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
+services/compromise.py:332	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
+services/compromise.py:335	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
+services/compromise.py:343	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
 services/site.py:208	vpn_bot_site_status		vpn-bot-site status	—
 services/site.py:209	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
 services/site.py:302	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
@@ -2622,16 +2622,16 @@ services/protocol_install.py:140	ufw_2	Модули: установка прот
 services/protocol_install.py:143	installing	Модули: установка протокола	installing {proto}	устанавливаю {proto}
 services/protocol_install.py:144	ufw_3	Модули: установка протокола	UFW: {summary}	UFW: {summary}
 services/protocol_install.py:144	ufw_rules_not_applied	Модули: установка протокола	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
-services/full_backup.py:566	offsite_backup_encryption_key	Бэкап и восстановление	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —
-services/full_backup.py:581	sha256_b	Бэкап и восстановление	"{name}
+services/full_backup.py:574	offsite_backup_encryption_key	Бэкап и восстановление	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —	❌ OFFSITE_BACKUP_ENCRYPTION_KEY: —
+services/full_backup.py:589	sha256_b	Бэкап и восстановление	"{name}
 sha256 {sha}… · {count} B"	"{name}
 sha256 {sha}… · {count} Б"
-services/full_backup.py:597	kib	Бэкап и восстановление	📤 {name} ({count} KiB): {sent}/{count2}	📤 {name} ({count} КиБ): {sent}/{count2}
-services/full_backup.py:626	setup_wizard_helpers_not_installed_deploy	Бэкап и восстановление	the setup wizard's helpers are not installed (the deploy installs them)	служебные скрипты мастера не установлены — их поставит следующий деплой
-services/full_backup.py:751	restoring_backup		restoring a backup	—
-services/full_backup.py:752	ufw_3	Бэкап и восстановление	UFW: {summary}	UFW: {summary}
-services/full_backup.py:752	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
-services/full_backup.py:755	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
+services/full_backup.py:605	kib	Бэкап и восстановление	📤 {name} ({count} KiB): {sent}/{count2}	📤 {name} ({count} КиБ): {sent}/{count2}
+services/full_backup.py:634	setup_wizard_helpers_not_installed_deploy	Бэкап и восстановление	the setup wizard's helpers are not installed (the deploy installs them)	служебные скрипты мастера не установлены — их поставит следующий деплой
+services/full_backup.py:759	restoring_backup		restoring a backup	—
+services/full_backup.py:760	ufw_3	Бэкап и восстановление	UFW: {summary}	UFW: {summary}
+services/full_backup.py:760	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
+services/full_backup.py:763	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
 services/packages.py:609	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
 services/packages.py:1017,1088,1202	scope_4		scope: {scopes}	—
 services/relays.py:243	pending_confirm		PENDING CONFIRM	—
@@ -2647,34 +2647,34 @@ services/relays.py:919	does_not_answer_relay	Карточка relay, «Обно�
 services/relays.py:919	main		main	—
 services/relays.py:958	tcp_udp		TCP {mark}, UDP {mark2}	—
 services/relays.py:959	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
-services/relays.py:1942	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2278	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2319	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2352	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2359	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2396	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2396	probe_targets		probe targets=	—
-services/relays.py:2452	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2482	owner_bot_ubuntu		owner: bot | ubuntu	—
-services/relays.py:2488	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
-services/relays.py:2516,2545	scope_3		scope: {package_scopes}	—
-services/relays.py:2520	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
-services/relays.py:2555	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
-services/relays.py:2555	repair_1		 repair=1	—
-services/relays.py:2689,2704	input_filter		input-filter on	—
-services/relays.py:2786	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2800,3036,3604	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:2934,3004	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:3043	input_filter_off		input-filter off	—
-services/relays.py:3067	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:3084	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:3086	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:3095	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3123	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3167	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3167	keep		keep	—
-services/relays.py:3167	resume		resume	—
-services/relays.py:3187	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:1947	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
+services/relays.py:2283	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2324	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2357	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2364	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2401	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2401	probe_targets		probe targets=	—
+services/relays.py:2457	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2487	owner_bot_ubuntu		owner: bot | ubuntu	—
+services/relays.py:2493	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
+services/relays.py:2521,2550	scope_3		scope: {package_scopes}	—
+services/relays.py:2525	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2560	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
+services/relays.py:2560	repair_1		 repair=1	—
+services/relays.py:2694,2709	input_filter		input-filter on	—
+services/relays.py:2791	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2805,3041,3609	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:2939,3009	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:3048	input_filter_off		input-filter off	—
+services/relays.py:3072	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3089	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3091	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3100	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3128	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3172	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3172	keep		keep	—
+services/relays.py:3172	resume		resume	—
+services/relays.py:3192	ssh_port_set_port_2		ssh-port-set port={port}	—
 services/relay_ssh.py:97	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
 services/relay_ssh.py:252	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:275	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
@@ -2719,22 +2719,22 @@ services/backend_health.py:17	ambiguous_orphan_awg_config_peer	Диагност�
 services/backend_health.py:18	ambiguous_orphan_awg_runtime_peer	Диагностика: почему протокол работает с ограничениями	ambiguous orphan AWG runtime peer	в работающем AWG есть ключ, которого нет в базе. Перезапустите AWG, потом бота
 services/backend_health.py:19	bot_managed_orphan_awg_config_peer	Диагностика: почему протокол работает с ограничениями	bot-managed orphan AWG config peer has no public key	в конфиге AWG есть ключ бота без открытого ключа. Удалите его из конфига и перезапустите бота
 services/backend_health.py:20	hy2_auth_healthz_does_not_answer	Диагностика: почему протокол работает с ограничениями	hy2_auth /healthz does not answer	служба hy2_auth не отвечает. Проверьте, что она запущена
-services/ssh_port.py:100	not_port_3		not a port: {value}	—
-services/ssh_port.py:108	not_json_2	SSH-порт	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
-services/ssh_port.py:110	not_json_object	SSH-порт	not a JSON object	файл повреждён (не JSON)
-services/ssh_port.py:113	from_not_list_ports		from is not a list of ports	—
-services/ssh_port.py:115	phase_2		phase {phase}	—
-services/ssh_port.py:117	since		since {since}	—
-services/ssh_port.py:285	cannot_read_2	SSH-порт	cannot read {path}: {exc}	файл {path} не читается: {exc}
-services/ssh_port.py:290	not_migration_state	SSH-порт	{path} is not a migration state: {exc}	{path} — не файл переезда порта: {exc}
-services/ufw.py:87	no_runner_vpn_bot_ufw_apply	UFW: сообщение о смене правил, модули, мастер	no runner for vpn-bot-ufw-apply	файрвол настроить нечем: vpn-bot-ufw-apply не подключён
-services/ufw.py:94	vpn_bot_ufw_apply_could_not	UFW: сообщение о смене правил, модули, мастер	vpn-bot-ufw-apply could not run: {exc}	vpn-bot-ufw-apply не запустился: {exc}
-services/ufw.py:96	exit_2	UFW: сообщение о смене правил, модули, мастер	exit {returncode}	код выхода {returncode}
-services/ufw.py:130	not_json_2	UFW: сообщение о смене правил, модули, мастер	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
-services/ufw.py:132	not_json_object	UFW: сообщение о смене правил, модули, мастер	not a JSON object	файл повреждён (не JSON)
-services/ufw.py:135	state		state {state}	—
-services/ufw.py:255	cannot_read_2	UFW: сообщение о смене правил, модули, мастер	cannot read {path}: {exc}	файл {path} не читается: {exc}
-services/ufw.py:260	not_dead_man_state	UFW: сообщение о смене правил, модули, мастер	{path} is not a dead-man state: {exc}	{path} — не файл автоотката: {exc}
+services/ssh_port.py:101	not_port_3		not a port: {value}	—
+services/ssh_port.py:109	not_json_2	SSH-порт	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
+services/ssh_port.py:111	not_json_object	SSH-порт	not a JSON object	файл повреждён (не JSON)
+services/ssh_port.py:114	from_not_list_ports		from is not a list of ports	—
+services/ssh_port.py:116	phase_2		phase {phase}	—
+services/ssh_port.py:118	since		since {since}	—
+services/ssh_port.py:286	cannot_read_2	SSH-порт	cannot read {path}: {exc}	файл {path} не читается: {exc}
+services/ssh_port.py:291	not_migration_state	SSH-порт	{path} is not a migration state: {exc}	{path} — не файл переезда порта: {exc}
+services/ufw.py:88	no_runner_vpn_bot_ufw_apply	UFW: сообщение о смене правил, модули, мастер	no runner for vpn-bot-ufw-apply	файрвол настроить нечем: vpn-bot-ufw-apply не подключён
+services/ufw.py:95	vpn_bot_ufw_apply_could_not	UFW: сообщение о смене правил, модули, мастер	vpn-bot-ufw-apply could not run: {exc}	vpn-bot-ufw-apply не запустился: {exc}
+services/ufw.py:97	exit_2	UFW: сообщение о смене правил, модули, мастер	exit {returncode}	код выхода {returncode}
+services/ufw.py:131	not_json_2	UFW: сообщение о смене правил, модули, мастер	not JSON: {exc}	ответ не разобрать (это не JSON): {exc}
+services/ufw.py:133	not_json_object	UFW: сообщение о смене правил, модули, мастер	not a JSON object	файл повреждён (не JSON)
+services/ufw.py:136	state		state {state}	—
+services/ufw.py:256	cannot_read_2	UFW: сообщение о смене правил, модули, мастер	cannot read {path}: {exc}	файл {path} не читается: {exc}
+services/ufw.py:261	not_dead_man_state	UFW: сообщение о смене правил, модули, мастер	{path} is not a dead-man state: {exc}	{path} — не файл автоотката: {exc}
 services/warp_split_feeds.py:353	source_enabled_but_has_never_produced	WARP split: источники списка	source '{slug}' is enabled but has never produced a usable prefix set (no cache) — the list was left unchanged rather than applied without it	Источник «{slug}» включён, но ни разу не дал годного списка подсетей. Список оставлен как был
 services/warp_split_feeds.py:406	after_subtracting_list_came_prefixes_limit	WARP split: источники списка	after subtracting {pairs} the list came to {count} prefixes (limit {limit})	после вычитания {pairs} в списке {count} префиксов (предел {limit})
 services/warp_split_feeds.py:410	merged_list_came_prefixes_limit	WARP split: источники списка	the merged list came to {count} prefixes (limit {limit})	в общем списке {count} префиксов (предел {limit})

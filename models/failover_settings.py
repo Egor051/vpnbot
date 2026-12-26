@@ -43,6 +43,12 @@ class FailoverSettings:
     back: int = 21600
     # External relays by priority (ids); one that is not listed comes after them.
     order: tuple[int, ...] = ()
+    # «⏹ Выключить» was the admin's own decision: the bot switches nothing on by itself until «▶️
+    # Включить» (services/failover_start.py). None: not known — written by a bot before this field,
+    # or damaged — and the audit is asked (RelayFailoverService.decided).
+    off: bool | None = None
+    # The same about the subscription's second update URL alone.
+    backup_off: bool | None = None
 
     @classmethod
     def parse(cls, raw: str | None) -> FailoverSettings:
@@ -58,6 +64,10 @@ class FailoverSettings:
             value = data.get(key)
             return value if type(value) is int and value in NUMBERS[key] else default
 
+        def decision(key: str) -> bool | None:
+            value = data.get(key)
+            return value if isinstance(value, bool) else None
+
         fails, order = number("fails", 3), data.get("order")
         return cls(
             enabled=data.get("enabled") is True, dns=data.get("dns") is True, proxy=data.get("proxy") is True,
@@ -66,6 +76,7 @@ class FailoverSettings:
             # Not readable: nothing returns by itself.
             back=number("back", 0),
             order=tuple(i for i in order if type(i) is int)[:MAX_ORDER] if isinstance(order, list) else (),
+            off=decision("off"), backup_off=decision("backup_off"),
         )
 
     def dump(self) -> str:
@@ -73,7 +84,7 @@ class FailoverSettings:
 
     @property
     def any_on(self) -> bool:
-        """The admin switched some of this on; before that the bot moves no name by itself."""
+        """Some of this is on; before that the bot moves no name by itself."""
         return self.enabled or self.dns or self.proxy or self.backup
 
     def ranked(self, relays: Iterable[Relay]) -> list[Relay]:

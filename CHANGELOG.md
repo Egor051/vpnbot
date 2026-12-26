@@ -23,6 +23,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **«🛡 Отказоустойчивость» switches itself on** (docs/failover.md#it-switches-itself-on), on servers that already run
+  too: the relays' own choice once there is a relay in Russia and one abroad, the DNS names once the token and the
+  origin are there. It moves no name and no relay's traffic, changes no threshold and leaves SOCKS5 through a relay
+  off. One message says what is on, what is not ready and why, and whether the subscriptions got a backup address.
+  «⏹ Выключить» is remembered: after it nothing is switched on before «▶️ Включить» — also when it was pressed before
+  this update (the audit tells).
+- **The bot asks once where a new relay stands**, in Russia or abroad, with the country of its address as a hint.
+- **«▶️ Включить» is on the resilience screen only after «⏹ Выключить».** While something is missing the screen says
+  «Включится само, когда: …», with the button of that setting. «Перевести имена?» is asked only while everything is off
+  by hand.
 - **One view of progress everywhere** (docs/wizard.md#progress-one-view): ✅ 🔄 ⚪ steps with a counter, and stars
   that move by themselves every 3 s with the percentage beside them. There were three: the list of steps, «Состояние:
   ⏳ выполняется (шаг: …)» for the packages, the self-check, the dump, the certificate, the backup, the rollback and

@@ -4,8 +4,10 @@
 
 **The goal.** A user in Russia does not depend on which foreign address is blocked today.
 
-Everything here is **off by default**. With the switches off the bot changes no DNS record and no
-relay's upstream by itself.
+It **switches itself on** as soon as there is something to switch on ([below](#it-switches-itself-on)); by
+that alone nothing moves. SOCKS5 through a relay is the one part that stays off until you ask for it.
+After «⏹ Выключить» the bot changes no DNS record and no relay's upstream by itself, and does not switch
+anything on again.
 
 Everything is on **one screen**, «🛰 Relay» → «🛡 Отказоустойчивость» ([below](#the-screen)). The interface
 says «запасной сервер» and «отказоустойчивость»; the code, the files and this page also use their
@@ -46,7 +48,7 @@ their upstreams, the DNS names stay where they are, and you get the usual alert.
 
 ## Two halves, one switch
 
-Two mechanisms save different people, so «▶️ Включить» / «⏹ Выключить» turns both on and off together:
+Two mechanisms save different people, so they are switched on and off together:
 
 | | who is saved | who acts | how fast |
 |---|---|---|---|
@@ -58,6 +60,36 @@ A key with main's **IPv4** in it is saved by neither: see [Direct keys](#direct-
 There is **no role «hub»** any more. A relay has only a place: `relays.location`, `internal` /
 `external`. The [spare server](#the-spare-server) is chosen by the bot. An unset relay takes part in
 nothing below; «⚙️ Дополнительно» → «🗺 Где стоят relay» asks about it, with the country of its address as a hint.
+
+### It switches itself on
+
+`services/failover_start.py`. No button is needed: the bot switches on what is ready, and the other half
+when that is ready too.
+
+| What there is | What is on |
+|---|---|
+| a relay abroad and a relay in Russia whose agent can do it | the relays' own choice |
+| a relay abroad, the DNS API token and the [origin](#the-origin) | the DNS names |
+
+* **When it looks**: at startup, a minute after the last change (a relay added or paired, its place, the
+  token, the origin, the names, a finished run of a wizard) and on every pass of the health loop. It is the
+  same operation as «▶️ Включить», by the bot itself: `relay_failover_enabled` in the audit without a user.
+* **It moves nothing.** The DNS names stay, every relay's traffic goes the way it went. Only when main is
+  cut off do the thresholds below begin to count. An external relay that forwards somewhere else than to
+  main would be moved by it: the bot does not start, says why once and waits until that relay forwards to main.
+  A relay in Russia that goes through a spare stays there.
+* **It waits** for a switch of the names, for names that are at a spare, for the drill, a change of the domain or
+  of the IP address, a running task of the server and an update of a relay.
+* **A relay without a place** is not guessed about: the bot asks once, with «🏠 в РФ» / «🌍 за рубежом» and the
+  country of its address as a hint.
+* **One message** when it is on: what works, what is not ready and why, and whether the subscriptions got the
+  [backup address](#subscriptions-for-russia). A relay that refused the settings is tried again, not sooner than in
+  30 minutes; one reason is told once. A message nobody received is sent later. A bot restarted
+  half-way goes on.
+* **«⏹ Выключить» is your decision**, kept as one: nothing is switched on, asked or told until «▶️ Включить»,
+  over restarts and updates. On a server from before this the last of `relay_failover_enabled` /
+  `relay_failover_disabled` in the audit decides. The backup address switched off on its own stays off as well.
+* The thresholds, the pauses, the automatic return and the order of the spares are never touched by it.
 
 ### Every relay abroad is ready beforehand
 
@@ -80,8 +112,8 @@ hand that equals the configured `SOCKS5_PORT` or `MTPROTO_PORT` counts as the bo
 **🛰 Relay → 🛡 Отказоустойчивость.** Everything on it is counted from the configuration and the last answers
 of the relays at the moment it is opened (`services/failover_outlook.py`).
 
-* **On or off** — one switch for both halves. When only one half is on, it says which, with «▶️ Включить
-  полностью».
+* **On or off** — one switch for both halves. While something is missing it says «Включится само, когда: …», with
+  the button of the setting that is needed. «▶️ Включить» is there only after «⏹ Выключить».
 * **«Сейчас»** — where the DNS names point and the way of every relay, by the **address** it forwards to:
   `ru1 → he2 (203.0.113.22) → main`.
 * **«Если упадёт main / he2 / he3 / ru1»** — what happens then: which spare server takes over, how soon, what
@@ -224,8 +256,7 @@ automatics off).
 * **Messages.** One per event. A switch never waits for Telegram: a message nobody received is sent later.
 * Without a relay in Russia nobody can tell what works there, so nothing moves by itself.
 
-When only the relays' half was on before the update, the bot keeps it so: it **suggests** the switch
-of the names with one button, and the screen offers «▶️ Включить полностью».
+After «⏹ Выключить» the bot moves no name: with main cut off it **suggests** the switch once, with a button.
 
 ### Direct keys with main's IPv4
 
@@ -413,8 +444,9 @@ main server:
    **What a subscription risks.** The backup's name points at the relay, so whoever has root on the relay
    can get a certificate of their own for it and answer in the server's place. That gives them the tokens
    of the subscriptions updated through this address, and a token gives the VPN keys. The same holds for
-   `fallback-url` through the spare server. The screen says so before it is switched on. A relay you do not trust
-   as much as the main server should not be the backup address.
+   `fallback-url` through the spare server. The plan of «▶️ Включить», the button of the address and the message
+   after the bot switched it on all say so. A relay you do not trust as much as the main server should not
+   be the backup address.
 2. **At least two independent ways to the keys** — two different first hops: an internal relay, the
    main server directly, an external relay. Checked for every active subscription by the keys it
    **has**: a relay just added to a template is a way only after «🔁 Применить к существующим». When
