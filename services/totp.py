@@ -69,8 +69,9 @@ class SharedCodes(Protocol):
     async def claim_step(self, user_id: int, step: int) -> tuple[bool, int]:
         """(the code of this time step is this user's now, until when no code is taken). Step 0: a backup code."""
 
-    async def wrong_code(self, user_id: int) -> tuple[int, bool]:
-        """One more wrong code: (until when no code is taken, closed just now)."""
+    async def wrong_code(self, user_id: int) -> tuple[int, int, bool]:
+        """One more wrong code: (how many in a row in both bots, 0: not known; until when no code
+        is taken; closed just now)."""
 
 
 class TotpError(InvalidOperation):
@@ -361,15 +362,18 @@ class TotpService:
         )
 
     async def _failure(self, user_id: int, purpose: str) -> None:
-        lock_until = int(self._now()) + LOCK_SECONDS
-        failures, locked = await self.repo.record_failure(user_id, max_failures=MAX_FAILURES, lock_until=lock_until)
         self.drop_elevation(user_id)
-        elsewhere = False  # the rescue bot closed both and has told the superadmins
-        if self.shared is not None:
-            until, new = await self.shared.wrong_code(user_id)
-            if until > int(self._now()) and not locked:
-                await self.repo.lock(user_id, until)
-                locked, lock_until, elsewhere = True, until, not new
+        failures, lock_until, new = await self.shared.wrong_code(user_id) if self.shared is not None else (0, 0, False)
+        locked = lock_until > int(self._now())
+        elsewhere = locked and not new  # the rescue bot closed both and has told the superadmins
+        if locked:
+            await self.repo.lock(user_id, lock_until)
+        elif failures:
+            # The count of both bots is the one that holds: a right code in the rescue bot began it anew.
+            await self.repo.set_failures(user_id, failures)
+        else:
+            lock_until = int(self._now()) + LOCK_SECONDS
+            failures, locked = await self.repo.record_failure(user_id, max_failures=MAX_FAILURES, lock_until=lock_until)
         await self.audit.write(
             actor_user_id=user_id,
             action="totp_locked" if locked else "totp_verify_failed",

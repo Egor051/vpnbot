@@ -61,7 +61,7 @@ class Helper:
             out = json.dumps({"ok": (args[1], args[2]) not in self.used, "until": self.until})
             self.used.add((args[1], args[2]))
         elif verb == "wrong":
-            out = json.dumps({"until": self.until, "new": self.until > 0})
+            out = json.dumps({"wrong": 5 if self.until else 1, "until": self.until, "new": self.until > 0})
         elif verb == "test":
             out = json.dumps(self.test)
         return ShellResult(args=[], returncode=0, stdout=out, stderr="")
@@ -159,7 +159,7 @@ async def test_the_list_follows_every_change_and_only_a_change(env: Env) -> None
 async def test_a_code_used_in_one_bot_is_used_in_both(env: Env) -> None:
     await env.service.status()
     env.helper.calls.clear()
-    assert await env.service.claim_step(BOSS, 59_000_001) == (True, 0) and await env.service.wrong_code(BOSS) == (0, False)
+    assert await env.service.claim_step(BOSS, 59_000_001) == (True, 0) and await env.service.wrong_code(BOSS) == (0, 0, False)
     assert env.helper.calls == [], "no rescue bot: nobody is asked"
     await env.service.connect(BOSS, TOKEN)
     env.secrets[BOSS], env.steps[BOSS] = "ABCDEFGHIJKLMNOP", 59_000_000
@@ -169,9 +169,9 @@ async def test_a_code_used_in_one_bot_is_used_in_both(env: Env) -> None:
     assert await env.service.claim_step(BOSS, 59_000_001) == (False, 0)
     env.helper.until = 1_800_000_000
     assert await env.service.claim_step(BOSS, 59_000_002) == (True, 1_800_000_000)
-    assert await env.service.wrong_code(BOSS) == (1_800_000_000, True)
+    assert await env.service.wrong_code(BOSS) == (5, 1_800_000_000, True)
     env.helper.fails |= {"claim", "wrong"}
-    assert await env.service.wrong_code(BOSS) == (0, False)
+    assert await env.service.wrong_code(BOSS) == (0, 0, False)
     assert await env.service.claim_step(BOSS, 59_000_001) == (True, 0), "the main bot's second factor does not depend on the other one"
 
 

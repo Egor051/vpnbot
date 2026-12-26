@@ -505,9 +505,9 @@ def test_five_wrong_codes_close_the_rollback_also_after_a_restart(guarded: Lab) 
 def test_five_wrong_codes_in_all_close_both_bots(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
     lab = guarded
     now = int(lab.clock.wall) // 30
-    for _ in range(3):
+    for count in (1, 2, 3):
         assert lab.verb(f"wrong {BOSS}") == 0
-        assert json.loads(capsys.readouterr().out) == {"until": 0, "new": False}
+        assert json.loads(capsys.readouterr().out) == {"wrong": count, "until": 0, "new": False}
     _ask_for_the_code(lab)
     for left in (1, 0):
         lab.get(lab.message("000000" if _code(lab) != "000000" else "111111"))
@@ -518,7 +518,7 @@ def test_five_wrong_codes_in_all_close_both_bots(guarded: Lab, capsys: pytest.Ca
         assert lab.verb(args) == 0
         assert json.loads(capsys.readouterr().out) == {"ok": False, "until": until}
     assert lab.verb(f"wrong {BOSS}") == 0
-    assert json.loads(capsys.readouterr().out) == {"until": until, "new": False}
+    assert json.loads(capsys.readouterr().out) == {"wrong": 0, "until": until, "new": False}
     assert lab.verb(f"claim {SECOND} {now}") == 0, "the others are not locked"
     assert json.loads(capsys.readouterr().out)["ok"]
     assert lab.verb(f"forget {BOSS}") == 0 and lab.verb(f"claim {BOSS} {now}") == 0
@@ -532,7 +532,16 @@ def test_a_code_right_in_one_bot_starts_the_count_anew_in_both(guarded: Lab, cap
     lab.verb(f"claim {BOSS} {int(lab.clock.wall) // 30}")
     capsys.readouterr()
     lab.verb(f"wrong {BOSS}")
-    assert json.loads(capsys.readouterr().out) == {"until": 0, "new": False}
+    assert json.loads(capsys.readouterr().out) == {"wrong": 1, "until": 0, "new": False}
+
+
+def test_without_a_rescue_bot_the_main_bot_counts_by_itself(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    """0 in a row: there is no list of both, so services/totp.py keeps its own count."""
+    lab = guarded
+    lab.mod.hp(lab.mod.BOT_FILE).unlink()
+    for _ in range(6):
+        assert lab.verb(f"wrong {BOSS}") == 0
+        assert json.loads(capsys.readouterr().out) == {"wrong": 0, "until": 0, "new": False}
 
 
 def test_a_backup_code_and_a_secret_that_is_not_known_do_not_open_it(guarded: Lab) -> None:
