@@ -52,7 +52,8 @@ others, last of the relays the one that carries the others' traffic. The main se
   [«⚠️ Что разошлось»](drift.md). Once the update goes through from there, the run finishes by itself.
 - **A restart of the bot** does not break the run, the one in the main server's step included: the bot goes on in the same
   message. The state is in `schema_meta` `fleet_run`. A relay that was being updated then is not started again: the bot
-  waits for how it ends.
+  waits for how it ends. When its update had not begun yet, the bot first looks again whether the code is still the one
+  you confirmed.
 - **«⏸ Остановить после текущего»** — the next server does not start until «▶️ Продолжить».
 
 Opened from the menu again, the run and its result move to that message.

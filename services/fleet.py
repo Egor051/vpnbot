@@ -45,6 +45,8 @@ from services.tracked_ops import TrackedOps, Waiter
 logger = logging.getLogger(__name__)
 
 META_RUN = "fleet_run"
+# A relay's watched update (bot/handlers/admin_relays.py DEPLOY_OP_KIND, services/tracked_ops.py).
+RELAY_UPDATE = "relay_deploy"
 META_NOTICE = "fleet_notice"
 META_NOTIFY = "fleet_notify"
 MAIN_ID = 0
@@ -548,7 +550,15 @@ class FleetService:
         await self._save()
         await self._show()
 
+    async def _followed(self, server: Server) -> bool:
+        """The run's update of this relay is there to be followed on."""
+        op = await self.tracked.get(RELAY_UPDATE, str(server.id))
+        return op is not None and op.data.get("fleet") is True
+
     async def _relay(self, run: FleetRun, server: Server) -> None:
+        if server.state == RUN and not await self._followed(server):
+            # The bot stopped before the update began: the relay's turn comes anew, with its checks.
+            server.state = WAIT
         if server.state == WAIT:
             if moved := await self._moved(run):
                 await self._failed(server, moved)

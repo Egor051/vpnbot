@@ -16,7 +16,8 @@ Phases
              ``plan_ready`` until a superadmin confirms or cancels (or 30 minutes pass)
              — unless the run was started CONFIRMED (``start(..., confirmed=True)``:
              «⬆️ Обновить бота» asks its one confirmation before the run exists): then
-             a ready plan goes on to execute by itself (:meth:`WizardService._auto_confirm`).
+             a ready plan goes on to execute by itself (:meth:`WizardService._auto_confirm`),
+             unless its `plan` event says ``ask``: it does more than was confirmed.
     execute  ``apply`` → ``verify``; on a failure ``rollback``. ``running`` /
              ``verifying`` while it runs; ``succeeded`` / ``rolled_back`` / ``failed``
              at the end. A read-only mode goes straight to this phase.
@@ -234,6 +235,8 @@ class StatusSnapshot:
     progress: list[str] = field(default_factory=list)
     plan_text: str | None = None
     plan_noop: bool = False
+    # The plan does more than the start was confirmed for: it waits for «Применить» after all.
+    plan_asks: bool = False
     items: list[Item] = field(default_factory=list)
     counts: dict[str, int] | None = None
     artifact: str | None = None
@@ -385,6 +388,7 @@ def parse_status(text: str) -> StatusSnapshot:
         elif kind == "plan":
             snap.plan_text = service_text(rec)
             snap.plan_noop = bool(rec.get("noop"))
+            snap.plan_asks = bool(rec.get("ask"))
             snap.plan_fields = {
                 k: rec[k] for k in _PLAN_FIELDS
                 if isinstance(rec.get(k), str | int) and not isinstance(rec.get(k), bool)
@@ -902,6 +906,9 @@ class WizardService:
     async def _on_finished(self, run: WizardRun, snap: StatusSnapshot) -> None:
         if run.phase == "plan":
             if snap.outcome == "planned" and not snap.plan_noop:
+                if snap.plan_asks and await self.started_confirmed(run.id):
+                    # Before the plan is ready: a restart in between must not carry it out.
+                    await self.store.set_meta(CONFIRMED_META_KEY, "")
                 await self.repo.update(
                     run.id, self.clock.now(), plan_ready=True, current_step="plan", summary=(snap.plan_text or "")[:3000]
                 )
