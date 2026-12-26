@@ -53,9 +53,15 @@ not write down what it does.
 
 A rollback brings the libraries back too: a `.venv` that is gone or damaged is built anew.
 
-The buttons that change something live for 5 minutes. Presses and messages that piled up while the rescue bot
+The buttons that change something live for 5 minutes and are signed (HMAC-SHA256): the signature is good for this
+superadmin, in this message, at this time only. A forged button, one from another message or from an earlier run
+of the rescue bot does nothing. The key is in the memory of the program on the main server alone: not on the
+disk, not in a backup, not on a relay.
+
+Presses and messages that piled up while the rescue bot
 was down are not carried out after its start. While an update, a rollback, a run of the setup wizard or a
-reboot goes, a restart and a rollback are refused with what goes. «📊 Статус» and «📄 Лог» always work.
+reboot goes, a restart and a rollback are refused with what goes. During a restart the rescue bot holds the locks
+of the deploy and of the wizard itself, so an update does not begin in the middle. «📊 Статус» and «📄 Лог» always work.
 
 ## When it writes by itself
 
@@ -104,14 +110,20 @@ relay does not answer then, the bot says that the token is still there. After «
 the relay answers; a relay that was forgotten is out of its reach, and the token has to be revoked at @BotFather.
 
 Whoever gets root on such a relay gets the rescue bot's token: they can send messages in its name and read what is
-written to it. They cannot pose as a superadmin or control the server. So open no links in the rescue bot and type no
+written to it. They cannot pose as a superadmin or control the server, and their buttons restart and roll back
+nothing: they have no signature ([above](#what-it-can-do)). Still, open no links in the rescue bot and type no
 codes there when a message looks unusual; the token is revoked at @BotFather, and the new one, entered with
 «🔁 Replace the token», reaches the relays by itself.
 
 ## Whom it answers
 
 Superadmins only, in a private chat only. Anybody else gets no answer at all. The main bot sends the list, the
-languages and the second factor: at once after a change, within 30 seconds at the latest.
+languages and the second factor: at once after a change, within 30 seconds at the latest. When a superadmin
+switches TOTP on, the rescue bot hears of it first: until it has the secret, a rollback by this admin is refused.
+
+When the rescue bot's program does not answer the main bot's question about a TOTP code, the main bot checks the
+code by itself: a broken rescue bot does not lock it. The superadmins get one message about it, and the next one
+only after the program has answered again and fails anew.
 
 The TOTP reset from the console (`vpn-bot-totp-reset`) takes the secret away here too. «🚨 Компрометация» can
 switch the rescue bot off and delete its token ([compromise.md](compromise.md)); the token itself is revoked at
@@ -120,7 +132,8 @@ bot starts again with it. One token
 on two servers does not work: Telegram gives the messages to one of them only, and the screen says so.
 
 A stolen token of the rescue bot lets one send messages in its name and read what is written to it, but not
-run anything on the server: only the program on the server does that, and only for superadmins. If the token may
+run anything on the server: only the program on the server does that, and only for superadmins. Nor can it slip a
+superadmin an «✅ Ок» that really restarts the bot: there is nothing to sign it with. If the token may
 have leaked, revoke it at @BotFather.
 
 ## What it does not do
@@ -135,7 +148,7 @@ have leaked, revoke it at @BotFather.
 
 `vpn-bot-rescue.service` runs `/usr/local/sbin/vpn-bot-rescue run` with the system's `python3` and the standard
 library: no `.venv`, no database, no project code. Its memory limit is 64 MB. The unit has no tie to
-`vpn-bot.service`, does not start without a token, and is installed by every deploy but never enabled by one.
+`vpn-bot.service`, does not start without a token, and is installed with the bot and by every deploy, never enabled by either.
 
 | Path | What it holds |
 |---|---|
@@ -147,8 +160,8 @@ library: no `.venv`, no database, no project code. Its memory limit is 64 MB. Th
 | `/run/vpn-bot-rescue/status.json` | the last answer of Telegram and what is in the way |
 
 All files are `0600`, owned by root. The token and the secrets reach the program on stdin and are in no audit
-record and no log. The verbs the main bot may use: `configure`, `access`, `on`, `off`, `status`, `test`, `share`
-(the token for a relay that watches the server).
+record and no log. The verbs the main bot may use: `configure`, `access`, `on`, `off`, `status`, `claim`, `wrong`,
+`test`, `share` (the token for a relay that watches the server).
 
 There is one poll of Telegram. `409` (a second copy) and `429` (the limit) are waited out, a lost network does
 not end the process. The [self-check](wizard.md) (`rescue`) and the host check ([host-state.md](host-state.md))

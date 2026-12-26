@@ -2563,6 +2563,8 @@ class RelayService:
 
     async def _stop_main_watch(self, relay: Relay) -> bool:
         """A relay the bot forgets must not keep the rescue bot's token; False: it still does."""
+        # Anew: the step before this one asked the relay, and the watch could be switched on meanwhile.
+        relay = await self._require(relay.id)
         if not watches_main(relay):
             return True
         try:

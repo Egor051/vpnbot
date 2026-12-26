@@ -3,6 +3,7 @@ bot/handlers/admin_rescue.py, docs/rescue-bot.md): the helper is a recorder, no 
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,9 +17,10 @@ from aiogram.methods import GetMe, GetUpdates
 import i18n
 from bot.handlers import admin_rescue
 from bot.rescue_views import rescue_keyboard, rescue_text
+from i18n import t
 from models.dto import ShellResult
 from services.heartbeat import BEAT_SECONDS, Heartbeat
-from services.rescue import META_OFFERED, RescueError, RescueService, RescueStatus, parse_status
+from services.rescue import META_OFFERED, META_SILENT, RescueError, RescueService, RescueStatus, parse_status
 from services.superadmins import SuperadminSet
 from test_admin_fallback_ui import FakeCallback
 
@@ -179,6 +181,97 @@ async def test_a_code_right_after_the_start_is_asked_about_too(env: Env) -> None
     """Before the first look at the helper nobody knows whether there is a rescue bot: the helper does."""
     env.helper.used = {(str(BOSS), "59000001")}
     assert await env.service.claim_step(BOSS, 59_000_001) == (False, 0)
+
+
+async def test_a_helper_that_does_not_answer_is_told_once_until_it_answers_again(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+    reach = True
+
+    async def deliver(bot: Any, ids: Any, text: str, markup: Any) -> None:
+        if not reach:
+            raise RuntimeError("no admin was reached")
+        assert text == t("rescue_codes_silent") and set(ids) == {BOSS}
+        sent.append(markup.inline_keyboard[0][0].callback_data)
+
+    monkeypatch.setattr("services.rescue.deliver_to_admins", deliver)
+    env.service.bot = SimpleNamespace()  # type: ignore[assignment]
+    await env.service.connect(BOSS, TOKEN)
+    await env.service.claim_step(BOSS, 59_000_001)
+    await env.service.tell_silent()
+    assert sent == [] and META_SILENT not in env.meta
+    env.helper.fails.add("claim")
+    assert await env.service.claim_step(BOSS, 59_000_002) == (True, 0), "the code is taken all the same"
+    assert env.service._changed.is_set(), "told at once, not at the next pass"
+    await env.service.wrong_code(BOSS)   # it answered this one: the failure is still to be told
+    reach = False
+    with pytest.raises(RuntimeError):
+        await env.service.tell_silent()
+    reach = True
+    await env.service.tell_silent()
+    for step in (59_000_003, 59_000_004):
+        await env.service.claim_step(BOSS, step)
+        await env.service.tell_silent()
+    env.service._silent = None   # another process of the bot: what was told is in the database
+    await env.service.claim_step(BOSS, 59_000_005)
+    await env.service.tell_silent()
+    assert sent == ["rsc:menu"]
+    env.helper.fails.clear()
+    await env.service.claim_step(BOSS, 59_000_006)
+    await env.service.tell_silent()
+    env.helper.fails.add("wrong")
+    await env.service.wrong_code(BOSS)
+    await env.service.tell_silent()
+    assert sent == ["rsc:menu"] * 2, "another failure, after it worked"
+
+
+async def test_a_second_factor_that_goes_on_closes_the_rollback_first(env: Env) -> None:
+    """The database has it only afterwards: a process that ends in between leaves nothing open."""
+    await env.service.second_factor_on(BOSS)
+    assert env.helper.verbs() == [], "there is no rescue bot"
+    await env.service.connect(BOSS, TOKEN)
+    assert env.helper.files["access"]["admins"][0]["totp"] is None
+    await env.service.second_factor_on(BOSS)
+    assert env.helper.files["access"]["admins"][0]["totp"] == ""
+    env.secrets[BOSS] = "ABCDEFGHIJKLMNOP"
+    await env.service.sync()
+    assert env.helper.files["access"]["admins"][0]["totp"] == "ABCDEFGHIJKLMNOP"
+    env.secrets.clear()
+    await env.service.second_factor_on(BOSS)   # …and it was not stored after all
+    await env.service.sync()
+    assert env.helper.files["access"]["admins"][0]["totp"] is None and env.service._silent is None
+    env.helper.fails.add("access")
+    await env.service.second_factor_on(BOSS)
+    assert env.service._silent is True, "TOTP goes on all the same, and the superadmins are told"
+
+
+async def test_the_loop_tells_it_even_when_the_helper_answers_nothing(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    told = asyncio.Event()
+
+    async def deliver(bot: Any, ids: Any, text: str, markup: Any) -> None:
+        told.set()
+
+    monkeypatch.setattr("services.rescue.deliver_to_admins", deliver)
+    env.service.bot = SimpleNamespace()  # type: ignore[assignment]
+    await env.service.connect(BOSS, TOKEN)
+    env.helper.fails |= {"claim", "status", "access"}
+    task = asyncio.create_task(env.service.loop())
+    try:
+        await env.service.claim_step(BOSS, 59_000_001)
+        async with asyncio.timeout(10):
+            await told.wait()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_a_helper_that_is_gone_is_told_only_where_a_rescue_bot_was(env: Env) -> None:
+    env.service._helper.unlink()
+    assert await env.service.claim_step(BOSS, 59_000_001) == (True, 0)
+    assert env.service._silent is None
+    env.service._configured = True
+    env.helper.fails.add("claim")
+    assert await env.service.claim_step(BOSS, 59_000_001) == (True, 0)
+    assert env.service._silent is True
 
 
 async def test_nothing_is_written_without_a_rescue_bot(env: Env) -> None:
