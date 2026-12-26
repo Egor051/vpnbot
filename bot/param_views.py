@@ -25,7 +25,7 @@ from i18n import t
 from models.dto import WizardRun
 from repositories.protocol_modules import PROTOCOL_DISPLAY
 from services.settings_param import FLAGS, SettingsChange, SettingsChanges
-from services.settings_params import ParamState, ParamsView, canonical, spell
+from services.settings_params import HistoryEntry, ParamState, ParamsView, canonical, spell
 from services.wizard import StatusSnapshot
 from utils.display_time import when
 from utils.formatting import code, h
@@ -33,6 +33,10 @@ from utils.formatting import code, h
 _SECOND_UNITS = ((86400, "d"), (3600, "h"), (60, "m"), (1, "s"))
 _MEGABYTE, _KILOBYTE = 1_000_000, 1_000
 _PER_ROW = 3
+# Of a hand-written value a history line shows this much; a page of the history leaves room for
+# its title in Telegram's 4096 characters (a run that changes every parameter takes some 3000).
+RAW_SHOWN = 40
+HISTORY_PAGE_CHARS = 3600
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -263,7 +267,9 @@ def _raw_text(key: str, raw: str | None) -> str:
     if key in FLAGS:
         return t("param_on") if raw == "true" else t("param_off")
     param = PARAMETERS[key]
-    return value_text(param, canonical(param, raw, spell(param.default)))
+    value = canonical(param, raw, spell(param.default))
+    # Written by hand in a form the buttons do not have: as .env said it.
+    return value_text(param, value) if value is not None or not raw else raw[:RAW_SHOWN]
 
 
 def changes_lines(changes: tuple[SettingsChange, ...]) -> list[str]:
@@ -271,20 +277,46 @@ def changes_lines(changes: tuple[SettingsChange, ...]) -> list[str]:
             for c in changes if c.key in PARAMETERS or c.key in FLAGS]
 
 
-def history_text(view: ParamsView) -> str:
-    lines = [t("param_history_title")]
-    if not view.history:
-        lines += ["", t("param_history_empty")]
+def _entry_text(entry: HistoryEntry) -> str:
+    return "\n".join([f"<b>{h(when(entry.at))}</b>", *changes_lines(entry.changes)])
+
+
+def _history_pages(view: ParamsView) -> list[list[HistoryEntry]]:
+    """The changes by the message that holds them: a run may change every parameter, and each one
+    that has a button here is shown whole."""
+    pages: list[list[HistoryEntry]] = [[]]
+    size = 0
     for entry in view.history:
-        lines += ["", f"<b>{h(when(entry.at))}</b>", *changes_lines(entry.changes)]
-    return "\n".join(lines)
+        length = len(_entry_text(entry)) + 2
+        if pages[-1] and size + length > HISTORY_PAGE_CHARS:
+            pages.append([])
+            size = 0
+        pages[-1].append(entry)
+        size += length
+    return pages
 
 
-def history_keyboard(view: ParamsView) -> InlineKeyboardMarkup:
+def history_screen(view: ParamsView, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    pages = _history_pages(view)
+    page = min(max(page, 0), len(pages) - 1)
+    title = t("param_history_title") + (f" · {page + 1}/{len(pages)}" if len(pages) > 1 else "")
+    text = "\n\n".join([title, *map(_entry_text, pages[page])] if view.history else [title, t("param_history_empty")])
     rows = [_row(t("btn_param_undo", when=when(entry.at)), f"prm:undo:{entry.run_id}")
-            for entry in view.history if any(change.key in PARAMETERS for change in entry.changes)]
+            for entry in pages[page] if any(change.key in PARAMETERS for change in entry.changes)]
+    pager = []
+    if page > 0:
+        pager.append(InlineKeyboardButton(text=t("btn_prev"), callback_data=f"prm:hist:{page - 1}"))
+    if page < len(pages) - 1:
+        pager.append(InlineKeyboardButton(text=t("btn_next"), callback_data=f"prm:hist:{page + 1}"))
+    if pager:
+        rows.append(pager)
     rows.append(_row(t("btn_cert_back"), "prm:menu"))
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def undo_notice(left: tuple[str, ...]) -> str | None:
+    """What «↩️ Вернуть» could not bring back, by name."""
+    return t("param_undo_left", names=h(", ".join(map(name_of, left)))) if left else None
 
 
 # ── a run ─────────────────────────────────────────────────────────────────────

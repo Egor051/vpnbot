@@ -46,6 +46,7 @@ import hashlib
 import hmac
 import html
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -59,6 +60,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -226,6 +228,8 @@ TEXTS: dict[str, dict[str, str]] = {
                         "Если это не он, отзовите токен спасателя у @BotFather.",
         "rollback_working": "⏳ <b>Возвращаю версию {version}.</b> Это до 15 минут. Напишу, когда закончится, даже если меня перезапустят.",
         "rollback_not_started": "🔴 Откат не начался. На сервере ничего не изменилось. Нажмите «↩️ Откатить версию» ещё раз.",
+        "rollback_changed": "🟡 Откат не начался, на сервере ничего не изменилось. Пока экран был открыт, сохранённые версии изменились: "
+                            "этой уже нет, или с ней стало бы с базой не то, что было показано. Нажмите «↩️ Откатить версию» ещё раз.",
         "rollback_ok": "🟢 <b>Версия {version} возвращена, бот отвечает.</b>",
         "rollback_ok_silent": "🟡 <b>Версия {version} возвращена, но бот пока не отвечает.</b>\n\n{cause}",
         "rollback_failed": "🔴 <b>Откат не удался.</b> Сервер вернулся к версии, которая была до него, или на ней и остался.\n\n{cause}",
@@ -318,6 +322,8 @@ TEXTS: dict[str, dict[str, str]] = {
                         "If it was not them, revoke the rescue bot's token at @BotFather.",
         "rollback_working": "⏳ <b>Going back to version {version}.</b> Up to 15 minutes. I write when it is over, even if I am restarted.",
         "rollback_not_started": "🔴 The rollback has not begun. Nothing changed on the server. Press «↩️ Roll the version back» again.",
+        "rollback_changed": "🟡 The rollback has not begun, nothing changed on the server. The saved versions changed while the screen was open: "
+                            "this one is gone, or it would not do to the database what was shown. Press «↩️ Roll the version back» again.",
         "rollback_ok": "🟢 <b>Version {version} is back, the bot answers.</b>",
         "rollback_ok_silent": "🟡 <b>Version {version} is back, but the bot does not answer yet.</b>\n\n{cause}",
         "rollback_failed": "🔴 <b>The rollback failed.</b> The server went back to the version it had before, or stayed on it.\n\n{cause}",
@@ -405,6 +411,15 @@ def tail_of(path: Path, limit: int) -> str:
     if size > limit:
         data = data[data.find(b"\n") + 1:]
     return data.decode("utf-8", errors="replace")
+
+
+def head_of(path: Path, limit: int) -> str:
+    """The first *limit* bytes; for /proc, which cannot be read from its end."""
+    try:
+        with path.open("rb") as fh:
+            return fh.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def run(argv: list[str], *, timeout: float = 30.0, limit: int = MAX_LOG_BYTES) -> tuple[int, str]:
@@ -510,6 +525,8 @@ class Admin:
     id: int
     lang: str
     totp: bool
+    # The time step of the last code the main bot took: the same code does not work here again.
+    step: int = 0
 
 
 def load_admins() -> dict[int, Admin]:
@@ -519,7 +536,8 @@ def load_admins() -> dict[int, Admin]:
         if isinstance(one, dict) and isinstance(one.get("id"), int) and one["id"] > 0:
             lang = one.get("lang")
             # Anything but a clear «off» counts as on: then a rollback asks for the code.
-            found[one["id"]] = Admin(one["id"], lang if lang in TEXTS else "ru", one.get("totp") is not False)
+            step = one.get("step")
+            found[one["id"]] = Admin(one["id"], lang if lang in TEXTS else "ru", one.get("totp") is not False, step if isinstance(step, int) else 0)
     return found
 
 
@@ -692,7 +710,7 @@ class Host:
         """The journal of the unit and the bot's own log: what fails before the bot opens its log
         is in the first one only."""
         _, journal = run(["journalctl", "--no-pager", "-o", "short-iso", "-n", "400", "-u", BOT_UNIT])
-        own = Path(env_values().get("LOG_DIR") or f"{APP_DIR}/logs") / "bot.log"
+        own = Path(APP_DIR) / (env_values().get("LOG_DIR") or "logs") / "bot.log"   # a relative one counts from there
         text = f"=== journalctl -u {BOT_UNIT} ===\n{journal}\n\n=== {own} ===\n{tail_of(hp(str(own)), MAX_LOG_BYTES)}"
         return redact(text, self.secrets()).encode()
 
@@ -774,12 +792,28 @@ class Watch:
 Keyboard = list[list[tuple[str, str]]]
 
 
+def bot_id(conf: object) -> int:
+    found = conf.get("id") if isinstance(conf, dict) else None
+    return found if isinstance(found, int) else 0
+
+
+def state_of(conf: object, path: str = STATE_FILE) -> dict[str, Any]:
+    """The state (or the status) that the bot of *conf* left; {} when it is another bot's."""
+    state = read_private(path)
+    return state if isinstance(state, dict) and state.get("bot") == bot_id(conf) else {}
+
+
+def backup_key(backup: dict[str, str]) -> str:
+    return hashlib.sha256("|".join(backup.get(part, "") for part in ("name", "db", "sha")).encode()).hexdigest()[:12]
+
+
 class Rescue:
     def __init__(self, api: Api, host: Host) -> None:
         self.api, self.host = api, host
         self.admins = load_admins()
-        state = read_private(STATE_FILE)
-        self.state: dict[str, Any] = state if isinstance(state, dict) else {}
+        self.conf = read_private(BOT_FILE)
+        # Another bot counts its updates from its own number and was started by nobody yet.
+        self.state: dict[str, Any] = state_of(self.conf) or {"bot": bot_id(self.conf)}
         self.lock = threading.Lock()          # the state: the poll loop and the one job share it
         self.job = ""                         # what the worker does now
         self.pause = threading.Event()
@@ -787,7 +821,7 @@ class Rescue:
         self.problem = ""
         self.watch = Watch(boottime(), told=bool(self.state.get("told")))
         # In memory on purpose: after a restart an unfinished rollback dialog begins anew.
-        self.choices: dict[int, tuple[float, list[dict[str, str]]]] = {}
+        self.choices: dict[int, dict[str, dict[str, str]]] = {}
         self.codes: dict[int, tuple[float, dict[str, str], int]] = {}
         self.stamps = self._stamps()
 
@@ -800,7 +834,7 @@ class Rescue:
     @staticmethod
     def _stamps() -> tuple[int, ...]:
         out = []
-        for path in (ADMINS_FILE, TOTP_FILE):
+        for path in (ADMINS_FILE, TOTP_FILE, BOT_FILE):
             try:
                 out.append(os.stat(hp(path)).st_mtime_ns)
             except OSError:
@@ -809,12 +843,17 @@ class Rescue:
 
     def reload(self) -> None:
         stamps = self._stamps()
-        if stamps != self.stamps:
-            self.stamps, self.admins = stamps, load_admins()
+        if stamps == self.stamps:
+            return
+        self.stamps, self.admins = stamps, load_admins()
+        conf = read_private(BOT_FILE)
+        if isinstance(conf, dict) and conf != self.conf:   # a backup was restored, or another bot connected
+            log(f"another token in {BOT_FILE}: systemd starts the rescue bot again with it")
+            raise SystemExit(0)
 
     def publish(self) -> None:
         with contextlib.suppress(OSError):
-            write_private(STATUS_FILE, {"polled": self.online_at, "problem": self.problem})
+            write_private(STATUS_FILE, {"bot": bot_id(self.conf), "polled": self.online_at, "problem": self.problem})
 
     # ---------------------------------------------------------------- telegram
     def _markup(self, rows: Keyboard) -> dict[str, Any]:
@@ -1004,7 +1043,7 @@ class Rescue:
         with contextlib.suppress(OSError):
             disk = shutil.disk_usage(hp(APP_DIR))
             lines.append(tr(lang, "status_disk", free=f"{disk.free / 1e9:.1f}", total=f"{disk.total / 1e9:.0f}"))
-        memory = {k: int(v) // 1024 for k, v in re.findall(r"(?m)^(\w+):\s+([0-9]+) kB$", tail_of(hp("/proc/meminfo"), 8192))}
+        memory = {k: int(v) // 1024 for k, v in re.findall(r"(?m)^(\w+):\s+([0-9]+) kB$", head_of(hp("/proc/meminfo"), 8192))}
         if "MemTotal" in memory:
             lines.append(tr(lang, "status_memory", free=memory.get("MemAvailable", 0), total=memory["MemTotal"],
                             swap=memory.get("SwapTotal", 0) - memory.get("SwapFree", 0)))
@@ -1055,8 +1094,8 @@ class Rescue:
         for backup in found:
             backup["version"] = self.host.describe(backup.get("sha", ""))
         now = int(time.time())
-        self.choices[admin.id] = (time.time(), found)
-        rows = [[(f"{'🟢' if b['db'] == 'keep' else '⚠️'} {b['version']} · {self.when(b)}"[:60], f"rb:{i}:{now}")] for i, b in enumerate(found)]
+        self.choices[admin.id] = {backup_key(b): b for b in found}
+        rows = [[(f"{'🟢' if b['db'] == 'keep' else '⚠️'} {b['version']} · {self.when(b)}"[:60], f"rb:{backup_key(b)}:{now}")] for b in found]
         self.edit(admin, message, tr(lang, "rollback_list"), [*rows, [(tr(lang, "btn_menu"), "menu")]])
 
     @staticmethod
@@ -1064,22 +1103,22 @@ class Rescue:
         return html.escape(backup.get("created", "?").replace("T", " ")[:16])
 
     def pick(self, admin: Admin, verb: str, message: int) -> str:
-        """`rb:<n>` shows what the version brings; `rb:yes<n>` begins, or asks for the code first."""
+        """`rb:<key>` shows what the version brings; `rb:yes<key>` begins, or asks for the code first.
+        The key is of the backup AND of what it does to the database: a button of an older list
+        does what it said, or nothing."""
         lang = admin.lang
-        at, found = self.choices.get(admin.id, (0.0, []))
-        number = verb.removeprefix("yes")
-        if not number.isdigit() or int(number) >= len(found) or time.time() - at > 2 * BUTTON_SECONDS:
+        key = verb.removeprefix("yes")
+        backup = self.choices.get(admin.id, {}).get(key)
+        if backup is None:
             self.edit(admin, message, tr(lang, "menu"), self.menu(admin))
             return tr(lang, "expired")
-        backup = found[int(number)]
-        if verb == number:
+        if verb == key:
             db = tr(lang, f"rollback_db_{backup['db']}", when=self.when(backup))
             self.edit(admin, message, tr(lang, "rollback_ask", version=html.escape(backup["version"]), when=self.when(backup), db=db),
-                      [[(tr(lang, "btn_rollback_yes"), f"rb:yes{number}:{int(time.time())}")], [(tr(lang, "btn_cancel"), "menu")]])
+                      [[(tr(lang, "btn_rollback_yes"), f"rb:yes{key}:{int(time.time())}")], [(tr(lang, "btn_cancel"), "menu")]])
             return ""
         if not admin.totp:
-            self.rollback(admin, backup, message)
-            return ""
+            return self.rollback(admin, backup, message)
         locked = self._locked(admin.id)
         if locked:
             self.edit(admin, message, tr(lang, "rollback_code_locked", minutes=locked), self.menu(admin))
@@ -1115,15 +1154,15 @@ class Rescue:
             return
         tries = dict(self._tries(admin.id))
         secret = self._secret(admin.id)
-        step = code_step(secret, text, time.time(), tries.get("step", 0)) if secret else None
+        # A code is used up in both bots (the main one: services/rescue.py).
+        step = code_step(secret, text, time.time(), max(tries.get("step", 0), admin.step)) if secret else None
         if step is not None:
             del self.codes[admin.id]
             self._note(admin.id, {"step": step, "wrong": 0, "until": 0})
             busy = self.busy()
-            if busy:
-                self.edit(admin, message, tr(lang, "busy", busy=tr(lang, f"busy_{busy}")), self.menu(admin))
-                return
-            self.rollback(admin, backup, message)
+            said = tr(lang, "busy", busy=tr(lang, f"busy_{busy}")) if busy else self.rollback(admin, backup, message)
+            if said:
+                self.edit(admin, message, said, self.menu(admin))
             return
         wrong = tries.get("wrong", 0) + 1
         if wrong < MAX_CODE_FAILURES:
@@ -1143,9 +1182,20 @@ class Rescue:
         self.save(tries={**(self.state.get("tries") or {}), str(user): tries})
 
     # ---------------------------------------------------------------- the rollback
-    def rollback(self, admin: Admin, backup: dict[str, str], message: int) -> None:
+    def rollback(self, admin: Admin, backup: dict[str, str], message: int) -> str:
+        """What goes on already, when something does; the work itself is the worker's."""
+        return self.work(admin, "list", lambda: self.begin_rollback(admin, backup, message))
+
+    def begin_rollback(self, admin: Admin, backup: dict[str, str], message: int) -> None:
+        """What was confirmed is looked at once more: an update or a restore since the list was
+        shown may have changed what this version does to the database."""
         version = backup["version"]
         self.edit(admin, message, tr(admin.lang, "rollback_working", version=html.escape(version)), [])
+        found = self.host.backups()
+        if found is None or backup_key(backup) not in map(backup_key, found):
+            self.choices.pop(admin.id, None)
+            self.edit(admin, message, tr(admin.lang, "rollback_list_failed" if found is None else "rollback_changed"), self.menu(admin))
+            return
         log(f"superadmin {admin.id} rolls back to {version} ({backup['name']})")
         self.save(rollback={"admin": admin.id, "message": message, "version": version})
         if not self.host.start_rollback(backup["name"]):
@@ -1226,10 +1276,24 @@ def from_stdin() -> dict[str, Any]:
     return data
 
 
+def api_base_ok(base: str) -> bool:
+    """What config/settings.py takes as TELEGRAM_API_BASE: https, or http to this host only."""
+    try:
+        parts = urllib.parse.urlsplit(base)
+        host = parts.hostname or ""
+        _ = parts.port
+        if parts.scheme == "http" and host != "localhost" and not ipaddress.ip_address(host).is_loopback:
+            return False
+    except ValueError:
+        return False
+    return (len(base) <= 300 and parts.scheme in ("https", "http") and bool(host) and re.search(r"[\x00-\x20\x7f]", base) is None
+            and not (parts.query or parts.fragment or parts.username or parts.password))
+
+
 def configure() -> int:
     data = from_stdin()
     token, name, base = str(data.get("token") or ""), str(data.get("username") or ""), str(data.get("api_base") or API_BASE)
-    if not TOKEN_RE.fullmatch(token) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) or not re.fullmatch(r"https?://[A-Za-z0-9.:_-]{1,200}(?:/[A-Za-z0-9._/-]{0,100})?", base):
+    if not TOKEN_RE.fullmatch(token) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) or not api_base_ok(base):
         raise Usage("the token, the name or the address of the Bot API is not one")
     write_private(BOT_FILE, {"token": token, "id": int(token.split(":")[0]), "username": name, "api_base": base})
     for path in (STATE_FILE, STATUS_FILE):   # another bot counts its updates from its own number
@@ -1251,7 +1315,10 @@ def access() -> int:
         totp = one.get("totp")
         if totp is not None and not (totp == "" or (isinstance(totp, str) and SECRET_RE.fullmatch(totp))):
             raise Usage("a secret that is not base32")
-        admins.append({"id": one["id"], "lang": one.get("lang") if one.get("lang") in TEXTS else "ru", "totp": totp is not None})
+        step = one.get("step", 0)
+        if type(step) is not int or not 0 <= step < 2**40:
+            raise Usage("a time step that is not one")
+        admins.append({"id": one["id"], "lang": one.get("lang") if one.get("lang") in TEXTS else "ru", "totp": totp is not None, "step": step})
         if totp:
             secrets[str(one["id"])] = totp
     # The secrets first: between the two writes a code is asked for and does not fit, never not asked for.
@@ -1292,16 +1359,18 @@ def switch(on: bool) -> int:
 
 
 def status() -> int:
-    bot, state, said = read_private(BOT_FILE), read_private(STATE_FILE), read_private(STATUS_FILE)
+    bot = read_private(BOT_FILE)
+    state, said = state_of(bot), state_of(bot, STATUS_FILE)
     facts = unit_facts(RESCUE_UNIT, "ActiveState", "UnitFileState")
-    said = said if isinstance(said, dict) else {}
     polled = said.get("polled")
     print(json.dumps({
         "configured": isinstance(bot, dict),
         "id": bot.get("id") if isinstance(bot, dict) else 0,
         "username": bot.get("username") if isinstance(bot, dict) else "",
         "enabled": facts.get("UnitFileState") == "enabled", "active": facts.get("ActiveState") == "active",
-        "started": (state.get("started") or []) if isinstance(state, dict) else [],
+        "started": state.get("started") or [],
+        # Of the last code each superadmin entered here: the main bot takes it no more.
+        "steps": {user: tries["step"] for user, tries in (state.get("tries") or {}).items() if tries.get("step")},
         "polled_ago": max(0, int(boottime() - polled)) if isinstance(polled, (int, float)) and polled else None,
         "problem": str(said.get("problem") or ""),
     }))

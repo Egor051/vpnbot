@@ -1338,6 +1338,12 @@ _ENV_ESCAPES = {'"': re.compile(r"""\\[\\'"abfnrtv]"""), "'": re.compile(r"""\\[
 _ENV_ESCAPED = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
+def bot_log_path(env: dict[str, str]) -> Path:
+    """bot.log of the bot that reads *env*: a relative LOG_DIR counts from the directory its unit
+    works in (deploy/vpn-bot.service), not from the helper's."""
+    return host_path(os.path.join(APP_DIR, env.get("LOG_DIR", "").strip() or "logs", "bot.log"))
+
+
 def env_file_values(path: Path) -> dict[str, str]:
     """KEY=VALUE of a .env as python-dotenv reads them (quotes, over several lines too, `export`,
     inline comments; the last one wins). A file that cannot be read, or is larger than any .env,

@@ -5359,6 +5359,7 @@ STRINGS: dict[str, str] = {
     "param_as_factory": " (factory)",
     "param_history_title": "🕘 <b>The last changes</b>",
     "param_history_empty": "No parameter has been changed from the bot yet.",
+    "param_undo_left": "⚠️ Not brought back: {names}. The previous value was written by hand and the buttons cannot set it. It stays as it is after the change; pick a value of your own in «⚙️ Parameters».",
     "param_end_unchanged": "Nothing has changed: the bot works with the previous values. Correct the draft in «⚙️ Parameters».",
     "param_end_rolled_back": "The previous values are back and the bot works with them. The draft is kept: correct it in «⚙️ Parameters».",
     "param_end_failed": "The previous values could not be put back completely. Run the self-check in the setup wizard: it shows what does not work.",

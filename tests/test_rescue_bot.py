@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 import utils.redact as bot_redact
+from config.settings import _telegram_api_base
 from utils import totp as otp
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -335,7 +336,7 @@ def test_nothing_is_changed_while_something_else_goes(lab: Lab, busy: str) -> No
 def test_a_rollback_without_the_second_factor(lab: Lab) -> None:
     lab.press("rb")
     text, buttons = lab.api.last()
-    assert "Откатить версию" in text and [b[:4] for b in buttons] == ["rb:0", "rb:1", "menu"]
+    assert "Откатить версию" in text and [b[:3] for b in buttons] == ["rb:", "rb:", "men"]
     lab.press(buttons[1])
     assert "Вернётся и база от 2026-11-01" in lab.api.last()[0]
     lab.press(buttons[0])
@@ -351,6 +352,25 @@ def test_a_rollback_without_the_second_factor(lab: Lab) -> None:
     before = len(lab.api.calls)
     lab.bot.rollback_end()
     assert len(lab.api.calls) == before, "said once"
+
+
+def test_a_button_of_an_older_list_does_what_it_said_or_nothing(lab: Lab) -> None:
+    """Two lists in two messages, and an update in between: the first place of the new list is
+    another copy, and the old one would bring its database back now."""
+    lab.press("rb")
+    lab.press(lab.button("rb:"))
+    yes = lab.button("rb:yes")
+    kept, other = lab.host.found
+    lab.host.found = [other, {**kept, "db": "restore"}]
+    lab.press("rb")
+    lab.press(yes)
+    assert lab.host.done == [] and "Кнопка устарела" in str(lab.api.calls[-1])
+    # The list on the screen is the last one, the server moved on without another list.
+    lab.press("rb")
+    lab.press(lab.button("rb:"))
+    lab.host.found = [kept]
+    lab.press(lab.button("rb:yes"))
+    assert lab.host.done == [] and lab.api.last()[0] == lab.mod.TEXTS["ru"]["rollback_changed"]
 
 
 def test_a_failed_rollback_and_an_unreadable_list_are_said(lab: Lab) -> None:
@@ -375,7 +395,7 @@ def _code(lab: Lab, shift: int = 0) -> str:
 
 def _ask_for_the_code(lab: Lab) -> None:
     lab.press("rb")
-    lab.press(lab.button("rb:0"))
+    lab.press(lab.button("rb:"))
     lab.press(lab.button("rb:yes"))
 
 
@@ -399,6 +419,22 @@ def test_a_rollback_asks_for_the_code_and_a_code_works_once(guarded: Lab) -> Non
     _ask_for_the_code(lab)
     lab.get(lab.message(code))
     assert len(lab.host.done) == 1 and "Код не подошёл" in lab.api.last()[0], "the same code again"
+
+
+def test_a_code_the_main_bot_took_does_not_work_here_and_the_other_way_round(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    lab = guarded
+    now = int(lab.clock.wall) // 30
+    lab.admins(({"id": BOSS, "lang": "ru", "totp": SECRET, "step": now},))
+    lab.bot = lab.new_process()
+    _ask_for_the_code(lab)
+    lab.get(lab.message(_code(lab)))
+    assert lab.host.done == [] and "Код не подошёл" in lab.api.last()[0]
+    lab.clock.go(30)
+    lab.get(lab.message(_code(lab)))
+    assert lab.host.done == [f"rollback {BACKUP}"]
+    capsys.readouterr()
+    lab.verb("status")
+    assert json.loads(capsys.readouterr().out)["steps"] == {str(BOSS): now + 1}
 
 
 def test_five_wrong_codes_close_the_rollback_also_after_a_restart(guarded: Lab) -> None:
@@ -647,9 +683,41 @@ def test_forget_takes_one_admins_second_factor_away(guarded: Lab) -> None:
     pytest.param({"token": "x"}, id="no-token"),
     pytest.param({"token": TOKEN, "username": "a b"}, id="name"),
     pytest.param({"token": TOKEN, "username": "ab", "api_base": "file:///etc"}, id="address"),
+    pytest.param({"token": TOKEN, "username": "ab", "api_base": "http://192.0.2.1:8081"}, id="plain-http"),
+    pytest.param({"token": TOKEN, "username": "ab", "api_base": "https://u:p@example.net"}, id="login"),
 ])
 def test_configure_refuses_what_is_no_bot(lab: Lab, data: dict[str, str]) -> None:
     assert lab.verb("configure", data) == 2
+
+
+@pytest.mark.parametrize("base", ["http://[::1]:8081", "http://127.0.0.1:8081", "https://api.example.net/bot", "http://localhost:8081"])
+def test_the_address_the_main_bot_uses_is_good_here_too(lab: Lab, monkeypatch: pytest.MonkeyPatch, base: str) -> None:
+    assert _telegram_api_base("TELEGRAM_API_BASE", base) == base
+    assert lab.verb("configure", {"token": TOKEN, "username": "ab", "api_base": base}) == 0
+    assert lab.mod.read_private(lab.mod.BOT_FILE)["api_base"] == base
+
+
+def test_another_token_starts_the_process_again_with_a_state_of_its_own(lab: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    """A restored backup, or another bot connected: the old process ends by itself, and what it
+    wrote in the meantime is not the new bot's — its offset would skip updates."""
+    lab.get(lab.message("/start"))
+    assert lab.bot.state["started"] == [BOSS]
+    lab.verb("configure", {"token": "987654321:" + "N" * 35, "username": "another_bot"})
+    lab.bot.save(offset=5000)
+    with pytest.raises(SystemExit) as left:
+        lab.get()
+    assert left.value.code == 0, "Restart=always"
+    capsys.readouterr()
+    lab.verb("status")
+    said = json.loads(capsys.readouterr().out)
+    assert said["username"] == "another_bot" and said["started"] == [] and said["polled_ago"] is None
+    fresh = lab.new_process()
+    assert fresh.state == {"bot": 987654321}
+
+
+def test_what_proc_has_is_read_from_its_start(mod: ModuleType) -> None:
+    """/proc files cannot be read from their end."""
+    assert "MemTotal" in mod.head_of(Path("/proc/meminfo"), 8192)
 
 
 def test_a_file_others_can_read_is_not_used(mod: ModuleType) -> None:

@@ -37,6 +37,7 @@ class Helper:
         self.active = False
         self.fails: set[str] = set()
         self.test = {"ok": True, "error": ""}
+        self.steps: dict[str, int] = {}
 
     async def run(self, path: Path, args: Any, *, input_text: str | None = None, sensitive_values: Any = (), **_: Any) -> ShellResult:
         verb = args[0]
@@ -54,7 +55,7 @@ class Helper:
         elif verb == "status":
             bot = self.files.get("configure")
             out = json.dumps({"configured": bot is not None, "username": (bot or {}).get("username", ""), "enabled": self.active, "active": self.active,
-                              "started": [BOSS], "polled_ago": 3, "problem": ""})
+                              "started": [BOSS], "polled_ago": 3, "problem": "", "steps": self.steps})
         elif verb == "test":
             out = json.dumps(self.test)
         return ShellResult(args=[], returncode=0, stdout=out, stderr="")
@@ -76,6 +77,7 @@ class Env:
         self.helper, self.meta, self.audit = Helper(), Meta(), SimpleNamespace(write=AsyncMock())
         self.admins = SuperadminSet({BOSS})
         self.secrets: dict[int, str | None] = {}
+        self.steps: dict[int, int] = {}
         self.languages: dict[int, str | None] = {BOSS: "ru"}
         self.probe = AsyncMock(return_value=(123456789, "rescue_bot"))
         self.offer = True
@@ -85,6 +87,9 @@ class Env:
         async def secrets_of(ids: Any) -> dict[int, str | None]:
             return {i: self.secrets.get(i) for i in ids}
 
+        async def used_steps(ids: Any) -> dict[int, int]:
+            return {i: self.steps[i] for i in ids if i in self.steps}
+
         async def language(user: int) -> str | None:
             return self.languages.get(user)
 
@@ -93,7 +98,7 @@ class Env:
 
         self.users = SimpleNamespace(require_superadmin=AsyncMock())
         self.service = RescueService(
-            users=self.users, audit=self.audit, store=self.meta, totp=SimpleNamespace(secrets_of=secrets_of), admin_ids=self.admins,  # type: ignore[arg-type]
+            users=self.users, audit=self.audit, store=self.meta, totp=SimpleNamespace(secrets_of=secrets_of, used_steps=used_steps), admin_ids=self.admins,  # type: ignore[arg-type]
             language=language, runner=self.helper, bot_token=MAIN, api_base="", probe=self.probe, may_offer=may_offer, helper=path)  # type: ignore[arg-type]
 
 
@@ -107,7 +112,7 @@ async def test_connecting_checks_the_token_and_keeps_it_out_of_everything(env: E
     status = await env.service.connect(BOSS, f"  {TOKEN}\n")
     assert status.state == "ok" and env.helper.verbs() == ["configure", "access", "on"]
     assert env.helper.files["configure"] == {"token": TOKEN, "id": 123456789, "username": "rescue_bot", "api_base": ""}
-    assert env.helper.files["access"] == {"admins": [{"id": BOSS, "lang": "ru", "totp": "ABCDEFGHIJKLMNOP"}]}
+    assert env.helper.files["access"] == {"admins": [{"id": BOSS, "lang": "ru", "totp": "ABCDEFGHIJKLMNOP", "step": 0}]}
     assert all(TOKEN not in part for call in env.helper.calls for part in call), "never in argv"
     assert (TOKEN,) in env.helper.hidden
     assert TOKEN not in repr(env.audit.write.await_args_list) and TOKEN not in caplog.text and not env.meta
@@ -141,8 +146,20 @@ async def test_the_list_follows_every_change_and_only_a_change(env: Env) -> None
     env.secrets[SECOND] = "ABCDEFGHIJKLMNOP"
     env.languages[SECOND] = "en"
     await env.service.sync()
-    assert env.helper.files["access"]["admins"][1] == {"id": SECOND, "lang": "en", "totp": "ABCDEFGHIJKLMNOP"}
+    assert env.helper.files["access"]["admins"][1] == {"id": SECOND, "lang": "en", "totp": "ABCDEFGHIJKLMNOP", "step": 0}
     assert env.helper.verbs() == ["access", "access"]
+
+
+async def test_a_code_used_in_one_bot_is_used_in_both(env: Env) -> None:
+    assert await env.service.used_step(BOSS) == 0 and env.helper.calls == [], "no rescue bot: nobody is asked"
+    await env.service.connect(BOSS, TOKEN)
+    env.secrets[BOSS], env.steps[BOSS] = "ABCDEFGHIJKLMNOP", 59_000_000
+    await env.service.sync()
+    assert env.helper.files["access"]["admins"][0]["step"] == 59_000_000
+    env.helper.steps = {str(BOSS): 59_000_001}
+    assert await env.service.used_step(BOSS) == 59_000_001 and await env.service.used_step(SECOND) == 0
+    env.helper.fails.add("status")
+    assert await env.service.used_step(BOSS) == 0, "the main bot's second factor does not depend on the other one"
 
 
 async def test_nothing_is_written_without_a_rescue_bot(env: Env) -> None:
