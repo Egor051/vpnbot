@@ -95,10 +95,10 @@ class BotReleases:
             raise GithubError("GitHub did not name the commit of main")
         return sha
 
-    async def ahead(self, base: str, head: str = "main") -> int:
+    async def ahead(self, base: str, head: str = "main", *, fresh: bool = False) -> int:
         """How many commits *head* has that *base* has not."""
         # The second page: the first one carries the changed files with their diffs.
-        body = await self._cached(f"{base}...{head}", f"compare/{base}...{head}", {"per_page": "1", "page": "2"})
+        body = await self._cached(f"{base}...{head}", f"compare/{base}...{head}", {"per_page": "1", "page": "2"}, fresh=fresh)
         count = body.get("ahead_by") if isinstance(body, dict) else None
         if type(count) is not int:
             raise GithubError("GitHub did not compare the versions")

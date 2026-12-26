@@ -265,6 +265,41 @@ async def test_a_relay_that_was_away_is_asked_again_without_a_status(world: Worl
     assert config is None if away == "disable" else config is not None and config["token"] == OTHER
 
 
+async def test_what_tells_nobody_is_found_by_the_next_pass(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The failover, a language, a port: without a status the watch looks again by itself, while a relay watches."""
+    timers: list[tuple[float, Any]] = []
+    he = await world.relay("he2", HE2)
+    monkeypatch.setattr(asyncio.get_running_loop(), "call_later", lambda delay, act: timers.append((delay, act)) or SimpleNamespace(cancel=lambda: None),
+                        raising=False)
+
+    def planned() -> list[Any]:
+        found = [act for delay, act in timers if delay == RETRY_SECONDS]
+        timers.clear()
+        return found
+
+    async def go(act: Any) -> None:
+        act()
+        assert world.watch._task is not None
+        await world.watch._task
+
+    await go(world.watch.poke)
+    assert planned() == [], "no relay watches: nothing to look after"
+    await world.watch.enable(ADMIN, he.id)
+    [again] = planned()
+    calls = len(world.sim.calls)
+    await go(again)
+    assert len(world.sim.calls) == calls, "no difference: the relay is not asked"
+    [again] = planned()
+    monkeypatch.setattr(world.watch, "_failover_on", lambda: True)
+    await go(again)
+    config = world.host(HE2).config
+    assert config is not None and config["failover"] is True
+    [again] = planned()
+    await world.watch.disable(ADMIN, he.id)
+    await go(again)
+    assert planned() == []
+
+
 async def test_a_relay_that_is_gone_is_not_remembered(world: World) -> None:
     he = await world.relay("he2", HE2)
     await world.watch.enable(ADMIN, he.id)

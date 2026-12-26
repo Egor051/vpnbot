@@ -191,6 +191,11 @@ class TotpRepository:
             )
             return failures, False
 
+    async def set_failures(self, user_id: int, failures: int) -> None:
+        """The wrong codes in a row as both bots count them together (services/totp.py)."""
+        await self.db.conn.execute("UPDATE totp_credentials SET failed_attempts = ? WHERE telegram_user_id = ?", (failures, user_id))
+        await self.db.commit()
+
     async def lock(self, user_id: int, until: int) -> None:
         """No code is taken before *until*: the rescue bot closed both (services/totp.py)."""
         await self.db.conn.execute(
