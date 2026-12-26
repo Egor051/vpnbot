@@ -457,8 +457,32 @@ def test_a_code_the_main_bot_took_does_not_work_here_and_the_other_way_round(gua
     lab.get(lab.message(_code(lab)))
     assert lab.host.done == [f"rollback {BACKUP}"]
     capsys.readouterr()
-    lab.verb("status")
-    assert json.loads(capsys.readouterr().out)["steps"] == {str(BOSS): now + 1}
+    for step, free in ((now + 1, False), (now + 2, True), (now + 2, False)):
+        assert lab.verb(f"claim {BOSS} {step}") == 0
+        assert json.loads(capsys.readouterr().out) == {"ok": free}
+    lab.clock.go(30)
+    _ask_for_the_code(lab)
+    lab.get(lab.message(_code(lab)))
+    assert len(lab.host.done) == 1 and "Код не подошёл" in lab.api.last()[0], "the main bot took it a moment ago"
+
+
+def test_a_step_that_is_not_of_now_is_nobodys(guarded: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    now = int(guarded.clock.wall) // 30
+    for args in (f"{BOSS} {now + 100}", f"{BOSS} x", f"-1 {now}"):
+        assert guarded.verb(f"claim {args}") == 2
+    assert not guarded.mod.hp(guarded.mod.STEPS_FILE).exists()
+
+
+def test_a_code_that_cannot_be_written_down_starts_nothing(guarded: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    lab = guarded
+    _ask_for_the_code(lab)
+
+    def full(*_: object) -> bool:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(lab.mod, "claim_step", full)
+    lab.get(lab.message(_code(lab)))
+    assert lab.host.done == []
 
 
 def test_five_wrong_codes_close_the_rollback_also_after_a_restart(guarded: Lab) -> None:

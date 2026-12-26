@@ -12,6 +12,7 @@ is needed: the standard library and the system's python3 only.
               second factor is off), the base32 secret, or "" (on, but the secret is not known:
               then this admin cannot roll back — never the other way round)
   on | off    start with the server / stop and FORGET: the token, the list, the secrets
+  claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before
   status      one JSON line for the main bot; never the token, never a secret
   test ID     one message to this admin: does the link work
   forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
@@ -21,7 +22,7 @@ Nothing from Telegram ever becomes a command: the buttons stand for a fixed list
 
 FILES. /etc/vpn-bot/rescue (0700): bot.json (the token), admins.json, totp.json (the secrets) —
 0600 each. /var/lib/vpn-bot-rescue/state.json: the offset, what was told, the wrong codes, the
-rollback that runs. /run/vpn-bot-rescue/status.json: the last poll. /run/vpn-bot/heartbeat is
+rollback that runs; steps.json: the last code of each admin, the ONE list of both bots. /run/vpn-bot-rescue/status.json: the last poll. /run/vpn-bot/heartbeat is
 the main bot's: the CLOCK_BOOTTIME of its last beat, written only while its polling works.
 
 WHO. Only a superadmin, only in a private chat; anybody else gets no answer at all.
@@ -40,6 +41,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import dataclasses
+import fcntl
 import hashlib
 import hmac
 import html
@@ -74,6 +76,7 @@ BOT_FILE = f"{CONF_DIR}/bot.json"
 ADMINS_FILE = f"{CONF_DIR}/admins.json"
 TOTP_FILE = f"{CONF_DIR}/totp.json"
 STATE_FILE = "/var/lib/vpn-bot-rescue/state.json"
+STEPS_FILE = "/var/lib/vpn-bot-rescue/steps.json"
 STATUS_FILE = "/run/vpn-bot-rescue/status.json"
 ROLLBACK_LOG = "/var/lib/vpn-bot-rescue/rollback.log"
 HEARTBEAT = "/run/vpn-bot/heartbeat"
@@ -584,6 +587,22 @@ CAUSES: tuple[tuple[str, re.Pattern[str]], ...] = (
 class Cause:
     key: str
     detail: str = ""
+
+
+def claim_step(user: int, step: int) -> bool:
+    """*user*'s code of this time step is used up now. Both bots ask here before either of them does
+    anything: the same code entered in both at the same moment works in one."""
+    real = hp(STEPS_FILE)
+    real.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(real.with_suffix(".lock"), "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        known = read_private(STEPS_FILE)
+        steps = known if isinstance(known, dict) else {}
+        last = steps.get(str(user))
+        if isinstance(last, int) and step <= last:
+            return False
+        write_private(STEPS_FILE, {**steps, str(user): step})
+    return True
 
 
 def lock_held(path: str) -> bool:
@@ -1181,10 +1200,17 @@ class Rescue:
         tries = dict(self._tries(admin.id))
         secret = self._secret(admin.id)
         # A code is used up in both bots (the main one: services/rescue.py).
-        step = code_step(secret, text, time.time(), max(tries.get("step", 0), admin.step)) if secret else None
-        if step is not None:
+        step = code_step(secret, text, time.time(), admin.step) if secret else None
+        try:
+            taken = step is not None and claim_step(admin.id, step)
+        except OSError as exc:
+            log(f"{STEPS_FILE} was not written: {exc.strerror}")
             del self.codes[admin.id]
-            self._note(admin.id, {"step": step, "wrong": 0, "until": 0})
+            self.edit(admin, message, tr(lang, "rollback_no_state"), self.menu(admin))
+            return
+        if taken:
+            del self.codes[admin.id]
+            self._note(admin.id, {"wrong": 0, "until": 0})
             busy = self.busy()
             said = tr(lang, "busy", busy=tr(lang, f"busy_{busy}")) if busy else self.rollback(admin, backup, message)
             if said:
@@ -1381,7 +1407,7 @@ def switch(on: bool) -> int:
                 return 1
         return 0
     rc, out = run(["systemctl", "disable", "--now", RESCUE_UNIT], timeout=60)
-    for path in (BOT_FILE, TOTP_FILE, ADMINS_FILE, STATE_FILE, STATUS_FILE):
+    for path in (BOT_FILE, TOTP_FILE, ADMINS_FILE, STATE_FILE, STATUS_FILE, STEPS_FILE):
         hp(path).unlink(missing_ok=True)
     if rc != 0:
         print(f"vpn-bot-rescue: systemctl disable: {out.strip()[-200:]}", file=sys.stderr)
@@ -1399,11 +1425,17 @@ def status() -> int:
         "username": bot.get("username") if isinstance(bot, dict) else "",
         "enabled": facts.get("UnitFileState") == "enabled", "active": facts.get("ActiveState") == "active",
         "started": state.get("started") or [],
-        # Of the last code each superadmin entered here: the main bot takes it no more.
-        "steps": {user: tries["step"] for user, tries in (state.get("tries") or {}).items() if tries.get("step")},
         "polled_ago": max(0, int(boottime() - polled)) if isinstance(polled, (int, float)) and polled else None,
         "problem": str(said.get("problem") or ""),
     }))
+    return 0
+
+
+def claim(user: str, step: str) -> int:
+    """The main bot, before it takes a code: ``claim_step``. A step far from now is none of a code."""
+    if not re.fullmatch(r"[0-9]{1,15}", user) or not re.fullmatch(r"[0-9]{1,12}", step) or abs(int(step) - time.time() // 30) > 3:
+        raise Usage("not an id and a time step of now")
+    print(json.dumps({"ok": read_private(BOT_FILE) is None or claim_step(int(user), int(step))}))
     return 0
 
 
@@ -1450,7 +1482,9 @@ def main(argv: list[str]) -> int:
             return verbs[argv[0]]()
         if len(argv) == 2 and argv[0] in ("test", "forget"):
             return (test if argv[0] == "test" else forget)(argv[1])
-        raise Usage("run | configure | access | on | off | status | test ID | forget ID")
+        if len(argv) == 3 and argv[0] == "claim":
+            return claim(argv[1], argv[2])
+        raise Usage("run | configure | access | on | off | status | claim ID STEP | test ID | forget ID")
     except Usage as exc:
         print(f"vpn-bot-rescue: {exc}", file=sys.stderr)
         return 2

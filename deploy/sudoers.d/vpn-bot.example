@@ -134,13 +134,14 @@ Cmnd_Alias VPN_BOT_WIZARD = \
 
 # The rescue bot (docs/rescue-bot.md): the bot stores its token and the list of superadmins
 # (both on stdin, never in argv), switches it on and off and sends one test message. The
-# helper takes exactly these verbs; `run` belongs to its unit, `forget` to the root shell.
+# helper takes exactly these verbs (`claim`: a TOTP code is used up in both bots); `run` belongs to its unit, `forget` to the root shell.
 Cmnd_Alias VPN_BOT_RESCUE = \
     /usr/local/sbin/vpn-bot-rescue configure, \
     /usr/local/sbin/vpn-bot-rescue access, \
     /usr/local/sbin/vpn-bot-rescue on, \
     /usr/local/sbin/vpn-bot-rescue off, \
     /usr/local/sbin/vpn-bot-rescue status, \
+    /usr/local/sbin/vpn-bot-rescue claim *, \
     /usr/local/sbin/vpn-bot-rescue test *
 
 # The bot's TLS certificate (docs/certificate.md): the bot only READS its status —

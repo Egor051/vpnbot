@@ -21,7 +21,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -43,7 +43,7 @@ HELPER_PATH = Path("/usr/local/sbin/vpn-bot-rescue")
 META_OFFERED = "rescue_offered"
 SYNC_SECONDS = 30.0
 HELPER_TIMEOUT = 90.0
-USED_TIMEOUT = 10.0
+CLAIM_TIMEOUT = 10.0
 # A poll takes 25 s: no answer for this long is a rescue bot that does not work.
 SILENT_SECONDS = 120
 TOKEN_RE = re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,64}")
@@ -79,8 +79,6 @@ class RescueStatus:
     started: frozenset[int] = frozenset()
     polled_ago: int | None = None
     problem: str = ""
-    # {superadmin: the time step of the last code entered there}.
-    steps: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def state(self) -> str:
@@ -103,12 +101,11 @@ def parse_status(raw: str) -> RescueStatus:
         data = None
     if not isinstance(data, dict):
         raise RescueError("the rescue helper's status is not JSON", key="rescue_err_helper")
-    started, ago, steps = data.get("started"), data.get("polled_ago"), data.get("steps")
+    started, ago = data.get("started"), data.get("polled_ago")
     return RescueStatus(
         configured=data.get("configured") is True, username=str(data.get("username") or ""), enabled=data.get("enabled") is True,
         active=data.get("active") is True, started=frozenset(i for i in started if isinstance(i, int)) if isinstance(started, list) else frozenset(),
-        polled_ago=ago if isinstance(ago, int) else None, problem=str(data.get("problem") or ""),
-        steps={int(user): step for user, step in steps.items() if user.isdigit() and isinstance(step, int)} if isinstance(steps, dict) else {})
+        polled_ago=ago if isinstance(ago, int) else None, problem=str(data.get("problem") or ""))
 
 
 class RescueService:
@@ -143,7 +140,8 @@ class RescueService:
         self._helper = helper
         self._lock = asyncio.Lock()
         self._changed = asyncio.Event()
-        self._configured = False
+        # None: nobody has looked yet.
+        self._configured: bool | None = None
         self._sent = ""
 
     # ---------------------------------------------------------------- the helper
@@ -229,16 +227,18 @@ class RescueService:
         return json.dumps({"admins": [{"id": i, "lang": await self.language(i) or "ru", "totp": secrets.get(i, ""), "step": steps.get(i, 0)}
                                       for i in ids]}, sort_keys=True)
 
-    async def used_step(self, user_id: int) -> int:
-        """The time step of the last code *user_id* entered in the rescue bot (0: none, or not known):
-        a code works once in the two bots together (services/totp.py)."""
-        if not self._configured:
-            return 0
+    async def claim_step(self, user_id: int, step: int) -> bool:
+        """Before a code is taken here: it works once in the two bots together (services/totp.py). The
+        helper keeps the one list of both, so the same code at the same moment works in one of them.
+        False: the rescue bot took it. A helper that does not answer does not lock the main bot."""
+        if self._configured is False or not self.installed():
+            return True
         try:
-            return (await asyncio.wait_for(self.status(), USED_TIMEOUT)).steps.get(user_id, 0)
-        except (RescueError, OSError, TimeoutError):
+            answer = json.loads(await asyncio.wait_for(self._call("claim", str(user_id), str(step)), CLAIM_TIMEOUT))
+        except (RescueError, OSError, TimeoutError, ValueError):
             logger.warning("Whether the rescue bot took this code already is not known", exc_info=True)
-            return 0
+            return True
+        return not (isinstance(answer, dict) and answer.get("ok") is False)
 
     async def _send_access(self) -> None:
         access = await self._access()

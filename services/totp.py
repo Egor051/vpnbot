@@ -171,8 +171,8 @@ class TotpService:
     ) -> None:
         # Told when somebody's second factor went on or off (the rescue bot asks for it too).
         self.changed = changed
-        # The time step of the last code the user entered in the rescue bot (services/rescue.py).
-        self.used_elsewhere: Callable[[int], Awaitable[int]] | None = None
+        # The code of a time step is this user's: False when the rescue bot took it (services/rescue.py).
+        self.claim_step: Callable[[int, int], Awaitable[bool]] | None = None
         self.repo = repo
         self.audit = audit
         self.clock = clock
@@ -309,7 +309,7 @@ class TotpService:
             if otp.normalize_code(code) is not None:
                 key = await self._decrypt(cred.secret_enc)
                 step = otp.verify(key, code, self._now(), last_step=cred.last_used_step)
-                if step is not None and self.used_elsewhere is not None and step <= await self.used_elsewhere(user_id):
+                if step is not None and self.claim_step is not None and not await self.claim_step(user_id, step):
                     step = None
                 if step is not None:
                     await self.repo.record_success(user_id, step)
