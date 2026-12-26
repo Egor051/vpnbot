@@ -93,7 +93,7 @@ async def _grace(ui: Any) -> None:
 def test_the_mode_is_dangerous_and_in_the_wizard() -> None:
     assert {"wizard_domain", "domain_finish", "domain_notice"} <= set(DANGEROUS_ACTIONS)
     assert "dom:menu" in _callbacks(menu_keyboard(active=None, daily=False))
-    run = SimpleNamespace(id=5, mode="domain")
+    run = SimpleNamespace(id=5, mode="domain", state="succeeded")
     assert "dom:menu" in _callbacks(final_keyboard(run))  # type: ignore[arg-type]
 
 

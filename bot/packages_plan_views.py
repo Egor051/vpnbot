@@ -15,7 +15,7 @@ from i18n import t
 from models.dto import Relay
 from services.package_labels import ICONS, MAX_OWN, RISKS, Package, consequence
 from services.packages import HostPackages, UpgradePlan
-from services.service_text import DETAILS_OPEN, say
+from services.service_text import DETAILS_OPEN, packages_unfinished, say
 from utils.formatting import h
 
 # A page of packages: by its length (Telegram's 4096 for the whole message), and not endless.
@@ -121,6 +121,8 @@ def plan_keyboard(plan: UpgradePlan) -> InlineKeyboardMarkup:
     rows = []
     if plan.count and not plan.blocks:
         rows.append(_row(t("btn_packages_install"), f"pkg:ok:{plan.relay_id}:{plan.scope}"))
+    elif packages_unfinished(*plan.blocks):
+        rows.append(_row(t("btn_packages_repair"), f"pkg:fix:{plan.relay_id}:{plan.scope}"))
     rows.append(_row(t("btn_packages_open_host", name=plan.relay), f"pkg:h:{plan.relay_id}"))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))
     return InlineKeyboardMarkup(inline_keyboard=rows)

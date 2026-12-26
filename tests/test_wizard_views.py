@@ -299,3 +299,21 @@ def test_the_update_plan_before_the_run_is_one_screen_with_one_confirmation() ->
 def test_the_result_has_its_log_and_back() -> None:
     _, final_kb = run_view(run(mode="update", state="failed", active=False), StatusSnapshot())
     assert [b.callback_data for r in final_kb.inline_keyboard for b in r] == ["wiz:log:3", "wiz:menu"]
+
+
+HALF_DONE = "dpkg reports packages not installed or configured (libssl3) — press «🩹 Доделать» first («📦 Пакеты ОС»)"
+
+
+@pytest.mark.parametrize(("over", "said", "expected"), [
+    pytest.param({"mode": "reboot"}, HALF_DONE, "pkg:fix:main:security", id="a_reboot_refused_over_it"),
+    pytest.param({"mode": "packages", "phase": "plan", "params": {"scope": "all"}}, HALF_DONE, "pkg:fix:main:all", id="a_plan_refused"),
+    pytest.param({"mode": "packages", "params": {"scope": "green"}}, "", "pkg:fix:main:green", id="an_upgrade_that_failed"),
+    pytest.param({"mode": "packages", "state": "succeeded", "params": {"scope": "all"}}, "", None, id="nothing_to_finish"),
+    pytest.param({"mode": "packages", "params": {"owner": "bot"}}, "", None, id="who_installs_security"),
+    pytest.param({"mode": "update"}, "tests failed", None, id="another_reason"),
+])
+def test_a_run_stopped_by_half_done_packages_offers_to_finish_them(over: dict[str, Any], said: str, expected: str | None) -> None:
+    items = [Item("red", "dpkg", ServiceText(said, "dpkg_reports_packages_not_installed_configur", {"out": "libssl3"}))] if said else []
+    _, markup = run_view(run(**{"state": "failed", "active": False, **over}), StatusSnapshot(items=items))
+    fixes = [b.callback_data for r in markup.inline_keyboard for b in r if (b.callback_data or "").startswith("pkg:fix:")]
+    assert fixes == ([expected] if expected else [])

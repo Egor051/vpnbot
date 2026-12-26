@@ -14,11 +14,11 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from bot import packages_security_views as security_views
 from bot.packages_plan_views import package_text, risks_text, scope_rows
 from bot.packages_views import blocked_text, reasons_text, report_keyboard, report_text, skip_reasons, window_text
-from bot.wizard_views import items_block
+from bot.wizard_views import items_block, repair_rows
 from i18n import t
 from services.notices import with_ok
 from services.package_security import BOT
-from services.packages import ALL_SCOPES, PackagesSettings
+from services.packages import PackagesSettings
 from services.packages_notices import DIGEST_HOUR, LEVELS, DigestHost, PackagesDigest, PackagesEvent, PackagesNotice, Told
 from services.service_text import say
 from utils.display_time import when, zone_label
@@ -157,12 +157,8 @@ def _event_rows(event: PackagesEvent) -> list[list[InlineKeyboardButton]]:
         return list(markup.inline_keyboard) if markup is not None else []
     if event.main is None or event.kind == "security_moved":
         return [_row(t("btn_packages_security_open"), "pkg:sec")]
-    run, _snap = event.main
-    rows = []
-    if event.kind == "failed" and run.phase == "execute" and run.params.get("owner", "none") == "none":
-        scope = run.params.get("scope")
-        rows.append(_row(t("btn_packages_repair"), f"pkg:fix:main:{scope if scope in ALL_SCOPES else 'security'}"))
-    return [*rows, _row(t("btn_wizard_log"), f"wiz:log:{run.id}"), _row(t("btn_packages_open"), "pkg:h:main")]
+    run, snap = event.main
+    return [*repair_rows(run, snap), _row(t("btn_wizard_log"), f"wiz:log:{run.id}"), _row(t("btn_packages_open"), "pkg:h:main")]
 
 
 # ── «🔔 Уведомления» ─────────────────────────────────────────────────────────

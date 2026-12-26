@@ -24,6 +24,7 @@ from test_admin_wizard_handlers import Callback, FakeTotp, FakeWizard, Users, fs
 from test_packages_service import ADMIN, CHECK, World, managed, run_status, summary
 
 from bot import packages_notice_views as nv
+from bot import packages_plan_views as ppv
 from bot import packages_views as pv
 from bot.fsm.states import TotpStates
 from bot.handlers import admin_packages, common
@@ -33,9 +34,11 @@ from services.packages import (
     TRACK_KIND,
     HostPackages,
     PackagesSettings,
+    UpgradePlan,
     main_packages,
 )
 from services.packages_notices import PackagesNotice, RelayRunReport
+from services.service_text import DETAILS_OPEN, ServiceText, say
 from services.tracked_ops import TrackedOp
 
 pytestmark = pytest.mark.timeout(30)
@@ -86,6 +89,35 @@ def test_the_host_keyboard() -> None:
     assert data[:2] == ["pkg:chk:3", "pkg:fix:3:all"] and t("packages_repair_line") in pv.host_text(broken, "ru3")
 
 
+INTERRUPTED = "E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem."
+HALF_DONE = ServiceText("dpkg reports packages not installed or configured (libssl3) — press «🩹 Доделать» first («📦 Пакеты ОС»)",
+                        "dpkg_reports_packages_not_installed_configur", {"out": "libssl3"})
+
+
+@pytest.mark.parametrize(("lang", "button"), [("ru", "«🩹 Доделать»"), ("en", "«🩹 Finish it»")])
+def test_a_half_done_dpkg_is_answered_with_the_button_that_finishes_it(lang: str, button: str) -> None:
+    """The text names «🩹 Доделать», never a command, and the button is under it."""
+    plan = UpgradePlan(3, "ru3", "all", packages=(), count=2, blocks=(HALF_DONE,))
+    silent = replace(pv_host(3), error=INTERRUPTED)
+    with use_locale(lang):
+        # apt's own words are retold in Russian only; the button is there in both.
+        for text in (say(HALF_DONE), ppv.plan_text(plan, checked=""), *([say(INTERRUPTED)] if lang == "ru" else [])):
+            assert button in text.split(DETAILS_OPEN)[0] and "--configure" not in text.split(DETAILS_OPEN)[0]
+    data = [b.callback_data for row in ppv.plan_keyboard(plan).inline_keyboard for b in row]
+    assert data == ["pkg:fix:3:all", "pkg:h:3", "pkg:menu"]
+    assert "pkg:fix:3:security" in [b.callback_data for row in pv.host_keyboard(silent, "3").inline_keyboard for b in row]
+    older = replace(plan, blocks=("dpkg reports packages not installed or configured (libssl3) — `dpkg --configure -a` first",))
+    assert ppv.plan_keyboard(older).inline_keyboard[0][0].callback_data == "pkg:fix:3:all", "an agent before this text"
+    other = replace(plan, blocks=("no space left on device",))
+    assert [b.callback_data for row in ppv.plan_keyboard(other).inline_keyboard for b in row] == ["pkg:h:3", "pkg:menu"]
+
+
+def test_a_relay_without_traffic_leads_to_its_page() -> None:
+    markup = pv.report_keyboard(report("traffic", remaining=1))
+    assert markup is not None and markup.inline_keyboard[0][0].callback_data == "admin:relay:3"
+    assert f"«{t('btn_relay_page')}»" in pv.report_text(report("traffic", remaining=1))
+
+
 def test_the_menu_says_how_old_each_check_is() -> None:
     now = int(time.time())
     main = replace(host(), checked_at=now - 5 * 60)
@@ -109,6 +141,7 @@ def test_a_skipped_reboot_notice_offers_to_finish() -> None:
     pytest.param({"kind": "done", "run": {"state": "failed", "reason": "unit"}}, True, id="killed"),
     pytest.param({"kind": "refused", "reason": "dpkg_audit"}, True, id="half_configured"),
     pytest.param({"kind": "done", "run": {"state": "failed", "reason": "disk"}}, False, id="no_space"),
+    pytest.param({"kind": "refused", "reason": "failed", "error": INTERRUPTED}, True, id="dpkg_said_so"),
     pytest.param({"kind": "done", "run": {"state": "ok"}}, False, id="ok"),
 ])
 def test_the_report_offers_to_finish_only_what_can_be(over: dict[str, Any], offers: bool) -> None:

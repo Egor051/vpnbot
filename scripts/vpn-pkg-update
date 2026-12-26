@@ -1175,7 +1175,7 @@ def preflight(host: Host, *, kernel: bool) -> list[dict[str, str]]:
         items.append({"level": "green", "key": "dpkg_audit", "text": phrase("dpkg_every_package_installed_configured", "dpkg: every package is installed and configured")})
     else:
         items.append({"level": "red", "key": "dpkg_audit",
-                      "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first",
+                      "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — press «🩹 Доделать» first («📦 Пакеты ОС»)",
                                      out=tail(out, 2) or phrase("exit_3", "exit {rc}", rc=rc))})
     for which, minimum, needed in (("/", DISK_MIN_ROOT, True), (BOOT, DISK_MIN_BOOT, kernel)):
         if not needed:
@@ -1753,7 +1753,7 @@ def reboot_guard(host: Host) -> list[dict[str, str]]:
                                                                  step=step)})
         rc, out = host.run(["dpkg", "--audit"], timeout=120)
         if rc not in (0, 127) or (rc == 0 and out.strip()):
-            reasons.append({"key": "dpkg_audit", "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — `dpkg --configure -a` first",
+            reasons.append({"key": "dpkg_audit", "text": phrase("dpkg_reports_packages_not_installed_configur", "dpkg reports packages not installed or configured ({out}) — press «🩹 Доделать» first («📦 Пакеты ОС»)",
                                                                 out=tail(out, 2) or phrase("exit_3", "exit {rc}", rc=rc))})
     if not reasons:
         # Asked now, not read from the last report: dkms may have built the module since.
