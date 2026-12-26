@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (both logs, without secrets), «🔄 Перезапустить бота», «↩️ Откатить версию» (the TOTP code when it is on). Off after
   the deploy; the bot offers it once. Connect it under «🛠 Обслуживание → 🛟 Бот-спасатель». It is part of the full
   backup, of «🚨 Компрометация», of the self-check, and `vpn-bot-totp-reset` knows it.
+  The buttons that change something are signed for one superadmin, one message and five minutes: a forged one does nothing.
 - **A rollback of the version repairs the bot's libraries**: a `.venv` that is gone or damaged is built anew instead of
   stopping the rollback.
 

@@ -5185,6 +5185,11 @@ STRINGS: dict[str, str] = {
     "rescue_off_done": "✅ The rescue bot is off, its token is gone from the server. The bot itself can be deleted at @BotFather.",
     "rescue_offer": "🛟 <b>New: a rescue bot</b>\n\nWhen the main bot breaks, a second bot writes about it by itself, shows the cause and can restart the main one "
                     "or bring an earlier version back. It is off now, connecting it takes a couple of minutes.",
+    "rescue_codes_silent": "⚠️ <b>The rescue bot's program did not answer</b>\n\nThe main bot asked it about a TOTP code, got nothing, and checked the code by "
+                           "itself. The main bot and the VPN work, codes are taken.\n\nWhile the program does not answer, the same code can still work "
+                           "in the rescue bot for up to a minute and a half, each bot counts wrong codes on its own, and when TOTP was switched on just "
+                           "now, a rollback in the rescue bot may go without a code.\n\nPress «🛟 Rescue bot»: it shows whether the program answers now and what to do. "
+                           "I will not write about this failure again.",
     "rescue_err_missing": "The rescue bot's program is not on this server yet. An update brings it: «🛡 Admin panel → 🧙 Setup wizard → ⬆️ Update the bot».",
     "rescue_err_helper": "The server did not carry out the rescue bot's command. The main bot works. Try again; "
                          "«🛡 Admin panel → 🧙 Setup wizard → 📦 Diagnostic dump» shows the cause.",

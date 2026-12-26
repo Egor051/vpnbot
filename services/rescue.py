@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 # Installed from scripts/vpn-bot-rescue by deploy.sh (OUT_OF_REPO_HELPERS, required).
 HELPER_PATH = Path("/usr/local/sbin/vpn-bot-rescue")
 META_OFFERED = "rescue_offered"
+META_SILENT = "rescue_codes_silent"
 SYNC_SECONDS = 30.0
 HELPER_TIMEOUT = 90.0
 CLAIM_TIMEOUT = 10.0
@@ -148,6 +149,8 @@ class RescueService:
         # None: nobody has looked yet.
         self._configured: bool | None = None
         self._sent = ""
+        # The shared list of codes: True, it did not answer; False, it did; None, nothing new to tell.
+        self._silent: bool | None = None
 
     # ---------------------------------------------------------------- the helper
     async def _call(self, *args: str, stdin: str | None = None, secret: str = "") -> str:
@@ -226,10 +229,11 @@ class RescueService:
         """A superadmin, a language or a second factor changed: tell the rescue bot now."""
         self._changed.set()
 
-    async def _access(self) -> str:
+    async def _access(self, closed: AbstractSet[int] = frozenset()) -> str:
+        """*closed*: their second factor is on, whatever is stored, and the secret is not known yet."""
         ids = sorted(self.admin_ids)
         secrets, steps = await self.totp.secrets_of(frozenset(ids)), await self.totp.used_steps(frozenset(ids))
-        return json.dumps({"admins": [{"id": i, "lang": await self.language(i) or "ru", "totp": secrets.get(i, ""), "step": steps.get(i, 0)}
+        return json.dumps({"admins": [{"id": i, "lang": await self.language(i) or "ru", "totp": "" if i in closed else secrets.get(i, ""), "step": steps.get(i, 0)}
                                       for i in ids]}, sort_keys=True)
 
     async def claim_step(self, user_id: int, step: int) -> tuple[bool, int]:
@@ -245,19 +249,53 @@ class RescueService:
         answer = await self._ask("wrong", str(user_id))
         return _number(answer, "wrong"), _number(answer, "until"), answer.get("new") is True
 
+    async def second_factor_on(self, user_id: int) -> None:
+        """Before it is stored here (services/totp.py): the rescue bot does not roll back for this
+        superadmin until :meth:`sync` brings the secret. No answer: they are told, like of a code."""
+        if self._configured is False or (self._configured is None and not self.installed()):
+            return
+        try:
+            async with asyncio.timeout(CLAIM_TIMEOUT), self._lock:
+                if (await self.status()).configured:
+                    await self._send_access(frozenset((user_id,)))
+        except (RescueError, OSError, TimeoutError):
+            logger.warning("The rescue bot was not told that %s has a second factor now", user_id, exc_info=True)
+            self._silent = True
+            self.poke()
+
     async def _ask(self, *args: str) -> dict[str, Any]:
-        """{} when there is no rescue bot. Or no answer: a helper that is broken does not lock the main bot."""
-        if self._configured is False or not self.installed():
+        """{} when there is no rescue bot. Or no answer: a helper that is broken does not lock the main
+        bot, and the superadmins are told (:meth:`tell_silent`)."""
+        if self._configured is False or (self._configured is None and not self.installed()):
             return {}
         try:
             answer = json.loads(await asyncio.wait_for(self._call(*args), CLAIM_TIMEOUT))
+            if not isinstance(answer, dict):
+                raise ValueError("not an object")
         except (RescueError, OSError, TimeoutError, ValueError):
             logger.warning("The list of codes shared with the rescue bot did not answer", exc_info=True)
+            self._silent = True
+            self.poke()
             return {}
-        return answer if isinstance(answer, dict) else {}
+        if self._silent is None:   # a failure that is not told yet stays one
+            self._silent = False
+        return answer
 
-    async def _send_access(self) -> None:
-        access = await self._access()
+    async def tell_silent(self) -> None:
+        """The shared list did not answer: said once, and again only after it has answered in between."""
+        silent, bot = self._silent, self.bot
+        if silent is None or bot is None:
+            return
+        told = await self.store.get_meta(META_SILENT) == "1"
+        if silent and not told:
+            await deliver_to_admins(bot, self.admin_ids, t("rescue_codes_silent"), InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=t("btn_rescue"), callback_data="rsc:menu")]]))
+        if silent != told:
+            await self.store.set_meta(META_SILENT, "1" if silent else "")
+        self._silent = None
+
+    async def _send_access(self, closed: AbstractSet[int] = frozenset()) -> None:
+        access = await self._access(closed)
         await self._call("access", stdin=access)
         self._sent = access
 
@@ -293,6 +331,10 @@ class RescueService:
         begun = False
         while True:
             self._changed.clear()
+            try:
+                await self.tell_silent()   # first: the same broken helper stops the rest of the pass
+            except Exception:
+                logger.warning("Nobody was told that the shared list of codes does not answer", exc_info=True)
             try:
                 if not begun:
                     await self.begin()

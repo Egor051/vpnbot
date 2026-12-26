@@ -32,7 +32,13 @@ WHO. Only a superadmin, only in a private chat; anybody else gets no answer at a
 WHAT CHANGES SOMETHING (a restart, a rollback) has a confirmation whose button lives for
 BUTTON_SECONDS: an update that waited while this process was down does nothing afterwards. The
 offset is saved BEFORE an update is handled: a crash never repeats one. While a deploy, a
-rollback, a run of the setup wizard or a reboot goes, both are refused with what goes.
+rollback, a run of the setup wizard or a reboot goes, both are refused with what goes; a restart
+holds the locks of the deploy and the wizard until it is over.
+
+THE BUTTONS of these two are signed (HMAC-SHA256) for the admin, the message and the moment. A
+relay that watches this server (scripts/vpn-relay-watch) has the token, so it could write a message
+with any button in it; the key is in the memory of this process alone, and a press of a button
+without its signature does nothing.
 
 THE ALERT. No beat for DOWN_SECONDS while nothing of that list goes and this process itself
 reaches Telegram: one message with the cause and the buttons, and one when the bot is back.
@@ -64,7 +70,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -111,6 +117,9 @@ MAX_LOCKS_BYTES = 1024 * 1024   # some ten thousand locks; a server of the bot h
 MAX_ADMINS = 100
 MAX_LISTED = 8
 MAX_TEXT = 3800
+HOSTNS_ENV = "VPN_BOT_RESCUE_HOSTNS"
+# The verbs of the main bot that write below /etc and /var/lib.
+WRITING_VERBS = ("configure", "access", "on", "off", "claim", "wrong", "forget")
 
 TOKEN_RE = re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,64}")
 ARCHIVE_RE = re.compile(r"backup-[0-9a-f]{7,40}-[0-9]{8}T[0-9]{6}\.tar\.gz")
@@ -241,6 +250,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "rollback_ok_silent": "🟡 <b>Версия {version} возвращена, но бот пока не отвечает.</b>\n\n{cause}",
         "rollback_failed": "🔴 <b>Откат не удался.</b> Сервер вернулся к версии, которая была до него, или на ней и остался.\n\n{cause}",
         "expired": "Кнопка устарела. Нажмите нужную команду заново.",
+        "foreign": "Эта кнопка не от меня или осталась до моего перезапуска. Ничего не сделано. Откройте меню заново: /start",
         "busy": "Сейчас идёт другая работа: {busy}. Дождитесь её конца и нажмите ещё раз. Смотреть «📊 Статус» и «📄 Лог» можно и сейчас.",
         "busy_deploy": "обновление или откат",
         "busy_wizard": "работа мастера настройки",
@@ -338,6 +348,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "rollback_ok_silent": "🟡 <b>Version {version} is back, but the bot does not answer yet.</b>\n\n{cause}",
         "rollback_failed": "🔴 <b>The rollback failed.</b> The server went back to the version it had before, or stayed on it.\n\n{cause}",
         "expired": "This button is too old. Press the command again.",
+        "foreign": "This button is not mine, or it is from before my restart. Nothing was done. Open the menu again: /start",
         "busy": "Something else goes on now: {busy}. Wait until it ends and press again. «📊 Status» and «📄 Log» work meanwhile.",
         "busy_deploy": "an update or a rollback",
         "busy_wizard": "a run of the setup wizard",
@@ -668,6 +679,28 @@ def lock_held(path: str) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def maintenance() -> Iterator[bool]:
+    """The locks of the deploy and of the wizard are held here: neither begins in the middle of what
+    is done meanwhile. False: one of them is taken, something goes already."""
+    held: list[int] = []
+    free = True
+    try:
+        for path in (WIZARD_LOCK, DEPLOY_LOCK):   # in the order the wizard takes them
+            try:
+                held.append(os.open(hp(path), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+                fcntl.flock(held[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                free = False
+                break
+            except OSError as exc:   # a full /run is no reason to leave the bot down
+                log(f"{path}: not locked ({exc.strerror})")
+        yield free
+    finally:
+        for fd in held:
+            os.close(fd)
+
+
 def unit_facts(unit: str, *names: str) -> dict[str, str]:
     _, out = run(["systemctl", "show", *(f"--property={name}" for name in names), "--", unit])
     return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
@@ -692,15 +725,16 @@ class Host:
         ran = time.clock_gettime(time.CLOCK_MONOTONIC) - int(since) / 1_000_000
         return boottime() if ran >= OLD_VERSION_SETTLED else None
 
-    def busy(self) -> str:
-        """What goes on now that explains a silent bot and forbids another change; "" nothing."""
+    def busy(self, *, locks: bool = True) -> str:
+        """What goes on now that explains a silent bot and forbids another change; "" nothing.
+        Without *locks*: this process holds them itself."""
         for unit in (DEPLOY_UNIT, ROLLBACK_UNIT):
             if unit_facts(unit, "ActiveState").get("ActiveState") in ("active", "activating", "deactivating"):
                 return "deploy"
-        if lock_held(DEPLOY_LOCK):
+        if locks and lock_held(DEPLOY_LOCK):
             return "deploy"
         _, units = run(["systemctl", "list-units", "--no-legend", "--plain", "--state=active,activating,deactivating", "vpn-bot-wizard-*.service"])
-        if "vpn-bot-wizard-" in units or lock_held(WIZARD_LOCK):
+        if "vpn-bot-wizard-" in units or (locks and lock_held(WIZARD_LOCK)):
             return "wizard"
         _, state = run(["systemctl", "is-system-running"])
         if state.strip() == "stopping" or (state.strip() in ("starting", "initializing") and boottime() < BOOT_SECONDS):
@@ -789,10 +823,15 @@ class Host:
         text = f"=== journalctl -u {BOT_UNIT} ===\n{journal}\n\n=== {own} ===\n{tail_of(hp(str(own)), MAX_LOG_BYTES)}"
         return redact(text, self.secrets()).encode()
 
-    def restart(self) -> bool:
-        """Back when the old process is gone (up to 90 s) and the new one has begun."""
-        run(["systemctl", "reset-failed", "--", BOT_UNIT])
-        return run(["systemctl", "restart", "--", BOT_UNIT], timeout=180)[0] == 0
+    def restart(self) -> bool | None:
+        """Back when the old process is gone (up to 90 s) and the new one has begun. None: something
+        began since the button was pressed — a deploy stops the bot on purpose, and is looked for
+        again with its lock in hand."""
+        with maintenance() as free:
+            if not free or self.busy(locks=False):
+                return None
+            run(["systemctl", "reset-failed", "--", BOT_UNIT])
+            return run(["systemctl", "restart", "--", BOT_UNIT], timeout=180)[0] == 0
 
     def backups(self) -> list[dict[str, str]] | None:
         """What can be rolled back to (deploy.sh ROLLBACK_LIST=1), in a unit of its own: this one
@@ -882,9 +921,16 @@ def backup_key(backup: dict[str, str]) -> str:
     return hashlib.sha256("|".join(backup.get(part, "") for part in ("name", "db", "sha")).encode()).hexdigest()[:12]
 
 
+def _signed(data: str) -> bool:
+    """A button that leads to a change; `rs` and `rb` themselves only ask."""
+    return data.startswith(("rs:", "rb:"))
+
+
 class Rescue:
     def __init__(self, api: Api, host: Host) -> None:
         self.api, self.host = api, host
+        # What the buttons are signed with. Never on the disk: no backup and no relay has it.
+        self.key = os.urandom(32)
         self.admins = load_admins()
         self.conf = read_private(BOT_FILE)
         # Another bot counts its updates from its own number and was started by nobody yet.
@@ -942,8 +988,24 @@ class Rescue:
             write_private(STATUS_FILE, {"bot": bot_id(self.conf), "polled": self.online_at, "problem": self.problem})
 
     # ---------------------------------------------------------------- telegram
-    def _markup(self, rows: Keyboard) -> dict[str, Any]:
-        return {"inline_keyboard": [[{"text": text, "callback_data": data} for text, data in row] for row in rows]}
+    def _mark(self, verb: str, admin: int, message: int, at: int) -> str:
+        """22 characters, 128 bits: with the longest verb the data has 52 bytes of Telegram's 64."""
+        said = f"{verb}|{admin}|{message}|{at}".encode()
+        return base64.urlsafe_b64encode(hmac.new(self.key, said, hashlib.sha256).digest()[:16]).decode().rstrip("=")
+
+    def _genuine(self, data: str, admin: int, message: int) -> tuple[str, int] | None:
+        """The verb of a signed button and when it was shown; None: not one of ours in this message."""
+        verb, at, mark = [*data.rsplit(":", 2), "", ""][:3]
+        if not re.fullmatch(r"[0-9]{1,12}", at) or not mark.isascii():
+            return None
+        return (verb, int(at)) if hmac.compare_digest(mark, self._mark(verb, admin, message, int(at))) else None
+
+    def _markup(self, rows: Keyboard, admin: Admin, message: int) -> dict[str, Any]:
+        """The buttons for this admin's *message*; 0, not sent yet: without those that need its number."""
+        at = int(time.time())
+        shown = [[{"text": text, "callback_data": f"{data}:{at}:{self._mark(data, admin.id, message, at)}" if _signed(data) else data}
+                  for text, data in row if message or not _signed(data)] for row in rows]
+        return {"inline_keyboard": [row for row in shown if row]}
 
     def menu(self, admin: Admin, *, ok: bool = False) -> Keyboard:
         lang = admin.lang
@@ -954,17 +1016,20 @@ class Rescue:
         """The id of the message, 0: it did not get there."""
         try:
             sent = self.api.call("sendMessage", chat_id=admin.id, text=text[:MAX_TEXT], parse_mode="HTML",
-                                 link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows))
+                                 link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows, admin, 0))
         except (ApiError, NetError) as exc:
             log(f"a message to {admin.id} was not sent: {exc}")
             return 0
-        return int(sent.get("message_id") or 0) if isinstance(sent, dict) else 0
+        message = int(sent.get("message_id") or 0) if isinstance(sent, dict) else 0
+        if message and any(_signed(data) for row in rows for _, data in row):
+            self.quiet("editMessageReplyMarkup", chat_id=admin.id, message_id=message, reply_markup=self._markup(rows, admin, message))
+        return message
 
     def edit(self, admin: Admin, message: int, text: str, rows: Keyboard) -> None:
         """The message says *text* now; a new one when it cannot be changed any more."""
         try:
             self.api.call("editMessageText", chat_id=admin.id, message_id=message, text=text[:MAX_TEXT], parse_mode="HTML",
-                          link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows))
+                          link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows, admin, message))
         except ApiError as exc:
             if "not modified" not in exc.description:
                 self.send(admin, text, rows)
@@ -1045,7 +1110,14 @@ class Rescue:
     # ---------------------------------------------------------------- buttons
     def press(self, admin: Admin, data: str, message: int) -> str:
         """What the press does; a text for the pop-up, "" none."""
-        what, _, arg = data.partition(":")
+        verb, at = data, 0
+        if _signed(data):
+            genuine = self._genuine(data, admin.id, message)
+            if genuine is None:
+                log(f"{admin.id} pressed a button that this process did not put there: nothing is done")
+                return tr(admin.lang, "foreign")
+            verb, at = genuine
+        what, _, arg = verb.partition(":")
         if what != "rb":
             self.codes.pop(admin.id, None)
         if what == "ok":
@@ -1057,13 +1129,12 @@ class Rescue:
         elif what == "log":
             return self.work(admin, "log", lambda: self.send_log(admin))
         elif what in ("rs", "rb"):
-            return self._change(admin, what, arg, message)
+            return self._change(admin, what, arg, message, at)
         return ""
 
-    def _change(self, admin: Admin, what: str, arg: str, message: int) -> str:
-        """The two that change something. Their second step carries the time it was shown at."""
-        verb, _, stamp = arg.partition(":")
-        if verb and not (stamp.isdigit() and 0 <= time.time() - int(stamp) <= BUTTON_SECONDS):
+    def _change(self, admin: Admin, what: str, verb: str, message: int, at: int) -> str:
+        """The two that change something. *at*: when the button of their second step was shown."""
+        if verb and not 0 <= time.time() - at <= BUTTON_SECONDS:
             self.edit(admin, message, tr(admin.lang, "menu"), self.menu(admin))
             return tr(admin.lang, "expired")
         busy = self.busy()
@@ -1072,7 +1143,7 @@ class Rescue:
         cancel = [(tr(admin.lang, "btn_cancel"), "menu")]
         if what == "rs" and not verb:
             self.edit(admin, message, tr(admin.lang, "restart_ask"),
-                      [[(tr(admin.lang, "btn_restart_yes"), f"rs:yes:{int(time.time())}")], cancel])
+                      [[(tr(admin.lang, "btn_restart_yes"), "rs:yes")], cancel])
         elif what == "rs":
             return self.work(admin, "restart", lambda: self.restart(admin, message))
         elif not verb:
@@ -1154,7 +1225,10 @@ class Rescue:
         self.edit(admin, message, tr(admin.lang, "restart_working"), [])
         log(f"superadmin {admin.id} restarts {BOT_UNIT}")
         started = self.host.restart()
-        if started and self.wait_for_beat(boottime()):
+        if started is None:
+            busy = tr(admin.lang, f"busy_{self.host.busy() or 'deploy'}")
+            self.edit(admin, message, tr(admin.lang, "busy", busy=busy), self.menu(admin))
+        elif started and self.wait_for_beat(boottime()):
             self.edit(admin, message, tr(admin.lang, "restart_ok"), self.menu(admin, ok=True))
         else:
             self.edit(admin, message, tr(admin.lang, "restart_failed", cause=self.cause_text(admin.lang, self.host.cause())), self.menu(admin))
@@ -1179,9 +1253,8 @@ class Rescue:
             return
         for backup in found:
             backup["version"] = self.host.describe(backup.get("sha", ""))
-        now = int(time.time())
         self.choices[admin.id] = {backup_key(b): b for b in found}
-        rows = [[(f"{'🟢' if b['db'] == 'keep' else '⚠️'} {b['version']} · {self.when(b)}"[:60], f"rb:{backup_key(b)}:{now}")] for b in found]
+        rows = [[(f"{'🟢' if b['db'] == 'keep' else '⚠️'} {b['version']} · {self.when(b)}"[:60], f"rb:{backup_key(b)}")] for b in found]
         self.edit(admin, message, tr(lang, "rollback_list"), [*rows, [(tr(lang, "btn_menu"), "menu")]])
 
     @staticmethod
@@ -1201,7 +1274,7 @@ class Rescue:
         if verb == key:
             db = tr(lang, f"rollback_db_{backup['db']}", when=self.when(backup))
             self.edit(admin, message, tr(lang, "rollback_ask", version=html.escape(backup["version"]), when=self.when(backup), db=db),
-                      [[(tr(lang, "btn_rollback_yes"), f"rb:yes{key}:{int(time.time())}")], [(tr(lang, "btn_cancel"), "menu")]])
+                      [[(tr(lang, "btn_rollback_yes"), f"rb:yes{key}")], [(tr(lang, "btn_cancel"), "menu")]])
             return ""
         if not admin.totp:
             return self.rollback(admin, backup, message)
@@ -1514,8 +1587,29 @@ def serve() -> int:
     return 0
 
 
+def host_mount_namespace_argv(argv: list[str]) -> list[str] | None:
+    """The argv that runs a writing verb once more in PID 1's mount namespace, None: not needed. The
+    main bot without root (deploy/vpn-bot.nonroot.example.service) has ProtectSystem=strict, and
+    sudo leaves its helper in there: /etc is read-only for root too."""
+    if SELFTEST or os.geteuid() != 0 or os.environ.get(HOSTNS_ENV) == "1" or not argv or argv[0] not in WRITING_VERBS:
+        return None
+    try:
+        if os.readlink("/proc/self/ns/mnt") == os.readlink("/proc/1/ns/mnt"):
+            return None
+    except OSError:
+        return None
+    return ["nsenter", "--mount=/proc/1/ns/mnt", "--", sys.executable, "-I", str(Path(__file__).resolve()), *argv]
+
+
 def main(argv: list[str]) -> int:
     os.umask(0o077)
+    reexec = host_mount_namespace_argv(argv)
+    if reexec is not None:
+        os.environ[HOSTNS_ENV] = "1"
+        try:
+            os.execvpe(reexec[0], reexec, os.environ)  # noqa: S606 — fixed argv: nsenter, this interpreter, this script
+        except OSError as exc:
+            print(f"vpn-bot-rescue: cannot enter the host mount namespace ({exc}) — going on in this one", file=sys.stderr)
     if os.geteuid() != 0 and not SELFTEST:
         print("vpn-bot-rescue: run as root", file=sys.stderr)
         return 3
