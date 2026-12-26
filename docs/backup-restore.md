@@ -52,6 +52,7 @@ Built by **root** — the setup wizard's read-only mode `backup`
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |
 | `acme_cron` | root's crontab: the `acme.sh --cron` line | merged — never the whole crontab, and only a line of the shape `acme.sh --install-cronjob` writes for `/root/.acme.sh` (a schedule, `acme.sh --cron --home …`, optional `--config-home`, `> /dev/null`) |
 | `totp_key` | `/etc/vpn-bot/totp.key` | mirror |
+| `rescue` | `/etc/vpn-bot/rescue` | mirror — the rescue bot's token, the superadmins and their TOTP secrets ([rescue-bot.md](rescue-bot.md)); the main bot switches it on after a restore |
 | `relay_ssh` | `/etc/vpn-bot/relay_ssh` | mirror — the bot's key to the relay agents; their **pinned host keys** are `relays.host_key` in the database |
 | `cf_token` | `/etc/vpn-bot/dns_failover` | mirror |
 | `amnezia` | `/etc/amnezia` (`*.bak` left out) | replace — the WARP account and config, `out-warp-routes.list`, the AWG server config |

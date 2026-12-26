@@ -1,0 +1,1494 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-rescue — the rescue bot of the main server (docs/rescue-bot.md).
+
+A second Telegram bot, with a token of its own, in a process of its own: it tells the
+superadmins that the main bot does not work, and can look, restart it and roll the version back
+when the main bot cannot. Nothing of the project is imported, neither the venv nor the database
+is needed: the standard library and the system's python3 only.
+
+  run         the bot (vpn-bot-rescue.service). ONE getUpdates at a time, always.
+  configure   stdin {"token", "id", "username", "api_base"}: whose bot this is
+  access      stdin {"admins": [{"id", "lang", "totp"}]}: whom it answers. "totp" is null (the
+              second factor is off), the base32 secret, or "" (on, but the secret is not known:
+              then this admin cannot roll back — never the other way round)
+  on | off    start with the server / stop and FORGET: the token, the list, the secrets
+  claim ID N  the code of time step N is this admin's now: {"ok": false} when it was used before
+  status      one JSON line for the main bot; never the token, never a secret
+  test ID     one message to this admin: does the link work
+  forget ID   this admin's second factor is off now (vpn-bot-totp-reset, in the root shell)
+
+The main bot calls everything but `run` and `forget`, as root or through sudo (deploy/sudoers.d).
+Nothing from Telegram ever becomes a command: the buttons stand for a fixed list.
+
+FILES. /etc/vpn-bot/rescue (0700): bot.json (the token), admins.json, totp.json (the secrets) —
+0600 each. /var/lib/vpn-bot-rescue/state.json: the offset, what was told, the wrong codes, the
+rollback that runs; steps.json: the last code of each admin, the ONE list of both bots. /run/vpn-bot-rescue/status.json: the last poll. /run/vpn-bot/heartbeat is
+the main bot's: the CLOCK_BOOTTIME of its last beat, written only while its polling works.
+
+WHO. Only a superadmin, only in a private chat; anybody else gets no answer at all.
+
+WHAT CHANGES SOMETHING (a restart, a rollback) has a confirmation whose button lives for
+BUTTON_SECONDS: an update that waited while this process was down does nothing afterwards. The
+offset is saved BEFORE an update is handled: a crash never repeats one. While a deploy, a
+rollback, a run of the setup wizard or a reboot goes, both are refused with what goes.
+
+THE ALERT. No beat for DOWN_SECONDS while nothing of that list goes and this process itself
+reaches Telegram: one message with the cause and the buttons, and one when the bot is back.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import dataclasses
+import fcntl
+import hashlib
+import hmac
+import html
+import http.client
+import ipaddress
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import struct
+import subprocess  # noqa: S404 — fixed argv lists, never a shell
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+SELFTEST = os.environ.get("VPN_BOT_RESCUE_SELFTEST") == "1"
+ROOT = Path(os.environ.get("VPN_BOT_RESCUE_ROOT", "/")) if SELFTEST else Path("/")
+
+APP_DIR = "/opt/vpn-service"
+ENV_FILE = f"{APP_DIR}/.env"
+CONF_DIR = "/etc/vpn-bot/rescue"
+BOT_FILE = f"{CONF_DIR}/bot.json"
+ADMINS_FILE = f"{CONF_DIR}/admins.json"
+TOTP_FILE = f"{CONF_DIR}/totp.json"
+STATE_FILE = "/var/lib/vpn-bot-rescue/state.json"
+STEPS_FILE = "/var/lib/vpn-bot-rescue/steps.json"
+STATUS_FILE = "/run/vpn-bot-rescue/status.json"
+ROLLBACK_LOG = "/var/lib/vpn-bot-rescue/rollback.log"
+HEARTBEAT = "/run/vpn-bot/heartbeat"
+# The version that writes the heartbeat; an older one, after a rollback, is judged by its unit.
+HEARTBEAT_SOURCE = f"{APP_DIR}/services/heartbeat.py"
+DEPLOY_LOCK = "/run/vpn-bot-deploy.lock"
+WIZARD_LOCK = "/run/vpn-bot-wizard.lock"
+DEPLOY_LOGS = "/root"
+
+BOT_UNIT = "vpn-bot.service"
+RESCUE_UNIT = "vpn-bot-rescue.service"
+ROLLBACK_UNIT = "vpn-bot-rescue-rollback.service"
+LIST_UNIT = "vpn-bot-rescue-list.service"
+DEPLOY_UNIT = "vpn-bot-deploy.service"
+
+API_BASE = "https://api.telegram.org"
+POLL_SECONDS = 25
+BUTTON_SECONDS = 5 * 60
+CODE_SECONDS = 5 * 60
+BEAT_FRESH = 75.0            # the main bot beats every 30 s
+DOWN_SECONDS = 180.0
+READY_WAIT = 240.0
+OLD_VERSION_SETTLED = 60.0   # an older version without the heartbeat: its unit runs that long
+BOOT_SECONDS = 600.0         # systemd says «starting» this long at most
+MAX_CODE_FAILURES = 5
+LOCK_SECONDS = 15 * 60
+MAX_LOG_BYTES = 200 * 1024
+MAX_CONF_BYTES = 64 * 1024
+MAX_LOCKS_BYTES = 1024 * 1024   # some ten thousand locks; a server of the bot has some dozens
+MAX_ADMINS = 100
+MAX_LISTED = 8
+MAX_TEXT = 3800
+
+TOKEN_RE = re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,64}")
+ARCHIVE_RE = re.compile(r"backup-[0-9a-f]{7,40}-[0-9]{8}T[0-9]{6}\.tar\.gz")
+SECRET_RE = re.compile(r"[A-Z2-7]{16,128}")
+
+# --------------------------------------------------------------------------- #
+# Redaction — the patterns of utils/redact.py, kept identical by a test.
+# --------------------------------------------------------------------------- #
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"\b([A-Za-z0-9_]*?(?:token|password|passwd|secret|private[_\s-]?key|preshared[_\s-]?key|api[_-]?key))"
+    r"(\s*[\"']?\s*[:=]\s*[\"']?)[^,\s;\"'&}\]]+",
+    re.IGNORECASE,
+)
+_SECRET_QUERY_RE = re.compile(r"(?i)(secret=)[^&\s]+")
+_HEX_SECRET_RE = re.compile(r"\b(?:dd)?[0-9a-fA-F]{32,}\b")
+_TG_BOT_TOKEN_RE = re.compile(r"(?<!\d)\d{8,12}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
+_BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9_.~+/=-]{16,}\b")
+_URL_CREDENTIALS_RE = re.compile(r"(?i)([a-z][a-z0-9+\-.]*://)([^@/\s?#]+@)")
+_WG_PRIVATE_KEY_RE = re.compile(r"\b[A-Za-z0-9+/]{43}={1,2}(?=[^A-Za-z0-9+/=]|$)")
+_URLSAFE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_+=-])[A-Za-z0-9_-]{43}=(?![A-Za-z0-9_+/=-])")
+_SUB_PATH_RE = re.compile(r"(/sub/)[A-Za-z0-9_-]{16,}")
+_SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSW|KEY|PRIVATE|CREDENTIAL")
+
+
+def redact(text: str, known: tuple[str, ...] = ()) -> str:
+    """*text* without secrets: the *known* ones by their value, the rest by their looks."""
+    for value in known:
+        text = text.replace(value, "***")
+    text = _SECRET_QUERY_RE.sub(r"\1***", text)
+    text = _SECRET_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+    text = _HEX_SECRET_RE.sub("***", text)
+    text = _TG_BOT_TOKEN_RE.sub("***", text)
+    text = _BEARER_TOKEN_RE.sub("Bearer ***", text)
+    text = _URL_CREDENTIALS_RE.sub(r"\1***@", text)
+    text = _WG_PRIVATE_KEY_RE.sub("***", text)
+    text = _URLSAFE_KEY_RE.sub("***", text)
+    return _SUB_PATH_RE.sub(r"\1***", text)
+
+
+# --------------------------------------------------------------------------- #
+# The texts. A failure says what happened, what the server is like now, what to press.
+# --------------------------------------------------------------------------- #
+TEXTS: dict[str, dict[str, str]] = {
+    "ru": {
+        "btn_status": "📊 Статус",
+        "btn_log": "📄 Лог",
+        "btn_restart": "🔄 Перезапустить бота",
+        "btn_rollback": "↩️ Откатить версию",
+        "btn_restart_yes": "🔄 Да, перезапустить",
+        "btn_rollback_yes": "↩️ Да, откатить",
+        "btn_cancel": "✖️ Отмена",
+        "btn_menu": "⬅️ Меню",
+        "btn_ok": "✅ Ок",
+        "menu": "🛟 <b>Бот-спасатель</b>\n\nСлежу за основным ботом. Если он перестанет работать, напишу сам. Отсюда можно посмотреть состояние сервера, "
+                "перезапустить бота и вернуть прошлую версию. VPN у пользователей работает отдельно от бота.",
+        "linked": "✅ Связь с ботом-спасателем есть. Если основной бот перестанет работать, сообщение придёт сюда.",
+        "down": "🔴 <b>Основной бот не работает</b> уже {minutes} мин.\n\n{cause}\n\nVPN у пользователей работает отдельно от бота.",
+        "up": "🟢 <b>Основной бот снова работает.</b> Он не отвечал {minutes} мин.",
+        "details": "Технические подробности",
+        "cause_stopped": "Бот остановлен вручную или другой программой и сам не запустится. Нажмите «🔄 Перезапустить бота».",
+        "cause_starting": "Бот сейчас запускается. Подождите пару минут и нажмите «📊 Статус».",
+        "cause_hung": "Программа бота запущена, но не отвечает: она зависла или не может связаться с Telegram. Нажмите «🔄 Перезапустить бота».",
+        "cause_oom": "Серверу не хватило памяти, и система закрыла бота. Нажмите «🔄 Перезапустить бота».",
+        "cause_disk": "На диске кончилось место, поэтому бот не может запуститься. Освободить его отсюда нельзя: увеличьте диск у хостера, "
+                      "затем нажмите «🔄 Перезапустить бота».",
+        "cause_venv": "Повреждены или пропали библиотеки бота. Нажмите «↩️ Откатить версию»: откат ставит их заново.",
+        "cause_code": "Ошибка в программе бота. Нажмите «↩️ Откатить версию» и выберите последнюю работавшую.",
+        "cause_db": "Бот не может открыть свою базу данных. Нажмите «🔄 Перезапустить бота». Если не поможет, базу "
+                    "надо вернуть из резервной копии: отсюда это сделать нельзя, и откат версии её не исправит.",
+        "cause_token": "Telegram не принимает токен основного бота: его отозвали у @BotFather. Новый токен записывается в файл настроек на сервере, "
+                       "отсюда это сделать нельзя.",
+        "cause_env": "Бот не принимает свои настройки. Нажмите «↩️ Откатить версию», если это началось после обновления.",
+        "cause_conflict": "С токеном основного бота работает ещё одна программа, возможно на старом сервере. Выключите её, "
+                          "затем нажмите «🔄 Перезапустить бота».",
+        "cause_net": "Бот не может связаться с Telegram. Если это сообщение дошло, связь у сервера есть: нажмите «🔄 Перезапустить бота».",
+        "cause_crash": "Бот падает при запуске, система запускает его снова и снова. Пришлите себе «📄 Лог», а чтобы вернуть работу сейчас, "
+                       "нажмите «↩️ Откатить версию».",
+        "cause_gone": "На сервере нет службы бота. Нажмите «↩️ Откатить версию»: откат ставит её заново.",
+        "status": "📊 <b>Состояние сервера</b>",
+        "status_bot_ok": "🟢 Основной бот работает",
+        "status_bot_down": "🔴 Основной бот не работает",
+        "status_bot_busy": "🟡 Основной бот сейчас не отвечает: {busy}",
+        "status_restarts": "Аварийных перезапусков подряд: {n}",
+        "status_version": "Версия: {version}",
+        "status_deploy_ok": "Последнее обновление: {when}, успешно",
+        "status_deploy_failed": "Последнее обновление: {when}, не удалось",
+        "status_deploy_running": "Обновление началось {when} и ещё идёт",
+        "status_disk": "Диск: свободно {free} ГБ из {total}",
+        "status_memory": "Память: свободно {free} МБ из {total}, подкачка занята на {swap} МБ",
+        "status_net": "Сеть: связь с Telegram есть",
+        "status_units": "<b>Службы</b>",
+        "log_caption": "📄 Последние строки лога бота. Секреты вырезаны.",
+        "log_working": "⏳ Собираю лог…",
+        "log_failed": "🔴 Лог не отправился. На сервере ничего не изменилось. Нажмите «📄 Лог» ещё раз.",
+        "restart_ask": "🔄 <b>Перезапустить основного бота?</b>\n\nОн не будет отвечать до двух минут. VPN у пользователей не прервётся. "
+                       "Кнопка действует 5 минут.",
+        "restart_working": "⏳ Перезапускаю бота и жду, пока он ответит…",
+        "restart_ok": "🟢 Бот перезапущен и отвечает.",
+        "restart_failed": "🔴 <b>Бот перезапущен, но не отвечает.</b>\n\n{cause}",
+        "rollback_listing": "⏳ Читаю сохранённые версии, это до трёх минут…",
+        "rollback_list": "↩️ <b>Откатить версию</b>\n\nВыберите, к какой вернуться. 🟢 — база сохранится. ⚠️ — вернётся и старая база: всё, "
+                         "что записано после этой даты, пропадёт.",
+        "rollback_none": "Нет сохранённой версии, к которой можно вернуться. На сервере ничего не изменилось. Попробуйте «🔄 Перезапустить бота».",
+        "rollback_list_failed": "🔴 Список версий не прочитался. На сервере ничего не изменилось. Нажмите «↩️ Откатить версию» ещё раз "
+                                "или «📄 Лог».",
+        "rollback_ask": "↩️ <b>Вернуть версию {version}</b>\nСохранена {when}.\n\n{db}\n\nЗаймёт до 15 минут, бот в это время не отвечает. "
+                        "VPN у пользователей может прерваться на несколько секунд. Кнопка действует 5 минут.",
+        "rollback_db_keep": "🟢 База останется нынешней: ключи и пользователи не пропадут.",
+        "rollback_db_restore": "⚠️ <b>Вернётся и база от {when}.</b> Пропадёт всё, что записано позже: новые ключи, пользователи, заявки. "
+                               "Ключи, выданные после этой даты, перестанут работать.",
+        "rollback_code": "🔐 Введите 6 цифр из приложения-аутентификатора — это и есть подтверждение отката. Резервные коды здесь не подходят. "
+                         "На ввод 5 минут.",
+        "rollback_code_wrong": "🔴 Код не подошёл. Осталось попыток: {left}. Откат не начат. Введите новый код.",
+        "rollback_code_locked": "🔴 Пять неверных кодов подряд: откат отсюда закрыт на {minutes} мин. На сервере ничего не изменилось. "
+                                "«🔄 Перезапустить бота» работает.",
+        "rollback_code_unknown": "🔴 У вас включён код из приложения, но проверить его здесь нельзя: спасатель не получил его от основного бота. "
+                                 "Откат не начат. Попробуйте «🔄 Перезапустить бота».",
+        "admin_locked": "⚠️ В боте-спасателе пять раз подряд введён неверный код (пользователь <code>{id}</code>). Откат для него закрыт на {minutes} мин. "
+                        "Если это не он, отзовите токен спасателя у @BotFather.",
+        "rollback_working": "⏳ <b>Возвращаю версию {version}.</b> Это до 15 минут. Напишу, когда закончится, даже если меня перезапустят.",
+        "rollback_not_started": "🔴 Откат не начался. На сервере ничего не изменилось. Нажмите «↩️ Откатить версию» ещё раз.",
+        "rollback_no_state": "🔴 Откат не начался, на сервере ничего не изменилось: спасатель не может записать, что он делает. "
+                             "Обычно это полный диск, «📊 Статус» покажет, сколько места осталось. Увеличьте диск в панели хостера "
+                             "или попробуйте «🔄 Перезапустить бота».",
+        "rollback_changed": "🟡 Откат не начался, на сервере ничего не изменилось. Пока экран был открыт, сохранённые версии изменились: "
+                            "этой уже нет, или с ней стало бы с базой не то, что было показано. Нажмите «↩️ Откатить версию» ещё раз.",
+        "rollback_ok": "🟢 <b>Версия {version} возвращена, бот отвечает.</b>",
+        "rollback_ok_silent": "🟡 <b>Версия {version} возвращена, но бот пока не отвечает.</b>\n\n{cause}",
+        "rollback_failed": "🔴 <b>Откат не удался.</b> Сервер вернулся к версии, которая была до него, или на ней и остался.\n\n{cause}",
+        "expired": "Кнопка устарела. Нажмите нужную команду заново.",
+        "busy": "Сейчас идёт другая работа: {busy}. Дождитесь её конца и нажмите ещё раз. Смотреть «📊 Статус» и «📄 Лог» можно и сейчас.",
+        "busy_deploy": "обновление или откат",
+        "busy_wizard": "работа мастера настройки",
+        "busy_reboot": "сервер загружается или выключается",
+        "busy_restart": "перезапуск бота",
+        "busy_list": "чтение сохранённых версий",
+        "busy_log": "сбор лога",
+        "busy_status": "проверка сервера",
+        "unknown": "неизвестна",
+    },
+    "en": {
+        "btn_status": "📊 Status",
+        "btn_log": "📄 Log",
+        "btn_restart": "🔄 Restart the bot",
+        "btn_rollback": "↩️ Roll the version back",
+        "btn_restart_yes": "🔄 Yes, restart",
+        "btn_rollback_yes": "↩️ Yes, roll back",
+        "btn_cancel": "✖️ Cancel",
+        "btn_menu": "⬅️ Menu",
+        "btn_ok": "✅ OK",
+        "menu": "🛟 <b>Rescue bot</b>\n\nI watch the main bot and write when it stops working. From here you can see the state of the server, "
+                "restart the bot and go back to an earlier version. The users' VPN works without the bot.",
+        "linked": "✅ The rescue bot can reach you. If the main bot stops working, the message comes here.",
+        "down": "🔴 <b>The main bot has not worked</b> for {minutes} min.\n\n{cause}\n\nThe users' VPN works without the bot.",
+        "up": "🟢 <b>The main bot works again.</b> It did not answer for {minutes} min.",
+        "details": "Technical details",
+        "cause_stopped": "The bot was stopped by hand or by another program and does not start by itself. Press «🔄 Restart the bot».",
+        "cause_starting": "The bot is starting now. Wait a couple of minutes and press «📊 Status».",
+        "cause_hung": "The bot's program runs but does not answer: it hangs or cannot reach Telegram. Press «🔄 Restart the bot».",
+        "cause_oom": "The server ran out of memory, and the system closed the bot. Press «🔄 Restart the bot».",
+        "cause_disk": "The disk is full, so the bot cannot start. It cannot be freed from here: get a bigger disk at the hoster, "
+                      "then press «🔄 Restart the bot».",
+        "cause_venv": "The bot's libraries are damaged or gone. Press «↩️ Roll the version back»: a rollback installs them again.",
+        "cause_code": "There is an error in the bot's program. Press «↩️ Roll the version back» and pick the last one that worked.",
+        "cause_db": "The bot cannot open its database. Press «🔄 Restart the bot». If that does not help, the database "
+                    "has to come back from a backup: that cannot be done from here, and a rollback of the version does not mend it.",
+        "cause_token": "Telegram does not take the main bot's token: it was revoked at @BotFather. The new one goes into the settings file on the server, "
+                       "which cannot be done from here.",
+        "cause_env": "The bot does not accept its settings. Press «↩️ Roll the version back» if this began after an update.",
+        "cause_conflict": "Another program uses the main bot's token, on an old server perhaps. Switch it off, "
+                          "then press «🔄 Restart the bot».",
+        "cause_net": "The bot cannot reach Telegram. If this message arrived, the server is online: press «🔄 Restart the bot».",
+        "cause_crash": "The bot falls at its start, and the system starts it again and again. «📄 Log» shows why; to have it working now, "
+                       "press «↩️ Roll the version back».",
+        "cause_gone": "The bot's service is not on the server. Press «↩️ Roll the version back»: a rollback installs it again.",
+        "status": "📊 <b>State of the server</b>",
+        "status_bot_ok": "🟢 The main bot works",
+        "status_bot_down": "🔴 The main bot does not work",
+        "status_bot_busy": "🟡 The main bot does not answer now: {busy}",
+        "status_restarts": "Restarts after a crash in a row: {n}",
+        "status_version": "Version: {version}",
+        "status_deploy_ok": "Last update: {when}, succeeded",
+        "status_deploy_failed": "Last update: {when}, failed",
+        "status_deploy_running": "An update began {when} and still goes",
+        "status_disk": "Disk: {free} GB of {total} free",
+        "status_memory": "Memory: {free} MB of {total} free, {swap} MB of swap in use",
+        "status_net": "Network: Telegram can be reached",
+        "status_units": "<b>Services</b>",
+        "log_caption": "📄 The last lines of the bot's log. Secrets are cut out.",
+        "log_working": "⏳ Collecting the log…",
+        "log_failed": "🔴 The log could not be sent. Nothing changed on the server. Press «📄 Log» again.",
+        "restart_ask": "🔄 <b>Restart the main bot?</b>\n\nIt will not answer for up to two minutes. The users' VPN is not interrupted. "
+                       "The button works for 5 minutes.",
+        "restart_working": "⏳ Restarting the bot and waiting for its answer…",
+        "restart_ok": "🟢 The bot was restarted and answers.",
+        "restart_failed": "🔴 <b>The bot was restarted but does not answer.</b>\n\n{cause}",
+        "rollback_listing": "⏳ Reading the saved versions, up to three minutes…",
+        "rollback_list": "↩️ <b>Roll the version back</b>\n\nPick the one to go back to. 🟢: the database stays. ⚠️: the old database comes back too, "
+                         "and everything written after that date is lost.",
+        "rollback_none": "There is no saved version to go back to. Nothing changed on the server. Try «🔄 Restart the bot».",
+        "rollback_list_failed": "🔴 The list of versions could not be read. Nothing changed on the server. Press «↩️ Roll the version back» again "
+                                "or «📄 Log».",
+        "rollback_ask": "↩️ <b>Go back to version {version}</b>\nSaved {when}.\n\n{db}\n\nIt takes up to 15 minutes, the bot does not answer meanwhile. "
+                        "The users' VPN may break for a few seconds. The button works for 5 minutes.",
+        "rollback_db_keep": "🟢 The database stays as it is: no key and no user is lost.",
+        "rollback_db_restore": "⚠️ <b>The database of {when} comes back too.</b> Everything written later is lost: new keys, users, requests. "
+                               "Keys given out after that date stop working.",
+        "rollback_code": "🔐 Type the 6 digits from your authenticator app: that confirms the rollback. Backup codes do not work here. "
+                         "You have 5 minutes.",
+        "rollback_code_wrong": "🔴 The code did not fit. Tries left: {left}. The rollback has not begun. Type a new code.",
+        "rollback_code_locked": "🔴 Five wrong codes in a row: the rollback is closed here for {minutes} min. Nothing changed on the server. "
+                                "«🔄 Restart the bot» works.",
+        "rollback_code_unknown": "🔴 You use codes from an app, but they cannot be checked here: the main bot has not handed them to the rescue bot. "
+                                 "The rollback has not begun. Try «🔄 Restart the bot».",
+        "admin_locked": "⚠️ A wrong code was typed five times in a row in the rescue bot (user <code>{id}</code>). The rollback is closed for them for {minutes} min. "
+                        "If it was not them, revoke the rescue bot's token at @BotFather.",
+        "rollback_working": "⏳ <b>Going back to version {version}.</b> Up to 15 minutes. I write when it is over, even if I am restarted.",
+        "rollback_not_started": "🔴 The rollback has not begun. Nothing changed on the server. Press «↩️ Roll the version back» again.",
+        "rollback_no_state": "🔴 The rollback has not begun, nothing changed on the server: the rescue bot cannot write down what it does. "
+                             "Usually the disk is full, «📊 Status» shows how much room is left. Make the disk larger in the hoster's panel "
+                             "or try «🔄 Restart the bot».",
+        "rollback_changed": "🟡 The rollback has not begun, nothing changed on the server. The saved versions changed while the screen was open: "
+                            "this one is gone, or it would not do to the database what was shown. Press «↩️ Roll the version back» again.",
+        "rollback_ok": "🟢 <b>Version {version} is back, the bot answers.</b>",
+        "rollback_ok_silent": "🟡 <b>Version {version} is back, but the bot does not answer yet.</b>\n\n{cause}",
+        "rollback_failed": "🔴 <b>The rollback failed.</b> The server went back to the version it had before, or stayed on it.\n\n{cause}",
+        "expired": "This button is too old. Press the command again.",
+        "busy": "Something else goes on now: {busy}. Wait until it ends and press again. «📊 Status» and «📄 Log» work meanwhile.",
+        "busy_deploy": "an update or a rollback",
+        "busy_wizard": "a run of the setup wizard",
+        "busy_reboot": "the server is starting or shutting down",
+        "busy_restart": "a restart of the bot",
+        "busy_list": "the saved versions are being read",
+        "busy_log": "the log is being collected",
+        "busy_status": "the server is being checked",
+        "unknown": "unknown",
+    },
+}
+
+
+def tr(lang: str, key: str, **values: object) -> str:
+    return TEXTS.get(lang, TEXTS["ru"])[key].format(**values)
+
+
+# --------------------------------------------------------------------------- #
+# Small things
+# --------------------------------------------------------------------------- #
+def hp(path: str) -> Path:
+    return ROOT / path.lstrip("/")
+
+
+def log(text: str) -> None:
+    """The journal. Never a URL of the Bot API: the token is in it."""
+    print(redact(text), file=sys.stderr, flush=True)
+
+
+def boottime() -> float:
+    """Seconds since the boot, the same clock in every process (a corrected clock does not jump)."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def read_private(path: str) -> Any:
+    """The JSON of a file of ours, or None: absent, too large, or not a private one of root."""
+    try:
+        fd = os.open(hp(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            log(f"{path}: not a private file of this user, not used")
+            return None
+        data = fh.read(MAX_CONF_BYTES + 1)
+    if len(data) > MAX_CONF_BYTES:
+        return None
+    try:
+        return json.loads(data)
+    except ValueError:
+        return None
+
+
+def write_private(path: str, value: object) -> None:
+    """*value* as JSON at *path*, 0600, atomically."""
+    real = hp(path)
+    real.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(real.parent), prefix=f".{real.name}.")   # 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(value, fh, ensure_ascii=False, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, real)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def tail_of(path: Path, limit: int) -> str:
+    """The last *limit* bytes of a file, from the start of a line."""
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - limit))
+            data = fh.read(limit)
+    except OSError:
+        return ""
+    if size > limit:
+        data = data[data.find(b"\n") + 1:]
+    return data.decode("utf-8", errors="replace")
+
+
+def head_of(path: Path, limit: int) -> str:
+    """The first *limit* bytes; for /proc, which cannot be read from its end."""
+    try:
+        with path.open("rb") as fh:
+            return fh.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def run(argv: list[str], *, timeout: float = 30.0, limit: int = MAX_LOG_BYTES) -> tuple[int, str]:
+    """(exit code, at most *limit* bytes of the output, stderr with it); 127 not there, 124 too long."""
+    if SELFTEST:   # the tests run as root on the production host: only their own stubs
+        argv = [f"{os.environ.get('VPN_BOT_RESCUE_BIN', '/nonexistent')}/{Path(argv[0]).name}", *argv[1:]]
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)  # noqa: S603
+    except OSError as exc:
+        return 127, type(exc).__name__
+    late = threading.Event()
+
+    def give_up() -> None:
+        late.set()
+        process.kill()
+
+    timer = threading.Timer(timeout, give_up)
+    timer.start()
+    try:
+        assert process.stdout is not None
+        with process.stdout as pipe:
+            data = pipe.read(limit)
+            while pipe.read(65536):   # the rest is not kept, the program ends by itself
+                pass
+        code = process.wait()
+    finally:
+        timer.cancel()
+    return 124 if late.is_set() else code, data.decode("utf-8", errors="replace")
+
+
+def env_values() -> dict[str, str]:
+    """KEY=VALUE of the bot's .env, one line each; only for names and for what to cut out."""
+    values: dict[str, str] = {}
+    for line in tail_of(hp(ENV_FILE), 1024 * 1024).splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$", line)
+        if m:
+            raw = m.group(2).strip()
+            if raw[:1] in ("'", '"'):
+                end = raw.find(raw[0], 1)
+                raw = raw[1:end] if end > 0 else raw[1:]
+            else:
+                raw = re.sub(r"\s+#.*$", "", raw).strip()
+            values[m.group(1)] = raw
+    return values
+
+
+# --------------------------------------------------------------------------- #
+# The Bot API
+# --------------------------------------------------------------------------- #
+class ApiError(Exception):
+    def __init__(self, code: int, description: str, retry_after: int = 0) -> None:
+        super().__init__(f"{code} {description}")
+        self.code, self.description, self.retry_after = code, description, retry_after
+
+
+class NetError(Exception):
+    """No answer of the Bot API; the text is a class name, never the address."""
+
+
+class Api:
+    def __init__(self, token: str, base: str = API_BASE) -> None:
+        self._url = f"{base.rstrip('/')}/bot{token}/"
+
+    def _post(self, method: str, body: bytes, kind: str, timeout: float) -> Any:
+        request = urllib.request.Request(self._url + method, data=body, headers={"Content-Type": kind})  # noqa: S310 — https, or TELEGRAM_API_BASE
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as reply:  # noqa: S310
+                answer = json.loads(reply.read(4 * 1024 * 1024))
+        except urllib.error.HTTPError as exc:
+            with exc:
+                try:
+                    answer = json.loads(exc.read(65536))
+                except (OSError, ValueError, http.client.HTTPException):
+                    answer = {"error_code": exc.code, "description": "no JSON"}
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise NetError(type(exc).__name__) from None
+        if isinstance(answer, dict) and answer.get("ok"):
+            return answer.get("result")
+        said = answer if isinstance(answer, dict) else {}
+        after = said.get("parameters") if isinstance(said.get("parameters"), dict) else {}
+        raise ApiError(int(said.get("error_code") or 0), str(said.get("description") or "?")[:200],
+                       int((after or {}).get("retry_after") or 0))
+
+    def call(self, method: str, *, within: float = 20.0, **params: Any) -> Any:
+        body = json.dumps({k: v for k, v in params.items() if v is not None}).encode()
+        return self._post(method, body, "application/json", within)
+
+    def document(self, chat: int, name: str, data: bytes, caption: str) -> Any:
+        mark = "vpnbot" + os.urandom(12).hex()
+        fields = {"chat_id": str(chat), "caption": caption}
+        parts = [f'--{mark}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode() for key, value in fields.items()]
+        parts.append(f'--{mark}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
+                     "Content-Type: text/plain\r\n\r\n".encode())
+        return self._post("sendDocument", b"".join([*parts, data, f"\r\n--{mark}--\r\n".encode()]),
+                          f"multipart/form-data; boundary={mark}", 60.0)
+
+
+# --------------------------------------------------------------------------- #
+# Who may use it
+# --------------------------------------------------------------------------- #
+@dataclasses.dataclass(frozen=True)
+class Admin:
+    id: int
+    lang: str
+    totp: bool
+    # The time step of the last code the main bot took: the same code does not work here again.
+    step: int = 0
+
+
+def load_admins() -> dict[int, Admin]:
+    data = read_private(ADMINS_FILE)
+    found: dict[int, Admin] = {}
+    for one in (data.get("admins") if isinstance(data, dict) else None) or []:
+        if isinstance(one, dict) and isinstance(one.get("id"), int) and one["id"] > 0:
+            lang = one.get("lang")
+            # Anything but a clear «off» counts as on: then a rollback asks for the code.
+            step = one.get("step")
+            found[one["id"]] = Admin(one["id"], lang if lang in TEXTS else "ru", one.get("totp") is not False, step if isinstance(step, int) else 0)
+    return found
+
+
+def code_step(secret_b32: str, code: str, at: float, last_step: int) -> int | None:
+    """The time step *code* belongs to (RFC 6238, ±1 step, as utils/totp.py), None: wrong or used."""
+    typed = re.sub(r"[\s-]", "", code)
+    if not re.fullmatch(r"[0-9]{6}", typed, re.ASCII):
+        return None
+    key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8))
+    now = int(at) // 30
+    matched: int | None = None
+    for step in (now - 1, now, now + 1):
+        mac = hmac.new(key, struct.pack(">Q", max(step, 0)), hashlib.sha1).digest()
+        offset = mac[-1] & 0x0F
+        number = struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF
+        if hmac.compare_digest(f"{number % 1_000_000:06d}", typed) and step > last_step and matched is None:
+            matched = step
+    return matched
+
+
+# --------------------------------------------------------------------------- #
+# The server
+# --------------------------------------------------------------------------- #
+CONFLICT = r"TelegramConflictError|terminated by other getUpdates"
+# What the last lines of the journal say, the most telling first.
+CAUSES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("disk", re.compile(r"No space left on device|database or disk is full")),
+    ("venv", re.compile(r"ModuleNotFoundError|No module named|cacert\.pem")),
+    ("db", re.compile(r"database disk image is malformed|file is not a database|unable to open database file|sqlite3\.\w*Error")),
+    ("token", re.compile(r"TokenValidationError|TelegramUnauthorizedError|Unauthorized")),
+    ("env", re.compile(r"SettingsError")),
+    ("conflict", re.compile(CONFLICT)),
+    ("code", re.compile(r"^(?:SyntaxError|IndentationError|ImportError|NameError|AttributeError|TypeError|KeyError|AssertionError)\b", re.MULTILINE)),
+    ("net", re.compile(r"TelegramNetworkError|Cannot connect to host|Temporary failure in name resolution")),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Cause:
+    key: str
+    detail: str = ""
+
+
+def claim_step(user: int, step: int) -> bool:
+    """*user*'s code of this time step is used up now. Both bots ask here before either of them does
+    anything: the same code entered in both at the same moment works in one."""
+    real = hp(STEPS_FILE)
+    real.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(real.with_suffix(".lock"), "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        known = read_private(STEPS_FILE)
+        steps = known if isinstance(known, dict) else {}
+        last = steps.get(str(user))
+        if isinstance(last, int) and step <= last:
+            return False
+        write_private(STEPS_FILE, {**steps, str(user): step})
+    return True
+
+
+def lock_held(path: str) -> bool:
+    """Whether somebody holds a flock on *path*, from /proc/locks: taking it for a moment, as a
+    probe does, could be the moment in which a deploy finds it taken. Read line by line; a list
+    longer than MAX_LOCKS_BYTES counts as held: what is not known forbids a change."""
+    try:
+        st = os.stat(hp(path), follow_symlinks=False)
+        place = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}".encode()
+        left = MAX_LOCKS_BYTES
+        with hp("/proc/locks").open("rb") as held:
+            while line := held.readline(1024):
+                parts = line.split()
+                if len(parts) > 5 and parts[1] == b"FLOCK" and parts[5] == place:
+                    return True
+                left -= len(line)
+                if left < 0:
+                    log("the list of locks is too long to be read whole: a deploy is assumed")
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def unit_facts(unit: str, *names: str) -> dict[str, str]:
+    _, out = run(["systemctl", "show", *(f"--property={name}" for name in names), "--", unit])
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+class Host:
+    """What the server says. Everything is read when asked, nothing is kept."""
+
+    def last_beat(self) -> float | None:
+        """The CLOCK_BOOTTIME of the main bot's last sign of life, None: there is none."""
+        if hp(HEARTBEAT_SOURCE).exists():
+            try:
+                beat = float(tail_of(hp(HEARTBEAT), 64).split()[0])
+            except (IndexError, ValueError):
+                return None
+            return beat if beat <= boottime() + 1 else None
+        # A version without the heartbeat: its unit runs, and has for a while.
+        facts = unit_facts(BOT_UNIT, "ActiveState", "ActiveEnterTimestampMonotonic")
+        since = facts.get("ActiveEnterTimestampMonotonic", "")
+        if facts.get("ActiveState") != "active" or not since.isdigit():
+            return None
+        ran = time.clock_gettime(time.CLOCK_MONOTONIC) - int(since) / 1_000_000
+        return boottime() if ran >= OLD_VERSION_SETTLED else None
+
+    def busy(self) -> str:
+        """What goes on now that explains a silent bot and forbids another change; "" nothing."""
+        for unit in (DEPLOY_UNIT, ROLLBACK_UNIT):
+            if unit_facts(unit, "ActiveState").get("ActiveState") in ("active", "activating", "deactivating"):
+                return "deploy"
+        if lock_held(DEPLOY_LOCK):
+            return "deploy"
+        _, units = run(["systemctl", "list-units", "--no-legend", "--plain", "--state=active,activating,deactivating", "vpn-bot-wizard-*.service"])
+        if "vpn-bot-wizard-" in units or lock_held(WIZARD_LOCK):
+            return "wizard"
+        _, state = run(["systemctl", "is-system-running"])
+        if state.strip() == "stopping" or (state.strip() in ("starting", "initializing") and boottime() < BOOT_SECONDS):
+            return "reboot"
+        return ""
+
+    def cause(self) -> Cause:
+        """Why the main bot does not work, from the unit and its last lines."""
+        facts = unit_facts(BOT_UNIT, "LoadState", "ActiveState", "SubState", "Result", "ExecMainStatus", "NRestarts",
+                           "ActiveEnterTimestampMonotonic")
+        if facts.get("LoadState") != "loaded":
+            return Cause("gone")
+        state, result = facts.get("ActiveState", ""), facts.get("Result", "")
+        if state == "inactive" and result == "success":
+            return Cause("stopped")
+        _, said = run(["journalctl", "--no-pager", "-o", "cat", "-n", "80", "-u", BOT_UNIT])
+        lines = [line.strip() for line in said.splitlines() if line.strip()]
+        detail = next((line for line in reversed(lines) if re.match(r"[\w.]*(?:Error|Exception|Interrupt|Exit)\b", line)), lines[-1] if lines else "")
+        detail = redact(detail, self.secrets())[:300]
+        if result == "oom-kill":
+            return Cause("oom", detail)
+        if facts.get("ExecMainStatus") == "203":
+            return Cause("venv", detail)
+        with contextlib.suppress(OSError):
+            if shutil.disk_usage(hp(APP_DIR)).free < 20 * 1024 * 1024:
+                return Cause("disk", detail)
+        looping = facts.get("NRestarts", "0") not in ("", "0")
+        if state == "active":
+            since = facts.get("ActiveEnterTimestampMonotonic", "")
+            ran = time.clock_gettime(time.CLOCK_MONOTONIC) - int(since) / 1_000_000 if since.isdigit() else DOWN_SECONDS
+            if ran >= DOWN_SECONDS:
+                return Cause("conflict" if re.search(CONFLICT, "\n".join(lines[-20:])) else "hung", detail)
+            if not looping:
+                return Cause("starting")
+        # The last two starts (the newest may have only begun): an older error is not the cause any more.
+        starts = [i for i, line in enumerate(lines) if line.startswith(f"Starting {BOT_UNIT}")]
+        last = "\n".join(lines[starts[-2] if len(starts) > 1 else 0:])
+        for key, pattern in CAUSES:
+            if pattern.search(last):
+                return Cause(key, detail)
+        if looping or facts.get("SubState") == "auto-restart" or result not in ("", "success"):
+            return Cause("crash", detail)
+        return Cause("starting", detail)
+
+    def secrets(self) -> tuple[str, ...]:
+        """Every secret this process can know, to be cut out by its value."""
+        found = {value for key, value in env_values().items() if _SECRET_NAME_RE.search(key) and len(value) >= 8}
+        bot, totp = read_private(BOT_FILE), read_private(TOTP_FILE)
+        found |= {str(bot.get("token"))} if isinstance(bot, dict) and bot.get("token") else set()
+        found |= {str(value) for value in totp.values() if value} if isinstance(totp, dict) else set()
+        return tuple(sorted(found, key=len, reverse=True))
+
+    def version(self) -> str:
+        rc, out = run(["git", "-C", str(hp(APP_DIR)), "describe", "--tags", "--always", "HEAD"])
+        return out.strip() if rc == 0 and re.fullmatch(r"[\w.+-]{4,60}", out.strip()) else ""
+
+    def services(self) -> list[tuple[str, str]]:
+        """(unit, state) of the VPN's services that are on this server and are meant to run."""
+        env = env_values()
+        names = [env.get(key) or default for key, default in (
+            ("XRAY_SERVICE_NAME", "xray"), ("HYSTERIA2_SERVICE_NAME", "hysteria-server"), ("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth"),
+            ("SOCKS5_SERVICE_NAME", "danted"), ("MTPROTO_SERVICE_NAME", "mtproxy"))]
+        out = []
+        for name in (*names, "awg-quick@awg0", "awg-quick@out-warp", "vpn-bot-subscription", "nginx"):
+            unit = name.removesuffix(".service") + ".service"
+            facts = unit_facts(unit, "LoadState", "ActiveState", "UnitFileState")
+            if facts.get("LoadState") == "loaded" and (facts.get("ActiveState") != "inactive" or facts.get("UnitFileState") == "enabled"):
+                out.append((unit.removesuffix(".service"), facts.get("ActiveState", "?")))
+        return out
+
+    def last_deploy(self) -> tuple[str, str]:
+        """(when, ok | failed | running) of the newest deploy log; ("", "") none."""
+        logs = sorted(p for p in hp(DEPLOY_LOGS).glob("deploy-*.log") if re.fullmatch(r"deploy-[0-9]{8}T[0-9]{6}Z\.log", p.name))
+        if not logs:
+            return "", ""
+        when = time.strptime(logs[-1].name[7:22], "%Y%m%dT%H%M%S")
+        text = tail_of(logs[-1], 64 * 1024)
+        done = "ok" if re.search(r"^===== (?:DEPLOY|ROLLBACK) OK =====$", text, re.MULTILINE) else "failed"
+        return time.strftime("%Y-%m-%d %H:%M UTC", when), "running" if done == "failed" and self.busy() == "deploy" else done
+
+    def log_file(self) -> bytes:
+        """The journal of the unit and the bot's own log: what fails before the bot opens its log
+        is in the first one only."""
+        _, journal = run(["journalctl", "--no-pager", "-o", "short-iso", "-n", "400", "-u", BOT_UNIT])
+        own = Path(APP_DIR) / (env_values().get("LOG_DIR") or "logs") / "bot.log"   # a relative one counts from there
+        text = f"=== journalctl -u {BOT_UNIT} ===\n{journal}\n\n=== {own} ===\n{tail_of(hp(str(own)), MAX_LOG_BYTES)}"
+        return redact(text, self.secrets()).encode()
+
+    def restart(self) -> bool:
+        """Back when the old process is gone (up to 90 s) and the new one has begun."""
+        run(["systemctl", "reset-failed", "--", BOT_UNIT])
+        return run(["systemctl", "restart", "--", BOT_UNIT], timeout=180)[0] == 0
+
+    def backups(self) -> list[dict[str, str]] | None:
+        """What can be rolled back to (deploy.sh ROLLBACK_LIST=1), in a unit of its own: this one
+        has no memory for it. None: it could not be read."""
+        rc, out = run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", f"--unit={LIST_UNIT}", "--property=RuntimeMaxSec=220",
+                       "--setenv=ROLLBACK_LIST=1",
+                       "/bin/bash", f"{hp(APP_DIR)}/scripts/deploy.sh"], timeout=240)
+        if rc != 0 or "[rollback:head " not in out:
+            log(f"the list of backups could not be read (exit {rc}): {out.strip()[-300:]}")
+            return None
+        found = [dict(re.findall(r"([a-z_]+)=(\S+)", line)) for line in out.splitlines() if line.startswith("[rollback:backup ")]
+        return [b for b in found if b.get("eligible") == "yes" and b.get("db") in ("keep", "restore") and ARCHIVE_RE.fullmatch(b.get("name", ""))][:MAX_LISTED]
+
+    def describe(self, sha: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            return "?"
+        rc, out = run(["git", "-C", str(hp(APP_DIR)), "describe", "--tags", "--always", sha])
+        return out.strip() if rc == 0 and re.fullmatch(r"[\w.+-]{4,60}", out.strip()) else sha[:7]
+
+    def start_rollback(self, archive: str) -> bool:
+        if not ARCHIVE_RE.fullmatch(archive):
+            return False
+        with contextlib.suppress(OSError):
+            hp(ROLLBACK_LOG).unlink()
+        rc, out = run(["systemd-run", "--quiet", "--collect", f"--unit={ROLLBACK_UNIT}", "--property=OOMPolicy=continue",
+                       f"--property=StandardOutput=append:{ROLLBACK_LOG}", f"--property=StandardError=append:{ROLLBACK_LOG}",
+                       "--setenv=REDEPLOY_ATTACH=pipe", f"--setenv=ROLLBACK_ARCHIVE={archive}",
+                       "/bin/bash", f"{hp(APP_DIR)}/scripts/redeploy.sh"])
+        if rc != 0:
+            log(f"the rollback did not start (exit {rc}): {out.strip()[-300:]}")
+        return rc == 0
+
+    def rollback_runs(self) -> bool:
+        return unit_facts(ROLLBACK_UNIT, "ActiveState").get("ActiveState") in ("active", "activating", "deactivating")
+
+    def rollback_ok(self) -> bool:
+        return re.search(r"^===== ROLLBACK OK =====$", tail_of(hp(ROLLBACK_LOG), MAX_LOG_BYTES), re.MULTILINE) is not None
+
+
+# --------------------------------------------------------------------------- #
+# When to write
+# --------------------------------------------------------------------------- #
+class Watch:
+    """«The bot does not work» once, «works again» once. No I/O: step() gets what is known.
+
+    A silence counts only while nothing explains it: a deploy, a reboot or a run of the wizard
+    starts the count anew, and so does a time without a network of our own."""
+
+    def __init__(self, now: float, *, told: bool = False) -> None:
+        self.told = told
+        self.floor = now
+
+    def step(self, now: float, beat: float | None, *, busy: Callable[[], str], online: bool) -> str:
+        if beat is not None and now - beat < BEAT_FRESH:
+            self.floor = now
+            if self.told:
+                self.told = False
+                return "up"
+            return ""
+        if not online or busy():   # asked only when the bot is silent
+            self.floor = now
+            return ""
+        if not self.told and now - max(self.floor, beat or 0.0) >= DOWN_SECONDS:
+            self.told = True
+            return "down"
+        return ""
+
+
+# --------------------------------------------------------------------------- #
+# The bot
+# --------------------------------------------------------------------------- #
+Keyboard = list[list[tuple[str, str]]]
+
+
+def bot_id(conf: object) -> int:
+    found = conf.get("id") if isinstance(conf, dict) else None
+    return found if isinstance(found, int) else 0
+
+
+def state_of(conf: object, path: str = STATE_FILE) -> dict[str, Any]:
+    """The state (or the status) that the bot of *conf* left; {} when it is another bot's."""
+    state = read_private(path)
+    return state if isinstance(state, dict) and state.get("bot") == bot_id(conf) else {}
+
+
+def backup_key(backup: dict[str, str]) -> str:
+    return hashlib.sha256("|".join(backup.get(part, "") for part in ("name", "db", "sha")).encode()).hexdigest()[:12]
+
+
+class Rescue:
+    def __init__(self, api: Api, host: Host) -> None:
+        self.api, self.host = api, host
+        self.admins = load_admins()
+        self.conf = read_private(BOT_FILE)
+        # Another bot counts its updates from its own number and was started by nobody yet.
+        self.state: dict[str, Any] = state_of(self.conf) or {"bot": bot_id(self.conf)}
+        self.lock = threading.Lock()          # the state: the poll loop and the one job share it
+        self.job = ""                         # what the worker does now
+        self.pause = threading.Event()
+        self.online_at = 0.0
+        self.problem = ""
+        self.watch = Watch(boottime(), told=bool(self.state.get("told")))
+        # In memory on purpose: after a restart an unfinished rollback dialog begins anew.
+        self.choices: dict[int, dict[str, dict[str, str]]] = {}
+        self.saved = True
+        self.codes: dict[int, tuple[float, dict[str, str], int]] = {}
+        self.stamps = self._stamps()
+
+    # ---------------------------------------------------------------- state
+    def save(self, **changes: Any) -> bool:
+        """Kept in memory in any case. False: not on the disk (a full one) — the status, the logs
+        and the alerts go on without it, a rollback does not begin."""
+        with self.lock:
+            self.state.update(changes)
+            try:
+                write_private(STATE_FILE, self.state)
+            except OSError as exc:
+                if self.saved:
+                    log(f"{STATE_FILE} was not written: {exc.strerror}")
+                self.saved = False
+            else:
+                self.saved = True
+            return self.saved
+
+    @staticmethod
+    def _stamps() -> tuple[int, ...]:
+        out = []
+        for path in (ADMINS_FILE, TOTP_FILE, BOT_FILE):
+            try:
+                out.append(os.stat(hp(path)).st_mtime_ns)
+            except OSError:
+                out.append(0)
+        return tuple(out)
+
+    def reload(self) -> None:
+        stamps = self._stamps()
+        if stamps == self.stamps:
+            return
+        self.stamps, self.admins = stamps, load_admins()
+        conf = read_private(BOT_FILE)
+        if isinstance(conf, dict) and conf != self.conf:   # a backup was restored, or another bot connected
+            log(f"another token in {BOT_FILE}: systemd starts the rescue bot again with it")
+            raise SystemExit(0)
+
+    def publish(self) -> None:
+        with contextlib.suppress(OSError):
+            write_private(STATUS_FILE, {"bot": bot_id(self.conf), "polled": self.online_at, "problem": self.problem})
+
+    # ---------------------------------------------------------------- telegram
+    def _markup(self, rows: Keyboard) -> dict[str, Any]:
+        return {"inline_keyboard": [[{"text": text, "callback_data": data} for text, data in row] for row in rows]}
+
+    def menu(self, admin: Admin, *, ok: bool = False) -> Keyboard:
+        lang = admin.lang
+        rows = [[(tr(lang, "btn_status"), "st"), (tr(lang, "btn_log"), "log")], [(tr(lang, "btn_restart"), "rs")], [(tr(lang, "btn_rollback"), "rb")]]
+        return [*rows, [(tr(lang, "btn_ok"), "ok")]] if ok else rows
+
+    def send(self, admin: Admin, text: str, rows: Keyboard) -> int:
+        """The id of the message, 0: it did not get there."""
+        try:
+            sent = self.api.call("sendMessage", chat_id=admin.id, text=text[:MAX_TEXT], parse_mode="HTML",
+                                 link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows))
+        except (ApiError, NetError) as exc:
+            log(f"a message to {admin.id} was not sent: {exc}")
+            return 0
+        return int(sent.get("message_id") or 0) if isinstance(sent, dict) else 0
+
+    def edit(self, admin: Admin, message: int, text: str, rows: Keyboard) -> None:
+        """The message says *text* now; a new one when it cannot be changed any more."""
+        try:
+            self.api.call("editMessageText", chat_id=admin.id, message_id=message, text=text[:MAX_TEXT], parse_mode="HTML",
+                          link_preview_options={"is_disabled": True}, reply_markup=self._markup(rows))
+        except ApiError as exc:
+            if "not modified" not in exc.description:
+                self.send(admin, text, rows)
+        except NetError as exc:
+            log(f"a message to {admin.id} was not changed: {exc}")
+
+    def quiet(self, method: str, **params: Any) -> None:
+        with contextlib.suppress(ApiError, NetError):
+            self.api.call(method, **params)
+
+    def cause_text(self, lang: str, cause: Cause) -> str:
+        text = tr(lang, f"cause_{cause.key}")
+        if cause.detail:
+            text += f"\n\n<blockquote expandable>{tr(lang, 'details')}: {html.escape(cause.detail)}</blockquote>"
+        return text
+
+    # ---------------------------------------------------------------- polling
+    def poll(self) -> float:
+        """One getUpdates and what came; how long to wait before the next."""
+        wait, problem = 0.0, ""
+        try:
+            updates = self.api.call("getUpdates", within=POLL_SECONDS + 15, timeout=POLL_SECONDS, offset=self.state.get("offset"),
+                                    allowed_updates=["message", "callback_query"])
+        except NetError as exc:
+            log(f"Telegram cannot be reached: {exc}")
+            wait, problem, updates = 10.0, "net", []
+        except ApiError as exc:
+            log(f"getUpdates: {exc}")
+            updates = []
+            problem = {401: "token", 404: "token", 409: "conflict", 429: "flood"}.get(exc.code, "api")
+            wait = {"token": 300.0, "conflict": 30.0, "flood": float(min(max(exc.retry_after, 5), 900))}.get(problem, 15.0)
+        if problem not in ("net", "token"):   # Telegram answered: an alert can be sent
+            self.online_at = boottime()
+        self.problem = problem
+        self.reload()
+        for update in updates if isinstance(updates, list) else []:
+            if isinstance(update, dict) and isinstance(update.get("update_id"), int):
+                self.save(offset=update["update_id"] + 1)   # first: a crash below never repeats it
+                try:
+                    self.handle(update)
+                except Exception as exc:
+                    log(f"an update was not handled: {type(exc).__name__}")
+        return wait
+
+    def handle(self, update: dict[str, Any]) -> None:
+        query, message = update.get("callback_query"), update.get("message")
+        if isinstance(query, dict):
+            shown = query.get("message")
+            admin = self._admin(query, shown)
+            if admin is not None and isinstance(shown, dict):
+                answer = self.press(admin, str(query.get("data") or ""), int(shown.get("message_id") or 0))
+                self.quiet("answerCallbackQuery", callback_query_id=query.get("id"), text=answer or None, show_alert=bool(answer))
+        elif isinstance(message, dict):
+            admin = self._admin(message, message)
+            if admin is not None and time.time() - int(message.get("date") or 0) <= BUTTON_SECONDS:
+                self.said(admin, str(message.get("text") or ""), int(message.get("message_id") or 0))
+
+    def _admin(self, source: dict[str, Any], message: object) -> Admin | None:
+        """The superadmin who wrote it in their own private chat; anybody else is not answered."""
+        who, chat = source.get("from"), message.get("chat") if isinstance(message, dict) else None
+        if not isinstance(who, dict) or not isinstance(chat, dict) or chat.get("type") != "private" or chat.get("id") != who.get("id"):
+            return None
+        return self.admins.get(who["id"]) if isinstance(who.get("id"), int) else None
+
+    def said(self, admin: Admin, text: str, message: int) -> None:
+        if admin.id in self.codes and not text.startswith("/"):
+            self.quiet("deleteMessage", chat_id=admin.id, message_id=message)
+            self.code(admin, text)
+            return
+        self.codes.pop(admin.id, None)
+        command = {"/status": "st", "/log": "log", "/restart": "rs", "/rollback": "rb"}.get(text.split("@")[0].split(" ")[0])
+        shown = self.send(admin, tr(admin.lang, "menu"), self.menu(admin))
+        if text.startswith("/start") and admin.id not in (self.state.get("started") or []):
+            self.save(started=sorted({*(self.state.get("started") or []), admin.id})[-MAX_ADMINS:])
+        if command and shown:
+            self.press(admin, command, shown)
+
+    # ---------------------------------------------------------------- buttons
+    def press(self, admin: Admin, data: str, message: int) -> str:
+        """What the press does; a text for the pop-up, "" none."""
+        what, _, arg = data.partition(":")
+        if what != "rb":
+            self.codes.pop(admin.id, None)
+        if what == "ok":
+            self.quiet("deleteMessage", chat_id=admin.id, message_id=message)
+        elif what == "menu":
+            self.edit(admin, message, tr(admin.lang, "menu"), self.menu(admin))
+        elif what == "st":
+            return self.work(admin, "status", lambda: self.edit(admin, message, self.status_text(admin.lang), self.menu(admin, ok=True)))
+        elif what == "log":
+            return self.work(admin, "log", lambda: self.send_log(admin))
+        elif what in ("rs", "rb"):
+            return self._change(admin, what, arg, message)
+        return ""
+
+    def _change(self, admin: Admin, what: str, arg: str, message: int) -> str:
+        """The two that change something. Their second step carries the time it was shown at."""
+        verb, _, stamp = arg.partition(":")
+        if verb and not (stamp.isdigit() and 0 <= time.time() - int(stamp) <= BUTTON_SECONDS):
+            self.edit(admin, message, tr(admin.lang, "menu"), self.menu(admin))
+            return tr(admin.lang, "expired")
+        busy = self.busy()
+        if busy:
+            return tr(admin.lang, "busy", busy=tr(admin.lang, f"busy_{busy}"))
+        cancel = [(tr(admin.lang, "btn_cancel"), "menu")]
+        if what == "rs" and not verb:
+            self.edit(admin, message, tr(admin.lang, "restart_ask"),
+                      [[(tr(admin.lang, "btn_restart_yes"), f"rs:yes:{int(time.time())}")], cancel])
+        elif what == "rs":
+            return self.work(admin, "restart", lambda: self.restart(admin, message))
+        elif not verb:
+            return self.work(admin, "list", lambda: self.list_versions(admin, message))
+        else:
+            return self.pick(admin, verb, message)
+        return ""
+
+    def busy(self) -> str:
+        return self.job if self.job in ("restart", "list") else self.host.busy()
+
+    def work(self, admin: Admin, name: str, job: Callable[[], None]) -> str:
+        """*job* in the one worker thread; what goes on there already, when it does."""
+        with self.lock:
+            if self.job:
+                return tr(admin.lang, "busy", busy=tr(admin.lang, f"busy_{self.job}"))
+            self.job = name
+
+        def go() -> None:
+            try:
+                job()
+            except Exception as exc:
+                log(f"{name}: {type(exc).__name__}")
+            finally:
+                self.job = ""
+
+        self.spawn(go)
+        return ""
+
+    @staticmethod
+    def spawn(job: Callable[[], None]) -> None:
+        threading.Thread(target=job, daemon=True).start()
+
+    # ---------------------------------------------------------------- what they do
+    def status_text(self, lang: str) -> str:
+        host = self.host
+        beat = host.last_beat()
+        works = beat is not None and boottime() - beat < BEAT_FRESH
+        lines = [tr(lang, "status"), ""]
+        busy = "" if works else host.busy()
+        if works:
+            lines.append(tr(lang, "status_bot_ok"))
+        elif busy:
+            lines.append(tr(lang, "status_bot_busy", busy=tr(lang, f"busy_{busy}")))
+        else:
+            lines += [tr(lang, "status_bot_down"), self.cause_text(lang, host.cause())]
+        restarts = unit_facts(BOT_UNIT, "NRestarts").get("NRestarts", "0")
+        if restarts not in ("", "0"):
+            lines.append(tr(lang, "status_restarts", n=html.escape(restarts)))
+        lines += ["", tr(lang, "status_version", version=html.escape(host.version()) or tr(lang, "unknown"))]
+        when, done = host.last_deploy()
+        if done:
+            lines.append(tr(lang, f"status_deploy_{done}", when=when))
+        with contextlib.suppress(OSError):
+            disk = shutil.disk_usage(hp(APP_DIR))
+            lines.append(tr(lang, "status_disk", free=f"{disk.free / 1e9:.1f}", total=f"{disk.total / 1e9:.0f}"))
+        memory = {k: int(v) // 1024 for k, v in re.findall(r"(?m)^(\w+):\s+([0-9]+) kB$", head_of(hp("/proc/meminfo"), 8192))}
+        if "MemTotal" in memory:
+            lines.append(tr(lang, "status_memory", free=memory.get("MemAvailable", 0), total=memory["MemTotal"],
+                            swap=memory.get("SwapTotal", 0) - memory.get("SwapFree", 0)))
+        lines.append(tr(lang, "status_net"))
+        services = host.services()
+        if services:
+            lines += ["", tr(lang, "status_units"),
+                      *(f"{'🟢' if state == 'active' else '🔴'} <code>{html.escape(name)}</code>" for name, state in services)]
+        return "\n".join(lines)
+
+    def send_log(self, admin: Admin) -> None:
+        shown = self.send(admin, tr(admin.lang, "log_working"), [])
+        try:
+            self.api.document(admin.id, "vpn-bot-log.txt", self.host.log_file(), tr(admin.lang, "log_caption"))
+        except (ApiError, NetError) as exc:
+            log(f"the log was not sent: {exc}")
+            self.edit(admin, shown, tr(admin.lang, "log_failed"), self.menu(admin))
+            return
+        self.edit(admin, shown, tr(admin.lang, "menu"), self.menu(admin))
+
+    def restart(self, admin: Admin, message: int) -> None:
+        self.edit(admin, message, tr(admin.lang, "restart_working"), [])
+        log(f"superadmin {admin.id} restarts {BOT_UNIT}")
+        started = self.host.restart()
+        if started and self.wait_for_beat(boottime()):
+            self.edit(admin, message, tr(admin.lang, "restart_ok"), self.menu(admin, ok=True))
+        else:
+            self.edit(admin, message, tr(admin.lang, "restart_failed", cause=self.cause_text(admin.lang, self.host.cause())), self.menu(admin))
+
+    def wait_for_beat(self, since: float) -> bool:
+        """The main bot gave a sign of life after *since*, within READY_WAIT."""
+        end = boottime() + READY_WAIT
+        while boottime() < end:
+            beat = self.host.last_beat()
+            if beat is not None and beat > since:
+                return True
+            if self.pause.wait(2.0):
+                break
+        return False
+
+    def list_versions(self, admin: Admin, message: int) -> None:
+        lang = admin.lang
+        self.edit(admin, message, tr(lang, "rollback_listing"), [])
+        found = self.host.backups()
+        if not found:
+            self.edit(admin, message, tr(lang, "rollback_list_failed" if found is None else "rollback_none"), self.menu(admin))
+            return
+        for backup in found:
+            backup["version"] = self.host.describe(backup.get("sha", ""))
+        now = int(time.time())
+        self.choices[admin.id] = {backup_key(b): b for b in found}
+        rows = [[(f"{'🟢' if b['db'] == 'keep' else '⚠️'} {b['version']} · {self.when(b)}"[:60], f"rb:{backup_key(b)}:{now}")] for b in found]
+        self.edit(admin, message, tr(lang, "rollback_list"), [*rows, [(tr(lang, "btn_menu"), "menu")]])
+
+    @staticmethod
+    def when(backup: dict[str, str]) -> str:
+        return html.escape(backup.get("created", "?").replace("T", " ")[:16])
+
+    def pick(self, admin: Admin, verb: str, message: int) -> str:
+        """`rb:<key>` shows what the version brings; `rb:yes<key>` begins, or asks for the code first.
+        The key is of the backup AND of what it does to the database: a button of an older list
+        does what it said, or nothing."""
+        lang = admin.lang
+        key = verb.removeprefix("yes")
+        backup = self.choices.get(admin.id, {}).get(key)
+        if backup is None:
+            self.edit(admin, message, tr(lang, "menu"), self.menu(admin))
+            return tr(lang, "expired")
+        if verb == key:
+            db = tr(lang, f"rollback_db_{backup['db']}", when=self.when(backup))
+            self.edit(admin, message, tr(lang, "rollback_ask", version=html.escape(backup["version"]), when=self.when(backup), db=db),
+                      [[(tr(lang, "btn_rollback_yes"), f"rb:yes{key}:{int(time.time())}")], [(tr(lang, "btn_cancel"), "menu")]])
+            return ""
+        if not admin.totp:
+            return self.rollback(admin, backup, message)
+        locked = self._locked(admin.id)
+        if locked:
+            self.edit(admin, message, tr(lang, "rollback_code_locked", minutes=locked), self.menu(admin))
+        elif not self._secret(admin.id):
+            self.edit(admin, message, tr(lang, "rollback_code_unknown"), self.menu(admin))
+        else:
+            self.codes[admin.id] = (time.time(), backup, message)
+            self.edit(admin, message, tr(lang, "rollback_code"), [[(tr(lang, "btn_cancel"), "menu")]])
+        return ""
+
+    # ---------------------------------------------------------------- the second factor
+    @staticmethod
+    def _secret(user: int) -> str:
+        secrets = read_private(TOTP_FILE)
+        secret = secrets.get(str(user)) if isinstance(secrets, dict) else None
+        return secret if isinstance(secret, str) and SECRET_RE.fullmatch(secret) else ""
+
+    def _tries(self, user: int) -> dict[str, int]:
+        tries = (self.state.get("tries") or {}).get(str(user))
+        return tries if isinstance(tries, dict) else {}
+
+    def _locked(self, user: int) -> int:
+        """How many minutes the rollback is still closed for *user*."""
+        left = self._tries(user).get("until", 0) - time.time()
+        return int(left // 60) + 1 if left > 0 else 0
+
+    def code(self, admin: Admin, text: str) -> None:
+        at, backup, message = self.codes[admin.id]
+        lang = admin.lang
+        if time.time() - at > CODE_SECONDS:
+            del self.codes[admin.id]
+            self.edit(admin, message, tr(lang, "expired"), self.menu(admin))
+            return
+        tries = dict(self._tries(admin.id))
+        secret = self._secret(admin.id)
+        # A code is used up in both bots (the main one: services/rescue.py).
+        step = code_step(secret, text, time.time(), admin.step) if secret else None
+        try:
+            taken = step is not None and claim_step(admin.id, step)
+        except OSError as exc:
+            log(f"{STEPS_FILE} was not written: {exc.strerror}")
+            del self.codes[admin.id]
+            self.edit(admin, message, tr(lang, "rollback_no_state"), self.menu(admin))
+            return
+        if taken:
+            del self.codes[admin.id]
+            self._note(admin.id, {"wrong": 0, "until": 0})
+            busy = self.busy()
+            said = tr(lang, "busy", busy=tr(lang, f"busy_{busy}")) if busy else self.rollback(admin, backup, message)
+            if said:
+                self.edit(admin, message, said, self.menu(admin))
+            return
+        wrong = tries.get("wrong", 0) + 1
+        if wrong < MAX_CODE_FAILURES:
+            self._note(admin.id, {**tries, "wrong": wrong})
+            self.edit(admin, message, tr(lang, "rollback_code_wrong", left=MAX_CODE_FAILURES - wrong), [[(tr(lang, "btn_cancel"), "menu")]])
+            return
+        del self.codes[admin.id]
+        self._note(admin.id, {**tries, "wrong": 0, "until": int(time.time()) + LOCK_SECONDS})
+        log(f"{MAX_CODE_FAILURES} wrong codes in a row from {admin.id}: the rollback is closed for {LOCK_SECONDS} s")
+        minutes = LOCK_SECONDS // 60
+        self.edit(admin, message, tr(lang, "rollback_code_locked", minutes=minutes), self.menu(admin))
+        for other in self.admins.values():
+            if other.id != admin.id:
+                self.send(other, tr(other.lang, "admin_locked", id=admin.id, minutes=minutes), [[(tr(other.lang, "btn_ok"), "ok")]])
+
+    def _note(self, user: int, tries: dict[str, int]) -> None:
+        self.save(tries={**(self.state.get("tries") or {}), str(user): tries})
+
+    # ---------------------------------------------------------------- the rollback
+    def rollback(self, admin: Admin, backup: dict[str, str], message: int) -> str:
+        """What goes on already, when something does; the work itself is the worker's."""
+        return self.work(admin, "list", lambda: self.begin_rollback(admin, backup, message))
+
+    def begin_rollback(self, admin: Admin, backup: dict[str, str], message: int) -> None:
+        """What was confirmed is looked at once more: an update or a restore since the list was
+        shown may have changed what this version does to the database."""
+        version = backup["version"]
+        self.edit(admin, message, tr(admin.lang, "rollback_working", version=html.escape(version)), [])
+        found = self.host.backups()
+        if found is None or backup_key(backup) not in map(backup_key, found):
+            self.choices.pop(admin.id, None)
+            self.edit(admin, message, tr(admin.lang, "rollback_list_failed" if found is None else "rollback_changed"), self.menu(admin))
+            return
+        log(f"superadmin {admin.id} rolls back to {version} ({backup['name']})")
+        if not self.save(rollback={"admin": admin.id, "message": message, "version": version}):
+            # Neither the used code nor the rollback itself would be known after a restart.
+            self.save(rollback=None)
+            self.edit(admin, message, tr(admin.lang, "rollback_no_state"), self.menu(admin))
+            return
+        if not self.host.start_rollback(backup["name"]):
+            self.save(rollback=None)
+            self.edit(admin, message, tr(admin.lang, "rollback_not_started"), self.menu(admin))
+
+    def rollback_end(self) -> None:
+        """The rollback that runs is over: said once, by whichever process sees it."""
+        running = self.state.get("rollback")
+        if not isinstance(running, dict) or self.job or self.host.rollback_runs():
+            return
+        admin = self.admins.get(running.get("admin", 0))
+        ok = self.host.rollback_ok()
+        self.save(rollback=None)
+        log(f"the rollback to {running.get('version')} ended: {'ok' if ok else 'failed'}")
+        if admin is not None:
+            self.work(admin, "restart", lambda: self.tell_rollback(admin, str(running.get("version")), int(running.get("message") or 0), ok))
+
+    def tell_rollback(self, admin: Admin, version: str, message: int, ok: bool) -> None:
+        lang = admin.lang
+        answers = self.wait_for_beat(boottime() - BEAT_FRESH)
+        cause = "" if answers else self.cause_text(lang, self.host.cause())
+        if not ok:
+            text = tr(lang, "rollback_failed", cause=cause or tr(lang, "status_bot_ok"))
+        else:
+            text = tr(lang, "rollback_ok" if answers else "rollback_ok_silent", version=html.escape(version), cause=cause)
+        self.quiet("deleteMessage", chat_id=admin.id, message_id=message)
+        self.send(admin, text, self.menu(admin, ok=True))
+
+    # ---------------------------------------------------------------- the alert
+    def look(self) -> None:
+        """Does the main bot work — and is there something to write about it."""
+        now = boottime()
+        said = self.watch.step(now, self.host.last_beat(), busy=self.busy, online=now - self.online_at < 2 * POLL_SECONDS)
+        if not said:
+            return
+        if said == "down":
+            cause = self.host.cause()
+            log(f"the main bot does not work: {cause.key} {cause.detail}")
+            self.save(told=True, down_at=int(time.time() - DOWN_SECONDS))
+            minutes = int(DOWN_SECONDS // 60)
+            sent = [self.send(a, tr(a.lang, "down", minutes=minutes, cause=self.cause_text(a.lang, cause)), self.menu(a)) for a in self.admins.values()]
+            if sent and not any(sent):   # nobody got it: the next pass tries again
+                self.watch.told = False
+                self.save(told=False)
+            return
+        minutes = max(1, int((time.time() - int(self.state.get("down_at") or time.time())) // 60))
+        self.save(told=False)
+        log(f"the main bot works again after {minutes} min")
+        for admin in self.admins.values():
+            self.send(admin, tr(admin.lang, "up", minutes=minutes), [[(tr(admin.lang, "btn_ok"), "ok")]])
+
+    def forever(self) -> None:
+        while True:
+            wait = self.poll()
+            self.publish()
+            self.rollback_end()
+            self.look()
+            if wait:
+                self.pause.wait(wait)
+
+
+# --------------------------------------------------------------------------- #
+# The verbs of the main bot
+# --------------------------------------------------------------------------- #
+class Usage(Exception):
+    pass
+
+
+def from_stdin() -> dict[str, Any]:
+    raw = sys.stdin.read(MAX_CONF_BYTES + 1)
+    try:
+        data = json.loads(raw) if len(raw) <= MAX_CONF_BYTES else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Usage("stdin is not a JSON object")
+    return data
+
+
+def api_base_ok(base: str) -> bool:
+    """What config/settings.py takes as TELEGRAM_API_BASE: https, or http to this host only."""
+    try:
+        parts = urllib.parse.urlsplit(base)
+        host = parts.hostname or ""
+        _ = parts.port
+        if parts.scheme == "http" and host != "localhost" and not ipaddress.ip_address(host).is_loopback:
+            return False
+    except ValueError:
+        return False
+    return (len(base) <= 300 and parts.scheme in ("https", "http") and bool(host) and re.search(r"[\x00-\x20\x7f]", base) is None
+            and not (parts.query or parts.fragment or parts.username or parts.password))
+
+
+def configure() -> int:
+    data = from_stdin()
+    token, name, base = str(data.get("token") or ""), str(data.get("username") or ""), str(data.get("api_base") or API_BASE)
+    if not TOKEN_RE.fullmatch(token) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) or not api_base_ok(base):
+        raise Usage("the token, the name or the address of the Bot API is not one")
+    write_private(BOT_FILE, {"token": token, "id": int(token.split(":")[0]), "username": name, "api_base": base})
+    for path in (STATE_FILE, STATUS_FILE):   # another bot counts its updates from its own number
+        with contextlib.suppress(OSError):
+            hp(path).unlink()
+    return 0
+
+
+def access() -> int:
+    data = from_stdin().get("admins")
+    if read_private(BOT_FILE) is None:
+        raise Usage("there is no token: whom to answer is not stored")
+    if not isinstance(data, list) or len(data) > MAX_ADMINS:
+        raise Usage("no list of admins")
+    admins, secrets = [], {}
+    for one in data:
+        if not isinstance(one, dict) or type(one.get("id")) is not int or not 0 < one["id"] < 10**15:
+            raise Usage("an admin without an id")
+        totp = one.get("totp")
+        if totp is not None and not (totp == "" or (isinstance(totp, str) and SECRET_RE.fullmatch(totp))):
+            raise Usage("a secret that is not base32")
+        step = one.get("step", 0)
+        if type(step) is not int or not 0 <= step < 2**40:
+            raise Usage("a time step that is not one")
+        admins.append({"id": one["id"], "lang": one.get("lang") if one.get("lang") in TEXTS else "ru", "totp": totp is not None, "step": step})
+        if totp:
+            secrets[str(one["id"])] = totp
+    # The secrets first: between the two writes a code is asked for and does not fit, never not asked for.
+    write_private(TOTP_FILE, secrets)
+    write_private(ADMINS_FILE, {"admins": admins})
+    return 0
+
+
+def forget(user: str) -> int:
+    """After vpn-bot-totp-reset. The main bot says it too when it runs — it may not."""
+    data, secrets = read_private(ADMINS_FILE), read_private(TOTP_FILE)
+    if not user.isdigit() or not isinstance(data, dict):
+        return 0
+    for one in data.get("admins") or []:
+        if isinstance(one, dict) and one.get("id") == int(user):
+            one["totp"] = False
+    write_private(TOTP_FILE, {k: v for k, v in secrets.items() if k != user} if isinstance(secrets, dict) else {})
+    write_private(ADMINS_FILE, data)
+    return 0
+
+
+def switch(on: bool) -> int:
+    if on:
+        if read_private(BOT_FILE) is None:
+            raise Usage("there is no token yet")
+        for argv in (["systemctl", "enable", RESCUE_UNIT], ["systemctl", "restart", RESCUE_UNIT]):
+            rc, out = run(argv, timeout=60)
+            if rc != 0:
+                print(f"vpn-bot-rescue: {' '.join(argv)}: {out.strip()[-200:]}", file=sys.stderr)
+                return 1
+        return 0
+    rc, out = run(["systemctl", "disable", "--now", RESCUE_UNIT], timeout=60)
+    for path in (BOT_FILE, TOTP_FILE, ADMINS_FILE, STATE_FILE, STATUS_FILE, STEPS_FILE):
+        hp(path).unlink(missing_ok=True)
+    if rc != 0:
+        print(f"vpn-bot-rescue: systemctl disable: {out.strip()[-200:]}", file=sys.stderr)
+    return 1 if rc != 0 else 0
+
+
+def status() -> int:
+    bot = read_private(BOT_FILE)
+    state, said = state_of(bot), state_of(bot, STATUS_FILE)
+    facts = unit_facts(RESCUE_UNIT, "ActiveState", "UnitFileState")
+    polled = said.get("polled")
+    print(json.dumps({
+        "configured": isinstance(bot, dict),
+        "id": bot.get("id") if isinstance(bot, dict) else 0,
+        "username": bot.get("username") if isinstance(bot, dict) else "",
+        "enabled": facts.get("UnitFileState") == "enabled", "active": facts.get("ActiveState") == "active",
+        "started": state.get("started") or [],
+        "polled_ago": max(0, int(boottime() - polled)) if isinstance(polled, (int, float)) and polled else None,
+        "problem": str(said.get("problem") or ""),
+    }))
+    return 0
+
+
+def claim(user: str, step: str) -> int:
+    """The main bot, before it takes a code: ``claim_step``. A step far from now is none of a code."""
+    if not re.fullmatch(r"[0-9]{1,15}", user) or not re.fullmatch(r"[0-9]{1,12}", step) or abs(int(step) - time.time() // 30) > 3:
+        raise Usage("not an id and a time step of now")
+    print(json.dumps({"ok": read_private(BOT_FILE) is None or claim_step(int(user), int(step))}))
+    return 0
+
+
+def test(user: str) -> int:
+    bot, admin = read_private(BOT_FILE), load_admins().get(int(user)) if user.isdigit() else None
+    if not isinstance(bot, dict) or admin is None:
+        raise Usage("no token yet, or not a superadmin")
+    try:
+        Api(str(bot["token"]), str(bot.get("api_base") or API_BASE)).call(
+            "sendMessage", chat_id=admin.id, text=tr(admin.lang, "linked"),
+            reply_markup={"inline_keyboard": [[{"text": tr(admin.lang, "btn_ok"), "callback_data": "ok"}]]})
+    except ApiError as exc:
+        error = {401: "token", 404: "token", 403: "start", 400: "start"}.get(exc.code, "api")
+    except NetError:
+        error = "net"
+    else:
+        error = ""
+    print(json.dumps({"ok": not error, "error": error}))
+    return 0
+
+
+def serve() -> int:
+    bot = read_private(BOT_FILE)
+    if not isinstance(bot, dict) or not TOKEN_RE.fullmatch(str(bot.get("token"))):
+        log(f"{BOT_FILE}: no token — nothing to do")
+        return 0
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    log(f"the rescue bot @{bot.get('username')} watches {BOT_UNIT}")
+    rescue = Rescue(Api(str(bot["token"]), str(bot.get("api_base") or API_BASE)), Host())
+    rescue.quiet("deleteWebhook")   # the bot may have served something else before
+    rescue.forever()
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    os.umask(0o077)
+    if os.geteuid() != 0 and not SELFTEST:
+        print("vpn-bot-rescue: run as root", file=sys.stderr)
+        return 3
+    verbs: dict[str, Callable[[], int]] = {"run": serve, "configure": configure, "access": access, "on": lambda: switch(True),
+                                           "off": lambda: switch(False), "status": status}
+    try:
+        if len(argv) == 1 and argv[0] in verbs:
+            return verbs[argv[0]]()
+        if len(argv) == 2 and argv[0] in ("test", "forget"):
+            return (test if argv[0] == "test" else forget)(argv[1])
+        if len(argv) == 3 and argv[0] == "claim":
+            return claim(argv[1], argv[2])
+        raise Usage("run | configure | access | on | off | status | claim ID STEP | test ID | forget ID")
+    except Usage as exc:
+        print(f"vpn-bot-rescue: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

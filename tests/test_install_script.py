@@ -815,6 +815,7 @@ WIZARD_HELPERS = [
     "vpn-bot-protocol-install",
     "vpn-bot-site",
     "vpn-bot-totp-reset",
+    "vpn-bot-rescue",
     "vpn-bot-ufw-apply",
     "vpn-bot-host-check",
     "vpn-bot-ssh-port",

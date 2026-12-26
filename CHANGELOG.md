@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🛟 Бот-спасатель»** (docs/rescue-bot.md): a second bot, with a token of its own and a process that needs neither
+  the venv, the database nor the bot's code. It writes to the superadmins when the main bot has not answered for three
+  minutes, a hanging one included, with the cause in plain words, and once more when it is back. «📊 Статус», «📄 Лог»
+  (both logs, without secrets), «🔄 Перезапустить бота», «↩️ Откатить версию» (the TOTP code when it is on). Off after
+  the deploy; the bot offers it once. Connect it under «🛠 Обслуживание → 🛟 Бот-спасатель». It is part of the full
+  backup, of «🚨 Компрометация», of the self-check, and `vpn-bot-totp-reset` knows it.
+- **A rollback of the version repairs the bot's libraries**: a `.venv` that is gone or damaged is built anew instead of
+  stopping the rollback.
+
 - **The subscription is switched on and off from the bot** (docs/subscription.md): «🔗 All-in-One» is there while it is off
   too. «✅ Включить подписку» checks the name of the links, the certificate, a free port and the new `.env`, and shows
   all that is missing in one list or the plan; after a confirmation (TOTP) it installs and starts the service, opens the

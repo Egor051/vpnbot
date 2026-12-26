@@ -199,6 +199,13 @@ class ParamStates(StatesGroup):
     value = State()
 
 
+class RescueStates(StatesGroup):
+    """«🛟 Бот-спасатель» (bot/handlers/admin_rescue.py)."""
+
+    # The token of the rescue bot, typed; the message is deleted first.
+    token = State()
+
+
 class IpChangeStates(StatesGroup):
     """«🌐 Смена IP» (bot/handlers/admin_ipchange.py)."""
 

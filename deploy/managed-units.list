@@ -36,3 +36,6 @@ warp-routes-reassert.service    # periodic idempotent reassert of WARP source ru
 warp-routes-reassert.timer      # 5-min timer driving warp-routes-reassert.service
 warp-failsafe.service           # WARP kill-switch (also shipped as deploy/*.service)
 vpn-bot-warp-split.service      # WARP split-tunnel state (also shipped as deploy/*.service)
+
+# --- the rescue bot (docs/rescue-bot.md): active only where a superadmin connected one ---
+vpn-bot-rescue.service          # MANAGED_HOST_FILES unit; needs /etc/vpn-bot/rescue/bot.json

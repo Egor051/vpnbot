@@ -3654,6 +3654,7 @@ STRINGS: dict[str, str] = {
     "install_step_cmp_reality": "REALITY: a new key and shortId",
     "install_step_cmp_totp": "TOTP: the key re-encrypted",
     "install_step_cmp_claim": "claim: the leftover file",
+    "install_step_cmp_rescue": "the rescue bot: its token deleted",
     "install_step_cmp_bot": "passwords and tokens (the bot)",
     "install_step_cmp_check": "the host's check",
     "install_step_cmp_bot_check": "the bot's check",
@@ -3694,6 +3695,7 @@ STRINGS: dict[str, str] = {
     "cmp_cat_subs": "subscription tokens",
     "cmp_cat_reality": "REALITY (key + shortId, no grace)",
     "cmp_cat_totp": "TOTP key (re-encryption) and claim",
+    "cmp_cat_rescue": "the rescue bot: its token leaves the server",
     "cmp_preview_line": "👥 Affects <b>{users}</b> user(s) — they get one message with the new links.",
     "cmp_preview_none": "Nothing is ticked.",
     "cmp_pending_line": "📣 Waiting to be sent: {users} user(s).",
@@ -5141,6 +5143,55 @@ STRINGS: dict[str, str] = {
     "relay_agent_status_upstream": "• the way the relay chose itself: {name} ({at})",
     "bundle_config_backup": "The backup address of the same subscription — if the main one does not open:",
     "dangerous_relay_failover": "resilience: the switch, the relays' places, the thresholds, the drill",
+
+    # «🛟 Бот-спасатель» (bot/rescue_views.py, docs/rescue-bot.md).
+    "btn_rescue": "🛟 Rescue bot",
+    "btn_rescue_connect": "➕ Connect",
+    "btn_rescue_open": "💬 Open @{bot}",
+    "btn_rescue_test": "✅ Check",
+    "btn_rescue_replace": "🔁 Replace the token",
+    "btn_rescue_start": "🔄 Start again",
+    "btn_rescue_off": "⏹ Switch off",
+    "btn_rescue_off_go": "⏹ Yes, switch off",
+    "dangerous_rescue_change": "the rescue bot: its token, switching it off",
+    "rescue_title": "<b>🛟 Rescue bot</b>",
+    "rescue_about": "A second bot on the same server. It works even when the main bot is broken: it writes about the failure, shows the state and the log, restarts "
+                    "the main bot or brings an earlier version back. It answers superadmins only.",
+    "rescue_state_off": "⚪ Not connected. It needs a bot of its own: @BotFather makes one in a minute.",
+    "rescue_state_ok": "🟢 @{bot} works and watches the main bot.",
+    "rescue_state_starting": "🟡 @{bot} is starting. Press «✅ Check» in a minute.",
+    "rescue_state_stopped": "🔴 @{bot} is connected, but its service does not run. The main bot works. Press «🔄 Start again».",
+    "rescue_state_silent": "🔴 @{bot} runs but has not answered for a while. The main bot works. Press «🔄 Start again».",
+    "rescue_state_token": "🔴 Telegram no longer takes the token of @{bot}: it was revoked at @BotFather. The main bot works, nobody watches it. "
+                          "Press «🔁 Replace the token».",
+    "rescue_state_conflict": "🔴 Another program uses the token of @{bot}, on an old server perhaps. The main bot works. Switch it off, or "
+                             "get a new token at @BotFather and press «🔁 Replace the token».",
+    "rescue_state_net": "🟡 @{bot} cannot reach Telegram now and keeps trying by itself. The main bot works.",
+    "rescue_waiting": "✉️ Have not pressed «Start» in @{bot} yet: {names}. Until then it cannot write to them.",
+    "rescue_work_connect": "checking the token and starting",
+    "rescue_work_test": "a test message",
+    "rescue_work_start": "starting",
+    "rescue_work_off": "switching off and deleting the token",
+    "rescue_ask_token": "🛟 <b>Connecting the rescue bot</b>\n\n1. Open @BotFather and send it /newbot.\n2. Choose a name and an address, for example "
+                        "<code>my_rescue_bot</code>.\n3. Send the token it gives you here.\n\nI delete the message with the token at once.",
+    "rescue_delete_by_hand": "⚠️ The message with the token could not be deleted. Delete it yourself: the token gives full access to the rescue bot.",
+    "rescue_connected": "✅ @{bot} is connected. Open it, press «Start» and come back here to press «✅ Check».",
+    "rescue_test_ok": "✅ A test message was sent: look into the rescue bot.",
+    "rescue_test_start": "✉️ The rescue bot cannot write to you: open it with the button below, press «Start» and check again.",
+    "rescue_test_token": "🔴 Telegram does not take the rescue bot's token. Press «🔁 Replace the token».",
+    "rescue_test_net": "🟡 Telegram did not answer. The main bot works. Check again in a minute.",
+    "rescue_test_api": "🔴 The test message was not sent. The main bot works. Check again; if that does not help, press «🔁 Replace the token».",
+    "rescue_off_ask": "⏹ <b>Switch the rescue bot off?</b>\n\nThe server forgets its token and the list of superadmins. If the main bot breaks, nobody writes about it.",
+    "rescue_off_done": "✅ The rescue bot is off, its token is gone from the server. The bot itself can be deleted at @BotFather.",
+    "rescue_offer": "🛟 <b>New: a rescue bot</b>\n\nWhen the main bot breaks, a second bot writes about it by itself, shows the cause and can restart the main one "
+                    "or bring an earlier version back. It is off now, connecting it takes a couple of minutes.",
+    "rescue_err_missing": "The rescue bot's program is not on this server yet. An update brings it: «🛡 Admin panel → 🧙 Setup wizard → ⬆️ Update the bot».",
+    "rescue_err_helper": "The server did not carry out the rescue bot's command. The main bot works. Try again; "
+                         "«🛡 Admin panel → 🧙 Setup wizard → 📦 Diagnostic dump» shows the cause.",
+    "rescue_err_token": "This does not look like a bot's token. One looks like 123456789:AAE… Copy it at @BotFather as a whole and send it again.",
+    "rescue_err_same": "This is the main bot's token. The rescue bot needs its own: make a second bot at @BotFather and send its token.",
+    "rescue_err_refused": "Telegram does not take this token. Copy it at @BotFather once more and send it here.",
+    "rescue_err_net": "Telegram did not answer, the token was not checked. Nothing changed. Send the token again in a minute.",
 
     # «⚙️ Параметры» (bot/param_views.py, docs/parameters.md): the names and the texts of
     # config/settings_catalog.py's parameters, their groups, the screens.

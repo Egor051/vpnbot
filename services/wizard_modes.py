@@ -435,6 +435,7 @@ MODES: dict[str, WizardMode] = {
             "subs": ParamSpec("bool", "0"),
             "reality": ParamSpec("bool", "0"),
             "totp": ParamSpec("bool", "0"),
+            "rescue": ParamSpec("bool", "0"),
         },
         menu=False,
     ),

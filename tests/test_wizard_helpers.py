@@ -294,6 +294,21 @@ def test_selfcheck_on_a_healthy_host_is_all_green(host: Host) -> None:
     assert [e["steps"] for e in shown] == [{"checks": "run"}] * (total + 1) + [{"checks": "ok"}]
 
 
+def test_selfcheck_looks_at_the_rescue_bot_where_there_is_one(host: Host) -> None:
+    def item(run: int) -> str:
+        assert host.launcher("run", "--mode", "selfcheck", "--run", str(run), "--phase", "execute").returncode == 0
+        return next((e["level"] for e in host.events(run) if e["event"] == "item" and e["key"] == "rescue"), "")
+
+    assert item(31) == ""
+    token = host.file("/etc/vpn-bot/rescue/bot.json")
+    token.parent.mkdir(parents=True)
+    token.write_text("{}", encoding="utf-8")
+    host.stub("vpn-bot-rescue", "echo '{\"active\": true, \"polled_ago\": 7, \"problem\": \"\"}'\n")
+    assert item(32) == "green"
+    host.stub("vpn-bot-rescue", "echo '{\"active\": true, \"polled_ago\": 7, \"problem\": \"token\"}'\n")
+    assert item(33) == "red"
+
+
 def test_selfcheck_reports_deviations(host: Host) -> None:
     (host.bin.parent / "failed").write_text("xray.service loaded failed failed Xray\n", encoding="utf-8")
     host.file("/var/run").mkdir(parents=True)

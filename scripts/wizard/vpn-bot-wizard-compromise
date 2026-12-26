@@ -17,6 +17,8 @@ tells the users whose links changed.
            bot re-encrypts every secret with the new one, then the file holds the new one
            only. A leftover /etc/vpn-bot/claim.json (the first superadmin's one-time code,
            only its sha256; inert while a superadmin exists) is removed with it.
+  rescue   the rescue bot (docs/rescue-bot.md): switched off, its token and the superadmins'
+           TOTP secrets deleted here — only @BotFather can make the leaked token worthless
 
   plan      the host's facts and the bot's counts — what changes, what breaks, «затронет N»
   apply     REALITY first (a dead-man, config.json and .env, the restart) and checked at once
@@ -76,9 +78,11 @@ TOTP_KEY = "/etc/vpn-bot/totp.key"
 CLAIM_FILE = "/etc/vpn-bot/claim.json"
 PLAN_ARTIFACT = "compromise-plan.json"
 JOURNAL_ARTIFACT = "compromise-journal.json"
-CATEGORIES = ("hy2", "socks5", "subs", "reality", "totp")
+CATEGORIES = ("hy2", "socks5", "subs", "reality", "totp", "rescue")
 BOT_CATEGORIES = ("hy2", "socks5", "subs")
-STEPS = ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_bot", "cmp_check", "cmp_bot_check", "cmp_restart")
+RESCUE_HELPER = "/usr/local/sbin/vpn-bot-rescue"
+RESCUE_FILE = "/etc/vpn-bot/rescue/bot.json"
+STEPS = ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_rescue", "cmp_bot", "cmp_check", "cmp_bot_check", "cmp_restart")
 DEADMAN_SECONDS = 2700        # apply (≤ 1800 s) + verify (≤ 600 s) and a margin
 ASK_PLAN_TIMEOUT = 240
 ASK_TOTP_TIMEOUT = 300
@@ -173,7 +177,15 @@ def host_part(ctx: Any) -> dict[str, Any]:
         out["claim"] = [rea.unroot(p) for p in claims]
         out["lines"].append(phrase("claim_removed_first_superadmin_one_time", "  claim: {claim} removed (the first superadmin's one-time code — inert while a superadmin exists)",
                                    claim=', '.join(out['claim'])) if claims else phrase("claim_no_leftover_claim_file", "  claim: no leftover claim file"))
+    if "rescue" in cats:
+        out["rescue"] = rescue_connected()
+        out["lines"].append(phrase("rescue_bot_switched_off_token_deleted", "  the rescue bot: switched off, its token and the superadmins' TOTP secrets deleted from this host")
+                            if out["rescue"] else phrase("rescue_bot_not_connected", "  the rescue bot: not connected — nothing to delete"))
     return out
+
+
+def rescue_connected() -> bool:
+    return bool(lib.host_path(RESCUE_FILE).exists())
 
 
 def plan_lines_indent(plan: dict[str, Any]) -> list[str]:
@@ -227,6 +239,8 @@ def step_plan(ctx: Any) -> int:
         lines.append(phrase("reality_every_vless_link_imported_hand", "  REALITY: every VLESS link imported by hand stops at once; subscriptions follow after the restart"))
     if "totp" in cats:
         lines.append(phrase("totp_nothing_superadmins_codes_stay_if", "  TOTP: nothing for the superadmins — the codes stay; if the database leaked WITH the old key file, the TOTP secret itself is known: disable and enable TOTP again after the run"))
+    if host.get("rescue"):
+        lines.append(phrase("rescue_bot_leaked_token_lives_until", "  the rescue bot: nobody watches the main bot until you connect it again; the leaked token works until you revoke it at @BotFather (/revoke)"))
     lines += ["", phrase("not_rolled_back_failure_bot_rotations", "Not rolled back on a failure: the bot's rotations (an undo would bring the leaked secrets back); REALITY goes back only when it never passed its own check. One broadcast after the run («📣 Разослать») tells every affected user what to re-import, with a button per link.")]
     lines += [f"⚠ {w}" for w in warnings] + [f"⛔ {b}" for b in blocking]
     save_json(ctx, PLAN_ARTIFACT, {"categories": cats, "reality": host.get("reality"), "totp": host.get("totp"),
@@ -243,6 +257,8 @@ def initial_steps(cats: list[str]) -> dict[str, str]:
         states["cmp_reality"] = "skip"
     if "totp" not in cats:
         states["cmp_totp"] = states["cmp_claim"] = "skip"
+    if "rescue" not in cats:
+        states["cmp_rescue"] = "skip"
     if not any(c in cats for c in BOT_CATEGORIES) and "reality" not in cats:
         states["cmp_bot"] = "skip"
     return states
@@ -310,6 +326,16 @@ def step_apply(ctx: Any) -> int:
         journal["claim"] = removed
         save()
         state("cmp_claim", "ok" if removed else "skip")
+    if states["cmp_rescue"] != "skip":
+        state("cmp_rescue", "run")
+        if not rescue_connected():
+            state("cmp_rescue", "skip")
+        else:
+            # Never undone: a token that may have leaked does not come back.
+            rc, out = lib.run_cmd(["vpn-bot-rescue" if lib.SELFTEST else RESCUE_HELPER, "off"], timeout=120)
+            if rescue_connected():
+                return fail("cmp_rescue", phrase("rescue_bot_token_not_deleted", "the rescue bot's token was not deleted: {why}", why=(out or str(rc)).strip()[-200:]))
+            state("cmp_rescue", "ok")
     if states["cmp_bot"] != "skip":
         state("cmp_bot", "run")
         answer = lib.ask_bot(ctx, "apply", timeout=ASK_APPLY_TIMEOUT, **bot_fields(ctx, {"reality": reality or {}}),
@@ -369,7 +395,7 @@ def step_verify(ctx: Any) -> int:
     plan = load_plan(ctx)
     journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
     states = initial_steps(plan["categories"])
-    for step in ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_bot"):
+    for step in ("cmp_reality", "cmp_totp", "cmp_claim", "cmp_rescue", "cmp_bot"):
         if states[step] != "skip":
             states[step] = "ok"
     states["cmp_check"] = "run"

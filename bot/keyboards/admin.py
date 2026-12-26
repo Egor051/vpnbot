@@ -107,6 +107,7 @@ def admin_group_keyboard(group: str) -> InlineKeyboardMarkup:
             row("btn_maintenance", "admin:maintenance"),
             row("btn_params", "prm:menu"),
             row("btn_db_backup", nav.enter(nav.OPS, "bkp:menu")),
+            row("btn_rescue", "rsc:menu"),
             row("btn_schedule_screen", "sched:menu"),
             row("btn_timezone", "tz:menu"),
         ]

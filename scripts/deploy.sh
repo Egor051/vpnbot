@@ -720,6 +720,10 @@ OUT_OF_REPO_HELPERS=(
   # The emergency TOTP reset (docs/wizard.md#emergency-reset): a root CLI for the day the
   # phone AND the backup codes are gone — it has to be on the host BEFORE that day.
   "scripts/vpn-bot-totp-reset|/usr/local/sbin/vpn-bot-totp-reset|required"
+  # The rescue bot (docs/rescue-bot.md): executed by vpn-bot-rescue.service (a MANAGED_HOST_FILES
+  # unit) and by the bot (sudo, exact verbs) — `required` on main: it is switched on from the
+  # bot, and does nothing before. A changed copy restarts the unit where it runs.
+  "scripts/vpn-bot-rescue|/usr/local/sbin/vpn-bot-rescue|required"
 )
 # The one helper that is EXECUTED by a systemd unit (warp-routes.service runs it),
 # so a fresh binary only takes effect on restart. Refreshing it triggers a
@@ -728,6 +732,9 @@ WARP_ROUTES_HELPER="/usr/local/sbin/vpn-bot-warp-routes"
 WARP_ROUTES_UNIT="warp-routes.service"
 # The MTProxy managed-mode wrapper's host copy (OUT_OF_REPO_HELPERS; mtproxy's ExecStart=).
 MTPROXY_WRAPPER_DST="/opt/vpn-service/scripts/run-mtproxy-managed"
+# The rescue bot's program (ExecStart= of its unit).
+RESCUE_HELPER="/usr/local/sbin/vpn-bot-rescue"
+RESCUE_UNIT="vpn-bot-rescue.service"
 # The Hysteria2 fwmark helper is ALSO executed by a systemd oneshot
 # (vpnbot-hy2-warp-mark.service). Unlike warp-routes it is re-applied on a
 # was-active basis rather than only on a file change — see the rationale in
@@ -919,6 +926,9 @@ MANAGED_HOST_FILES=(
   # gets them back when they wait for 7 days. Does nothing without that choice.
   "deploy/host/systemd/vpn-pkg-security.service|/etc/systemd/system/vpn-pkg-security.service|0644|root:root|unit|main"
   "deploy/host/systemd/vpn-pkg-security.timer|/etc/systemd/system/vpn-pkg-security.timer|0644|root:root|unit|main"
+  # The rescue bot (docs/rescue-bot.md). Never enabled by the deploy (no enable=new): the
+  # superadmin switches it on in the bot, with a token of its own.
+  "deploy/host/systemd/vpn-bot-rescue.service|/etc/systemd/system/vpn-bot-rescue.service|0644|root:root|unit|main"
   # cloud-init stays off: on a reboot it rewrote sshd_config.d and sudoers.d. Its two
   # files are retired so they cannot come back (both were removed by hand first).
   "deploy/host/cloud/cloud-init.disabled|/etc/cloud/cloud-init.disabled|0644|root:root|plain|main"
@@ -1748,7 +1758,7 @@ role_helper_dsts() {
 # it was active pre-deploy, then verifies no drift remains. Runs while traps are
 # armed, so a failure routes through rollback_now (bot never left stopped).
 install_out_of_repo_helpers() {
-  local base src dst state policy mode changed=0 routes_changed=0 wrapper_changed=0
+  local base src dst state policy mode changed=0 routes_changed=0 wrapper_changed=0 rescue_changed=0
   log "refreshing out-of-repo privileged helpers from the checkout (closes helper drift)"
   # Process substitution (not a pipe) keeps the loop in this shell so changed /
   # routes_changed survive it.
@@ -1779,6 +1789,7 @@ install_out_of_repo_helpers() {
         changed=1
         [[ "$dst" == "$WARP_ROUTES_HELPER" ]] && routes_changed=1
         [[ "$dst" == "$MTPROXY_WRAPPER_DST" ]] && wrapper_changed=1
+        [[ "$dst" == "$RESCUE_HELPER" ]] && rescue_changed=1
         ;;
     esac
   done < <(scan_out_of_repo_helpers "$APP_DIR")
@@ -1821,6 +1832,14 @@ install_out_of_repo_helpers() {
     else
       log "  ${mt_unit} pre-state=${mt_pre:-<none>} (not active) — new wrapper installed, not started (it runs from the next start)"
     fi
+  fi
+
+  # The rescue bot runs its program until it is restarted. Only where it runs; a failure is a
+  # warning: a rescue bot that does not start is no reason to roll the main bot back.
+  if [[ "$rescue_changed" == "1" && "$(systemctl is-active "$RESCUE_UNIT" 2>/dev/null || true)" == "active" ]]; then
+    log "  ${RESCUE_UNIT} is active — restarting it on its new program"
+    MH_RESTARTED+=("$RESCUE_UNIT")
+    systemctl restart "$RESCUE_UNIT" || warn "  ${RESCUE_UNIT} did not restart on its new program — «🛟» in the bot shows its state"
   fi
 
   # The Hysteria2 fwmark helper is executed by an idempotent oneshot
@@ -5972,6 +5991,16 @@ version_rollback_restore() {
 }
 
 # Phase 1 of the version rollback (after the lock): the facts, the gates, the plan.
+# Can the prod venv run the bot at all? Its interpreter, and the packages main.py cannot start
+# without (a deleted or half-copied site-packages leaves pip's metadata behind: «pip check» is
+# content with it), and the TLS context of its first request: pip does not put a lost cacert.pem
+# back into a certifi of the same version.
+prod_venv_works() {
+  [[ -x "${VENV}/bin/python" ]] || return 1
+  "${VENV}/bin/python" -I -c 'import aiogram, aiohttp, aiosqlite, certifi, cryptography, dotenv, qrcode, tzdata' >/dev/null 2>&1 \
+    && venv_ssl_probe "$VENV" >/dev/null
+}
+
 version_rollback_phase1() {
   local unit_copy archive_user commits n avail_app need_app avail_bak
   step fetch
@@ -5982,8 +6011,15 @@ version_rollback_phase1() {
   [[ -z "$BRANCH_BLOCKER" ]] \
     || STOP="branch_held ${BRANCH_BLOCKER}" die "local ${DEPLOY_BRANCH} is checked out in another worktree (${BRANCH_BLOCKER}) — the rollback cannot put the live tree on it; nothing was changed"
   refuse_dirty_tree
-  [[ -x "${VENV}/bin/python" ]] || STOP="venv_missing ${VENV}" die "prod venv missing at ${VENV}"
-  need_app=$(( 1073741824 + $(du -sb "$VENV" | awk '{print $1}') ))
+  # A venv that does not work is a reason FOR this rollback (docs/rescue-bot.md): it is built
+  # anew in phase 2. The forward deploy still refuses one (a new commit is no cure for it).
+  RB_VENV_NEW=0
+  if ! prod_venv_works; then
+    ensure_python_venv
+    RB_VENV_NEW=1
+    log "the prod venv ${VENV} does not work — the rollback builds it anew"
+  fi
+  need_app=$(( 1073741824 + $({ du -sb "$VENV" 2>/dev/null || true; } | awk '{n=$1} END {print n+0}') ))   # no venv at all: 0
   avail_app=$(fs_avail_bytes "$APP_DIR")
   (( avail_app > need_app )) || STOP="disk_space ${APP_DIR}" die "insufficient space on ${APP_DIR} FS: need >$((need_app/1024/1024))MiB, have $((avail_app/1024/1024))MiB"
   avail_bak=$(fs_avail_bytes "$BACKUP_DIR")
@@ -8790,6 +8826,11 @@ if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
   step install
   log "moving the working tree back to ${RB_SHA} (${TAG}) on local branch ${DEPLOY_BRANCH}"
   pin_tree_to_main "$RB_SHA"
+  if (( RB_VENV_NEW )); then
+    log "building the prod venv anew (${VENV})"
+    rm -rf "$VENV"
+    python3 -m venv "$VENV"
+  fi
   log "snapshotting venv to ${VENV_PREV} (file-level, for a network-independent rollback)"
   rm -rf "$VENV_PREV"
   cp -a "$VENV" "$VENV_PREV"

@@ -20,7 +20,7 @@ claim landing in the middle must not raise "Set changed size during iteration".
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Set as AbstractSet
 
 
@@ -28,6 +28,8 @@ class SuperadminSet(AbstractSet[int]):
     def __init__(self, configured: Iterable[int], claimed: Iterable[int] = ()) -> None:
         self._configured: frozenset[int] = frozenset(configured)
         self._claimed: set[int] = set(claimed)
+        # Told when the set has grown (the rescue bot answers the superadmins only).
+        self.changed: Callable[[], None] = lambda: None
 
     @property
     def configured(self) -> frozenset[int]:
@@ -42,6 +44,7 @@ class SuperadminSet(AbstractSet[int]):
     def add_claimed(self, telegram_user_id: int) -> None:
         """Record a claim that has just been committed to the database."""
         self._claimed.add(telegram_user_id)
+        self.changed()
 
     def __contains__(self, item: object) -> bool:
         return item in self._configured or item in self._claimed

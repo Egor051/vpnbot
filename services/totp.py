@@ -32,6 +32,7 @@ import os
 import stat
 import time
 from collections.abc import Awaitable, Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -166,7 +167,12 @@ class TotpService:
         now: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
         alert: AlertSender | None = None,
+        changed: Callable[[], None] = lambda: None,
     ) -> None:
+        # Told when somebody's second factor went on or off (the rescue bot asks for it too).
+        self.changed = changed
+        # The code of a time step is this user's: False when the rescue bot took it (services/rescue.py).
+        self.claim_step: Callable[[int, int], Awaitable[bool]] | None = None
         self.repo = repo
         self.audit = audit
         self.clock = clock
@@ -274,6 +280,7 @@ class TotpService:
             ):
                 raise TotpError("подключение TOTP сменилось", key="totp_no_enrollment")
         self.elevate(user_id)
+        self.changed()
         await self.audit.write(
             actor_user_id=user_id,
             action="totp_enabled",
@@ -302,8 +309,11 @@ class TotpService:
             if otp.normalize_code(code) is not None:
                 key = await self._decrypt(cred.secret_enc)
                 step = otp.verify(key, code, self._now(), last_step=cred.last_used_step)
+                if step is not None and self.claim_step is not None and not await self.claim_step(user_id, step):
+                    step = None
                 if step is not None:
                     await self.repo.record_success(user_id, step)
+                    self.changed()
                     result = VerifyResult("totp", await self.repo.count_unused_backup_codes(user_id))
                     await self._succeeded(user_id, purpose, result)
                     return result
@@ -389,6 +399,26 @@ class TotpService:
                 bad.append(user_id)
         return bad
 
+    async def used_steps(self, user_ids: AbstractSet[int]) -> dict[int, int]:
+        """{user: the time step of the last code taken here}: the rescue bot takes it no more."""
+        found = {user_id: await self.repo.get(user_id) for user_id in user_ids}
+        return {user_id: cred.last_used_step for user_id, cred in found.items() if cred is not None and cred.enabled}
+
+    async def secrets_of(self, user_ids: AbstractSet[int]) -> dict[int, str | None]:
+        """What the rescue bot must know to ask for the same code (services/rescue.py): the base32
+        secret; "" — on, but it does not decrypt here; None — the second factor is off."""
+        out: dict[int, str | None] = {}
+        for user_id in user_ids:
+            cred = await self.repo.get(user_id)
+            if cred is None or not cred.enabled:
+                out[user_id] = None
+                continue
+            try:
+                out[user_id] = otp.encode_secret(await self._decrypt(cred.secret_enc))
+            except TotpError:
+                out[user_id] = ""
+        return out
+
     async def _decrypt(self, token: str) -> bytes:
         fernet = await asyncio.to_thread(self.key_file.load)
         try:
@@ -403,6 +433,7 @@ class TotpService:
         await self.verify(user_id, code, purpose="disable", allow_backup=True)
         await self.repo.delete(user_id)
         self.drop_elevation(user_id)
+        self.changed()
         await self.audit.write(
             actor_user_id=user_id,
             action="totp_disabled",

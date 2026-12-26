@@ -156,6 +156,8 @@ INSTALL_HELPERS=(
   scripts/vpn-bot-protocol-install
   scripts/vpn-bot-site
   scripts/vpn-bot-totp-reset
+  # «🛟 Бот-спасатель» (docs/rescue-bot.md) is switched on from the bot; its unit comes with the first deploy.
+  scripts/vpn-bot-rescue
   # The first setup from the bot (docs/first-setup.md) converges the firewall and the
   # self-check reads the host checks: every `required` main helper is on a fresh host.
   scripts/vpn-bot-ufw-apply

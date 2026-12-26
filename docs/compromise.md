@@ -14,6 +14,7 @@ broadcast afterwards tells every affected user what to import again.
 | subscription tokens | a new token per ACTIVE subscription | `key_bundles.token` | every subscription owner: the old sub-URL dies |
 | REALITY | a new X25519 key AND a new shared shortId — **without a grace** (a leaked shortId must stop at once) | `config.json` / `.env` / the keys' stored shortId ([reality-rotation.md](reality-rotation.md)) | the owners of standalone VLESS keys (direct and relay) |
 | TOTP key and claim | the TOTP key file re-encrypted; a leftover claim file removed | `/etc/vpn-bot/totp.key` (Fernet), `totp_credentials.secret_enc`; `/etc/vpn-bot/claim.json` | nobody: the superadmins' codes stay |
+| the rescue bot | switched off, its token and the superadmins' TOTP secrets deleted from the server ([rescue-bot.md](rescue-bot.md)); not undone by a rollback | `/etc/vpn-bot/rescue/` | nobody. Revoke the token at @BotFather (`/revoke`) and connect the bot again |
 
 The screen shows, for what is ticked, **«затронет N пользователей»** — the users who will get the
 message — and the counts per category. The ticked set travels in the buttons' callback data (a bit mask):
