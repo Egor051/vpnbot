@@ -255,17 +255,45 @@ def test_the_databases_own_modes_come_back_too(host: RepairHost) -> None:
     assert host.outcome() == "rolled_back" and (mode(db), mode(db.parent)) == (0o644, was)
 
 
-def test_a_database_kept_elsewhere_is_told_to_the_helper(host: RepairHost) -> None:
+def _elsewhere(host: RepairHost, contents: bytes = b"SQLite format 3\0rest") -> Path:
     """docs/operations.md: DB_PERMS_DATA_ROOT in .env; the helper takes it from its environment."""
     db = host.file("/srv/vpnbot/vpn.db")
     db.parent.mkdir(parents=True)
-    db.write_text("db", encoding="utf-8")
+    db.write_bytes(contents)
     db.chmod(0o644)
     env = host.app / ".env"
     env.write_text(env.read_text(encoding="utf-8") + "DB_PATH=/srv/vpnbot/vpn.db\nDB_PERMS_DATA_ROOT=/srv/vpnbot\n", encoding="utf-8")
     host.stub("vpn-bot-db-perms", f'[ "$DB_PATH $DB_PERMS_DATA_ROOT" = "/srv/vpnbot/vpn.db /srv/vpnbot" ] || exit 2\nchmod 700 "{db.parent}"; chmod 600 "{db}"\n')
-    assert host.repair("perms").returncode == 0, host.last()
+    return db
+
+
+@pytest.mark.parametrize("others", [pytest.param(False, id="roots_env"), pytest.param(True, id="anybodys_env")])
+def test_a_database_kept_elsewhere_is_named_in_the_plan_and_told_to_the_helper(host: RepairHost, others: bool) -> None:
+    db = _elsewhere(host)
+    (host.app / ".env").chmod(0o666 if others else 0o640)
+    assert host.start(5, "plan", "perms").returncode == 0, host.last()
+    plan = next(str(e["text"]) for e in host.events(5) if e["event"] == "plan")
+    assert "/srv/vpnbot/vpn.db" in plan and ("Not only root could change .env" in plan) is others
+    assert host.start(5, "execute", "perms").returncode == 0, host.last()
     assert mode(db) == 0o600 and mode(db.parent) == 0o700
+
+
+def test_the_place_that_was_confirmed_is_the_one_that_changes(host: RepairHost) -> None:
+    """Whoever could write .env until this repair names another place after the plan."""
+    db = _elsewhere(host)
+    assert host.start(5, "plan", "perms").returncode == 0, host.last()
+    env = host.app / ".env"
+    env.write_text(env.read_text(encoding="utf-8").replace("/srv/vpnbot", "/etc/ssh"), encoding="utf-8")
+    assert host.start(5, "execute", "perms").returncode != 0
+    assert "done; checking" in host.said(), "the helper was told /srv/vpnbot"
+    assert host.outcome() == "rolled_back" and mode(db) == 0o644, "and the check sees that .env says another place"
+
+
+def test_a_place_that_is_no_database_is_refused(host: RepairHost) -> None:
+    db = _elsewhere(host, b"root:x:0:0:root:/root:/bin/bash\n")
+    (host.app / ".env").chmod(0o666)
+    assert host.start(5, "plan", "perms").returncode != 0
+    assert "that is no database" in host.last() and mode(db) == 0o644 and host.calls_of("vpn-bot-db-perms") == []
 
 
 def test_helpers_come_back_from_a_clean_checkout_with_the_registrys_mode(host: RepairHost) -> None:
