@@ -612,6 +612,22 @@ jobs:
       - name: Put the commit under test on a branch
         run: git branch -f e2e-under-test HEAD
 
+      - name: The outbound proxy some runners run, on every runner
+        # Some runners run an egress-outbound-proxy.service of their own on 127.0.0.2:443, others do
+        # not, and the bot refuses a server whose 443 is taken. A runner without it gets a stand-in
+        # of the same name at the same address here, so every run takes the same path whichever
+        # runner it lands on: the e2e stops the unit and checks the way out (tests/e2e/runner_proxy.sh).
+        run: |
+          unit=egress-outbound-proxy.service
+          if systemctl is-active --quiet "$unit"; then
+            echo "this runner has its own $unit"
+          else
+            printf '[Service]\nExecStart=/usr/bin/python3 -m http.server 443 --bind 127.0.0.2 --directory /usr/share/doc\n' \
+              | sudo tee "/run/systemd/system/$unit" >/dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl start "$unit"
+          fi
+
       - name: Install a relay as the bot does
         run: sudo bash tests/e2e/run_relay_setup_e2e.sh
 

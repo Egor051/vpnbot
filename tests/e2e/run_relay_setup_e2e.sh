@@ -28,6 +28,9 @@ WORK="$(mktemp -d)"
 MAIN=198.51.100.10
 LISTENER=""
 
+# shellcheck source=tests/e2e/runner_proxy.sh
+. "${REPO_ROOT}/tests/e2e/runner_proxy.sh"
+
 fail() { printf 'RELAY SETUP E2E FAILURE: %s\n' "$*" >&2; exit 1; }
 
 cleanup() {
@@ -42,6 +45,9 @@ printf '\n=== setup: a server as a hoster hands it over, a simulated main server
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=300 update -qq
 apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends openssh-client openssh-server git curl >/dev/null
+# A hoster's server has nothing on 443, and the bot refuses one that does.
+runner_proxy_aside "${WORK}/resolved.conf.d" \
+  || fail "the runner's own ${RUNNER_PROXY_UNIT} could not be put aside"
 # The server clones this checkout (file://), which belongs to the runner's user.
 git config --system --add safe.directory '*'
 # After the repo's own 00-vpnrelay-keyonly.conf, before the image's 50-/60- ones.
