@@ -171,6 +171,8 @@ class TotpService:
     ) -> None:
         # Told when somebody's second factor went on or off (the rescue bot asks for it too).
         self.changed = changed
+        # The time step of the last code the user entered in the rescue bot (services/rescue.py).
+        self.used_elsewhere: Callable[[int], Awaitable[int]] | None = None
         self.repo = repo
         self.audit = audit
         self.clock = clock
@@ -307,8 +309,11 @@ class TotpService:
             if otp.normalize_code(code) is not None:
                 key = await self._decrypt(cred.secret_enc)
                 step = otp.verify(key, code, self._now(), last_step=cred.last_used_step)
+                if step is not None and self.used_elsewhere is not None and step <= await self.used_elsewhere(user_id):
+                    step = None
                 if step is not None:
                     await self.repo.record_success(user_id, step)
+                    self.changed()
                     result = VerifyResult("totp", await self.repo.count_unused_backup_codes(user_id))
                     await self._succeeded(user_id, purpose, result)
                     return result
@@ -393,6 +398,11 @@ class TotpService:
             except InvalidToken:
                 bad.append(user_id)
         return bad
+
+    async def used_steps(self, user_ids: AbstractSet[int]) -> dict[int, int]:
+        """{user: the time step of the last code taken here}: the rescue bot takes it no more."""
+        found = {user_id: await self.repo.get(user_id) for user_id in user_ids}
+        return {user_id: cred.last_used_step for user_id, cred in found.items() if cred is not None and cred.enabled}
 
     async def secrets_of(self, user_ids: AbstractSet[int]) -> dict[int, str | None]:
         """What the rescue bot must know to ask for the same code (services/rescue.py): the base32

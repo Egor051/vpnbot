@@ -6,8 +6,8 @@ must know while the main bot does not run:
 
 * its token — typed once, checked (``getMe``; the main bot's own is refused), handed over on stdin
   and forgotten here: it is in no database, audit record or log line;
-* whom it answers: the superadmins, their language and their second factor, sent again whenever any
-  of it changes (:meth:`RescueService.sync`, every :data:`SYNC_SECONDS` and at once after
+* whom it answers: the superadmins, their language, their second factor and which of its codes is
+  used up already, sent again whenever any of it changes (:meth:`RescueService.sync`, every :data:`SYNC_SECONDS` and at once after
   :meth:`RescueService.poke`).
 
 Switched off until a superadmin connects a bot; offered once (``schema_meta``).
@@ -21,7 +21,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -43,6 +43,7 @@ HELPER_PATH = Path("/usr/local/sbin/vpn-bot-rescue")
 META_OFFERED = "rescue_offered"
 SYNC_SECONDS = 30.0
 HELPER_TIMEOUT = 90.0
+USED_TIMEOUT = 10.0
 # A poll takes 25 s: no answer for this long is a rescue bot that does not work.
 SILENT_SECONDS = 120
 TOKEN_RE = re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,64}")
@@ -58,6 +59,8 @@ class _Users(Protocol):
 
 class _Totp(Protocol):
     async def secrets_of(self, user_ids: AbstractSet[int]) -> Mapping[int, str | None]: ...
+
+    async def used_steps(self, user_ids: AbstractSet[int]) -> Mapping[int, int]: ...
 
 
 class _Meta(Protocol):
@@ -76,6 +79,8 @@ class RescueStatus:
     started: frozenset[int] = frozenset()
     polled_ago: int | None = None
     problem: str = ""
+    # {superadmin: the time step of the last code entered there}.
+    steps: Mapping[int, int] = field(default_factory=dict)
 
     @property
     def state(self) -> str:
@@ -98,11 +103,12 @@ def parse_status(raw: str) -> RescueStatus:
         data = None
     if not isinstance(data, dict):
         raise RescueError("the rescue helper's status is not JSON", key="rescue_err_helper")
-    started, ago = data.get("started"), data.get("polled_ago")
+    started, ago, steps = data.get("started"), data.get("polled_ago"), data.get("steps")
     return RescueStatus(
         configured=data.get("configured") is True, username=str(data.get("username") or ""), enabled=data.get("enabled") is True,
         active=data.get("active") is True, started=frozenset(i for i in started if isinstance(i, int)) if isinstance(started, list) else frozenset(),
-        polled_ago=ago if isinstance(ago, int) else None, problem=str(data.get("problem") or ""))
+        polled_ago=ago if isinstance(ago, int) else None, problem=str(data.get("problem") or ""),
+        steps={int(user): step for user, step in steps.items() if user.isdigit() and isinstance(step, int)} if isinstance(steps, dict) else {})
 
 
 class RescueService:
@@ -219,8 +225,20 @@ class RescueService:
 
     async def _access(self) -> str:
         ids = sorted(self.admin_ids)
-        secrets = await self.totp.secrets_of(frozenset(ids))
-        return json.dumps({"admins": [{"id": i, "lang": await self.language(i) or "ru", "totp": secrets.get(i, "")} for i in ids]}, sort_keys=True)
+        secrets, steps = await self.totp.secrets_of(frozenset(ids)), await self.totp.used_steps(frozenset(ids))
+        return json.dumps({"admins": [{"id": i, "lang": await self.language(i) or "ru", "totp": secrets.get(i, ""), "step": steps.get(i, 0)}
+                                      for i in ids]}, sort_keys=True)
+
+    async def used_step(self, user_id: int) -> int:
+        """The time step of the last code *user_id* entered in the rescue bot (0: none, or not known):
+        a code works once in the two bots together (services/totp.py)."""
+        if not self._configured:
+            return 0
+        try:
+            return (await asyncio.wait_for(self.status(), USED_TIMEOUT)).steps.get(user_id, 0)
+        except (RescueError, OSError, TimeoutError):
+            logger.warning("Whether the rescue bot took this code already is not known", exc_info=True)
+            return 0
 
     async def _send_access(self) -> None:
         access = await self._access()

@@ -39,9 +39,12 @@ After an update of the bot the feature is off; the bot offers it once.
 
 The list says what becomes of the database: 🟢 it stays, ⚠️ the old one comes back and everything written later
 is lost. When the admin has TOTP, a rollback asks for the code from the app. Backup codes do not work here. A
-code works once; after five wrong ones in a row the rollback is closed for 15 minutes, and the other
-superadmins are told. The code is checked against a copy of the secret. When that cannot be read, the rollback
+code works once, in the two bots together: what the main bot took is refused here, and the other way round.
+After five wrong ones in a row the rollback is closed for 15 minutes, and the other superadmins are told. The code is checked against a copy of the secret. When that cannot be read, the rollback
 is refused, never let through without a code.
+
+A button belongs to one saved version and to what was said about its database. When either has changed since
+the screen was shown, nothing begins, and the rescue bot asks to open the list again.
 
 A rollback brings the libraries back too: a `.venv` that is gone or damaged is built anew.
 
@@ -69,7 +72,8 @@ languages and the second factor: at once after a change, within 30 seconds at th
 
 The TOTP reset from the console (`vpn-bot-totp-reset`) takes the secret away here too. «🚨 Компрометация» can
 switch the rescue bot off and delete its token ([compromise.md](compromise.md)); the token itself is revoked at
-@BotFather. Its files are in the full backup; after a restore the main bot switches it on by itself. One token
+@BotFather. Its files are in the full backup; after a restore the main bot switches it on by itself. When the restored token is another one, the running rescue
+bot starts again with it. One token
 on two servers does not work: Telegram gives the messages to one of them only, and the screen says so.
 
 A stolen token of the rescue bot lets one send messages in its name and read what is written to it, but not
@@ -92,7 +96,7 @@ library: no `.venv`, no database, no project code. Its memory limit is 64 MB. Th
 | Path | What it holds |
 |---|---|
 | `/etc/vpn-bot/rescue/bot.json` | the bot's token, id and name; the Bot API's address when `TELEGRAM_API_BASE` is set |
-| `/etc/vpn-bot/rescue/admins.json` | ids, languages, whether the second factor is on |
+| `/etc/vpn-bot/rescue/admins.json` | ids, languages, whether the second factor is on, the number of the last code the main bot took |
 | `/etc/vpn-bot/rescue/totp.json` | the TOTP secrets |
 | `/var/lib/vpn-bot-rescue/state.json` | the number of the last message, what was told, the wrong codes, the rollback that runs |
 | `/run/vpn-bot-rescue/status.json` | the last answer of Telegram and what is in the way |
