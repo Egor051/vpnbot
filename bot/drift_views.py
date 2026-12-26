@@ -70,15 +70,17 @@ def _said(stops: Sequence[DeployStop]) -> str:
 
 def stops_text(stops: Sequence[DeployStop], *, choices: bool = False, kept: Mapping[str, str] | None = None) -> str:
     """Every finding that fits, one block each."""
+    said = _said(stops)
+    room = MAX_LIST_CHARS - shown_length(said)   # the English details are part of the message
     blocks: list[str] = []
     for number, stop in enumerate(stops, 1):
         block = "\n".join(item_lines(number, stop, choices=choices, kept=kept or {}))
-        if blocks and shown_length("\n\n".join([*blocks, block])) > MAX_LIST_CHARS:
+        if blocks and shown_length("\n\n".join([*blocks, block])) > room:
             break
         blocks.append(block)
     if len(blocks) < len(stops):
         blocks.append(t("drift_more", n=len(stops) - len(blocks)))
-    return "\n\n".join(blocks) + _said(stops)
+    return "\n\n".join(blocks) + said
 
 
 def stopped_text(run: WizardRun, snap: StatusSnapshot) -> str:
