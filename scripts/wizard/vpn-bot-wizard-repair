@@ -46,7 +46,7 @@ import tarfile
 import tempfile
 import time
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -244,21 +244,51 @@ def env_target(ctx: Any) -> tuple[Path, int, str]:
     return path, mode | 0o600, group if group in ("root", lib.BOT_GROUP) else "root"
 
 
+def database() -> dict[str, str]:
+    """The database and the directory it may be in, for vpn-bot-db-perms: it reads DB_PATH from .env by
+    itself, but takes that directory only from its environment (docs/operations.md)."""
+    env = selfcheck.app_env()
+    where = {"DB_PATH": f"{lib.APP_DIR}/data/vpn.db", "DB_PERMS_DATA_ROOT": f"{lib.APP_DIR}/data"}
+    return {key: env.get(key, "").strip() or usual for key, usual in where.items()}
+
+
+def is_database(path: Path) -> bool:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd, 16) == b"SQLite format 3\0"
+    finally:
+        os.close(fd)
+
+
 def plan_perms(ctx: Any) -> dict[str, Any]:
     problems = selfcheck.perm_problems()[0]
     if not problems:
         raise Refused(phrase("repair_nothing", "there is nothing to repair here any more"))
     path, mode, group = env_target(ctx)
+    # The place is .env's word, and .env itself may be what others could write: another place than the
+    # bot's own directory has to hold a database, and the admin confirms that very place.
+    db, elsewhere = database(), []
+    if db["DB_PERMS_DATA_ROOT"].rstrip("/") != f"{lib.APP_DIR}/data":
+        if not is_database(hp(db["DB_PATH"])):
+            raise Refused(phrase("repair_perms_no_db", ".env names {db} as the database, and that is no database: permissions are not changed at such a place", db=db["DB_PATH"]))
+        elsewhere = [phrase("repair_perms_db", "The database is {db}, as .env says: only the bot will be able to open it and the directory {dir}",
+                            db=db["DB_PATH"], dir=os.path.dirname(db["DB_PATH"]))]
+        st = os.stat(path, follow_symlinks=False)
+        if st.st_mode & 0o022 or st.st_uid != os.geteuid():
+            elsewhere.append(phrase("repair_perms_db_doubt", "Not only root could change .env until now. If your database is kept somewhere else, do not confirm this"))
     return plan_of([
         phrase("repair_perms", "The permissions of the database and of .env become the ones they should be:"),
         *(f"  {problem}" for problem in problems),
         phrase("repair_perms_env", ".env: root:{group} {mode}. The contents do not change, nothing restarts", group=group, mode=format(mode, "04o")),
-    ], env=[str(path), mode, group])
+        *elsewhere,
+    ], env=[str(path), mode, group], db=db)
 
 
-def db_modes(env: Mapping[str, str]) -> list[list[Any]]:
+def db_modes(db: Path) -> list[list[Any]]:
     """[path, inode, mode, uid, gid] of all the helper may change: the way back needs it."""
-    db = hp(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
     found: list[list[Any]] = []
     for path in (db.parent, db, Path(f"{db}-wal"), Path(f"{db}-shm")):
         with contextlib.suppress(FileNotFoundError):
@@ -271,8 +301,8 @@ def do_perms(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
     path, mode, group = env_target(ctx)
     st = os.stat(path, follow_symlinks=False)
     journal["env"] = [stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid]
-    env = selfcheck.app_env()
-    journal["db"] = db_modes(env)
+    where: dict[str, str] = plan["db"]   # what the admin confirmed, not what .env says by now
+    journal["db"] = db_modes(hp(where["DB_PATH"]))
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     lib.fence(path)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -282,9 +312,6 @@ def do_perms(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
         os.fchmod(fd, mode)
     finally:
         os.close(fd)
-    # Where the owner says the database is (docs/operations.md): the helper reads DB_PATH from
-    # .env by itself, but the directory it may touch only from its environment.
-    where = {key: env[key].strip() for key in ("DB_PATH", "DB_PERMS_DATA_ROOT") if env.get(key, "").strip()}
     rc, out = ctx.run([Path(DB_PERMS).name if lib.SELFTEST else DB_PERMS], timeout=60, env=where)
     if rc != 0:
         broken: str = phrase("repair_perms_failed", "the permissions of the database were not set: {out}", out=out.strip()[-300:])
