@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
-from bot.resilience import Screen, number_text, role_icon, state_key
+from bot.resilience import Screen, number_text, role_icon
 from i18n import t
 from models.dto import Relay
 from models.failover_settings import NUMBERS, FailoverSettings
@@ -19,6 +19,8 @@ HOME = "admin:ft"
 MORE = "admin:ft:more"
 # Drills offered on one screen (every relay in Russia with every spare).
 MAX_DRILLS = 12
+# Settings the failover waits for, each with a button.
+MAX_NEEDS = 6
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -39,14 +41,15 @@ def _choice(relay: Relay) -> list[InlineKeyboardButton]:
 
 
 def _switch_rows(screen: Screen) -> list[list[InlineKeyboardButton]]:
-    """THE switch. With one half on — first what makes it whole."""
-    overview = screen.failover
-    key = state_key(overview.settings, dns_ready=overview.dns_ready, internal=bool(overview.internal))
-    if key == "ft_state_off":
+    """«▶️ Включить» only after the admin's own «⏹ Выключить»: otherwise the bot does it by itself,
+    and what is here instead leads to the setting it waits for."""
+    if screen.state == "ft_state_off":
         return [_row(t("btn_ft_on"), "admin:ft:on")]
-    whole = {"ft_state_half_relays": ("btn_ft_on_full", "admin:ft:on"), "ft_state_half_names": ("btn_ft_on_full", "admin:ft:on"),
-             "ft_state_no_dns": ("btn_fb_setup", "admin:ft:setup")}.get(key)
-    return [*([_row(t(whole[0]), whole[1])] if whole else []), _row(t("btn_ft_off"), "admin:ft:off")]
+    wanted: dict[str, str] = {}
+    for need in screen.needs if screen.waits else ():
+        if need.button is not None:
+            wanted.setdefault(need.button[1], t(need.button[0], **need.params))
+    return [*(_row(text, data) for data, text in list(wanted.items())[:MAX_NEEDS]), _row(t("btn_ft_off"), "admin:ft:off")]
 
 
 def _repair_rows(screen: Screen) -> list[list[InlineKeyboardButton]]:

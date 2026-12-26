@@ -301,8 +301,19 @@ async def test_telegram_down_the_names_move_and_the_message_comes_later(sky: Sky
 # ── the admin ─────────────────────────────────────────────────────────────────
 
 
-async def test_with_the_names_half_off_the_bot_only_suggests_once(sky: Sky) -> None:
-    await sky.world.repo.set_setting(META_RELAY_FAILOVER, FailoverSettings(enabled=True).dump())
+async def test_a_half_the_bot_is_about_to_switch_on_is_no_question(sky: Sky) -> None:
+    """Not on yet, or not completely, and not by the admin's word: services/failover_start.py
+    switches it on, nobody is asked about the names."""
+    for off in (None, False):
+        await sky.world.repo.set_setting(META_RELAY_FAILOVER, FailoverSettings(enabled=True, off=off).dump())
+        await sky.world.failover.refresh()
+        sky.cut = True
+        await sky.step(LONG_ENOUGH + 6)
+        assert sky.names() == {MAIN} and sky.sent == []
+
+
+async def test_switched_off_by_the_admin_the_bot_only_suggests_once(sky: Sky) -> None:
+    await sky.world.repo.set_setting(META_RELAY_FAILOVER, FailoverSettings(off=True).dump())
     await sky.world.failover.refresh()
     sky.cut = True
     await sky.step(LONG_ENOUGH + 6)
