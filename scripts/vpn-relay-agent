@@ -381,7 +381,8 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # kept on the relay; `packages` in `status` counts the packages by label (`risks`).
 # 20: who installs the security updates (scripts/vpn-pkg-security, docs/packages.md): `pkg-security`,
 # `security` and `security_risks` in the packages' summary, the scopes security-nored / -green.
-AGENT_VERSION = "20"
+# 21: a failed `update` / `rollback` names what stopped the deploy: `stops` (deploy.sh «Stops»).
+AGENT_VERSION = "21"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -1701,7 +1702,7 @@ def cmd_update(_: dict[str, str]) -> dict[str, Any]:
             result = {**result, "state": "failed", "reason": "failed",
                       "message": phrase("update_unit_ended_without_result_exit", "the update unit ended without a result (exit {returncode}): {out}",
                                         returncode=done.returncode,
-                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "see journalctl -u vpn-relay-update"))}
+                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "the update's log has the cause"))}
         raise Failed(str(result.get("message") or phrase("update_unit_exit", "update unit exit {returncode}",
                                                          returncode=done.returncode)), extra={"update": result})
     return {"update": result}
@@ -1718,7 +1719,7 @@ def cmd_rollback(_: dict[str, str]) -> dict[str, Any]:
             result = {**result, "state": "failed", "reason": "failed", "kind": "rollback",
                       "message": phrase("rollback_unit_ended_without_result_exit", "the rollback unit ended without a result (exit {returncode}): {out}",
                                         returncode=done.returncode,
-                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "see journalctl -u vpn-relay-update"))}
+                                        out=tail(done.stderr, 3) or phrase("see_journalctl_u_vpn_relay_update", "the update's log has the cause"))}
         raise Failed(str(result.get("message") or phrase("rollback_unit_exit", "rollback unit exit {returncode}",
                                                          returncode=done.returncode)), extra={"update": result})
     return {"update": result}
@@ -2766,6 +2767,12 @@ _DV_HC_ROW = re.compile(
 )
 _DV_AT_PATH = re.compile(r"^(/\S{1,300}?):[0-9]{1,6} = ")
 DV_FINDINGS_MAX = 8
+# What stopped it (deploy.sh «Stops»): «[deploy:stop <code>] {"file", "hash", "text", "host",
+# "repo"}», one line per finding; PHASE1_ONLY=1 prints every one of them and exits 0.
+_DV_STOP = re.compile(r"^\[deploy:stop (?P<code>[a-z][a-z0-9_]{1,31})\] (?P<body>\{.*\})$")
+DV_STOPS_MAX = 12
+DV_STOP_LINES = 3
+DV_STOP_CHARS = 160
 
 
 def _dv_guess(lines: list[str], rc: int) -> str:
@@ -2835,16 +2842,41 @@ def _dv_findings(lines: list[str]) -> list[dict[str, str]]:
     return found[-DV_FINDINGS_MAX:]
 
 
+def _dv_stops(lines: list[str]) -> list[dict[str, Any]]:
+    """deploy.sh's stop lines as {code, file, hash, text, host, repo}; a line that does not
+    parse is left out (its FAIL line is in the excerpt)."""
+    found: list[dict[str, Any]] = []
+    for line in lines:
+        m = _DV_STOP.match(line.strip())
+        if m is None:
+            continue
+        try:
+            body = json.loads(m.group("body"))
+        except ValueError:
+            continue
+        item: dict[str, Any] = {"code": m.group("code")}
+        for key in ("file", "hash", "text"):
+            item[key] = str(body.get(key) or "")[:DV_EXCERPT_CHARS]
+        for key in ("host", "repo"):
+            side = body.get(key)
+            item[key] = [str(x)[:DV_STOP_CHARS] for x in side[:DV_STOP_LINES]] if isinstance(side, list) else []
+        if item not in found:
+            found.append(item)
+    return found[:DV_STOPS_MAX]
+
+
 def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
     """Why a deploy (redeploy.sh -> deploy.sh) ended as it did, for the bot.
 
-    ``{"reason", "step", "excerpt", "findings", "warnings", "log"}``: reason is one of
+    ``{"reason", "step", "excerpt", "findings", "stops", "warnings", "log"}``: reason is one of
     DEPLOY_REASONS, or "" when the deploy did not fail (ok, noop); step is deploy.sh's
     step it failed in ("" when unknown); excerpt the significant lines; findings the
-    host invariants' FAIL rows of a failed deploy (_dv_findings); warnings the
-    ``[deploy:warn]`` findings of a deploy that succeeded ({"code", "text"}); log the
-    deploy log redeploy.sh named. deploy.sh's own result line decides when there is
-    one; without it the text does (a deploy.sh that predates the markers).
+    host invariants' FAIL rows of a failed deploy (_dv_findings); stops what stopped it
+    before any change (_dv_stops) — of a PHASE1_ONLY run too, which reports them and exits
+    0: a real deploy would stop there; warnings the ``[deploy:warn]`` findings of a deploy
+    that succeeded ({"code", "text"}); log the deploy log redeploy.sh named. deploy.sh's own
+    result line decides when there is one; without it the text does (a deploy.sh that
+    predates the markers).
     """
     lines = [ln.rstrip() for ln in output.splitlines() if ln.strip()]
     found = None
@@ -2870,6 +2902,7 @@ def deploy_verdict(output: str, rc: int) -> dict[str, Any]:
         "step": step,
         "excerpt": _dv_excerpt(lines) if reason else [],
         "findings": _dv_findings(lines) if reason else [],
+        "stops": _dv_stops(lines),
         "warnings": [
             {"code": m.group("code"), "text": m.group("text").strip()[:DV_EXCERPT_CHARS]}
             for m in _DV_WARN.finditer(output)
@@ -3122,7 +3155,7 @@ def internal_update(rollback: bool = False) -> int:
         note("failed", phrase("rollback_did_not_move_checkout_redeploy", "the rollback to {latest} did not move the checkout (a redeploy.sh/deploy.sh without DEPLOY_ROLLBACK?): {out}",
                               latest=latest, out=_deploy_reason(output)), from_commit=old, release=latest, **where,
              reason="preflight", step=verdict_of["step"], excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(),
-             findings=verdict_of["findings"])
+             findings=verdict_of["findings"], stops=verdict_of["stops"])
         return 1
     if done.returncode == 0 and now == old:
         note("noop", phrase("deploy_sh_found_nothing_deploy", "deploy.sh found nothing to deploy for {latest}: {out}",
@@ -3131,7 +3164,7 @@ def internal_update(rollback: bool = False) -> int:
         return 0
     if done.returncode == 124:
         quiet = phrase("min", "{update_quiet_limit} min", update_quiet_limit=UPDATE_QUIET_LIMIT // 60) if UPDATE_QUIET_LIMIT >= 60 else f"{UPDATE_QUIET_LIMIT} s"
-        verdict = (phrase("printed_nothing_looks_hung_agent_stopped", "printed nothing for {quiet} — it looks hung, the agent stopped waiting (it may still run: systemctl status vpn-bot-deploy)",
+        verdict = (phrase("printed_nothing_looks_hung_agent_stopped", "printed nothing for {quiet} — it looks hung, the agent stopped waiting (it may still run; the update's log shows where it is)",
                           quiet=quiet))
     elif verdict_of["reason"] == "oom_killed":
         verdict = phrase("killed_lack_memory_oom_systemd_stopped", "was killed for lack of memory (OOM: systemd stopped {dv_deploy_unit}, exit {returncode})",
@@ -3149,7 +3182,8 @@ def internal_update(rollback: bool = False) -> int:
                           latest=latest, verdict=verdict, out=_deploy_reason(output)),
          from_commit=old, release=latest, **({"now_commit": now} if now != old else {}), **where,
          reason=verdict_of["reason"] or "failed", step=verdict_of["step"],
-         excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(), findings=verdict_of["findings"])
+         excerpt=verdict_of["excerpt"] or tail(output, 4).splitlines(), findings=verdict_of["findings"],
+         stops=verdict_of["stops"])
     return 1
 
 

@@ -30,6 +30,7 @@ failed unit on BEATEN/MISMATCH) and in Phase 1 of every relay deploy.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -39,8 +40,10 @@ from pathlib import Path
 from typing import Protocol
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardMarkup
 
 from i18n import resolve_locale, t
+from services.deploy_stops import fixable_finding
 from services.relay_health import broadcast_to_admins
 from services.service_text import say_code, shown_length, with_source
 from utils.formatting import code, h
@@ -82,6 +85,25 @@ class Finding:
     def ident(self) -> str:
         """Stable identity across runs: the text may change, the row is the same."""
         return "|".join((self.verdict, self.family, self.key, self.path))
+
+    @property
+    def digest(self) -> str:
+        """The row in a button's callback data."""
+        return hashlib.sha256(self.ident.encode()).hexdigest()[:16]
+
+    @property
+    def stop_code(self) -> str:
+        """What deploy.sh calls it (host_invariant_stop); "" for a row that stops no deploy."""
+        if self.verdict == "BEATEN":
+            return "host_beaten"
+        if self.verdict == "MISMATCH":
+            return "host_effect" if self.family == "pristine" else "host_mismatch"
+        return ""
+
+    @property
+    def fixable(self) -> bool:
+        """The wizard's drift mode can put it right (docs/drift.md)."""
+        return fixable_finding(self.stop_code, self.path, self.family)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +150,21 @@ def parse_report(raw: str) -> HostCheckReport:
             )
         )
     return HostCheckReport(generated_at=generated_at, role=role, findings=tuple(findings))
+
+
+def read_report(path: Path = STATE_PATH) -> HostCheckReport | None:
+    """The last check's report; None when there is none or it does not read."""
+    try:
+        return parse_report(path.read_text(encoding="utf-8"))
+    except (OSError, HostCheckStateError):
+        return None
+
+
+def report_document(report: HostCheckReport) -> str:
+    """Every row that is not in order, as a text file: what the alert has no room for."""
+    rows = [f"{f.verdict}  {f.family}  {f.key}\n    {f.path}\n    {f.text}" for f in report.findings
+            if f.verdict in FATAL_VERDICTS or f.verdict == "LATENT"]
+    return "\n".join([f"host check, role {report.role}, {report.generated_at}", "", *rows, ""]) if rows else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,20 +262,24 @@ class HostCheckMonitor:
         path: Path = STATE_PATH,
         bot: Bot | None = None,
         send: Callable[[str], Awaitable[None]] | None = None,
+        keyboard: Callable[[HostCheckReport], InlineKeyboardMarkup] | None = None,
     ) -> None:
         self._store = store
         self._admin_ids = admin_ids
         self._path = path
         self.bot = bot
         self._send_override = send
+        # The fix buttons under an alert (bot/drift_views.py host_alert_keyboard).
+        self._keyboard = keyboard
         # The last problem with the file that was logged, so it is logged once.
         self._last_problem: str | None = None
 
-    async def _send(self, text: str) -> None:
+    async def _send(self, text: str, report: HostCheckReport | None = None) -> None:
         if self._send_override is not None:
             await self._send_override(text)
         elif self.bot is not None:
-            await broadcast_to_admins(self.bot, self._admin_ids, text)
+            markup = self._keyboard(report) if self._keyboard is not None and report is not None else None
+            await broadcast_to_admins(self.bot, self._admin_ids, text, reply_markup=markup)
 
     def _note(self, problem: str | None) -> None:
         if problem is not None and problem != self._last_problem:
@@ -279,7 +320,7 @@ class HostCheckMonitor:
         new = [f for ident, f in fatal.items() if ident not in reported.fatal]
         new += [f for ident, f in latent.items() if ident not in reported.latent]
         if new:
-            await self._send(render_alert(report, new))
+            await self._send(render_alert(report, new), report)
         elif reported.fatal and not fatal:
             await self._send(render_cleared(report))
         now = Reported(frozenset(fatal), frozenset(latent))

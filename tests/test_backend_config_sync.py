@@ -976,9 +976,10 @@ def test_deploy_sh_gate_is_documented_and_defaults_to_enforcing() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     assert 'ALLOW_BACKEND_CONFIG_DRIFT="${ALLOW_BACKEND_CONFIG_DRIFT:-0}"' in text
     assert "#   ALLOW_BACKEND_CONFIG_DRIFT=1" in text, "undocumented bypass knob"
-    # Same three-way as ALLOW_UNIT_DRIFT: bypass, inspection mode, otherwise die.
-    assert 'if [[ "$ALLOW_BACKEND_CONFIG_DRIFT" == "1" ]]' in text
-    assert 'die "backend config drift detected' in text
-    assert 'die "backend-config-sync.py check could not run' in text, (
+    # Same three-way as ALLOW_UNIT_DRIFT: bypass (of the findings DRIFT_ACCEPTED names),
+    # inspection mode, otherwise die (phase1_stop_end).
+    assert 'drift_allowed "$bs_code" "$bs_hash" "$ALLOW_BACKEND_CONFIG_DRIFT" && continue' in text
+    assert 'phase1_stop_end "backend config drift" "backend config drift detected' in text
+    assert 'phase1_stop config_unreadable "" "backend-config-sync.py check could not run' in text, (
         "exit 1 (no verdict reachable) must not be waivable by the drift knob"
     )

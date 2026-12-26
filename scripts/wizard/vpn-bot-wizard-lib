@@ -209,6 +209,12 @@ _TAG_PARAM_RE = re.compile(r"^(?:app/)?v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$")
 # Parameter kind "labels": the admin's labels of packages (scripts/vpn-pkg-update --risk).
 _LABELS_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg](?:,[a-z0-9][a-z0-9+.-]{1,54}:[ryg])*")
 MAX_LABELS = 40
+# "accept": the findings of deploy.sh's stop lines one update leaves as they are, code:hash,…
+# (deploy.sh DRIFT_ACCEPTED) or "". "path": one absolute path of plain characters or "" — which
+# files a mode may touch is its helper's own closed set.
+_ACCEPT_RE = re.compile(r"[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}(?:,[a-z][a-z0-9_]{1,31}:[0-9a-f]{16})*")
+MAX_ACCEPT = 24
+_PATH_RE = re.compile(r"/[A-Za-z0-9._@:+/-]{1,250}")
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -347,7 +353,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -419,6 +425,14 @@ class Param:
         if self.kind == "settings":
             parse_settings(raw)
             return raw
+        if self.kind == "accept":
+            if raw and (not _ACCEPT_RE.fullmatch(raw) or raw.count(",") >= MAX_ACCEPT):
+                raise WizardError(phrase("must_accepted_findings", "must be a list of findings (code:hash)"), 2)
+            return raw
+        if self.kind == "path":
+            if raw and (not _PATH_RE.fullmatch(raw) or ".." in raw or "//" in raw):
+                raise WizardError(phrase("must_absolute_path", "must be an absolute path"), 2)
+            return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
 
@@ -453,6 +467,11 @@ class Mode:
         return limit
 
 
+# The findings the `drift` mode fixes (scripts/deploy.sh DEPLOY_STOP_CODES are all of them).
+DRIFT_CODES = (
+    "config_xray", "config_hysteria", "unit_drift", "host_file_legacy", "host_mask", "hy2_auth_unit",
+    "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
+)
 MODES: dict[str, Mode] = {
     "selfcheck": Mode(
         helper="vpn-bot-wizard-selfcheck",
@@ -468,7 +487,7 @@ MODES: dict[str, Mode] = {
     "update": Mode(
         helper="vpn-bot-wizard-update",
         read_only=False,
-        params={"force": Param("bool", "0")},
+        params={"force": Param("bool", "0"), "accept": Param("accept", "")},
         # plan = CHECK=1 redeploy (Phase 1 runs the test suite), apply = the deploy: NO total
         # limit. On a 1 vCPU host a deploy with its tests runs well over 40 minutes (a relay,
         # he2, 2026-12-16: a 43-minute limit ran out at test 7909 of 8167 while the deploy went
@@ -585,6 +604,18 @@ MODES: dict[str, Mode] = {
         read_only=False,
         params={"changes": Param("settings", ""), "base": Param("digest", "")},
         timeouts={"plan": 180, "apply": 300, "verify": 600, "rollback": 700},
+    ),
+    # «🔧 Привести к репозиторию» (docs/drift.md): what stopped an update — the finding `code` of
+    # deploy.sh's stop line, about the file `path` — brought to the version of origin/main, with a
+    # backup, a check and a rollback. verify of an SSH fix waits up to ten minutes for the owner's
+    # «✅ SSH работает».
+    "drift": Mode(
+        helper="vpn-bot-wizard-drift",
+        read_only=False,
+        # `origin`: the update run whose screen it came from (0: the host check's alert); the bot's.
+        params={"code": Param("enum", "config_xray", choices=DRIFT_CODES), "path": Param("path", ""),
+                "origin": Param("int", "0", maximum=2_000_000_000)},
+        timeouts={"plan": 600, "apply": 900, "verify": 1200, "rollback": 900},
     ),
     # «🔁 Безопасный ребут» (docs/reboot.md): a gate first (the amneziawg module built for the
     # kernel GRUB boots — dkms status —, no wizard run or deploy active, no package manager

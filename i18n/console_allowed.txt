@@ -34,6 +34,9 @@ module_disable_confirm1 | про общий секрет MTProto: бот сек�
 # Проверка входа по SSH: бот не может войти вместо владельца и его ключом.
 ufw_deadman_pending | владелец проверяет, что его вход по SSH работает
 ssh_port_started | владелец проверяет, что его вход по SSH работает на новом порту
+drift_ssh_ask | владелец проверяет, что его вход по SSH работает с новыми настройками
+stop_ssh_config_fix | владелец проверяет, что его вход по SSH работает с новыми настройками
+svc_drift_ssh_wait | владелец проверяет, что его вход по SSH работает с новыми настройками
 
 # У бота нет туда доступа.
 relay_deleted_record_only | у relay нет агента, войти на него бот не может
@@ -57,20 +60,6 @@ svc_apt_get_update | название шага, который выполняе�
 svc_dpkg_configure_a | название шага, который выполняет хелпер
 
 [долг]
-# PR-3: «⚙️ Параметры».
-svc_nothing_applied_either_raise_warp_split | PR-3: предел меняется в «⚙️ Параметры» → WARP
-
-# PR-4: обновление упёрлось в проверку.
-host_check_alert | PR-4: кнопки исправления вместо файла на сервере
-host_check_alert_more | PR-4: полный список в боте вместо файла на сервере
-deploy_fail_log | PR-4: лог деплоя файлом
-deploy_reason_timeout | PR-4: состояние деплоя и лог кнопкой
-deploy_reason_stalled | PR-4: состояние деплоя и лог кнопкой
-deploy_fail_step_oom_killed | PR-4: лог деплоя файлом
-svc_see_journalctl_u_vpn_relay_update | PR-4: код остановки и лог relay кнопкой
-svc_printed_nothing_looks_hung_agent_stopped | PR-4: код остановки и лог relay кнопкой
-svc_update_unit_ended_without_result_see | PR-4: код остановки и лог relay кнопкой
-
 # PR-5: «🔧 Починить» в самопроверке.
 say_hint_disk_full | PR-5: «🔧 Починить» → место на диске
 say_hint_refused | PR-5: «🔧 Починить» → упавшие службы

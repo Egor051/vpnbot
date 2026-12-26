@@ -74,7 +74,7 @@ async def test_a_new_beaten_row_alerts_once(tmp_path: Path) -> None:
         await h.monitor.check_once()
     assert len(h.sent) == 1, h.sent
     msg = h.sent[0]
-    assert "BEATEN/MISMATCH 1, LATENT 0" in msg
+    assert "not in effect: 1, takes effect later: 0" in msg
     assert "<b>BEATEN</b> sshd <code>passwordauthentication</code> — 50-cloud-init.conf:1 = yes wins" in msg
     assert "pubkeyauthentication" not in msg
     assert json.loads(h.store.meta[META_KEY]) == {
@@ -100,7 +100,7 @@ async def test_a_new_latent_alerts_and_an_old_one_does_not(tmp_path: Path) -> No
         await h.monitor.check_once()
     assert len(h.sent) == 2
     assert "vm.swappiness" in h.sent[1] and "permitrootlogin" not in h.sent[1]
-    assert "LATENT 2" in h.sent[1]
+    assert "takes effect later: 2" in h.sent[1]
 
 
 async def test_accepted_warn_and_ok_never_alert(tmp_path: Path) -> None:
@@ -250,5 +250,5 @@ def test_the_loop_is_wired_and_gated() -> None:
     assert "settings.host_check_interval > 0 and services.host_check is not None" in main
     assert "host_check_loop(services.host_check, settings.host_check_interval)" in main
     app = (root / "bot" / "app.py").read_text(encoding="utf-8")
-    assert "HostCheckMonitor(store=db, admin_ids=settings.admin_ids)" in app
+    assert "HostCheckMonitor(store=db, admin_ids=settings.admin_ids, keyboard=host_alert_keyboard)" in app
     assert "host_check_monitor.bot = bot" in app

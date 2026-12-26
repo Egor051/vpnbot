@@ -665,7 +665,7 @@ async def test_a_unit_killed_without_a_verdict_is_a_failure(prod: Env, fake_time
     await fake_timer.drive(task, POLL)
     assert relay.requests().count("update-status") >= GONE_POLLS
     final = bot.edits[-1][2]
-    assert t("relay_agent_update_failed_cause") in final and "vpn-relay-update" in final
+    assert t("relay_agent_update_failed_cause") in final and t("svc_update_unit_ended_without_result_update") in final
     [audit] = _deploy_audits(prod)
     assert audit["ok"] is False and audit["result"]["state"] == "failed"
 

@@ -6,7 +6,8 @@ stops, and ``[deploy:warn <code>] <text>`` for a finding of a deploy that succee
 the bot read them with ONE classifier (``deploy_verdict``, carried verbatim by
 scripts/vpn-relay-agent and scripts/wizard/vpn-bot-wizard-update) and hand the bot its
 fields: ``reason``, ``step``, ``excerpt`` (the lines that tell the cause), ``log`` (the
-deploy log on that host) and ``warnings``.
+deploy log on that host), ``stops`` (what stopped it before any change, one entry per
+finding: services/deploy_stops.py) and ``warnings``.
 
 This module only VALIDATES what arrives — it comes from another host (a relay's agent)
 or a root helper's status file — into :class:`DeployFailure` /
@@ -31,6 +32,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from services.deploy_stops import DeployStop, stops_from
 
 # deploy.sh's DEPLOY_FAIL_REASONS plus the waiter's own "timeout" (a total limit ran out:
 # the version rollback, a relay agent older than the quiet limit), "oom_killed" (systemd
@@ -89,7 +92,8 @@ _NOTHING_CHANGED = re.compile(r"nothing was changed", re.IGNORECASE)
 TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
     # preflight: the host role and DEPLOY_REF (before the lock and the fetch)
     (re.compile(r"\bNODE_ROLE\b|DEPLOY_REF=\S* applies to a relay only|DEPLOY_ROLLBACK=1 applies to a relay only"
-                r"|ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only"), "preflight", "preflight"),
+                r"|ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only|DRIFT_ACCEPTED is not a list"),
+     "preflight", "preflight"),
     # The version rollback (ROLLBACK_ARCHIVE): its backup and its verdict, in the fetch step
     (re.compile(
         r"ROLLBACK_ARCHIVE='|no deploy backup |is not a readable tar\.gz|version rollback refused:"
@@ -251,6 +255,7 @@ class DeployFailure:
     message: str = ""
     findings: tuple[HostFinding, ...] = ()
     memory_stop: MemoryLimitStop | None = None
+    stops: tuple[DeployStop, ...] = ()
 
     @property
     def sshd_overrides(self) -> tuple[str, ...]:
@@ -375,6 +380,7 @@ def deploy_failure_from(
         message=text_message,
         findings=findings,
         memory_stop=memory_limit_stop_from_text(text) if reason == "tests_oom" else None,
+        stops=stops_from(data.get("stops")),
     )
 
 

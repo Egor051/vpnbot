@@ -130,6 +130,10 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "links_to_name": "dangerous_links_to_name",
     # «⚙️ Параметры» (bot/handlers/admin_params.py): the run of the draft, a protocol's *_ENABLED.
     "wizard_settings": "dangerous_wizard_settings",
+    # «⚠️ Что разошлось» (bot/handlers/admin_drift.py): «✅ Применить» under the plan of
+    # «🔧 Привести», and the update that leaves the shown findings as they are.
+    "wizard_drift": "dangerous_wizard_drift",
+    "drift_keep": "dangerous_drift_keep",
     "ipc_notice": "dangerous_ipc_notice",
     # «🌐 Смена домена» (bot/handlers/admin_domain.py): a run of the wizard's «domain» mode
     # (its plan and «✅ Применить»), «🏁 Завершить» (after its own confirmation with the

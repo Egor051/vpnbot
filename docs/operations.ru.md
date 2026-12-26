@@ -83,7 +83,8 @@ sudo CHECK=1 SCHEMA_WAIT_TIMEOUT=180 bash scripts/redeploy.sh
 ```
 
 Обёртка пробрасывает явный allowlist (`DEPLOY_ENV_PASSTHROUGH` в `scripts/redeploy.sh`): все
-`ALLOW_*`, которые читает `deploy.sh`, плюс `SCHEMA_WAIT_TIMEOUT`, `HY2_AUTH_BIND_TIMEOUT` и
+`ALLOW_*`, которые читает `deploy.sh`, плюс `DRIFT_ACCEPTED` и `PHASE1_REUSE_STAMP`
+([drift.ru.md](drift.ru.md)), `SCHEMA_WAIT_TIMEOUT`, `HY2_AUTH_BIND_TIMEOUT` и
 `DEPLOY_REF` (ревизия, которую деплоит relay), каждую — только если она задана и не пуста. Окружение целиком не пробрасывается никогда. Строка
 `deploy.sh env:` в выводе перечисляет всё проброшенное (`deploy.sh env: PHASE1_ONLY=1
 ALLOW_BACKEND_CONFIG_DRIFT=1`), так что уже по отчёту `CHECK=1` видно, что флаг дойдёт и до

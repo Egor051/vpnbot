@@ -40,6 +40,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-core` | Mode «⬆️ Xray / Hysteria2» (any GitHub release or a kept binary, or Xray's geodata, checked, tested with the live config before an atomic swap, verified, rolled back, [core-update.md](core-update.md)) |
 | `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, by their risk labels: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
 | `vpn-bot-wizard-settings` | Mode «⚙️ Параметры» (the chosen parameters of `.env` and nothing else of it: checked by the real `load_settings` before the disk, an atomic replacement, the services' environment files, the restart of what reads them, verify by the bot's polling, rollback, [parameters.md](parameters.md)) |
+| `vpn-bot-wizard-drift` | Mode «🔧 Привести к репозиторию» (one difference that stopped an update: the files and the tools of the target commit, a backup, a check, the restart, the rollback; for SSH your own login within 10 minutes, [drift.md](drift.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -310,7 +311,13 @@ failed and passed when only they were run again ([deployment.md](deployment.md#f
 The wizard calls `redeploy.sh` with `REDEPLOY_ATTACH=pipe`: `systemd-run --wait --pipe`
 instead of `--pty` (there is no terminal) under `set -o pipefail`, so the wrapper waits
 and exits with deploy.sh's code. The verdict is still read from the report text, as an
-operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`.
+operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`. Parameter `accept` (`code:hash`, comma-separated) is
+the differences the owner chose to leave: the deploy gets their `ALLOW_*` knobs and `DRIFT_ACCEPTED`, which keeps
+the knobs from opening anything else.
+
+**The check would stop a deploy.** A `CHECK=1` with findings fails the plan (`reason=checks`, `stops` with every
+item, the artifact `differences.txt`), apply is never reached. The message turns into «⚠️ Что разошлось» with its
+buttons: [drift.md](drift.md).
 
 **No total limit.** plan and apply have none (`MODES["update"]`: `None`): on a 1 vCPU host the
 suite alone runs over 40 minutes, more as it grows. The helper stops waiting for `redeploy.sh`
@@ -516,6 +523,14 @@ of the `.env` the bot showed). No button in the wizard's menu: «🛠 Обслу
 «⚙️ Модули протоколов» for a protocol its `*_ENABLED` flag switches off. Dangerous: TOTP (`wizard_settings`). The steps
 and the screens: [parameters.md](parameters.md).
 
+### 🔧 Привести к репозиторию
+
+The mode `drift` (helper `vpn-bot-wizard-drift`): parameters `code` (the kind of the difference, of `DRIFT_CODES`),
+`path` (the file) and `origin` (the update run whose screen it came from; `0` — the alert about the host state). No
+button in the wizard's menu: «⚠️ Что разошлось» and the alert start it. What may be touched the helper works out itself
+from the target commit; the parameters only pick from that list. Dangerous: TOTP (`wizard_drift`). The actions and
+the checks: [drift.md](drift.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -703,7 +718,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

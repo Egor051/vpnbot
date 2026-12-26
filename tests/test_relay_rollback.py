@@ -185,7 +185,7 @@ def test_the_relay_host_files_stay_as_they_are_when_going_back() -> None:
 
 def test_the_main_server_refuses_deploy_rollback() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
-    assert '[[ "$DEPLOY_ROLLBACK" != "1" ]] \\\n  || die "DEPLOY_ROLLBACK=1 applies to a relay only' in text
+    assert '[[ "$DEPLOY_ROLLBACK" != "1" ]] \\\n  || STOP="deploy_args" die "DEPLOY_ROLLBACK=1 applies to a relay only' in text
 
 
 def test_a_helper_the_older_tree_lacks_stays_installed(tmp_path: Path) -> None:

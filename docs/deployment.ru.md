@@ -406,9 +406,9 @@ apt install python3.12-venv»): `scripts/install.sh --relay` никогда не
 ### Отметка Phase 1
 
 На relay с одним vCPU гейт идёт больше 40 минут (he2, 2026-12-16; ~13, когда отметку вводили), а рекомендованный порядок гонял его дважды: `CHECK=1`,
-потом деплой. **Полностью зелёный** прогон `CHECK=1` — тесты прошли и не было ничего, на чём
-настоящий деплой остановился бы (дрейф юнитов или бэкендов, хостовые файлы, ssh, ufw, инварианты
-хоста, …) — пишет `/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, атомарно):
+потом деплой. Прогон `CHECK=1`, в котором **прошли тесты**, пишет `/var/lib/vpn-bot-deploy/phase1-ok`
+(root, 0600, атомарно) — и тогда, когда другая проверка остановила бы деплой: отметка ручается за тесты, а
+расхождение сервера с репозиторием их результата не меняет ([drift.ru.md](drift.ru.md)):
 
 ```
 version=1
@@ -429,7 +429,9 @@ at=<epoch>
 
 Все остальные гейты Phase 1 идут заново, как всегда: отметка ручается за тесты и только за них.
 Отметка, которая не обычный файл root с режимом 0600, игнорируется с `WARN`. `FORCE_TESTS=1`
-гоняет тесты всегда; `PHASE1_STAMP_TTL=0` выключает отметку. Обе ручки пробрасывает `redeploy.sh`:
+гоняет тесты всегда; `PHASE1_STAMP_TTL=0` выключает отметку. `CHECK=1` сам на отметку не опирается, если не
+попросить: `PHASE1_REUSE_STAMP=1` (так делает «⬆️ Обновить бота», чтобы повторная проверка после
+исправления не шла ещё 40 минут). Все три ручки пробрасывает `redeploy.sh`:
 
 ```bash
 sudo FORCE_TESTS=1 bash scripts/redeploy.sh
@@ -537,6 +539,8 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 | `[deploy:skip <name>] <why>` | шаг пропущен (тесты — по отметке) |
 | `[deploy:tests total=<N>]` | сколько тестов собрал гейт (`pytest --collect-only`): читающие считают символы результатов pytest против этого числа — «N/M» и проценты в боте |
 | `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1); `conntrack_missing`: [failover.ru.md](failover.ru.md#на-relay-vpn-relay-failover)) |
+| `[deploy:stop <code>] <JSON>` | остановка до любых изменений: код, файл, хэш расхождения, что на сервере и в репозитории, без секретов; `CHECK=1` печатает все сразу ([коды](drift.ru.md#коды-остановок)) |
+| `[deploy:diff <code> <hash>] <файл>` … `[deploy:diff end]` | полное расхождение этой остановки, строки с `\| ` в начале |
 | `[deploy:result ok]` / `[deploy:result noop]` | зелёный / нечего деплоить |
 | `[deploy:result failed step=<name> reason=<class>]` | почему остановился — на любом выходе: `FAIL`, ошибка под `set -e`, откат |
 

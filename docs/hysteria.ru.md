@@ -292,7 +292,8 @@ sudo systemctl restart hysteria-server      # рвёт живые QUIC-сесс�
 
 Пока на хосте старый файл, `backend-config-sync.py check` в Phase 1 деплоя показывает
 отсутствующий `hy2.congestion` (и изменённый `hy2.bandwidth`) как drift и останавливает деплой —
-сначала установите конфиг или деплойте с `ALLOW_BACKEND_CONFIG_DRIFT=1`.
+сначала установите конфиг: в боте это «🔧 Привести к репозиторию» ([drift.ru.md](drift.ru.md)), в консоли — команды
+выше.
 
 ### Маркировка WARP-egress (`vpnbot-hy2-warp-mark`)
 

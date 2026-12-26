@@ -109,12 +109,12 @@ class TelegramWizardNotifier:
             await self._still()
             if left is not None and left[0][0] == run.id:
                 await self._moved(left[0][1], left[0][2], run)
-            view = ProgressMessage(None, title, steps, frame=self._frame(where), markup=progress_keyboard(run))
+            view = ProgressMessage(None, title, steps, frame=self._frame(where))
             view.tick = 1  # the handler has drawn the first one
             self._live = (where, view)
             view.begin(delay=PROGRESS_EDIT_INTERVAL_SECONDS)
         view = self._live[1]
-        view.title, view.steps, view.footer = title, steps, footer
+        view.title, view.steps, view.footer, view.markup = title, steps, footer, progress_keyboard(run, snap)
 
     def _frame(self, where: tuple[int, int, int]) -> Callable[[str, InlineKeyboardMarkup | None], Awaitable[bool]]:
         async def frame(text: str, markup: InlineKeyboardMarkup | None) -> bool:
@@ -138,7 +138,8 @@ class TelegramWizardNotifier:
         ok = await self._show(run, final_text(run, snap), final_keyboard(
             run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap))
         chat = self._chat(run)
-        if ok and chat is not None and snap.artifact and run.state == "succeeded":
+        # The differences of a stopped update and of a fix have a button of their own.
+        if ok and chat is not None and snap.artifact and run.state == "succeeded" and run.mode != "drift":
             try:
                 await self.send_artifact(chat, run, snap.artifact)
             except Exception as exc:

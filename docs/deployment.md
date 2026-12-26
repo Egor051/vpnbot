@@ -417,9 +417,10 @@ it). Now:
 ### The Phase 1 stamp
 
 On a relay with one vCPU the gate takes over 40 minutes (he2, 2026-12-16; ~13 when the stamp came in), and the recommended flow ran it twice:
-`CHECK=1`, then the deploy. A **fully green** `CHECK=1` run — the tests passed and nothing a real
-deploy stops on was reported (unit or backend drift, host files, ssh, ufw, host invariants, …) —
-writes `/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, written atomically):
+`CHECK=1`, then the deploy. A `CHECK=1` run whose **tests passed** writes
+`/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, written atomically) — also when another gate would stop a
+deploy: the stamp vouches for the tests, and a server that differs from the repository does not change their
+result ([drift.md](drift.md)):
 
 ```
 version=1
@@ -440,8 +441,9 @@ seconds (default 7200) skips ruff / compileall / pytest and says on which stamp:
 
 Every other Phase 1 gate runs again as always — the stamp vouches for the tests and nothing else.
 A stamp that is not a regular file of root with mode 0600 is ignored with a `WARN`.
-`FORCE_TESTS=1` always runs the tests; `PHASE1_STAMP_TTL=0` disables the stamp. Both are forwarded
-by `redeploy.sh`:
+`FORCE_TESTS=1` always runs the tests; `PHASE1_STAMP_TTL=0` disables the stamp. `CHECK=1` itself relies on
+the stamp only when asked to: `PHASE1_REUSE_STAMP=1` («⬆️ Обновить бота» does, so that checking again after a
+fix does not take another 40 minutes). All three are forwarded by `redeploy.sh`:
 
 ```bash
 sudo FORCE_TESTS=1 bash scripts/redeploy.sh
@@ -549,6 +551,8 @@ The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `p
 | `[deploy:skip <name>] <why>` | a step is skipped (the tests, on a stamp) |
 | `[deploy:tests total=<N>]` | the tests the gate collected (`pytest --collect-only`): the readers count pytest's result characters against it — «N/M» and the percentage in the bot |
 | `[deploy:warn <code>] <text>` | a finding of a deploy that succeeded (`upstream_preexisting`: [relay.md](relay.md#what-scriptsredeploysh-does-on-a-relay); `flaky_tests`: [above](#flaky-tests-in-phase-1); `tests_unlimited`: [above](#the-memory-limit-of-the-phase-1-tests); `conntrack_missing`: [failover.md](failover.md#on-the-relay-vpn-relay-failover)) |
+| `[deploy:stop <code>] <JSON>` | a stop before any change: the code, the file, the hash of the difference, what the server and the repository have, without secrets; `CHECK=1` prints all of them ([the codes](drift.md#the-stop-codes)) |
+| `[deploy:diff <code> <hash>] <file>` … `[deploy:diff end]` | the whole difference of that stop, its lines begin with `\| ` |
 | `[deploy:result ok]` / `[deploy:result noop]` | green / nothing to deploy |
 | `[deploy:result failed step=<name> reason=<class>]` | why it stopped — on every way out: a `FAIL`, an error under `set -e`, a rollback |
 

@@ -135,7 +135,7 @@ def failover(**over: Any) -> str:
 # id → the screen, with an answer that carries no code: what an older helper sends.
 SCREENS: dict[str, Callable[[], str]] = {
     "card_noop": card,
-    "card_update_failed": lambda: update_line("the update unit ended without a result — see journalctl -u vpn-relay-update on the relay"),
+    "card_update_failed": lambda: update_line("the update unit ended without a result — the update's log has the cause"),
     "card_update_git": lambda: update_line("git fetch failed: fatal: unable to access 'https://github.com/': Could not resolve host: github.com"),
     "card_update_unknown": lambda: update_line("a brand new trouble nobody has translated yet"),
     "card_filter_pending": lambda: card(input_status=PENDING),

@@ -195,11 +195,20 @@ def test_a_green_inspection_writes_the_stamp(tmp_path: Path, repo: Path) -> None
     assert not list((tmp_path / "state").glob(".phase1-ok.*")), "written atomically: no temp file left"
 
 
-def test_no_stamp_when_a_real_deploy_would_have_stopped(tmp_path: Path, repo: Path) -> None:
+def test_the_stamp_vouches_for_the_tests_whatever_else_stops_a_deploy(tmp_path: Path, repo: Path) -> None:
+    """The owner fixes what differs and looks again: the tests of the same commit passed."""
     proc = _write_stamp(tmp_path, repo, BODY='phase1_would_stop "unit drift"\n')
     assert proc.returncode == 0
-    assert "not written — a real deploy would stop on: unit drift" in proc.stdout
-    assert not (tmp_path / "state" / "phase1-ok").exists()
+    assert "a real deploy would stop on: unit drift — the stamp vouches for the tests only" in proc.stdout
+    assert (tmp_path / "state" / "phase1-ok").exists()
+
+
+def test_an_inspection_relies_on_the_stamp_only_when_asked(tmp_path: Path, repo: Path) -> None:
+    assert _write_stamp(tmp_path, repo).returncode == 0
+    assert "NOT-USABLE" in _usable(tmp_path, repo, PHASE1_ONLY="1").stdout
+    assert "USABLE commit" in _usable(tmp_path, repo, PHASE1_ONLY="1", PHASE1_REUSE_STAMP="1").stdout
+    forced = _usable(tmp_path, repo, PHASE1_ONLY="1", PHASE1_REUSE_STAMP="1", FORCE_TESTS="1")
+    assert "NOT-USABLE" in forced.stdout
 
 
 def test_no_stamp_without_the_tests_or_outside_an_inspection(tmp_path: Path, repo: Path) -> None:

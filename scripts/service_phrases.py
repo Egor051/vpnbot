@@ -81,6 +81,7 @@ PY_SOURCES: Mapping[str, str] = {
     "scripts/wizard/vpn-bot-wizard-rollback": f"{WIZARD}: откат версии",
     "scripts/wizard/vpn-bot-wizard-selfcheck": f"{WIZARD}: самопроверка",
     "scripts/wizard/vpn-bot-wizard-settings": f"{WIZARD}: параметры",
+    "scripts/wizard/vpn-bot-wizard-drift": f"{WIZARD}: привести к репозиторию",
     "scripts/wizard/vpn-bot-wizard-site": f"{WIZARD}: сайт",
     "scripts/wizard/vpn-bot-wizard-snapshot": f"{WIZARD}: снимок и восстановление",
     "scripts/wizard/vpn-bot-wizard-update": f"{WIZARD}: обновление бота",
@@ -245,6 +246,9 @@ _QUOTED = r"""(?P<text>"(?:[^"\\]|\\.)*"|'[^']*')"""
 SH_SAY = (
     # die "…", fail "$E_CONFIG" "…", a heredoc Python's fail("…")
     re.compile(r"\b(?:die|die_usage|die_internal|fail|warn|err|refuse|deploy_warn_marker)(?:\(f?|\s+(?:\"?\$?\w+\"?\s+)?)" + _QUOTED),
+    # deploy.sh: phase1_stop <code> "<file>" "…", phase1_stop_end "<what>" "…"
+    re.compile(r"\bphase1_stop\s+\w+\s+\S+\s+" + _QUOTED),
+    re.compile(r"\bphase1_stop_end\s+\"[^\"]*\"\s+" + _QUOTED),
     re.compile(r"\becho\s+" + _QUOTED + r"\s*>&2"),
     re.compile(r"\b(?:reason=|die_json\s+\d+\s+\"[a-z_]+\"\s+)" + _QUOTED),  # vpn-bot-protocol-uninstall
     re.compile(r"^\s*row\s+[A-Z]+\s.*\s" + _QUOTED + r"(?:$|;)"),  # vpn-bot-host-check: a finding's text comes last

@@ -457,7 +457,7 @@ class TestFatalGuards:
             assert result.decision == DECISION_REJECTED
             assert await repo.pending() is None
             assert shell.apply_calls == []
-            assert any("WARP_SPLIT_MAX_PREFIXES" in text for text in sent)
+            assert any("⚙️ Параметры" in text or "⚙️ Parameters" in text for text in sent)
         finally:
             await db.close()
 

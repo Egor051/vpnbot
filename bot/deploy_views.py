@@ -4,10 +4,10 @@ server's «Обновить бота» (setup wizard) show the same block (servi
 A failure: the cause in plain words (one of deploy.sh's reasons), the step it stopped
 in («шаг неизвестен» when neither the marker nor the text tells it; «убит нехваткой памяти
 (OOM)» when systemd killed the deploy unit before it could tell), where pytest went over its
-memory limit (test N of M, the limit, the peak), the host check's
-findings that stopped it (the key, file:line, what beat what), the lines that tell it
-(as received; in the technical details unless the interface is English) and where the full
-log is on that host. A success
+memory limit (test N of M, the limit, the peak), what stopped it before any change (one entry
+per finding: bot/drift_views.py) or, from an older deploy.sh, the host check's findings (the
+key, file:line, what beat what) and the lines that tell it (as received; in the technical
+details unless the interface is English), and that «📄 Лог» has the full log. A success
 with findings: one line per ``[deploy:warn]``.
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from bot.drift_views import stops_text
 from i18n import resolve_locale, t
 from services.deploy_result import DEPLOY_STEPS, DeployFailure, DeployWarning, HostFinding, MemoryLimitStop
 from services.host_check import finding_said
@@ -94,13 +95,20 @@ def deploy_failure_text(failure: DeployFailure) -> str:
         lines.append(t("deploy_fail_step_unknown"))
     if failure.memory_stop is not None:
         lines.extend(memory_stop_lines(failure.memory_stop))
+    if failure.stops:
+        # One entry per finding: what it is about, both sides, what to do (bot/drift_views.py).
+        # It says all that the findings and the printed lines would say again.
+        lines += ["", stops_text(failure.stops)]
+        if failure.log:
+            lines += ["", t("deploy_fail_log")]
+        return "\n".join(lines)
     if failure.findings:
         # What the host check found — the key, file:line, what beat what — not only
         # «2 fatal finding(s)».
         lines.append(findings_text(failure.findings))
     lines += _printed_lines(failure)
     if failure.log:
-        lines.append(t("deploy_fail_log", path=code(failure.log)))
+        lines.append(t("deploy_fail_log"))
     return "\n".join(lines)
 
 

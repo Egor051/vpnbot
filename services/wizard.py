@@ -46,6 +46,7 @@ from models.dto import WizardRun
 from models.enums import AuditEntityType
 from repositories.wizard_runs import WizardBusy, WizardRunRepository
 from services.audit import AuditService
+from services.deploy_stops import KEPT_KEY, kept_from
 from services.deploy_result import DeployFailure, DeployWarning, deploy_failure_from, deploy_warnings_from
 from services.errors import InvalidOperation, NotFound
 from services.service_text import service_text
@@ -221,6 +222,9 @@ class StatusSnapshot:
     # «⚙️ Параметры»: the run's changes and what restarts (the helper's ``settings`` event);
     # the screens name the parameters in the reader's language (bot/param_views.py).
     settings: SettingsChanges | None = None
+    # An update a check stopped: which of its findings an earlier update left as they are, and
+    # when (schema_meta, services/deploy_stops.py) — not from the status file.
+    kept: dict[str, str] = field(default_factory=dict)
 
     @property
     def finished(self) -> bool:
@@ -506,7 +510,10 @@ class WizardService:
         except OSError as exc:
             logger.warning("wizard run %d: status file unreadable: %s", run_id, exc)
             return StatusSnapshot()
-        return parse_status(text)
+        snap = parse_status(text)
+        if snap.deploy_failure is not None and snap.deploy_failure.stops:
+            snap.kept = kept_from(await self.store.get_meta(KEPT_KEY))
+        return snap
 
     async def unit_alive(self, run_id: int) -> bool | None:
         """Whether vpn-bot-wizard-<id>.service still runs; None when systemctl did not answer."""

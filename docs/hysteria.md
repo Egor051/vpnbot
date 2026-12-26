@@ -287,7 +287,8 @@ sudo systemctl restart hysteria-server      # drops live QUIC sessions: pick a q
 
 Until the host runs the new file, `backend-config-sync.py check` in deploy Phase 1 reports the
 missing `hy2.congestion` (and a changed `hy2.bandwidth`) as drift and stops the deploy — install
-the config first, or deploy with `ALLOW_BACKEND_CONFIG_DRIFT=1`.
+the config first: «🔧 Привести к репозиторию» in the bot ([drift.md](drift.md)), the commands above in the
+console.
 
 ### WARP egress marking (`vpnbot-hy2-warp-mark`)
 

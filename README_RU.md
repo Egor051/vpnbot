@@ -256,8 +256,9 @@ sudo ALLOW_BACKEND_CONFIG_DRIFT=1 bash scripts/redeploy.sh
 обёртка передаёт явный allowlist (`DEPLOY_ENV_PASSTHROUGH` в `scripts/redeploy.sh` — источник
 истины), каждое имя — только если оно задано и не пустое: каждый обход гейта `ALLOW_*`, который
 читает `deploy.sh` (`ALLOW_MODEL_SWITCH`, `ALLOW_UNIT_DRIFT`, `ALLOW_BACKEND_CONFIG_DRIFT`,
-`ALLOW_SCHEMA_DOWNGRADE`, `ALLOW_SSH_CHANGE`), таймауты `SCHEMA_WAIT_TIMEOUT` и
-`HY2_AUTH_BIND_TIMEOUT`, настройки тестов Phase 1 `FORCE_TESTS`, `PHASE1_STAMP_TTL`,
+`ALLOW_SCHEMA_DOWNGRADE`, `ALLOW_SSH_CHANGE`), `DRIFT_ACCEPTED` (какие расхождения они вправе оставить,
+[docs/drift.ru.md](docs/drift.ru.md)), таймауты `SCHEMA_WAIT_TIMEOUT` и
+`HY2_AUTH_BIND_TIMEOUT`, настройки тестов Phase 1 `FORCE_TESTS`, `PHASE1_STAMP_TTL`, `PHASE1_REUSE_STAMP`,
 `PHASE1_TEST_MEMORY_MAX` и `PHASE1_TEST_SWAP_MAX`, `DEPLOY_REF` (ревизия, которую деплоит relay)
 и `ROLLBACK_ARCHIVE` / `DEPLOY_ROLLBACK` (откат версии,
 [docs/version-rollback.ru.md](docs/version-rollback.ru.md)). `ALLOW_*`, которого обёртка не
@@ -447,6 +448,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/miniapp.ru.md](docs/miniapp.ru.md) | «🧩 Мини-апп»: редактор шаблонов как страница внутри Telegram на GitHub Pages — что владелец включает один раз, что страница получает и возвращает, ограничения Telegram, свой домен мастером, возврат. |
 | [docs/wizard.ru.md](docs/wizard.ru.md) | Мастер настройки (фиксированные root-helper'ы в своём systemd-юните: план → apply → verify → rollback; самопроверка, диагностический дамп, обновление) и второй фактор TOTP суперадминов, его аварийный сброс. |
 | [docs/parameters.ru.md](docs/parameters.ru.md) | «⚙️ Параметры»: пороги, интервалы, сроки и лимиты из `.env` меняются в боте — черновик, один экран «было → стало» и один запуск, который проверяет файл настоящим `load_settings`, перезапускает тех, кто его читает, и возвращает прежний, если бот не поднялся. |
+| [docs/drift.ru.md](docs/drift.ru.md) | «⚠️ Что разошлось»: обновление остановилось, потому что сервер разошёлся с репозиторием — каждая остановка с кодом, обеими сторонами и выбором: «🔧 Привести к репозиторию» (бэкап, проверка, автооткат) или «➡️ Оставить как есть и обновить» на один запуск. |
 | [docs/dns.ru.md](docs/dns.ru.md) | «🌐 DNS-записи»: зоны → записи → запись, план → «✅ Применить» (TOTP `dns_record`) → проверка → откат, записи бота (🤖, шаг «это сломает …»), что зависит от записи (🔗), backoff на 429, один сервисный API над Cloudflare. |
 | [docs/certificate.ru.md](docs/certificate.ru.md) | TLS-сертификат: `vpn-bot-cert` (реестр потребителей, атомарная раскладка с откатом по группам, выпуск / продление / принятие), «🔐 Сертификат и DNS», один токен Cloudflare бота и его DNS-записи (всегда `proxied=false`). |
 | [docs/site.ru.md](docs/site.ru.md) | Сайт-приманка: `vpn-bot-site` (архив распаковывается и проверяется в изоляции, одна атомарная подмена каталога, последние пять версий хранятся, verify каждой страницы по h2 с откатом), «🌐 Сайт», `XRAY_SPIDER_X_POOL` следует за страницами сайта. |
