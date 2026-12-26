@@ -9,7 +9,7 @@ of the wizard's ``settings`` mode, so the bot restarts once however many values 
   prm:rst:<NAME>, prm:rstg:<group>        back to the factory value (the line goes) → the draft
   prm:draft, prm:drop                     «было → стало», and the draft dropped
   prm:go:<tag>                            the run (TOTP); <tag> is the screen it stands under
-  prm:hist, prm:undo:<run>                the last changes; one of them back → the draft
+  prm:hist[:<page>], prm:undo:<run>       the last changes; one of them back → the draft
   prm:on:<protocol>                       a protocol's *_ENABLED switched on («🧩 Протоколы»; TOTP)
 """
 
@@ -36,10 +36,10 @@ from bot.param_views import (
     draft_text,
     group_keyboard,
     group_text,
-    history_keyboard,
-    history_text,
+    history_screen,
     menu_keyboard,
     menu_text,
+    undo_notice,
 )
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.totp_gate import require_totp
@@ -282,14 +282,16 @@ async def params_apply(callback: CallbackQuery, state: FSMContext, services: Ser
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data == "prm:hist")
+@router.callback_query(F.data.regexp(r"^prm:hist(:[0-9]{1,2})?$"))
 async def params_history(callback: CallbackQuery, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
-        view = await _service(services).view(callback.from_user.id)
+        assert callback.data is not None
+        page = callback.data.removeprefix("prm:hist").removeprefix(":")
+        text, markup = history_screen(await _service(services).view(callback.from_user.id), int(page or 0))
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, history_text(view), reply_markup=history_keyboard(view))
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -301,9 +303,9 @@ async def params_undo(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         assert callback.data is not None
-        view = await _service(services).undo(callback.from_user.id, int(callback.data.rsplit(":", 1)[-1]))
+        view, left = await _service(services).undo(callback.from_user.id, int(callback.data.rsplit(":", 1)[-1]))
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, draft_text(view), reply_markup=draft_keyboard(view))
+        await safe_edit_message_text(callback.message, draft_text(view, undo_notice(left)), reply_markup=draft_keyboard(view))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
