@@ -22,7 +22,7 @@ from test_relay_unified import Callback, FakeTotp, Msg, _buttons, _Users, fsm
 
 from bot import relay_setup_notifier as notifier
 from bot import relay_setup_views as views
-from bot.fsm.states import AdminRelayStates
+from bot.fsm.states import AdminRelayStates, TotpStates
 from bot.handlers import admin_relay_setup as ui
 from bot.handlers import admin_relays
 from i18n import t, use_locale
@@ -183,6 +183,29 @@ async def test_a_private_key_is_taken_off_the_chat(bench: Bench) -> None:
     message = Chat("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----")
     await ui.setup_operator_key(message, state, services)
     assert message.deleted and setup.stage == rs.OPERATOR and await state.get_state() == AdminRelayStates.setup_key.state
+
+
+async def test_the_owners_key_is_kept_only_after_a_fresh_code(bench: Bench) -> None:
+    """It gets into root's authorized_keys on every relay paired later: a session without the code must not leave one."""
+    totp = FakeTotp(enabled=True)
+    state, services = fsm(), _services(bench, totp)
+    setup = await bench.setup.begin(ADMIN, name="new1", host=HOST, target="vpn.example.com", location="external", way=rs.KEY)
+    await bench.setup.address(ADMIN, setup.id, NEW)
+    opened = press("rset:open")
+    await ui.setup_open(opened, state, services)
+    assert await state.get_state() == TotpStates.gate_code.state and "SSH" in opened.message.shown
+    # The question was open already when the five minutes ran out.
+    await state.set_state(AdminRelayStates.setup_key)
+    await state.update_data(relay_setup=setup.id)
+    typed = Chat(OWNER)
+    await ui.setup_operator_key(typed, state, services)
+    assert _last(typed) == (t("relay_reauth"), ["rset:open"]) and await state.get_state() is None
+    assert setup.stage == rs.OPERATOR and await bench.world.service.operator_keys(ADMIN) == []
+    totp.elevated = True
+    await ui.setup_open(press("rset:open"), state, services)
+    assert await state.get_state() == AdminRelayStates.setup_key.state
+    await ui.setup_operator_key(Chat(OWNER), state, services)
+    assert len(await bench.world.service.operator_keys(ADMIN)) == 1 and (await _now(bench)).stage != rs.OPERATOR
 
 
 # ── the message with the password ────────────────────────────────────────────

@@ -350,13 +350,11 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: «Нет» to the relay's SSH key fingerprint — the pairing is cancelled, no key is pinned"
     ),
     "admin_relay_setup.setup_location": "step: «Добавить relay» (where it stands)",
-    "admin_relay_setup.setup_open": "view: the installation that is not over",
     "admin_relay_setup.setup_address": "step: the new server's address; what goes there is gated (relay_setup)",
     "admin_relay_setup.setup_address_again": "step: the same address once more, read-only",
     "admin_relay_setup.setup_address_other": "view: the question about the address again",
     "admin_relay_setup.setup_look": "view: the new server's host key, nobody logs in",
     "admin_relay_setup.setup_trust": "step: the fingerprint is confirmed; the installation itself is gated (relay_setup)",
-    "admin_relay_setup.setup_operator_key": "step: the owner's public key for the relay, sent there by the gated installation",
     "admin_relay_setup.setup_end": "safe: the installation is given up — the bot takes its own line off the server",
     "admin_relay_setup.setup_log": "view: the end of the installation's log, redacted",
     "admin_relays.stale_relay_callback": "view: an old button leads to the relay list",
