@@ -9,6 +9,7 @@ directory, and VPN_BOT_WIZARD_SELFTEST keeps everything under tmp_path.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -514,6 +515,16 @@ def test_a_file_taken_out_of_the_index_only(host: DriftHost) -> None:
         assert phase == "rollback" or git(host.app, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("name", [".env", "data/vpn.db", ".env.bak", "logs/bot.log"])
+def test_the_bots_own_data_in_the_index_is_never_cleaned(host: DriftHost, name: str) -> None:
+    """`git add -f` lists what git ignores; the way to a clean tree would delete it."""
+    host.put(f"{APP}/{name}", "KEY=value\n")
+    git(host.app, "add", "-f", name)
+    assert host.phase("plan", "dirty_tree", APP)["outcome"] != "planned"
+    assert "the bot's own data" in texts(host.events(5))
+    assert host.text(f"{APP}/{name}") == "KEY=value\n" and not host.attic()
+
+
 @pytest.mark.parametrize("name", [pytest.param("bot.py", id="tracked"), pytest.param("new.txt", id="untracked")])
 def test_a_file_edited_again_since_stops_the_cleaning(host: DriftHost, name: str) -> None:
     """The list of files is the same, what is in one of them is not what the plan showed."""
@@ -597,6 +608,20 @@ def test_xray_changed_since_the_plan(host: DriftHost, what: str) -> None:
     else:
         assert done["outcome"] != "succeeded" and json.loads(host.text(XRAY)) == live
         assert "the server changed since the plan was shown" in texts(host.events(5))
+
+
+def test_the_merge_waits_for_the_bot_that_is_writing(host: DriftHost) -> None:
+    """The bot in the helper model holds the lock of its staging directory while it prepares its
+    candidate: the merge does not go in between, the configuration stays as it was."""
+    _live_xray(host)
+    before = host.text(XRAY)
+    host.plan("config_xray", XRAY)
+    lock = host.put("/run/vpn-bot/xray/.config.json.lock", "")
+    with lock.open("r+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        proc = host.helper("vpn-bot-wizard-drift", "apply", "--run", "5", "--param", "code=config_xray", "--param", f"path={XRAY}")
+    assert proc.returncode != 0 and "is held" in texts(host.events(5)) and host.text(XRAY) == before
+    assert host.phase("execute", "config_xray", XRAY)["outcome"] == "succeeded", host.events(5)
 
 
 def test_a_linked_xray_configuration_is_refused(host: DriftHost) -> None:
