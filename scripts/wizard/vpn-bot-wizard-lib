@@ -215,6 +215,7 @@ MAX_LABELS = 40
 _ACCEPT_RE = re.compile(r"[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}(?:,[a-z][a-z0-9_]{1,31}:[0-9a-f]{16})*")
 MAX_ACCEPT = 24
 _PATH_RE = re.compile(r"/[A-Za-z0-9._@:+/-]{1,250}")
+_UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@:_.\\-]{0,120}\.(?:service|timer|socket|mount|path|target|slice|scope|swap|device|automount)")
 STEPS = ("plan", "apply", "verify", "rollback")
 # The bot's answers to ask_bot (its RuntimeDirectory, deploy/vpn-bot.service).
 BOT_ANSWER_DIR = "/run/vpn-bot/wizard"
@@ -322,6 +323,8 @@ SETTINGS: dict[str, Setting] = {
     "MTPROTO_ENABLED": Setting("flag", services=_SUB),
 }
 SETTING_RESET = "-"   # the line goes, the factory value stands
+# Lines the bot no longer reads, or must not have: they can only go («🔧 Починить», docs/repair.md).
+RETIRED = ("RELAY_ENABLED", "RELAY_NAME", "RELAY_HOST", "RELAY_SOURCE_IPS", "PYTHONOPTIMIZE")
 
 
 def parse_settings(raw: str) -> dict[str, str | None]:
@@ -329,6 +332,9 @@ def parse_settings(raw: str) -> dict[str, str | None]:
     out: dict[str, str | None] = {}
     for pair in raw.split(";") if raw else []:
         key, sep, value = pair.partition(":")
+        if key in RETIRED and key not in out and value == SETTING_RESET:
+            out[key] = None
+            continue
         spec = SETTINGS.get(key)
         if not sep or spec is None or key in out:
             raise WizardError(phrase("setting_not_offered", "{key} is not a parameter that may be changed here", key=key[:48]), 2)
@@ -353,7 +359,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path" | "unit"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -433,6 +439,10 @@ class Param:
             if raw and (not _PATH_RE.fullmatch(raw) or ".." in raw or "//" in raw):
                 raise WizardError(phrase("must_absolute_path", "must be an absolute path"), 2)
             return raw
+        if self.kind == "unit":
+            if raw and not _UNIT_RE.fullmatch(raw):
+                raise WizardError(phrase("must_unit_name", "must be the name of a systemd unit"), 2)
+            return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
 
@@ -472,6 +482,8 @@ DRIFT_CODES = (
     "config_xray", "config_hysteria", "unit_drift", "host_file_legacy", "host_mask", "hy2_auth_unit",
     "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
 )
+# «🔧 Починить»: what the repair mode can do.
+REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir")
 MODES: dict[str, Mode] = {
     "selfcheck": Mode(
         helper="vpn-bot-wizard-selfcheck",
@@ -616,6 +628,16 @@ MODES: dict[str, Mode] = {
         params={"code": Param("enum", "config_xray", choices=DRIFT_CODES), "path": Param("path", ""),
                 "origin": Param("int", "0", maximum=2_000_000_000)},
         timeouts={"plan": 600, "apply": 900, "verify": 1200, "rollback": 900},
+    ),
+    # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report, then that
+    # item's own check. The helper decides whose a unit is; `unit` is the failed one it names.
+    "repair": Mode(
+        helper="vpn-bot-wizard-repair",
+        read_only=False,
+        # `origin`: the run whose report the button stood under; the bot's.
+        params={"action": Param("enum", "safe", choices=REPAIR_ACTIONS), "unit": Param("unit", ""),
+                "origin": Param("int", "0", maximum=2_000_000_000)},
+        timeouts={"plan": 300, "apply": 1200, "verify": 300, "rollback": 300},
     ),
     # «🔁 Безопасный ребут» (docs/reboot.md): a gate first (the amneziawg module built for the
     # kernel GRUB boots — dkms status —, no wizard run or deploy active, no package manager

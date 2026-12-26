@@ -1485,7 +1485,7 @@ is how `ru1` got there). They are **not read any more — not even parsed**:
   startup;
 - the wizard's self-check shows the same as a yellow item (`legacy_env`).
 
-Delete the lines. `RELAY_HEALTH_INTERVAL` and `SERVER_FLAG_EMOJI` are live settings and stay.
+The button «🧹 Убрать старые строки из .env» under the self-check removes them ([repair.md](repair.md)). `RELAY_HEALTH_INTERVAL` and `SERVER_FLAG_EMOJI` are live settings and stay.
 
 ## What a relay key is
 

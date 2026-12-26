@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from config.settings_catalog import BOOL, CHOICE, DAYS, INT, PARAMETERS, PROTOCOL_FLAGS, TEXT, Parameter
+from config.settings_catalog import BOOL, CHOICE, DAYS, INT, PARAMETERS, PROTOCOL_FLAGS, RETIRED, TEXT, Parameter
 
 RESET = "-"
 FLAGS: Mapping[str, str] = {flag: protocol for protocol, flag in PROTOCOL_FLAGS.items()}
@@ -66,6 +66,9 @@ def decode(raw: str) -> dict[str, str | None] | None:
         key, sep, value = pair.partition(":")
         if not sep or key in out:
             return None
+        if key in RETIRED and value == RESET:
+            out[key] = None
+            continue
         param = PARAMETERS.get(key)
         if param is None:
             if key not in FLAGS or value != "true":
@@ -130,7 +133,7 @@ def settings_changes(record: Mapping[str, object]) -> SettingsChanges | None:
                        value=_text(item.get("value")) or "")
         for item in raw[:100]
         if isinstance(item, dict) and isinstance(item.get("key"), str)
-        and (item["key"] in PARAMETERS or item["key"] in FLAGS)
+        and (item["key"] in PARAMETERS or item["key"] in FLAGS or item["key"] in RETIRED)
     )
     restart = record.get("restart")
     protocol = record.get("protocol")

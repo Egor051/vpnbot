@@ -3,7 +3,9 @@
 
 STRICTLY READ-ONLY: it changes nothing on the host. Every check emits one
 {"event": "item", "level": green|yellow|red, "key", "text"} line into the run's
-status file; the bot renders them as a traffic light.
+status file; the bot renders them as a traffic light. An item that is not green also says
+what repairs it: `fix`, actions of the repair mode (vpn-bot-wizard-repair) or a screen of the
+bot (FIX_*, docs/repair.md); a failed unit comes with whose it is and why it failed (`units`).
 
   listeners    `vpn-bot-ufw-apply listeners`: every public TCP listener is allowed by
                the computed firewall set or declared closed (the helper owns the rule)
@@ -28,7 +30,11 @@ status file; the bot renders them as a traffic light.
                must carry a MASQUERADE/SNAT for A; via <iface> only when A is not the
                tunnel address (the tunnel address needs no NAT there). WARP_PROXY_EGRESS
                on with nobody bound to the tunnel address is yellow.
-  failed_units `systemctl --failed`
+  root_dir     / itself is 0755 root:root: otherwise every service that does not run as root is
+               down (nothing below / can be reached)
+  failed_units `systemctl --failed`; each unit is ours (managed), WARP's (warp), one that only a
+               reboot may restart (protected: ssh, the network, the resolver, dbus) or
+               somebody else's (foreign), with the last lines of its journal
   certs        `vpn-bot-cert status --json` (docs/certificate.md): the bot's acme.sh domain,
                its days left (< 21 yellow — acme.sh renews at 30 —, < 7 red), its reloadcmd
                (= vpn-bot-cert deploy; the old hook yellow, anything else red), and every
@@ -70,6 +76,7 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import grp
 import importlib.machinery
 import importlib.util
 import ipaddress
@@ -135,8 +142,33 @@ REBOOT_FLAG = "/var/run/reboot-required"
 REBOOT_PKGS = "/var/run/reboot-required.pkgs"
 # config/settings.py LEGACY_RELAY_ENV_VARS: no longer read by the bot.
 LEGACY_RELAY_ENV = ("RELAY_ENABLED", "RELAY_NAME", "RELAY_HOST", "RELAY_SOURCE_IPS")
+# Whose a failed unit is (unit_class). Never restarted from here: a session, the network, every
+# name lookup or the whole bus hangs on them.
+PROTECTED_RE = re.compile(r"(?:ssh|sshd)(?:@.*)?\.(?:service|socket)|systemd-(?:networkd|resolved)(?:-.*)?\.(?:service|socket)|dbus(?:-broker)?\.(?:service|socket)")
+# It reboots the server the moment it starts: only its timer may be started.
+REBOOT_UNIT = "even-day-reboot.service"
+BOT_UNIT = "vpn-bot.service"
+MANAGED_LIST = "deploy/managed-units.list"
+UNIT_ENV = (
+    ("XRAY_SERVICE_NAME", "xray"), ("HYSTERIA2_SERVICE_NAME", "hysteria-server"),
+    ("HYSTERIA2_AUTH_SERVICE_NAME", "vpnbot-hy2-auth"), ("SOCKS5_SERVICE_NAME", "danted"),
+    ("MTPROTO_SERVICE_NAME", "mtproxy"),
+)
+WARP_UNITS = ("warp-routes.service", "warp-routes-reassert.service", "vpn-bot-warp-split.service", "warp-failsafe.service")
+MAX_UNITS = 10
+WHY_LINES = 8
 # deploy.sh's OUT_OF_REPO_HELPERS entry: src|dst[|policy[|role[|absent-reason]]].
-_REGISTRY_RE = re.compile(r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?:\|([^"|]+))?)?)?"\s*$')
+_REGISTRY_RE = re.compile(r'^\s*"([^"|]+)\|([^"|]+?)(?:\|([^"|]+)(?:\|([^"|]+)(?:\|([^"|]*)(?:\|(0[0-7]{3}))?)?)?)?"\s*$')
+# deploy.sh's MANAGED_HOST_FILES entry of a unit: src|dst|mode|owner|class|role[|options].
+_HOST_UNIT_RE = re.compile(r'^\s*"[^"|]*\|/etc/systemd/system/([A-Za-z0-9@_.-]+\.(?:service|timer))\|[^"|]*\|[^"|]*\|([a-z]+)\|(?:main|both|all)(?:\||")')
+
+# What repairs a WARP finding: the routes (rules, NAT, the tunnel) or the split list's own table.
+WARP_FIX = {
+    **dict.fromkeys(("warp_direct_drift", "warp_direct_default", "warp_selective_drift", "warp_selective_default"), "warp_split"),
+    **dict.fromkeys(("warp_down", "warp_down_unknown", "warp_full_missing", "warp_rule_missing", "warp_clients_nat_missing",
+                     "warp_egress_addr_missing", "warp_egress_iface_down", "warp_egress_no_snat", "warp_egress_route",
+                     "warp_egress_direct_via_warp", "warp_egress_warp_no_nat"), "warp_routes"),
+}
 
 
 # Items that the bot shows in its own language: the event carries `msg` (the bot
@@ -186,14 +218,23 @@ MESSAGES = {
 }
 
 
+SAY_FIX: dict[str, tuple[str, ...]] = {"legacy_relay_env": ("legacy_env",)}
+
+
 class Items:
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
         self.counts = {"green": 0, "yellow": 0, "red": 0}
 
-    def add(self, level: str, key: str, text: str, msg: str = "", args: dict[str, str] | None = None) -> None:
+    def add(self, level: str, key: str, text: str, msg: str = "", args: dict[str, str] | None = None, *,
+            fix: tuple[str, ...] = (), units: list[dict[str, Any]] | None = None) -> None:
         self.counts[level] += 1
         fields: dict[str, Any] = {"level": level, "key": key, "text": text}
+        fix = fix or (("cert",) if key.split(":")[0] == "cert" else ())
+        if fix and level != "green":
+            fields["fix"] = list(fix)
+        if units:
+            fields["units"] = units
         if msg:
             # Status.emit redacts only top-level strings: redact the values here.
             fields["msg"] = msg
@@ -204,7 +245,8 @@ class Items:
     def say(self, level: str, key: str, msg: str, **args: object) -> None:
         """An item in the bot's language: MESSAGES[msg] is the English text."""
         values = {k: str(v) for k, v in args.items()}
-        self.add(level, key, MESSAGES[msg].format_map(values), msg=msg, args=values)
+        fix = (WARP_FIX[msg],) if msg in WARP_FIX else SAY_FIX.get(msg, ())
+        self.add(level, key, MESSAGES[msg].format_map(values), msg=msg, args=values, fix=fix)
 
 
 def app_env() -> dict[str, str]:
@@ -232,7 +274,7 @@ def check_listeners(ctx: Any, items: Items) -> None:
         items.add("green", "listeners", phrase("every_public_listener_allowed_firewall_set", "every public listener is allowed by the firewall set or declared closed"))
     elif verdict == "fail":
         items.add("red", "listeners", phrase("not_firewall_set_not_declared_closed", "not in the firewall set and not declared closed: {fails}",
-                                             fails=", ".join(fails[:8])))
+                                             fails=", ".join(fails[:8])), fix=("ufw",))
     else:
         items.add("yellow", "listeners", phrase("listener_check_gave_no_verdict_exit", "listener check gave no verdict (exit {rc})",
                                                 rc=rc))
@@ -644,6 +686,64 @@ def judge_egress(ctx: Any, items: Items, mode: str, *, addr: str, protos: str, i
             items.say("green", "warp:egress", "warp_egress_selective_ok", protos=protos, addr=addr, iface=iface, wan=wan, probe_in=probe_in, probe=probe_out or "—")
 
 
+def failed_units(ctx: Any) -> list[str]:
+    _, out = ctx.run(["systemctl", "--failed", "--plain", "--no-legend", "--no-pager"])
+    return [line.split()[0] for line in out.splitlines() if line.strip()]
+
+
+def checkout_text(name: str) -> str:
+    try:
+        text: str = lib.host_path(f"{lib.APP_DIR}/{name}").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text
+
+
+def managed_units() -> set[str]:
+    """The units this project installs or depends on: deploy.sh's list and registry, the shipped
+    units, the backends by their names in .env."""
+    env = app_env()
+    names = {f"{(env.get(key, '').strip() or default).removesuffix('.service')}.service" for key, default in UNIT_ENV}
+    names |= {line.split("#", 1)[0].strip() for line in checkout_text(MANAGED_LIST).splitlines()}
+    for line in checkout_text("scripts/deploy.sh").splitlines():
+        m = _HOST_UNIT_RE.match(line)
+        if m is not None and m.group(2) not in ("masked", "absent"):
+            names.add(m.group(1))
+    deploy = lib.host_path(f"{lib.APP_DIR}/deploy")
+    names |= {p.name for pattern in ("*.service", "*.timer") for p in deploy.glob(pattern) if ".example." not in p.name}
+    names.add("nginx.service")
+    return names - {"", BOT_UNIT, REBOOT_UNIT}
+
+
+def unit_class(ctx: Any, unit: str) -> str:
+    """managed | warp | protected | foreign: what may be done about a failed *unit*."""
+    if PROTECTED_RE.fullmatch(unit):
+        return "protected"
+    env = app_env()
+    iface = env.get("WARP_INTERFACE", "").strip() or WARP_IFACE
+    if unit in WARP_UNITS or unit == f"awg-quick@{iface}.service":
+        # Switched off in the bot: nobody needs it up, only the mark is left.
+        return "foreign" if warp_settings_enabled(env) is False else "warp"
+    return "managed" if unit in managed_units() else "foreign"
+
+
+def unit_reason(ctx: Any, unit: str, limit: int) -> list[str]:
+    """The last lines *unit* left in the journal, without secrets."""
+    rc, out = ctx.run(["journalctl", "-u", unit, "-n", str(limit), "-o", "cat", "--no-pager", "-q"], timeout=30)
+    lines = [line.strip() for line in out.splitlines() if line.strip()] if rc == 0 else []
+    return [lib.redact_text(line)[:200] for line in lines[-limit:]]
+
+
+def check_root_dir(ctx: Any, items: Items) -> None:
+    st = os.stat(lib.host_path("/"))
+    mode = st.st_mode & 0o7777
+    if mode == 0o755 and (lib.SELFTEST or (st.st_uid, st.st_gid) == (0, 0)):
+        items.add("green", "root_dir", phrase("root_dir_fine", "the permissions of / are as they should be"))
+        return
+    items.add("red", "root_dir", phrase("root_dir_wrong", "/ is {owner} {mode} (want root:root 0755): services that do not run as root cannot start",
+                                        owner=f"{_owner(st)}:{_group(st)}", mode=format(mode, "04o")), fix=("root_dir",))
+
+
 def check_failed_units(ctx: Any, items: Items) -> None:
     rc, out = ctx.run(["systemctl", "--failed", "--plain", "--no-legend", "--no-pager"])
     if rc != 0:
@@ -652,7 +752,8 @@ def check_failed_units(ctx: Any, items: Items) -> None:
         return
     failed = [line.split()[0] for line in out.splitlines() if line.strip()]
     if failed:
-        items.add("red", "failed_units", phrase("failed_units_2", "failed units: {failed}", failed=", ".join(failed[:10])))
+        items.add("red", "failed_units", phrase("failed_units_2", "failed units: {failed}", failed=", ".join(failed[:10])),
+                  units=[{"unit": unit, "class": unit_class(ctx, unit), "why": unit_reason(ctx, unit, WHY_LINES)} for unit in failed[:MAX_UNITS]])
     else:
         items.add("green", "failed_units", phrase("no_failed_units", "no failed units"))
 
@@ -832,9 +933,35 @@ def parse_registry(text: str, role: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def check_helpers(ctx: Any, items: Items) -> None:
+def registry_modes(text: str) -> dict[str, int]:
+    """The mode deploy.sh installs a helper with, where the registry names one (else 0755)."""
+    rows = (_REGISTRY_RE.match(line) for line in text.splitlines())
+    return {m.group(2): int(m.group(6), 8) for m in rows if m is not None and m.group(6)}
+
+
+def helper_state(text: str) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """(the registry of this host's role, the installed copies that differ, the required ones
+    that are missing) — each (src, dst, policy)."""
     app = lib.host_path(lib.APP_DIR)
-    deploy = app / "scripts" / "deploy.sh"
+    entries = parse_registry(text, app_env().get("NODE_ROLE", "").strip() or "main")
+    drift, missing = [], []
+    for entry in entries:
+        src, installed = app / entry[0], lib.host_path(entry[1])
+        if not installed.exists():
+            if entry[2] == "required":
+                missing.append(entry)
+            continue
+        try:
+            same = src.read_bytes() == installed.read_bytes()
+        except OSError:
+            same = False
+        if not same:
+            drift.append(entry)
+    return entries, drift, missing
+
+
+def check_helpers(ctx: Any, items: Items) -> None:
+    deploy = lib.host_path(lib.APP_DIR) / "scripts" / "deploy.sh"
     try:
         text = deploy.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -842,26 +969,14 @@ def check_helpers(ctx: Any, items: Items) -> None:
                                               deploy=deploy))
         return
     role = app_env().get("NODE_ROLE", "").strip() or "main"
-    drift, missing = [], []
-    entries = parse_registry(text, role)
-    for src_rel, dst, policy in entries:
-        src, installed = app / src_rel, lib.host_path(dst)
-        if not installed.exists():
-            if policy == "required":
-                missing.append(Path(dst).name)
-            continue
-        try:
-            same = src.read_bytes() == installed.read_bytes()
-        except OSError:
-            same = False
-        if not same:
-            drift.append(Path(dst).name)
+    entries, differ, absent = helper_state(text)
+    drift, missing = [Path(e[1]).name for e in differ], [Path(e[1]).name for e in absent]
     if missing:
         items.add("red", "helpers", phrase("required_helper_not_installed_run_deploy", "required helper(s) not installed: {missing} — run a deploy",
-                                           missing=", ".join(missing)))
+                                           missing=", ".join(missing)), fix=("helpers",))
     if drift:
         items.add("yellow", "helpers", phrase("installed_copy_differs_from_checkout_next", "installed copy differs from the checkout: {drift} — the next deploy refreshes them",
-                                              drift=", ".join(drift)))
+                                              drift=", ".join(drift)), fix=("helpers",))
     if not missing and not drift:
         items.add("green", "helpers", phrase("out_repo_helper_role_match_checkout", "{count} out-of-repo helper(s) of role {role} match the checkout",
                                              count=len(entries), role=role))
@@ -874,7 +989,15 @@ def _owner(st: os.stat_result) -> str:
         return str(st.st_uid)
 
 
-def check_perms(ctx: Any, items: Items) -> None:
+def _group(st: os.stat_result) -> str:
+    try:
+        return grp.getgrgid(st.st_gid).gr_name
+    except KeyError:
+        return str(st.st_gid)
+
+
+def perm_problems() -> tuple[list[str], list[str]]:
+    """(what is wrong with the database's and .env's owner and mode, what is right)."""
     env = app_env()
     db = lib.host_path(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
     try:
@@ -916,8 +1039,13 @@ def check_perms(ctx: Any, items: Items) -> None:
             ok.append(f".env {_owner(st)} {mode:04o}")
     except FileNotFoundError:
         problems.append(phrase("missing_6", "{env_path} is missing", env_path=env_path))
+    return problems, ok
+
+
+def check_perms(ctx: Any, items: Items) -> None:
+    problems, ok = perm_problems()
     if problems:
-        items.add("red", "perms", "; ".join(problems))
+        items.add("red", "perms", "; ".join(problems), fix=("perms",))
     else:
         items.add("green", "perms", phrase("permissions_as_expected", "permissions as expected: {names}", names=", ".join(ok)))
 
@@ -940,7 +1068,7 @@ def check_disk(ctx: Any, items: Items) -> None:
         worst = max(worst, level, key=("green", "yellow", "red").index)
         lines.append(phrase("gib_free", "{raw}: {free} GiB free ({pct}%)",
                             raw=raw, free=format(usage.free / (1 << 30), ".1f"), pct=format(pct, ".0f")))
-    items.add(worst, "disk", "; ".join(lines) or phrase("no_filesystem_checked", "no filesystem checked"))
+    items.add(worst, "disk", "; ".join(lines) or phrase("no_filesystem_checked", "no filesystem checked"), fix=("disk",))
 
 
 def check_reboot(ctx: Any, items: Items) -> None:
@@ -953,7 +1081,7 @@ def check_reboot(ctx: Any, items: Items) -> None:
     except OSError:
         pkgs = []
     items.add("yellow", "reboot", phrase("reboot_required_2", "a reboot is required{pkgs}",
-                                         pkgs=f" ({', '.join(pkgs[:8])})" if pkgs else ""))
+                                         pkgs=f" ({', '.join(pkgs[:8])})" if pkgs else ""), fix=("reboot",))
 
 
 def check_legacy_env(ctx: Any, items: Items) -> None:
@@ -1121,11 +1249,11 @@ def check_core(ctx: Any, items: Items) -> None:
         else:
             notes.append(phrase("latest_release_unknown", "the latest release is unknown: {why}",
                                 why=why or phrase("no_tag", "no tag")))
-        items.add(level, key, f"{component} {have}: " + "; ".join(notes))
+        items.add(level, key, f"{component} {have}: " + "; ".join(notes), fix=("core",))
 
 
 CHECKS = (
-    check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
+    check_root_dir, check_listeners, check_warp, check_failed_units, check_certs, check_helpers, check_perms, check_disk, check_reboot,
     check_legacy_env, check_netplan, check_core,
 )
 

@@ -39,7 +39,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relays, admin_repair, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -138,6 +138,7 @@ from services.cert import CertService
 from services.cert_coverage import CertCoverage, WildcardOffer
 from services.settings_params import SettingsParamsService
 from services.drift import DriftService
+from services.repair import RepairService
 from services.site import SiteService
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
@@ -1154,6 +1155,11 @@ async def _build_app(
         answer_dir=settings.helper_staging_root / "wizard",
     )
 
+    # «🔧 Починить» (services/repair.py, docs/repair.md): the wizard's «repair» runs from a
+    # self-check's report; the parts that are the WARP managers' are answered through its asks.
+    repair_service = RepairService(users=user_service, wizard=wizard_service, warp=warp_manager, split=warp_split_manager,
+                                   answer_dir=settings.helper_staging_root / "wizard")
+
     # «🌐 Смена IP» (services/ip_change.py, docs/ip-change.md): the address drift detector
     # (WAN interface + egress against the address stored in schema_meta), the bot's part of
     # the wizard's «ipchange» runs — its A records and the failover set, answered through
@@ -1404,6 +1410,7 @@ async def _build_app(
         ip_change=ip_change_service,
         settings_params=settings_params_service,
         drift=drift_service,
+        repair=repair_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
         postboot=postboot_service,
@@ -1599,6 +1606,7 @@ async def _build_app(
     dp.include_router(admin_schedule.router)
     dp.include_router(admin_params.router)
     dp.include_router(admin_drift.router)
+    dp.include_router(admin_repair.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
     dp.include_router(admin_routing.router)

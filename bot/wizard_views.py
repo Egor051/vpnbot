@@ -22,6 +22,7 @@ from services.drift import ssh_question
 from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
+from bot.repair_views import repair_end, report_left, report_rows, retired_only
 from services.settings_param import has_flag
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.display_time import DATETIME_S, when
@@ -50,10 +51,20 @@ def state_label(state: str) -> str:
     return f"{STATE_ICONS.get(state, '•')} {t(f'wizard_state_{state}')}"
 
 
+def _nothing_to_take_back(run: WizardRun) -> bool:
+    """A repair that only starts something again: its «откат» changes nothing and is not shown."""
+    return run.mode == "repair" and run.params.get("action") not in ("perms", "helpers", "safe")
+
+
+def run_state_label(run: WizardRun) -> str:
+    """How a run ended."""
+    return state_label("failed" if run.state == "rolled_back" and _nothing_to_take_back(run) else run.state)
+
+
 def header(run: WizardRun) -> str:
     """The run and its state: a plan waiting for its confirmation, or how it ended."""
     who = t("wizard_origin_scheduled") if run.origin == "scheduled" else ""
-    return t("wizard_run_header", mode=h(mode_title(run.mode)), id=run.id, state=state_label(run.state)) + (
+    return t("wizard_run_header", mode=h(mode_title(run.mode)), id=run.id, state=run_state_label(run)) + (
         f"\n{who}" if who else ""
     )
 
@@ -185,7 +196,7 @@ def run_steps(run: WizardRun, snap: StatusSnapshot) -> list[Step]:
             said, unknown = split_details(say(snap.note))
             step.note = "" if unknown else said
     mode = MODES.get(run.mode)
-    if "rollback" in snap.step_states and not deploy and not (mode is not None and mode.read_only):
+    if "rollback" in snap.step_states and not deploy and not (mode is not None and mode.read_only) and not _nothing_to_take_back(run):
         steps.append(_phase_step("rollback", snap))
     return steps
 
@@ -321,7 +332,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     elif run.mode == "dump" and run.state == "succeeded":
         lines += ["", t("wizard_dump_ready")]
     else:
-        if snap.items and run.mode not in DEPLOY_MODES:
+        if snap.items and run.mode != "repair" and run.mode not in DEPLOY_MODES:
             lines += ["", items_block(snap.items)]
         body = snap.result_text or run.summary
         if body:
@@ -333,8 +344,13 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.notes:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
-        end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)]}.get(run.mode)
+        end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)],
+               "repair": lambda: [repair_end(run)]}.get(run.mode)
         lines += ["", *(end() if end is not None else [t("wizard_failed_hint")])]
+    if run.mode == "repair" and snap.report:
+        # The report the repair was started from, with its item checked again.
+        rest = [item for item in snap.report if item.level != "green"]
+        lines += ["", *report_left([item.level for item in rest], whole=snap.report_whole), *([items_block(rest)] if rest else [])]
     return "\n".join(lines)
 
 
@@ -467,6 +483,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         rows += stopped_rows(run, snap)
     if run.mode == "drift":
         rows += drift_end_rows(run)
+    rows += report_rows(run, snap)
+    if retired_only(run) or (run.mode == "repair" and snap is not None and not snap.report_whole):
+        rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact and not stopped:
         rows.append(_row(t("btn_drift_diff" if run.mode == "drift" else "btn_wizard_artifact"), f"wiz:art:{run.id}"))

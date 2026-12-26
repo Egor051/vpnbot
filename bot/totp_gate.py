@@ -134,6 +134,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     # «🔧 Привести», and the update that leaves the shown findings as they are.
     "wizard_drift": "dangerous_wizard_drift",
     "drift_keep": "dangerous_drift_keep",
+    # «🔧 Починить» (bot/handlers/admin_repair.py): «✅ Применить» under the plan of a repair.
+    "wizard_repair": "dangerous_wizard_repair",
     "ipc_notice": "dangerous_ipc_notice",
     # «🌐 Смена домена» (bot/handlers/admin_domain.py): a run of the wizard's «domain» mode
     # (its plan and «✅ Применить»), «🏁 Завершить» (after its own confirmation with the

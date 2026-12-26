@@ -52,6 +52,7 @@ class Host:
         self.bin = tmp / "bin"
         self.calls = tmp / "calls.log"
         self.root.mkdir()
+        self.root.chmod(0o755)  # the self-check looks at / itself
         self.bin.mkdir()
         self.calls.write_text("", encoding="utf-8")
         app = self.root / "opt" / "vpn-service"

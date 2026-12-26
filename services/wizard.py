@@ -79,6 +79,10 @@ REPORT_GIVE_UP = timedelta(hours=24)
 REPORT_RETRY_SOON = timedelta(minutes=5)
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+# «🔧 Починить» after «🔧 Починить» under one report: how many are followed back.
+MAX_REPAIR_CHAIN = 30
+# The status file of a report is tens of kilobytes; a larger one is not read for the chain.
+MAX_REPORT_BYTES = 1024 * 1024
 _ALIVE = frozenset({"active", "activating", "deactivating", "reloading", "refreshing"})
 _RESULT_RE = re.compile(r"Failed with result '([a-z-]{1,32})'")
 
@@ -96,10 +100,60 @@ class WizardError(InvalidOperation):
 # --------------------------------------------------------------------------- #
 
 @dataclass(frozen=True, slots=True)
+class FailedUnit:
+    """A failed unit of the ``failed_units`` item: whose it is (managed: ours to start; warp;
+    protected: only a reboot; foreign) and the last lines of its journal."""
+
+    name: str
+    cls: str
+    why: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Item:
     level: str  # green | yellow | red
     key: str
     text: str  # with its code, when the helper sent one (services/service_text.py)
+    # What repairs it (services/repair.py): actions of the repair mode, screens of the bot.
+    fix: tuple[str, ...] = ()
+    units: tuple[FailedUnit, ...] = ()
+
+
+_FIX_RE = re.compile(r"[a-z][a-z_]{0,15}")
+_UNIT_CLASSES = frozenset({"managed", "warp", "protected", "foreign"})
+
+
+def _item(rec: dict[str, Any], level: str) -> Item:
+    raw_fix, raw_units = rec.get("fix"), rec.get("units")
+    units = [
+        FailedUnit(str(unit["unit"])[:128], str(unit["class"]),
+                   tuple(str(line)[:200] for line in unit["why"][:12]) if isinstance(unit.get("why"), list) else ())
+        for unit in (raw_units[:10] if isinstance(raw_units, list) else ())
+        if isinstance(unit, dict) and isinstance(unit.get("unit"), str) and unit.get("class") in _UNIT_CLASSES
+    ]
+    fix = [name for name in (raw_fix[:6] if isinstance(raw_fix, list) else ()) if isinstance(name, str) and _FIX_RE.fullmatch(name)]
+    return Item(level, str(rec.get("key") or ""), service_text(rec), tuple(fix), tuple(units))
+
+
+def replaced(report: list[Item], again: list[Item]) -> list[Item]:
+    """*report* after the items of *again* were checked anew: they stand where their check's old
+    ones stood («disk:boot» is of the check «disk»); a check the report did not have only when it
+    found something."""
+    def check(item: Item) -> str:
+        return item.key.partition(":")[0]
+
+    new = {check(item) for item in again}
+    old = {check(item) for item in report}
+    out: list[Item] = []
+    placed: set[str] = set()
+    for item in report:
+        name = check(item)
+        if name not in new:
+            out.append(item)
+        elif name not in placed:
+            placed.add(name)
+            out += [i for i in again if check(i) == name]
+    return out + [i for i in again if check(i) not in old and i.level != "green"]
 
 
 _NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -225,6 +279,12 @@ class StatusSnapshot:
     # An update a check stopped: which of its findings an earlier update left as they are, and
     # when (schema_meta, services/deploy_stops.py) — not from the status file.
     kept: dict[str, str] = field(default_factory=dict)
+    # «🔧 Починить»: the run whose report it was started from (its ``origin`` event), and that
+    # report with the items this run checked again. Any other run: its own items.
+    origin: int = 0
+    report: list[Item] = field(default_factory=list)
+    # False: the chain of repairs does not reach the self-check any more, `report` is a part of it.
+    report_whole: bool = True
 
     @property
     def finished(self) -> bool:
@@ -255,6 +315,21 @@ def _count(value: object) -> int:
     return 0
 
 
+def _report_of(path: Path) -> tuple[list[Item], int] | None:
+    """(the items, the run it was started from) of an earlier report; None when it is gone or is
+    larger than any report. In a thread: reading and parsing both."""
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_REPORT_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > MAX_REPORT_BYTES:
+        logger.warning("%s is larger than %d bytes: not read as a report", path.name, MAX_REPORT_BYTES)
+        return None
+    snap = parse_status(data.decode("utf-8", errors="replace"))
+    return snap.items, snap.origin
+
+
 def parse_status(text: str) -> StatusSnapshot:
     """Fold the JSON lines of a status file. Junk lines are skipped, never fatal."""
     records: list[dict[str, Any]] = []
@@ -280,6 +355,8 @@ def parse_status(text: str) -> StatusSnapshot:
             snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
         elif rec["event"] == "settings":
             snap.settings = settings_changes(rec)
+        elif rec["event"] == "origin":
+            snap.origin = _count(rec.get("of"))
     for rec in records[start:]:
         kind = rec["event"]
         if kind == "launched":
@@ -319,7 +396,9 @@ def parse_status(text: str) -> StatusSnapshot:
         elif kind == "item":
             level = str(rec.get("level") or "")
             if level in ("green", "yellow", "red"):
-                snap.items.append(Item(level, str(rec.get("key") or ""), service_text(rec)))
+                snap.items.append(_item(rec, level))
+        elif kind == "origin":
+            snap.origin = _count(rec.get("of"))
         elif kind == "summary":
             snap.counts = {k: _count(rec.get(k)) for k in ("green", "yellow", "red")}
         elif kind == "ask":
@@ -511,9 +590,27 @@ class WizardService:
             logger.warning("wizard run %d: status file unreadable: %s", run_id, exc)
             return StatusSnapshot()
         snap = parse_status(text)
+        snap.report, snap.report_whole = await self._merged(run_id, snap)
         if snap.deploy_failure is not None and snap.deploy_failure.stops:
             snap.kept = kept_from(await self.store.get_meta(KEPT_KEY))
         return snap
+
+    async def _merged(self, run_id: int, snap: StatusSnapshot) -> tuple[list[Item], bool]:
+        """The items of *snap*; for a repair, the report it was started from with these in their
+        places. Repairs follow one another: each names an earlier run. False with it: the first
+        report was not reached (pruned, or too many repairs), so what it found besides is not here."""
+        chain = [snap.items]
+        at, origin = run_id, snap.origin
+        while 0 < origin < at and len(chain) <= MAX_REPAIR_CHAIN:
+            earlier = await asyncio.to_thread(_report_of, self.status_path(origin))
+            if earlier is None:
+                break
+            chain.append(earlier[0])
+            at, origin = origin, earlier[1]
+        report = chain.pop()
+        while chain:
+            report = replaced(report, chain.pop())
+        return report, origin == 0
 
     async def unit_alive(self, run_id: int) -> bool | None:
         """Whether vpn-bot-wizard-<id>.service still runs; None when systemctl did not answer."""

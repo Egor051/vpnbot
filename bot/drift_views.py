@@ -111,6 +111,8 @@ def stopped_rows(run: WizardRun, snap: StatusSnapshot) -> list[list[InlineKeyboa
     ]
     if accepted(run, stops) is not None:
         rows.append(_row(t("btn_drift_keep"), f"drf:keep:{run.id}"))
+    if any(stop.code == "env_optimize" for stop in stops):
+        rows.append(_row(t("btn_repair_optimize"), "rpr:opt"))
     if snap.artifact is not None:
         rows.append(_row(t("btn_drift_diff"), f"wiz:art:{run.id}"))
     rows.append(_row(t("btn_drift_again"), "wiz:start:update"))
