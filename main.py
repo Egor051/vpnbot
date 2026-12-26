@@ -298,6 +298,9 @@ async def main() -> None:
                     await restore_setup(dp, bot, services.relay_setup)
                 except Exception:
                     logger.warning("Resuming the installation of a relay failed", exc_info=True)
+            # «🛡 Отказоустойчивость» switches itself on: a first look, once things are quiet.
+            if services.failover_start is not None:
+                services.failover_start.kick()
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:
@@ -324,7 +327,7 @@ async def main() -> None:
             # check from Russia: the first is taken up again by the next status, the others by
             # the next pass. A switch cut short here is finished after the start. The relays that
             # watch this server: as the first.
-            for background in (getattr(services, name, None) for name in ("relay_failover", "fallback_auto", "ru_checks", "main_watch")):
+            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "main_watch")):
                 if background is not None:
                     try:
                         await background.shutdown()

@@ -1,6 +1,7 @@
 
 import json
 import logging
+from collections.abc import Collection
 from typing import Any
 
 from db.database import Database
@@ -76,6 +77,16 @@ class AuditLogRepository:
             }
             for row in rows
         ]
+
+    async def last_of(self, actions: Collection[str]) -> str | None:
+        """Which of *actions* was written last; None: none of them."""
+        wanted = sorted(actions)
+        cursor = await self.db.conn.execute(
+            f"SELECT action FROM audit_log WHERE action IN ({','.join('?' for _ in wanted)}) ORDER BY created_at DESC, id DESC LIMIT 1",
+            tuple(wanted),
+        )
+        row = await cursor.fetchone()
+        return None if row is None else str(row["action"])
 
     async def list_recent_for_entity(
         self,
