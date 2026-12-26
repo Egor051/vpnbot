@@ -19,7 +19,8 @@
 
 `action=off`: .env's flag, the unit stopped and disabled, the firewall closes the port, the bot
 restarts. The port and the certificate stay in .env: switched on again, the subscriptions given
-out work at the same address.
+out work at the same address. Its screen in the bot is the confirmation; when the firewall would
+change more than this port, the plan names it and asks (`ask`, docs/wizard.md).
 
 The parts that read .env, restart and wait are «⚙️ Параметры»'s (vpn-bot-wizard-settings, loaded
 from the file next to this one). Stdlib only, every command an argv list. TEST SEAM: the lib's
@@ -239,11 +240,7 @@ def plan_on(ctx: Any, env: dict[str, str], data: bytes) -> dict[str, Any]:
     if installed.is_file() and installed.read_bytes() != unit:
         lines.append(phrase("sub_plan_unit", "The service's settings are replaced with those of this version of the bot, the previous ones are kept in the backup"))
     lines.append(phrase("sub_plan_port", "The firewall opens {port}/tcp", port=port))
-    more = lib.ufw_lines({**rules, "add": [rule for rule in rules["add"] if not opens(rule, port)]})
-    if more:
-        lines += [phrase("sub_plan_ufw", "The firewall is put in order as a whole, so also:"), *(f"  {line}" for line in more)]
-        if rules["policy"] or rules["enable"]:
-            lines.append(lib.ufw_ssh_note())
+    lines += firewall_too(rules, port)
     lines.append(phrase("sub_plan_restart", "The bot restarts, up to two minutes. If the service does not answer, everything goes back by itself"))
     return {"said": lines, "changes": changes, "host": host, "port": port,
             "noop": not changes and ours and {port, bind} <= busy.keys()}
@@ -253,19 +250,31 @@ def opens(rule: str, port: int) -> bool:
     return re.search(rf"\b{port}/tcp\b", rule) is not None
 
 
+def firewall_too(rules: dict[str, Any], port: int) -> list[str]:
+    """What `apply` changes besides the subscription's own *port*: it brings the whole set in order."""
+    more = lib.ufw_lines({**rules, **{key: [rule for rule in rules[key] if not opens(rule, port)] for key in ("add", "delete")}})
+    if not more:
+        return []
+    lines = [phrase("sub_plan_ufw", "The firewall is put in order as a whole, so also:"), *(f"  {line}" for line in more)]
+    return [*lines, lib.ufw_ssh_note()] if rules["policy"] or rules["enable"] else lines
+
+
 def plan_off(ctx: Any, env: dict[str, str], data: bytes) -> dict[str, Any]:
     port = port_of(env, "SUBSCRIPTION_PUBLIC_PORT", 0)
     changes = {"SUBSCRIPTION_ENABLED": "false"} if is_on(env) else {}
     try:
-        if lib.ufw_plan(ctx)["pending"]:
-            return {"blocked": [lib.ufw_pending()]}
+        rules = lib.ufw_plan(ctx)
     except lib.WizardError as exc:
         return {"blocked": [exc.args[0]]}
+    if rules["pending"]:
+        return {"blocked": [lib.ufw_pending()]}
+    too = firewall_too(rules, port) if port else []
     lines = [phrase("sub_plan_off", "The service of the subscriptions stops. The apps no longer update them; the keys already in the apps go on working")]
     if port:
         lines.append(phrase("sub_plan_off_port", "The firewall closes {port}/tcp", port=port))
+    lines += too
     lines.append(phrase("sub_plan_off_restart", "The bot restarts, up to two minutes"))
-    return {"said": lines, "changes": changes, "host": "", "port": port, "noop": not changes and not unit_active(ctx)}
+    return {"said": lines, "changes": changes, "host": "", "port": port, "noop": not changes and not unit_active(ctx), "ask": bool(too)}
 
 
 def step_plan(ctx: Any) -> int:
@@ -281,11 +290,11 @@ def step_plan(ctx: Any) -> int:
         ctx.event("plan", text=phrase("sub_nothing_on", "The subscription is on already and its service works") if on
                   else phrase("sub_nothing_off", "The subscription is off already"), noop=True)
         return 0
-    lines = plan.pop("said")
+    lines, ask = plan.pop("said"), plan.pop("ask", False)
     plan.update(action=ctx.params["action"], sha=settings.sha(data))
     settings.save_json(ctx, PLAN_ARTIFACT, plan)
     settings.steps_event(ctx, dict.fromkeys(STEPS_ON if on else STEPS_OFF, "wait"))
-    ctx.event("plan", text="\n".join(lines), noop=False)
+    ctx.event("plan", text="\n".join(lines), noop=False, ask=ask)
     return 0
 
 

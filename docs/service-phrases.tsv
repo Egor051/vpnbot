@@ -2266,79 +2266,80 @@ scripts/wizard/vpn-bot-wizard-drift:148	drift_file_big	Мастер настро
 scripts/wizard/vpn-bot-wizard-drift:231	drift_no_target	Мастер настройки: привести к репозиторию	the commit to take the files from is not known	неизвестно, из какого коммита брать файлы
 scripts/wizard/vpn-bot-wizard-drift:237	drift_export_failed	Мастер настройки: привести к репозиторию	the files of commit {target} could not be taken: {out}	не удалось взять файлы коммита {target}: {out}
 scripts/wizard/vpn-bot-wizard-drift:293	drift_no_repo_file	Мастер настройки: привести к репозиторию	{src} is not in the new version	в новой версии нет {src}
-scripts/wizard/vpn-bot-wizard-drift:363	drift_check_not_run	Мастер настройки: привести к репозиторию	the host check could not run (exit {rc})	проверка сервера не запустилась (код {rc})
-scripts/wizard/vpn-bot-wizard-drift:381	drift_no_personal_key	Мастер настройки: привести к репозиторию	root's authorized_keys has no key of your own (only the bot's): after this change you could not log in over SSH. Add your key first	в authorized_keys root нет вашего личного ключа, только ключ бота: после этого изменения вы не смогли бы войти по SSH. Пока вашего ключа нет, бот настройки SSH не меняет
-scripts/wizard/vpn-bot-wizard-drift:401,684,695,775	drift_file	Мастер настройки: привести к репозиторию	File: {path}	Файл: {path}
-scripts/wizard/vpn-bot-wizard-drift:403	drift_on_host	Мастер настройки: привести к репозиторию	On the server:	На сервере:
-scripts/wizard/vpn-bot-wizard-drift:405	drift_in_repo	Мастер настройки: привести к репозиторию	In the repository:	В репозитории:
-scripts/wizard/vpn-bot-wizard-drift:431,433	drift_config_unreadable	Мастер настройки: привести к репозиторию	{path} cannot be read: {exc}	{path} не читается: {exc}
-scripts/wizard/vpn-bot-wizard-drift:433	not_object	Мастер настройки: привести к репозиторию	not an object	не объект JSON
-scripts/wizard/vpn-bot-wizard-drift:541	held_bot_writing_xray_config_try	Мастер настройки: привести к репозиторию	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
-scripts/wizard/vpn-bot-wizard-drift:584,628,652,667	drift_not_ours	Мастер настройки: привести к репозиторию	{path} is not a file this can fix	{path} — не тот файл, который бот может исправить
-scripts/wizard/vpn-bot-wizard-drift:586	drift_config_link	Мастер настройки: привести к репозиторию	{path} is a link to {link}, not a file: the new configuration would replace the link	{path} — ссылка на {link}, а не файл: новая конфигурация встала бы на место ссылки
-scripts/wizard/vpn-bot-wizard-drift:592,596	drift_xray_no_merge	Мастер настройки: привести к репозиторию	the new structure does not fit this server's Xray configuration: {out}	новая структура не подходит к конфигурации Xray на этом сервере: {out}
-scripts/wizard/vpn-bot-wizard-drift:608	drift_xray_refuses	Мастер настройки: привести к репозиторию	Xray refuses the new configuration: {out}	Xray не принимает новую конфигурацию: {out}
-scripts/wizard/vpn-bot-wizard-drift:614	drift_xray_clients	Мастер настройки: привести к репозиторию	The clients' keys stay: {n}	Ключи пользователей останутся: {n}
-scripts/wizard/vpn-bot-wizard-drift:615	drift_xray_restart	Мастер настройки: привести к репозиторию	Xray restarts: open connections break for a few seconds and come back by themselves	Xray перезапустится: открытые соединения прервутся на несколько секунд и восстановятся сами
-scripts/wizard/vpn-bot-wizard-drift:636	drift_hysteria_restart	Мастер настройки: привести к репозиторию	Hysteria2 restarts: open connections break for a few seconds and come back by themselves. The secret of its statistics stays	Hysteria2 перезапустится: открытые соединения прервутся на несколько секунд и восстановятся сами. Секрет её статистики останется
-scripts/wizard/vpn-bot-wizard-drift:644	drift_unit_invalid	Мастер настройки: привести к репозиторию	systemd refuses the new unit: {out}	systemd не принимает новый файл службы: {out}
-scripts/wizard/vpn-bot-wizard-drift:657	drift_unit_restart	Мастер настройки: привести к репозиторию	{unit} restarts with the new unit	{unit} перезапустится с новым файлом
-scripts/wizard/vpn-bot-wizard-drift:658	drift_unit_no_restart	Мастер настройки: привести к репозиторию	{unit} does not run now and is not started	{unit} сейчас не работает и запущен не будет
-scripts/wizard/vpn-bot-wizard-drift:672	drift_legacy_move	Мастер настройки: привести к репозиторию	The file with the old name goes to {attic}, the repository's {dst} takes its place	Файл со старым именем переедет в {attic}, на его место встанет {dst} из репозитория
-scripts/wizard/vpn-bot-wizard-drift:674	drift_unit_restart_breaks	Мастер настройки: привести к репозиторию	{unit} restarts: open connections through it break for a few seconds	{unit} перезапустится: открытые через него соединения прервутся на несколько секунд
-scripts/wizard/vpn-bot-wizard-drift:685	drift_mask	Мастер настройки: привести к репозиторию	The repository keeps {unit} switched off; this file stands where the switch goes. It moves to {attic}, the update switches the unit off	Репозиторий держит {unit} выключенной, а этот файл стоит на месте выключателя. Он переедет в {attic}, обновление выключит службу
-scripts/wizard/vpn-bot-wizard-drift:697	drift_hy2_masked	Мастер настройки: привести к репозиторию	The unit is switched off with «systemctl mask». The switch goes to {attic}, the update installs the repository's unit	Служба заблокирована в systemd. Блокировка переедет в {attic}, обновление поставит файл из репозитория
-scripts/wizard/vpn-bot-wizard-drift:699	drift_hy2_link	Мастер настройки: привести к репозиторию	It is a link to {link}. A plain file with the same content takes its place — nothing changes for the service, and the update can install the repository's unit	Это ссылка на {link}. На её место встанет обычный файл с тем же содержимым: для службы ничего не изменится, а обновление сможет поставить файл из репозитория
-scripts/wizard/vpn-bot-wizard-drift:735	drift_ssh_no_ports	Мастер настройки: привести к репозиторию	the SSH port cannot be worked out: {out}	не удалось определить порт SSH: {out}
-scripts/wizard/vpn-bot-wizard-drift:751	drift_ssh_key	Мастер настройки: привести к репозиторию	Your own key is in root's authorized_keys: checked	Ваш личный ключ есть в authorized_keys root: проверено
-scripts/wizard/vpn-bot-wizard-drift:752	drift_ssh_wait	Мастер настройки: привести к репозиторию	After the change log in over SSH in a NEW window and press «✅ SSH works» within {minutes} minutes — without it the previous settings come back by themselves	После изменения зайдите по SSH в НОВОМ окне и нажмите «✅ SSH работает» за {minutes} мин.: без этого прежние настройки вернутся сами
-scripts/wizard/vpn-bot-wizard-drift:763,863	drift_gone	Мастер настройки: привести к репозиторию	the server no longer has this difference: {path}	на сервере этого расхождения уже нет: {path}
-scripts/wizard/vpn-bot-wizard-drift:776	drift_beaten	Мастер настройки: привести к репозиторию	It is not from the repository and wins over it:	Файл не из репозитория и перебивает его значения:
-scripts/wizard/vpn-bot-wizard-drift:778	drift_beaten_move	Мастер настройки: привести к репозиторию	The file goes to {attic}, the values of the repository take effect	Файл переедет в {attic}, заработают значения репозитория
-scripts/wizard/vpn-bot-wizard-drift:780	drift_networkd_later	Мастер настройки: привести к репозиторию	systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot	systemd-networkd не перезапускается (это могло бы оборвать сеть): изменение подействует после перезагрузки
-scripts/wizard/vpn-bot-wizard-drift:819	drift_mismatch	Мастер настройки: привести к репозиторию	The file is right, but the running system does not follow it:	Файл правильный, но система по нему не работает:
-scripts/wizard/vpn-bot-wizard-drift:821	drift_mismatch_apply	Мастер настройки: привести к репозиторию	The settings are applied again; no file changes	Настройки применятся ещё раз, файлы не меняются
-scripts/wizard/vpn-bot-wizard-drift:831	drift_git_status	Мастер настройки: привести к репозиторию	git status failed: {out}	не удалось узнать, какие файлы изменены: {out}
-scripts/wizard/vpn-bot-wizard-drift:865	drift_dirty_state	Мастер настройки: привести к репозиторию	git lists the bot's own data among the changed files — this is not a tree to clean	среди изменённых файлов git показывает данные самого бота: такой каталог чистить нельзя
-scripts/wizard/vpn-bot-wizard-drift:868	drift_dirty_big	Мастер настройки: привести к репозиторию	the new files in {path} are too big to put aside: {mib} MiB	новые файлы в {path} слишком большие, чтобы их отложить: {mib} МиБ
-scripts/wizard/vpn-bot-wizard-drift:869	drift_dirty	Мастер настройки: привести к репозиторию	Changed in {path}, not by an update: {n} file(s)	Изменено в {path} не обновлением, файлов: {n}
-scripts/wizard/vpn-bot-wizard-drift:872	more_6	Мастер настройки: привести к репозиторию	  … and {n} more	  … и ещё {n}
-scripts/wizard/vpn-bot-wizard-drift:873	drift_dirty_save	Мастер настройки: привести к репозиторию	The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched	Сначала изменения сохранятся в {attic}, потом файлы снова станут как в установленной версии. .env, база и логи не затрагиваются
-scripts/wizard/vpn-bot-wizard-drift:895	drift_branch	Мастер настройки: привести к репозиторию	The second working copy {path} holds the branch main, and the update needs it	Вторая рабочая копия {path} держит ветку main, а она нужна обновлению
-scripts/wizard/vpn-bot-wizard-drift:896	drift_branch_free	Мастер настройки: привести к репозиторию	The copy lets the branch go; its files stay as they are	Копия отпустит ветку, её файлы останутся как есть
-scripts/wizard/vpn-bot-wizard-drift:911	git_fetch_origin_main	Мастер настройки: привести к репозиторию	git fetch origin main	получаю новую версию с GitHub
-scripts/wizard/vpn-bot-wizard-drift:914	git_fetch_origin_main_failed_exit	Мастер настройки: привести к репозиторию	"git fetch origin main failed (exit {rc}):
+scripts/wizard/vpn-bot-wizard-drift:366	drift_check_not_run	Мастер настройки: привести к репозиторию	the host check could not run (exit {rc})	проверка сервера не запустилась (код {rc})
+scripts/wizard/vpn-bot-wizard-drift:384	drift_no_personal_key	Мастер настройки: привести к репозиторию	root's authorized_keys has no key of your own (only the bot's): after this change you could not log in over SSH. Add your key first	в authorized_keys root нет вашего личного ключа, только ключ бота: после этого изменения вы не смогли бы войти по SSH. Пока вашего ключа нет, бот настройки SSH не меняет
+scripts/wizard/vpn-bot-wizard-drift:404,688,699,779	drift_file	Мастер настройки: привести к репозиторию	File: {path}	Файл: {path}
+scripts/wizard/vpn-bot-wizard-drift:406	drift_on_host	Мастер настройки: привести к репозиторию	On the server:	На сервере:
+scripts/wizard/vpn-bot-wizard-drift:408	drift_in_repo	Мастер настройки: привести к репозиторию	In the repository:	В репозитории:
+scripts/wizard/vpn-bot-wizard-drift:434,436	drift_config_unreadable	Мастер настройки: привести к репозиторию	{path} cannot be read: {exc}	{path} не читается: {exc}
+scripts/wizard/vpn-bot-wizard-drift:436	not_object	Мастер настройки: привести к репозиторию	not an object	не объект JSON
+scripts/wizard/vpn-bot-wizard-drift:544	held_bot_writing_xray_config_try	Мастер настройки: привести к репозиторию	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
+scripts/wizard/vpn-bot-wizard-drift:587,632,656,671	drift_not_ours	Мастер настройки: привести к репозиторию	{path} is not a file this can fix	{path} — не тот файл, который бот может исправить
+scripts/wizard/vpn-bot-wizard-drift:589	drift_config_link	Мастер настройки: привести к репозиторию	{path} is a link to {link}, not a file: the new configuration would replace the link	{path} — ссылка на {link}, а не файл: новая конфигурация встала бы на место ссылки
+scripts/wizard/vpn-bot-wizard-drift:596,600	drift_xray_no_merge	Мастер настройки: привести к репозиторию	the new structure does not fit this server's Xray configuration: {out}	новая структура не подходит к конфигурации Xray на этом сервере: {out}
+scripts/wizard/vpn-bot-wizard-drift:612	drift_xray_refuses	Мастер настройки: привести к репозиторию	Xray refuses the new configuration: {out}	Xray не принимает новую конфигурацию: {out}
+scripts/wizard/vpn-bot-wizard-drift:618	drift_xray_clients	Мастер настройки: привести к репозиторию	The clients' keys stay: {n}	Ключи пользователей останутся: {n}
+scripts/wizard/vpn-bot-wizard-drift:619	drift_xray_restart	Мастер настройки: привести к репозиторию	Xray restarts: open connections break for a few seconds and come back by themselves	Xray перезапустится: открытые соединения прервутся на несколько секунд и восстановятся сами
+scripts/wizard/vpn-bot-wizard-drift:640	drift_hysteria_restart	Мастер настройки: привести к репозиторию	Hysteria2 restarts: open connections break for a few seconds and come back by themselves. The secret of its statistics stays	Hysteria2 перезапустится: открытые соединения прервутся на несколько секунд и восстановятся сами. Секрет её статистики останется
+scripts/wizard/vpn-bot-wizard-drift:648	drift_unit_invalid	Мастер настройки: привести к репозиторию	systemd refuses the new unit: {out}	systemd не принимает новый файл службы: {out}
+scripts/wizard/vpn-bot-wizard-drift:661	drift_unit_restart	Мастер настройки: привести к репозиторию	{unit} restarts with the new unit	{unit} перезапустится с новым файлом
+scripts/wizard/vpn-bot-wizard-drift:662	drift_unit_no_restart	Мастер настройки: привести к репозиторию	{unit} does not run now and is not started	{unit} сейчас не работает и запущен не будет
+scripts/wizard/vpn-bot-wizard-drift:676	drift_legacy_move	Мастер настройки: привести к репозиторию	The file with the old name goes to {attic}, the repository's {dst} takes its place	Файл со старым именем переедет в {attic}, на его место встанет {dst} из репозитория
+scripts/wizard/vpn-bot-wizard-drift:678	drift_unit_restart_breaks	Мастер настройки: привести к репозиторию	{unit} restarts: open connections through it break for a few seconds	{unit} перезапустится: открытые через него соединения прервутся на несколько секунд
+scripts/wizard/vpn-bot-wizard-drift:689	drift_mask	Мастер настройки: привести к репозиторию	The repository keeps {unit} switched off; this file stands where the switch goes. It moves to {attic}, the update switches the unit off	Репозиторий держит {unit} выключенной, а этот файл стоит на месте выключателя. Он переедет в {attic}, обновление выключит службу
+scripts/wizard/vpn-bot-wizard-drift:701	drift_hy2_masked	Мастер настройки: привести к репозиторию	The unit is switched off with «systemctl mask». The switch goes to {attic}, the update installs the repository's unit	Служба заблокирована в systemd. Блокировка переедет в {attic}, обновление поставит файл из репозитория
+scripts/wizard/vpn-bot-wizard-drift:703	drift_hy2_link	Мастер настройки: привести к репозиторию	It is a link to {link}. A plain file with the same content takes its place — nothing changes for the service, and the update can install the repository's unit	Это ссылка на {link}. На её место встанет обычный файл с тем же содержимым: для службы ничего не изменится, а обновление сможет поставить файл из репозитория
+scripts/wizard/vpn-bot-wizard-drift:739	drift_ssh_no_ports	Мастер настройки: привести к репозиторию	the SSH port cannot be worked out: {out}	не удалось определить порт SSH: {out}
+scripts/wizard/vpn-bot-wizard-drift:755	drift_ssh_key	Мастер настройки: привести к репозиторию	Your own key is in root's authorized_keys: checked	Ваш личный ключ есть в authorized_keys root: проверено
+scripts/wizard/vpn-bot-wizard-drift:756	drift_ssh_wait	Мастер настройки: привести к репозиторию	After the change log in over SSH in a NEW window and press «✅ SSH works» within {minutes} minutes — without it the previous settings come back by themselves	После изменения зайдите по SSH в НОВОМ окне и нажмите «✅ SSH работает» за {minutes} мин.: без этого прежние настройки вернутся сами
+scripts/wizard/vpn-bot-wizard-drift:767,876	drift_gone	Мастер настройки: привести к репозиторию	the server no longer has this difference: {path}	на сервере этого расхождения уже нет: {path}
+scripts/wizard/vpn-bot-wizard-drift:780	drift_beaten	Мастер настройки: привести к репозиторию	It is not from the repository and wins over it:	Файл не из репозитория и перебивает его значения:
+scripts/wizard/vpn-bot-wizard-drift:782	drift_beaten_move	Мастер настройки: привести к репозиторию	The file goes to {attic}, the values of the repository take effect	Файл переедет в {attic}, заработают значения репозитория
+scripts/wizard/vpn-bot-wizard-drift:784	drift_networkd_later	Мастер настройки: привести к репозиторию	systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot	systemd-networkd не перезапускается (это могло бы оборвать сеть): изменение подействует после перезагрузки
+scripts/wizard/vpn-bot-wizard-drift:810	drift_mask_later	Мастер настройки: привести к репозиторию	{unit} is not switched off yet, the next update does it	
+scripts/wizard/vpn-bot-wizard-drift:832	drift_mismatch	Мастер настройки: привести к репозиторию	The file is right, but the running system does not follow it:	Файл правильный, но система по нему не работает:
+scripts/wizard/vpn-bot-wizard-drift:834	drift_mismatch_apply	Мастер настройки: привести к репозиторию	The settings are applied again; no file changes	Настройки применятся ещё раз, файлы не меняются
+scripts/wizard/vpn-bot-wizard-drift:844	drift_git_status	Мастер настройки: привести к репозиторию	git status failed: {out}	не удалось узнать, какие файлы изменены: {out}
+scripts/wizard/vpn-bot-wizard-drift:878	drift_dirty_state	Мастер настройки: привести к репозиторию	git lists the bot's own data among the changed files — this is not a tree to clean	среди изменённых файлов git показывает данные самого бота: такой каталог чистить нельзя
+scripts/wizard/vpn-bot-wizard-drift:881	drift_dirty_big	Мастер настройки: привести к репозиторию	the new files in {path} are too big to put aside: {mib} MiB	новые файлы в {path} слишком большие, чтобы их отложить: {mib} МиБ
+scripts/wizard/vpn-bot-wizard-drift:882	drift_dirty	Мастер настройки: привести к репозиторию	Changed in {path}, not by an update: {n} file(s)	Изменено в {path} не обновлением, файлов: {n}
+scripts/wizard/vpn-bot-wizard-drift:885	more_6	Мастер настройки: привести к репозиторию	  … and {n} more	  … и ещё {n}
+scripts/wizard/vpn-bot-wizard-drift:886	drift_dirty_save	Мастер настройки: привести к репозиторию	The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched	Сначала изменения сохранятся в {attic}, потом файлы снова станут как в установленной версии. .env, база и логи не затрагиваются
+scripts/wizard/vpn-bot-wizard-drift:908	drift_branch	Мастер настройки: привести к репозиторию	The second working copy {path} holds the branch main, and the update needs it	Вторая рабочая копия {path} держит ветку main, а она нужна обновлению
+scripts/wizard/vpn-bot-wizard-drift:909	drift_branch_free	Мастер настройки: привести к репозиторию	The copy lets the branch go; its files stay as they are	Копия отпустит ветку, её файлы останутся как есть
+scripts/wizard/vpn-bot-wizard-drift:924	git_fetch_origin_main	Мастер настройки: привести к репозиторию	git fetch origin main	получаю новую версию с GitHub
+scripts/wizard/vpn-bot-wizard-drift:927	git_fetch_origin_main_failed_exit	Мастер настройки: привести к репозиторию	"git fetch origin main failed (exit {rc}):
 {out}"	"не удалось получить новую версию с GitHub (код {rc}).
 {out}"
-scripts/wizard/vpn-bot-wizard-drift:923	drift_refused	Мастер настройки: привести к репозиторию	{why}. Nothing was changed	{why}. Ничего не изменено
-scripts/wizard/vpn-bot-wizard-drift:944	no_plan_run_plan_first_2	Мастер настройки: привести к репозиторию	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-drift:969	drift_render_failed	Мастер настройки: привести к репозиторию	{path} could not be written for the SSH port: {out}	не удалось записать {path} под порт SSH: {out}
-scripts/wizard/vpn-bot-wizard-drift:981,997	drift_dirty_not_saved	Мастер настройки: привести к репозиторию	the changes could not be saved, nothing was cleaned: {out}	изменения не удалось сохранить, поэтому ничего не очищено: {out}
-scripts/wizard/vpn-bot-wizard-drift:1010	drift_dirty_not_clean	Мастер настройки: привести к репозиторию	the changed files could not be put back: {out}	изменённые файлы не удалось вернуть: {out}
-scripts/wizard/vpn-bot-wizard-drift:1044	drift_xray_not_installed	Мастер настройки: привести к репозиторию	the new Xray configuration was not installed: {out}	новая конфигурация Xray не установлена: {out}
-scripts/wizard/vpn-bot-wizard-drift:1047	drift_clients_lost	Мастер настройки: привести к репозиторию	the new configuration lacks {n} client(s) of the old one	в новой конфигурации нет клиентов из прежней: {n}
-scripts/wizard/vpn-bot-wizard-drift:1051	drift_hysteria_not_installed	Мастер настройки: привести к репозиторию	the new Hysteria2 configuration was not installed: {out}	новая конфигурация Hysteria2 не установлена: {out}
-scripts/wizard/vpn-bot-wizard-drift:1058	drift_branch_not_free	Мастер настройки: привести к репозиторию	the second working copy did not let the branch go: {out}	вторая рабочая копия не отпустила ветку: {out}
-scripts/wizard/vpn-bot-wizard-drift:1060	unknown_change	Мастер настройки: привести к репозиторию	unknown change {kind}	неизвестное изменение {kind}
-scripts/wizard/vpn-bot-wizard-drift:1071	drift_sshd_refuses	Мастер настройки: привести к репозиторию	sshd refuses the new settings: {out}	sshd не принимает новые настройки: {out}
-scripts/wizard/vpn-bot-wizard-drift:1078	drift_command_failed	Мастер настройки: привести к репозиторию	the server refused «{command}»: {out}	{command} завершилась с ошибкой: {out}
-scripts/wizard/vpn-bot-wizard-drift:1110	unknown_action_2	Мастер настройки: привести к репозиторию	unknown action {verb}	неизвестное действие {verb}
-scripts/wizard/vpn-bot-wizard-drift:1134	drift_moved_on	Мастер настройки: привести к репозиторию	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
-scripts/wizard/vpn-bot-wizard-drift:1166	drift_applied	Мастер настройки: привести к репозиторию	changed; checking	изменено, идёт проверка
-scripts/wizard/vpn-bot-wizard-drift:1200	drift_dirty_left	Мастер настройки: привести к репозиторию	the files are still changed: {names}	файлы всё ещё изменены: {names}
-scripts/wizard/vpn-bot-wizard-drift:1211	drift_rows_left	Мастер настройки: привести к репозиторию	the check still says: {what}	проверка всё ещё находит: {what}
-scripts/wizard/vpn-bot-wizard-drift:1225,1312	drift_unit_down	Мастер настройки: привести к репозиторию	{unit} does not run after the change ({state})	{unit} не работает после изменения ({state})
-scripts/wizard/vpn-bot-wizard-drift:1228	drift_ports_down	Мастер настройки: привести к репозиторию	nothing listens on {ports} after the change	после изменения никто не слушает {ports}
-scripts/wizard/vpn-bot-wizard-drift:1230	drift_ssh_silent	Мастер настройки: привести к репозиторию	SSH does not answer after the change	SSH не отвечает после изменения
-scripts/wizard/vpn-bot-wizard-drift:1239	drift_ssh_not_confirmed	Мастер настройки: привести к репозиторию	nobody confirmed that SSH works	никто не подтвердил, что SSH работает
-scripts/wizard/vpn-bot-wizard-drift:1240	drift_ssh_refused	Мастер настройки: привести к репозиторию	you asked for the previous SSH settings	вы попросили вернуть прежние настройки SSH
-scripts/wizard/vpn-bot-wizard-drift:1242	verify_passed_but_dead_man_could	Мастер настройки: привести к репозиторию	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-drift:1246	drift_done	Мастер настройки: привести к репозиторию	Done: {path} is as the repository says	Готово: {path} теперь как в репозитории
-scripts/wizard/vpn-bot-wizard-drift:1248	drift_saved	Мастер настройки: привести к репозиторию	What was there is kept: {files}	Прежнее сохранено: {files}
-scripts/wizard/vpn-bot-wizard-drift:1290	nothing_roll_back_host	Мастер настройки: привести к репозиторию	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-drift:1290	already_rolled_back	Мастер настройки: привести к репозиторию	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-drift:1304	drift_not_restored	Мастер настройки: привести к репозиторию	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
-scripts/wizard/vpn-bot-wizard-drift:1320	drift_rolled_back	Мастер настройки: привести к репозиторию	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-drift:936	drift_refused	Мастер настройки: привести к репозиторию	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-drift:957	no_plan_run_plan_first_2	Мастер настройки: привести к репозиторию	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-drift:982	drift_render_failed	Мастер настройки: привести к репозиторию	{path} could not be written for the SSH port: {out}	не удалось записать {path} под порт SSH: {out}
+scripts/wizard/vpn-bot-wizard-drift:994,1010	drift_dirty_not_saved	Мастер настройки: привести к репозиторию	the changes could not be saved, nothing was cleaned: {out}	изменения не удалось сохранить, поэтому ничего не очищено: {out}
+scripts/wizard/vpn-bot-wizard-drift:1023	drift_dirty_not_clean	Мастер настройки: привести к репозиторию	the changed files could not be put back: {out}	изменённые файлы не удалось вернуть: {out}
+scripts/wizard/vpn-bot-wizard-drift:1057	drift_xray_not_installed	Мастер настройки: привести к репозиторию	the new Xray configuration was not installed: {out}	новая конфигурация Xray не установлена: {out}
+scripts/wizard/vpn-bot-wizard-drift:1060	drift_clients_lost	Мастер настройки: привести к репозиторию	the new configuration lacks {n} client(s) of the old one	в новой конфигурации нет клиентов из прежней: {n}
+scripts/wizard/vpn-bot-wizard-drift:1064	drift_hysteria_not_installed	Мастер настройки: привести к репозиторию	the new Hysteria2 configuration was not installed: {out}	новая конфигурация Hysteria2 не установлена: {out}
+scripts/wizard/vpn-bot-wizard-drift:1071	drift_branch_not_free	Мастер настройки: привести к репозиторию	the second working copy did not let the branch go: {out}	вторая рабочая копия не отпустила ветку: {out}
+scripts/wizard/vpn-bot-wizard-drift:1073	unknown_change	Мастер настройки: привести к репозиторию	unknown change {kind}	неизвестное изменение {kind}
+scripts/wizard/vpn-bot-wizard-drift:1084	drift_sshd_refuses	Мастер настройки: привести к репозиторию	sshd refuses the new settings: {out}	sshd не принимает новые настройки: {out}
+scripts/wizard/vpn-bot-wizard-drift:1095	drift_command_failed	Мастер настройки: привести к репозиторию	the server refused «{command}»: {out}	{command} завершилась с ошибкой: {out}
+scripts/wizard/vpn-bot-wizard-drift:1134	unknown_action_2	Мастер настройки: привести к репозиторию	unknown action {verb}	неизвестное действие {verb}
+scripts/wizard/vpn-bot-wizard-drift:1158	drift_moved_on	Мастер настройки: привести к репозиторию	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
+scripts/wizard/vpn-bot-wizard-drift:1190	drift_applied	Мастер настройки: привести к репозиторию	changed; checking	изменено, идёт проверка
+scripts/wizard/vpn-bot-wizard-drift:1224	drift_dirty_left	Мастер настройки: привести к репозиторию	the files are still changed: {names}	файлы всё ещё изменены: {names}
+scripts/wizard/vpn-bot-wizard-drift:1235	drift_rows_left	Мастер настройки: привести к репозиторию	the check still says: {what}	проверка всё ещё находит: {what}
+scripts/wizard/vpn-bot-wizard-drift:1249,1336	drift_unit_down	Мастер настройки: привести к репозиторию	{unit} does not run after the change ({state})	{unit} не работает после изменения ({state})
+scripts/wizard/vpn-bot-wizard-drift:1252	drift_ports_down	Мастер настройки: привести к репозиторию	nothing listens on {ports} after the change	после изменения никто не слушает {ports}
+scripts/wizard/vpn-bot-wizard-drift:1254	drift_ssh_silent	Мастер настройки: привести к репозиторию	SSH does not answer after the change	SSH не отвечает после изменения
+scripts/wizard/vpn-bot-wizard-drift:1263	drift_ssh_not_confirmed	Мастер настройки: привести к репозиторию	nobody confirmed that SSH works	никто не подтвердил, что SSH работает
+scripts/wizard/vpn-bot-wizard-drift:1264	drift_ssh_refused	Мастер настройки: привести к репозиторию	you asked for the previous SSH settings	вы попросили вернуть прежние настройки SSH
+scripts/wizard/vpn-bot-wizard-drift:1266	verify_passed_but_dead_man_could	Мастер настройки: привести к репозиторию	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-drift:1270	drift_done	Мастер настройки: привести к репозиторию	Done: {path} is as the repository says	Готово: {path} теперь как в репозитории
+scripts/wizard/vpn-bot-wizard-drift:1272	drift_saved	Мастер настройки: привести к репозиторию	What was there is kept: {files}	Прежнее сохранено: {files}
+scripts/wizard/vpn-bot-wizard-drift:1314	nothing_roll_back_host	Мастер настройки: привести к репозиторию	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-drift:1314	already_rolled_back	Мастер настройки: привести к репозиторию	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-drift:1328	drift_not_restored	Мастер настройки: привести к репозиторию	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
+scripts/wizard/vpn-bot-wizard-drift:1344	drift_rolled_back	Мастер настройки: привести к репозиторию	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-repair:184	repair_unit_down	Мастер настройки: починить	{unit} did not start	{unit} не запустился
 scripts/wizard/vpn-bot-wizard-repair:186	repair_unit_down_why	Мастер настройки: починить	"{unit} did not start. The last lines of its journal:
 {lines}"	"{unit} не запустился. Последние строки его журнала:
@@ -2398,53 +2399,53 @@ scripts/wizard/vpn-bot-wizard-repair:890	already_rolled_back	Мастер нас
 scripts/wizard/vpn-bot-wizard-repair:897	drift_not_restored	Мастер настройки: починить	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
 scripts/wizard/vpn-bot-wizard-repair:904	repair_nothing_back	Мастер настройки: починить	this repair has nothing to take back: the server is as the check shows it	у этой починки нечего откатывать: сервер такой, каким его показывает проверка
 scripts/wizard/vpn-bot-wizard-repair:905	drift_rolled_back	Мастер настройки: починить	everything is as it was before the change	всё как было до изменения
-scripts/wizard/vpn-bot-wizard-subscription:107	sub_ss_failed	Мастер настройки: подписка	the ports in use cannot be read: {out}	занятые порты не читаются: {out}
-scripts/wizard/vpn-bot-wizard-subscription:150,356	exit_3	Мастер настройки: подписка	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-subscription:161	sub_cert_unreadable	Мастер настройки: подписка	the state of the certificate cannot be read: {why}	состояние сертификата не читается: {why}
-scripts/wizard/vpn-bot-wizard-subscription:164	sub_no_cert	Мастер настройки: подписка	the bot manages no certificate here yet: issue or adopt one in «🔐 Certificate and DNS»	нет сертификата, которым управляет бот: выпустите или примите его в «🔐 Сертификат и DNS»
-scripts/wizard/vpn-bot-wizard-subscription:168	sub_cert_broken	Мастер настройки: подписка	the certificate of {domain} cannot be used: {why}	сертификат {domain} не годится: {why}
-scripts/wizard/vpn-bot-wizard-subscription:171	sub_cert_expired	Мастер настройки: подписка	the certificate of {domain} has expired: renew it in «🔐 Certificate and DNS»	сертификат {domain} истёк: продлите его в «🔐 Сертификат и DNS»
-scripts/wizard/vpn-bot-wizard-subscription:173	sub_cert_other_name	Мастер настройки: подписка	the certificate of {domain} is not for {host}: add this name in «🔐 Certificate and DNS»	сертификат {domain} не подходит для {host}: добавьте это имя в «🔐 Сертификат и DNS»
-scripts/wizard/vpn-bot-wizard-subscription:195	sub_no_host	Мастер настройки: подписка	the server has no domain for the links: they use the one of Hysteria2. Install Hysteria2 in «⚙️ Protocol modules» first	нет домена для ссылок: они используют домен Hysteria2. Сначала установите Hysteria2 в «⚙️ Модули протоколов»
-scripts/wizard/vpn-bot-wizard-subscription:197	sub_host_not_name	Мастер настройки: подписка	the address of the links is {host}: a domain is needed, a certificate is issued for a name	адрес для ссылок — {host}, а нужен домен: сертификат выпускается на имя
-scripts/wizard/vpn-bot-wizard-subscription:204	sub_no_port	Мастер настройки: подписка	no free port: {ports} are all taken	нет свободного порта: {ports} заняты
-scripts/wizard/vpn-bot-wizard-subscription:206	sub_bind_taken	Мастер настройки: подписка	the port {port}, which the service uses inside the server, is taken by {who}	порт {port}, который служба использует внутри сервера, занят программой {who}
-scripts/wizard/vpn-bot-wizard-subscription:208	sub_no_user	Мастер настройки: подписка	the server has no system user for the service. The installation of Hysteria2 from the bot makes it	на сервере нет системного пользователя для службы. Его создаёт установка Hysteria2 из бота
-scripts/wizard/vpn-bot-wizard-subscription:212	sub_no_unit	Мастер настройки: подписка	the service's file is not in this version of the bot: {exc}	в этой версии бота нет файла службы: {exc}
-scripts/wizard/vpn-bot-wizard-subscription:225	settings_env_refused	Мастер настройки: подписка	the bot would not start with these values: {error}	с такими значениями бот не запустился бы: {error}
-scripts/wizard/vpn-bot-wizard-subscription:228	sub_plan_on	Мастер настройки: подписка	The subscription is switched on at https://{host}:{port}	Подписка включится по адресу https://{host}:{port}
-scripts/wizard/vpn-bot-wizard-subscription:230	sub_plan_port_moved	Мастер настройки: подписка	The port {old} is taken by {who}, so {port} is used. Subscriptions given out earlier with the old port have to be given out again	Порт {old} занят программой {who}, поэтому возьмём {port}. Подписки, выданные раньше со старым портом, нужно будет выдать заново
-scripts/wizard/vpn-bot-wizard-subscription:234	sub_plan_tls	Мастер настройки: подписка	The certificate the bot manages is used instead of {files}	Вместо {files} будет сертификат, которым управляет бот
-scripts/wizard/vpn-bot-wizard-subscription:236	sub_plan_service	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory	Запустится служба подписок. Ей нужно около {need} МБ памяти
-scripts/wizard/vpn-bot-wizard-subscription:237	sub_plan_service_free	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory, {free} MB are free now	Запустится служба подписок. Ей нужно около {need} МБ памяти, сейчас свободно {free} МБ
-scripts/wizard/vpn-bot-wizard-subscription:240	sub_plan_unit	Мастер настройки: подписка	The service's settings are replaced with those of this version of the bot, the previous ones are kept in the backup	Настройки службы заменятся на те, что в этой версии бота; прежние останутся в бэкапе
-scripts/wizard/vpn-bot-wizard-subscription:241	sub_plan_port	Мастер настройки: подписка	The firewall opens {port}/tcp	Файрвол откроет {port}/tcp
-scripts/wizard/vpn-bot-wizard-subscription:244	sub_plan_ufw	Мастер настройки: подписка	The firewall is put in order as a whole, so also:	Файрвол приводится в порядок целиком, поэтому ещё:
-scripts/wizard/vpn-bot-wizard-subscription:247	sub_plan_restart	Мастер настройки: подписка	The bot restarts, up to two minutes. If the service does not answer, everything goes back by itself	Бот перезапустится, это до двух минут. Если служба не ответит, всё вернётся само
-scripts/wizard/vpn-bot-wizard-subscription:264	sub_plan_off	Мастер настройки: подписка	The service of the subscriptions stops. The apps no longer update them; the keys already in the apps go on working	Служба подписок остановится. Приложения больше не смогут их обновлять; ключи, которые в них уже есть, продолжат работать
-scripts/wizard/vpn-bot-wizard-subscription:266	sub_plan_off_port	Мастер настройки: подписка	The firewall closes {port}/tcp	Файрвол закроет {port}/tcp
-scripts/wizard/vpn-bot-wizard-subscription:267	sub_plan_off_restart	Мастер настройки: подписка	The bot restarts, up to two minutes	Бот перезапустится, это до двух минут
-scripts/wizard/vpn-bot-wizard-subscription:277	sub_blocked	Мастер настройки: подписка	The subscription is not switched on. What is missing:	Подписка не включена. Чего не хватает:
-scripts/wizard/vpn-bot-wizard-subscription:277	sub_blocked_off	Мастер настройки: подписка	The subscription is not switched off:	Подписка не выключена:
-scripts/wizard/vpn-bot-wizard-subscription:281	sub_nothing_on	Мастер настройки: подписка	The subscription is on already and its service works	Подписка уже включена, её служба работает
-scripts/wizard/vpn-bot-wizard-subscription:282	sub_nothing_off	Мастер настройки: подписка	The subscription is off already	Подписка уже выключена
-scripts/wizard/vpn-bot-wizard-subscription:295	no_plan_run_plan_first_2	Мастер настройки: подписка	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-subscription:335	sub_systemctl	Мастер настройки: подписка	systemd did not take the change ({command}): {out}	systemd не принял изменение ({command}): {out}
-scripts/wizard/vpn-bot-wizard-subscription:356	repair_ufw_not_applied	Мастер настройки: подписка	the firewall did not take everything: {out}	файрвол принял не всё: {out}
-scripts/wizard/vpn-bot-wizard-subscription:378	sub_cert_not_laid_out	Мастер настройки: подписка	the certificate could not be handed to the service: {why}	не удалось передать сертификат службе: {why}
-scripts/wizard/vpn-bot-wizard-subscription:387	sub_not_started	Мастер настройки: подписка	{why}. The service says: {said}	{why}. Служба пишет: {said}
-scripts/wizard/vpn-bot-wizard-subscription:410	settings_env_changed_plan	Мастер настройки: подписка	the file .env changed since the plan: nothing was changed — start again	файл .env изменился после плана. Ничего не менялось, начните заново
-scripts/wizard/vpn-bot-wizard-subscription:436	repair_applied	Мастер настройки: подписка	done; checking	сделано, идёт проверка
-scripts/wizard/vpn-bot-wizard-subscription:450	sub_not_checked	Мастер настройки: подписка	the answer of the service could not be checked: {why}	ответ службы проверить не удалось: {why}
-scripts/wizard/vpn-bot-wizard-subscription:457	sub_still_listens	Мастер настройки: подписка	the port {port} is still in use by {who}	порт {port} всё ещё занят: {who}
-scripts/wizard/vpn-bot-wizard-subscription:472	verify_passed_but_dead_man_could	Мастер настройки: подписка	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-subscription:475	sub_done_on	Мастер настройки: подписка	The subscription works at https://{host}:{port}. Users now see «All-in-One» when they create a key	Подписка работает по адресу https://{host}:{port}. Теперь при создании ключа есть All-in-One
-scripts/wizard/vpn-bot-wizard-subscription:476	sub_done_off	Мастер настройки: подписка	The subscription is off. Its address is kept: switched on again, the subscriptions given out work as before	Подписка выключена. Адрес сохранён: после включения выданные подписки снова заработают
-scripts/wizard/vpn-bot-wizard-subscription:502	nothing_roll_back_host	Мастер настройки: подписка	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-subscription:502	already_rolled_back	Мастер настройки: подписка	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-subscription:510	settings_env_not_restored	Мастер настройки: подписка	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
-scripts/wizard/vpn-bot-wizard-subscription:523	sub_rollback_failed	Мастер настройки: подписка	not everything could be put back: {why}	вернулось не всё: {why}
-scripts/wizard/vpn-bot-wizard-subscription:525	drift_rolled_back	Мастер настройки: подписка	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-subscription:108	sub_ss_failed	Мастер настройки: подписка	the ports in use cannot be read: {out}	занятые порты не читаются: {out}
+scripts/wizard/vpn-bot-wizard-subscription:151,365	exit_3	Мастер настройки: подписка	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-subscription:162	sub_cert_unreadable	Мастер настройки: подписка	the state of the certificate cannot be read: {why}	состояние сертификата не читается: {why}
+scripts/wizard/vpn-bot-wizard-subscription:165	sub_no_cert	Мастер настройки: подписка	the bot manages no certificate here yet: issue or adopt one in «🔐 Certificate and DNS»	нет сертификата, которым управляет бот: выпустите или примите его в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:169	sub_cert_broken	Мастер настройки: подписка	the certificate of {domain} cannot be used: {why}	сертификат {domain} не годится: {why}
+scripts/wizard/vpn-bot-wizard-subscription:172	sub_cert_expired	Мастер настройки: подписка	the certificate of {domain} has expired: renew it in «🔐 Certificate and DNS»	сертификат {domain} истёк: продлите его в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:174	sub_cert_other_name	Мастер настройки: подписка	the certificate of {domain} is not for {host}: add this name in «🔐 Certificate and DNS»	сертификат {domain} не подходит для {host}: добавьте это имя в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:196	sub_no_host	Мастер настройки: подписка	the server has no domain for the links: they use the one of Hysteria2. Install Hysteria2 in «⚙️ Protocol modules» first	нет домена для ссылок: они используют домен Hysteria2. Сначала установите Hysteria2 в «⚙️ Модули протоколов»
+scripts/wizard/vpn-bot-wizard-subscription:198	sub_host_not_name	Мастер настройки: подписка	the address of the links is {host}: a domain is needed, a certificate is issued for a name	адрес для ссылок — {host}, а нужен домен: сертификат выпускается на имя
+scripts/wizard/vpn-bot-wizard-subscription:205	sub_no_port	Мастер настройки: подписка	no free port: {ports} are all taken	нет свободного порта: {ports} заняты
+scripts/wizard/vpn-bot-wizard-subscription:207	sub_bind_taken	Мастер настройки: подписка	the port {port}, which the service uses inside the server, is taken by {who}	порт {port}, который служба использует внутри сервера, занят программой {who}
+scripts/wizard/vpn-bot-wizard-subscription:209	sub_no_user	Мастер настройки: подписка	the server has no system user for the service. The installation of Hysteria2 from the bot makes it	на сервере нет системного пользователя для службы. Его создаёт установка Hysteria2 из бота
+scripts/wizard/vpn-bot-wizard-subscription:213	sub_no_unit	Мастер настройки: подписка	the service's file is not in this version of the bot: {exc}	в этой версии бота нет файла службы: {exc}
+scripts/wizard/vpn-bot-wizard-subscription:226	settings_env_refused	Мастер настройки: подписка	the bot would not start with these values: {error}	с такими значениями бот не запустился бы: {error}
+scripts/wizard/vpn-bot-wizard-subscription:229	sub_plan_on	Мастер настройки: подписка	The subscription is switched on at https://{host}:{port}	Подписка включится по адресу https://{host}:{port}
+scripts/wizard/vpn-bot-wizard-subscription:231	sub_plan_port_moved	Мастер настройки: подписка	The port {old} is taken by {who}, so {port} is used. Subscriptions given out earlier with the old port have to be given out again	Порт {old} занят программой {who}, поэтому возьмём {port}. Подписки, выданные раньше со старым портом, нужно будет выдать заново
+scripts/wizard/vpn-bot-wizard-subscription:235	sub_plan_tls	Мастер настройки: подписка	The certificate the bot manages is used instead of {files}	Вместо {files} будет сертификат, которым управляет бот
+scripts/wizard/vpn-bot-wizard-subscription:237	sub_plan_service	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory	Запустится служба подписок. Ей нужно около {need} МБ памяти
+scripts/wizard/vpn-bot-wizard-subscription:238	sub_plan_service_free	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory, {free} MB are free now	Запустится служба подписок. Ей нужно около {need} МБ памяти, сейчас свободно {free} МБ
+scripts/wizard/vpn-bot-wizard-subscription:241	sub_plan_unit	Мастер настройки: подписка	The service's settings are replaced with those of this version of the bot, the previous ones are kept in the backup	Настройки службы заменятся на те, что в этой версии бота; прежние останутся в бэкапе
+scripts/wizard/vpn-bot-wizard-subscription:242	sub_plan_port	Мастер настройки: подписка	The firewall opens {port}/tcp	Файрвол откроет {port}/tcp
+scripts/wizard/vpn-bot-wizard-subscription:244	sub_plan_restart	Мастер настройки: подписка	The bot restarts, up to two minutes. If the service does not answer, everything goes back by itself	Бот перезапустится, это до двух минут. Если служба не ответит, всё вернётся само
+scripts/wizard/vpn-bot-wizard-subscription:258	sub_plan_ufw	Мастер настройки: подписка	The firewall is put in order as a whole, so also:	Файрвол приводится в порядок целиком, поэтому ещё:
+scripts/wizard/vpn-bot-wizard-subscription:272	sub_plan_off	Мастер настройки: подписка	The service of the subscriptions stops. The apps no longer update them; the keys already in the apps go on working	Служба подписок остановится. Приложения больше не смогут их обновлять; ключи, которые в них уже есть, продолжат работать
+scripts/wizard/vpn-bot-wizard-subscription:274	sub_plan_off_port	Мастер настройки: подписка	The firewall closes {port}/tcp	Файрвол закроет {port}/tcp
+scripts/wizard/vpn-bot-wizard-subscription:276	sub_plan_off_restart	Мастер настройки: подписка	The bot restarts, up to two minutes	Бот перезапустится, это до двух минут
+scripts/wizard/vpn-bot-wizard-subscription:286	sub_blocked	Мастер настройки: подписка	The subscription is not switched on. What is missing:	Подписка не включена. Чего не хватает:
+scripts/wizard/vpn-bot-wizard-subscription:286	sub_blocked_off	Мастер настройки: подписка	The subscription is not switched off:	Подписка не выключена:
+scripts/wizard/vpn-bot-wizard-subscription:290	sub_nothing_on	Мастер настройки: подписка	The subscription is on already and its service works	Подписка уже включена, её служба работает
+scripts/wizard/vpn-bot-wizard-subscription:291	sub_nothing_off	Мастер настройки: подписка	The subscription is off already	Подписка уже выключена
+scripts/wizard/vpn-bot-wizard-subscription:304	no_plan_run_plan_first_2	Мастер настройки: подписка	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-subscription:344	sub_systemctl	Мастер настройки: подписка	systemd did not take the change ({command}): {out}	systemd не принял изменение ({command}): {out}
+scripts/wizard/vpn-bot-wizard-subscription:365	repair_ufw_not_applied	Мастер настройки: подписка	the firewall did not take everything: {out}	файрвол принял не всё: {out}
+scripts/wizard/vpn-bot-wizard-subscription:387	sub_cert_not_laid_out	Мастер настройки: подписка	the certificate could not be handed to the service: {why}	не удалось передать сертификат службе: {why}
+scripts/wizard/vpn-bot-wizard-subscription:396	sub_not_started	Мастер настройки: подписка	{why}. The service says: {said}	{why}. Служба пишет: {said}
+scripts/wizard/vpn-bot-wizard-subscription:419	settings_env_changed_plan	Мастер настройки: подписка	the file .env changed since the plan: nothing was changed — start again	файл .env изменился после плана. Ничего не менялось, начните заново
+scripts/wizard/vpn-bot-wizard-subscription:445	repair_applied	Мастер настройки: подписка	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-subscription:459	sub_not_checked	Мастер настройки: подписка	the answer of the service could not be checked: {why}	ответ службы проверить не удалось: {why}
+scripts/wizard/vpn-bot-wizard-subscription:466	sub_still_listens	Мастер настройки: подписка	the port {port} is still in use by {who}	порт {port} всё ещё занят: {who}
+scripts/wizard/vpn-bot-wizard-subscription:481	verify_passed_but_dead_man_could	Мастер настройки: подписка	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-subscription:484	sub_done_on	Мастер настройки: подписка	The subscription works at https://{host}:{port}. Users now see «All-in-One» when they create a key	Подписка работает по адресу https://{host}:{port}. Теперь при создании ключа есть All-in-One
+scripts/wizard/vpn-bot-wizard-subscription:485	sub_done_off	Мастер настройки: подписка	The subscription is off. Its address is kept: switched on again, the subscriptions given out work as before	Подписка выключена. Адрес сохранён: после включения выданные подписки снова заработают
+scripts/wizard/vpn-bot-wizard-subscription:511	nothing_roll_back_host	Мастер настройки: подписка	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-subscription:511	already_rolled_back	Мастер настройки: подписка	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-subscription:519	settings_env_not_restored	Мастер настройки: подписка	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
+scripts/wizard/vpn-bot-wizard-subscription:532	sub_rollback_failed	Мастер настройки: подписка	not everything could be put back: {why}	вернулось не всё: {why}
+scripts/wizard/vpn-bot-wizard-subscription:534	drift_rolled_back	Мастер настройки: подписка	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—
@@ -2659,21 +2660,21 @@ scripts/wizard/vpn-bot-wizard-update:759	no_deploy_ok_deploy_output	Мастер
 scripts/wizard/vpn-bot-wizard-update:763	after_deploy	Мастер настройки: обновление бота	{bot_unit} is {state} after the deploy	после деплоя {bot_unit}: {state}
 scripts/wizard/vpn-bot-wizard-update:764,785	unknown	Мастер настройки: обновление бота	unknown	неизвестно
 scripts/wizard/vpn-bot-wizard-update:784	no_rollback_report_deploy_sh_stopped_2	Мастер настройки: обновление бота	no ROLLBACK REPORT: deploy.sh stopped before Phase 2 (nothing changed) or did not finish — read the run log. {bot_unit}: {state}	обновление остановилось до изменений или не закончилось. Подробности: «📄 Лог». {bot_unit}: {state}
-services/wizard.py:583	bad_artifact_name		bad artifact name {name}	—
-services/wizard.py:634	killed_out_memory_oom	Мастер настройки: все режимы	it was killed: out of memory (OOM)	не хватило памяти (OOM)
-services/wizard.py:637	systemd_says	Мастер настройки: все режимы	systemd says «{result_word}»	systemd сообщает «{result_word}»
-services/wizard.py:638	journal_does_not_say_why	Мастер настройки: все режимы	the journal does not say why	причины в журнале нет
-services/wizard.py:642	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
-services/wizard.py:650	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
-services/wizard.py:654	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
-services/wizard.py:713,737,769	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
-services/wizard.py:733	before_start	Мастер настройки: все режимы	before the start	до запуска
-services/wizard.py:781	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
-services/wizard.py:857	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
-services/wizard.py:886	unit_ended_without_final_status_step	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status at step «{step}»: {cause}	служба {unit_prefix}{id} закончилась без итога на шаге «{step}»: {cause}
-services/wizard.py:922	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
-services/wizard.py:924	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
-services/wizard.py:928	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
+services/wizard.py:587	bad_artifact_name		bad artifact name {name}	—
+services/wizard.py:638	killed_out_memory_oom	Мастер настройки: все режимы	it was killed: out of memory (OOM)	не хватило памяти (OOM)
+services/wizard.py:641	systemd_says	Мастер настройки: все режимы	systemd says «{result_word}»	systemd сообщает «{result_word}»
+services/wizard.py:642	journal_does_not_say_why	Мастер настройки: все режимы	the journal does not say why	причины в журнале нет
+services/wizard.py:646	no_runner_vpn_bot_wizard	Мастер настройки: все режимы	no runner for vpn-bot-wizard	бот не может запустить мастер: служебный скрипт не подключён
+services/wizard.py:654	vpn_bot_wizard_could_not_run	Мастер настройки: все режимы	vpn-bot-wizard could not run: {name}	мастер не запустился: {name}
+services/wizard.py:658	exit_2	Мастер настройки: все режимы	exit {returncode}	код выхода {returncode}
+services/wizard.py:717,741,773	launch	Мастер настройки: все режимы	launch: {detail}	запуск не удался: {detail}
+services/wizard.py:737	before_start	Мастер настройки: все режимы	before the start	до запуска
+services/wizard.py:785	cancelled_superadmin	Мастер настройки: все режимы	cancelled by a superadmin	отменено суперадмином
+services/wizard.py:861	plan_not_confirmed_within_30_minutes	Мастер настройки: все режимы	the plan was not confirmed within 30 minutes	план не подтвердили за 30 минут
+services/wizard.py:890	unit_ended_without_final_status_step	Мастер настройки: все режимы	the unit {unit_prefix}{id} ended without a final status at step «{step}»: {cause}	служба {unit_prefix}{id} закончилась без итога на шаге «{step}»: {cause}
+services/wizard.py:929	nothing_do_2	Мастер настройки: все режимы	nothing to do	делать нечего
+services/wizard.py:931	plan_failed	Мастер настройки: все режимы	plan failed	план не составлен
+services/wizard.py:935	green_yellow_red	Мастер настройки: все режимы	green={green} yellow={yellow} red={red}	🟢 {green} · 🟡 {yellow} · 🔴 {red}
 services/wizard_asks.py:87	unknown_ask	Мастер настройки: ответ бота на вопрос мастера	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
 services/wizard_asks.py:117	bot_answer_bytes_over	Мастер настройки: ответ бота на вопрос мастера	the bot's answer was {count} bytes, over {answer_max}	ответ бота не поместился: {count} Б при пределе {answer_max}
 services/domain_change.py:536	unknown_ask	Мастер настройки: смена домена	unknown ask {what}	мастер спросил то, чего бот не знает: {what}
