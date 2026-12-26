@@ -753,7 +753,7 @@ class RelaySetup:
                 setup.shell = await self.ssh.opens_shell(setup.ssh_host, setup.ssh_port, alias=self._alias(setup), host_key=setup.host_key, via=via)
         elif setup.relay_id is None:
             # The bot stopped between the relay's row and the end of the pairing: the rest of it.
-            await self.relays.finish_setup(setup.actor, relay, setup.keys)
+            await self.relays.finish_setup(setup.actor, relay, setup.keys, through=setup.via)
         setup.relay_id = relay.id
         await self._save()
         if relay.location != setup.location:

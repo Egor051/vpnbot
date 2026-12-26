@@ -28,6 +28,10 @@ class RunScreen:
             (left, view), self._live = self._live, None
             await view.end()
             await left.frame(moved)
+        if self._live is not None and running and self._live[1].gone:
+            # Deleted in the chat: the run may take hours, so it gets a message with its buttons again.
+            (_, view), self._live = self._live, None
+            await view.end()
         live = self._live
         if live is None:
             at = StoredMessage(bot=self.bot, chat_id=chat, message_id=message_id)
@@ -49,6 +53,7 @@ class RunScreen:
                 shown = await view.finish(footer, markup)
             elif now:
                 await view.push(force=True)
+                shown = not view.gone
         if not shown:
             raise RuntimeError("Telegram did not take the message")
         return at.message_id if at.message_id != message_id else None

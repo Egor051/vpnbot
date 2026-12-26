@@ -736,7 +736,8 @@ def plan_beaten(ctx: Any, root: str, path: str) -> dict[str, Any]:
         lines.append(phrase("drift_networkd_later", "systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot"))
     if family == "ssh":
         lines += ssh_lines()
-    return base_plan(guard={path: state_of(path)}, do=[["attic", path]], activate=activate, activate_back=back,
+    # What takes effect is read from the repository's files on the server: they are part of the plan too.
+    return base_plan(guard={name: state_of(name) for name in (path, *repo_files)}, do=[["attic", path]], activate=activate, activate_back=back,
                      ports=[f"tcp/{port}" for port in ssh_ports(ctx)] if family == "ssh" else [], ssh=family == "ssh",
                      rows=[row_key(row) for row in mine], baseline=[row_key(row) for row in rows], lines=lines)
 

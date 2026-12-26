@@ -869,6 +869,27 @@ def test_a_conflict_is_a_state_the_repair_ends(host: PkgHost) -> None:
     assert host.json(eng.CHECK_FILE)["repair"]["conflict"] is False
 
 
+@pytest.mark.parametrize("then, state", [("nothing", "noop"), ("apt-away", "failed")])
+def test_a_repair_without_an_upgrade_after_it_restarts_the_services_too(host: PkgHost, then: str, state: str) -> None:
+    """They still run the library the repair replaced."""
+    host.put("fix-sim", fk.FIX_INSTALL)
+    host.put("needrestart", "NEEDRESTART-SVC: xray.service\n")
+    host.put("apt-sim", fk.SIMULATION_NONE)
+    if then == "apt-away":
+        host.put("apt-sim-rc", "100")
+    _, run = host.run("run", "--scope", "all", "--repair")
+    assert (run["state"], run["fixed"]) == (state, ["libcurl4"]) and not (host.sd / "apt-run-argv").exists(), run
+    assert run["restarts"]["restarted"] == ["xray.service"] and run["system_state"] == "running" and "mended" not in run
+    assert run.get("failed_step") == ("update" if state == "failed" else None), "the step it failed at, not the one after"
+
+
+def test_nothing_restarts_when_there_was_nothing_to_repair(host: PkgHost) -> None:
+    host.put("apt-sim", fk.SIMULATION_NONE)
+    host.put("needrestart", "NEEDRESTART-SVC: xray.service\n")
+    _, run = host.run("run", "--scope", "all", "--repair")
+    assert run["state"] == "noop" and run["restarts"] == {} and not [c for c in host.called("systemctl") if "restart" in c]
+
+
 def test_a_removal_is_asked_for_and_only_that_list_goes(host: PkgHost) -> None:
     host.put("fix-sim", fk.FIX_REMOVE)
     rc, run = host.run("run", "--scope", "all", "--repair")

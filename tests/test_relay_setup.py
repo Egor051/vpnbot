@@ -526,6 +526,29 @@ async def test_everything_goes_through_the_relay_that_reaches_it_and_the_address
     assert relay is not None and relay.via_hub   # it stays behind it: its own address is open for that
 
 
+async def test_a_bot_that_stops_before_the_way_is_kept_keeps_it_after_all(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The relay's row is there, «через hub» is not yet: straight, the new relay would never answer."""
+    repo, keep = bench.world.service.relays, bench.world.service.relays.set_via_hub
+
+    async def killed(*_: Any, **__: Any) -> bool:
+        monkeypatch.setattr(repo, "set_via_hub", keep)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(repo, "set_via_hub", killed)
+    bench.way = bench.world.hub.id
+    setup = await bench.installed()
+    assert (setup.stage, setup.step, setup.relay_id) == (rs.RUN, "pair", None) and setup.pairing is not None
+    there = await bench.world.service.setup_relay(setup.pairing)
+    assert there is not None and not there.via_hub
+    calls = len(bench.world.client.calls)
+    await bench.boot().resume()
+    setup = await bench.over()
+    relay = await bench.world.repo.get_by_id(setup.relay_id or 0)
+    assert setup.stage == rs.DONE and setup.failed == {} and relay is not None and relay.via_hub
+    later = [c for c in bench.world.client.calls[calls:] if c["host"] == NEW]
+    assert later and _pushed(bench) == [OWNER] and all(c["via"] is not None and c["via"].host == HUB_IP for c in later)
+
+
 @pytest.mark.parametrize("fail", ["password", "installer", "crash"])
 async def test_a_failed_run_leaves_no_address_open(bench: Bench, fail: str) -> None:
     bench.way = bench.world.hub.id

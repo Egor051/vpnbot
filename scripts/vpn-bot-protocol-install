@@ -210,6 +210,7 @@ XRAY_BIN = "/usr/local/bin/xray"
 XRAY_SHARE = "/usr/local/share/xray"
 XRAY_ETC = "/usr/local/etc/xray"
 XRAY_CONFIG = f"{XRAY_ETC}/config.json"
+XRAY_CONFIG_MAX = 16 << 20  # of the live one: more is not read whole on a server with 1 GB
 XRAY_LOG_DIR = "/var/log/xray"
 XRAY_LOGS = (f"{XRAY_LOG_DIR}/access.log", f"{XRAY_LOG_DIR}/error.log")
 XRAY_GEO = ("geoip.dat", "geosite.dat")
@@ -1387,10 +1388,19 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
         plan.add("marker", "marker", f"{MARKER_DIR}/xray", "remove", phrase("reinstall_protocol_back_host", "a reinstall: the protocol is back on the host"))
 
 
+def live_xray_config(ctx: Ctx) -> str:
+    """The text of the config on the server; ValueError when it is too large to be read whole."""
+    with ctx.host(XRAY_CONFIG).open("rb") as fh:
+        data = fh.read(XRAY_CONFIG_MAX + 1)
+    if len(data) > XRAY_CONFIG_MAX:
+        raise ValueError(phrase("larger_than_mib", "larger than {limit} MiB", limit=XRAY_CONFIG_MAX >> 20))
+    return data.decode("utf-8")
+
+
 def live_xray_values(ctx: Ctx, domain: str) -> dict[str, str]:
     """What a link needs, as the REALITY inbound of the kept config has it (nothing of what it lacks)."""
     try:
-        config = json.loads(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8"))
+        config = json.loads(live_xray_config(ctx))
         vless = next(i for i in config["inbounds"] if i.get("tag") == XRAY_INBOUND_TAG)
         reality = vless["streamSettings"]["realitySettings"]
         names = [n for n in reality.get("serverNames") or [] if isinstance(n, str) and _DNS_NAME_RE.fullmatch(n)]
@@ -2044,7 +2054,8 @@ def step_xray_start(ctx: Ctx, plan: Plan, journal: Journal) -> None:
                 was_active=unit_active(ctx, XRAY_UNIT))
     systemctl(ctx, "xray_start", "enable", "--", XRAY_UNIT)
     if not SELFTEST:  # the tests run on hosts whose own xray holds these ports
-        wait_free_ports(ctx, "xray_start", config_ports(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8")))
+        with contextlib.suppress(ValueError):
+            wait_free_ports(ctx, "xray_start", config_ports(live_xray_config(ctx)))
     systemctl(ctx, "xray_start", "restart", "--", XRAY_UNIT)
     time.sleep(0 if SELFTEST else 1)
     if not unit_active(ctx, XRAY_UNIT):
@@ -2590,7 +2601,7 @@ def verify_xray(ctx: Ctx, check: Checks, domain: str) -> None:
         check(f"listen:{addr}", ok, phrase("listens", "{who} listens on {addr}", who=who, addr=addr) if ok else phrase("nothing_listens_2", "nothing listens on {addr} ({who})",
                                                                                  addr=addr, who=who))
     try:
-        config = json.loads(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8"))
+        config = json.loads(live_xray_config(ctx))
     except (OSError, ValueError) as exc:
         config = {}
         check("config_read", False, f"{XRAY_CONFIG}: {exc}")

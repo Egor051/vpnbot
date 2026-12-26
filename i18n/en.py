@@ -1684,6 +1684,7 @@ STRINGS: dict[str, str] = {
     "btn_sub_off_yes": "⏹ Yes, switch off",
     "sub_off_title": "<b>🔗 All-in-One</b>\n\nThe subscription is off.\n\nAll-in-One is one link to all keys of a user: the app takes the list of servers from it and keeps it up to date. Once it is on, it appears when a key is created, and this section gets the templates, the servers and the routing.\n\nThe bot first checks that there is a domain, a certificate and a free port, and shows a plan. Nothing changes before you confirm.",
     "sub_unpublished": "⚠️ The subscription is on but has no address from outside: its links do not open. Press «✅ Switch the subscription on»: the bot checks what is missing and shows a plan.",
+    "sub_off_step_relays": "The relays stop checking the subscription's port",
     "sub_off_confirm": "<b>⏹ Switch the subscription off?</b>\n\nSubscriptions that work now: {count}.\n\nWhat stops working:\n• the apps cannot update the list of servers by the link;\n• All-in-One can be neither created nor opened in the bot;\n• the geo files, when the bot hands them out, cannot be downloaded;\n• a new input filter on a relay is not confirmed by itself, a button confirms it.\n\nThe keys already in the apps go on working. The address is kept: switched on again, the same links work.",
     "sub_end_missing": "Nothing was changed on the server. Once everything listed is ready, open «🔗 All-in-One» and press «✅ Switch the subscription on» again.",
     "sub_end_unchanged": "Nothing was changed on the server. You can try again in «🔗 All-in-One».",

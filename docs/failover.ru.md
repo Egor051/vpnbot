@@ -96,7 +96,8 @@ he2, как бы это имя ни называлось.
 **каждый** внешний relay:
 
 * форвардит на имя origin;
-* держит открытыми порты VPN: `XRAY_PUBLIC_PORT` и `SUBSCRIPTION_PUBLIC_PORT` (TCP), `HYSTERIA2_PORT` (UDP);
+* держит открытыми порты VPN: `XRAY_PUBLIC_PORT` и, пока подписка включена, `SUBSCRIPTION_PUBLIC_PORT` (TCP),
+  `HYSTERIA2_PORT` (UDP);
 * держит открытыми порты прокси (`SOCKS5_PORT`, `MTPROTO_PORT` включённых модулей) как
   [необязательные](#socks5-не-должен-выглядеть-как-мёртвый-апстрим);
 * хранит строку jump, через которую бот управляет relay в РФ

@@ -31,6 +31,7 @@ from services.errors import AccessDenied, InvalidOperation
 from services.proxy_endpoint import ProxyEndpoint, ProxyEndpoints
 from services.relay_failover import (
     MAX_UPSTREAMS,
+    SUB_LEAVES_SECONDS,
     SYNC_BACKOFF_SECONDS,
     FailoverSettings,
     failover_report,
@@ -356,6 +357,63 @@ async def test_a_new_port_of_the_proxies_takes_the_place_of_the_old_one(world: R
         sim = world.sim.hosts[ip]
         assert sim.tcp == [443, SUB_PORT, new] and sim.optional == [new], ip
         assert not await world.failover.differs(await world.get(relay_id)), ip
+
+
+def _restarted(world: Roles, monkeypatch: pytest.MonkeyPatch, *, subscription: bool) -> None:
+    """The bot is back with the .env the run left: nothing in memory, the subscription on or off."""
+    settings = replace(world.settings, subscription_enabled=subscription)
+    monkeypatch.setattr(world.service, "settings", settings)
+    monkeypatch.setattr(world.failover, "settings", settings)
+    monkeypatch.setattr(world.failover, "_sub_leaves", 0.0)
+
+
+async def test_the_relays_do_without_the_subscription_before_it_is_off(world: Roles, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its port closes before the bot is back: as a required one it would make main look dead."""
+    ru1, he2 = await _pair(world)
+    await world.failover.enable(ADMIN)
+    await world.failover.subscription_leaves()
+    for relay_id, ip in ((ru1, RU1), (he2, HE2)):
+        sim = world.sim.hosts[ip]
+        assert SUB_PORT in sim.tcp and SUB_PORT in sim.optional, "it works until it is off"
+        assert not await world.failover.differs(await world.get(relay_id)), ip
+        sim.closed = {SUB_PORT}
+    _restarted(world, monkeypatch, subscription=False)
+    for relay_id, ip in ((ru1, RU1), (he2, HE2)):
+        await world.status(relay_id)
+        assert SUB_PORT not in world.sim.hosts[ip].tcp and SUB_PORT not in world.sim.hosts[ip].optional, ip
+        assert not await world.failover.differs(await world.get(relay_id)), ip
+        world.sim.hosts[ip].closed = set()
+    _restarted(world, monkeypatch, subscription=True)
+    for relay_id, ip in ((ru1, RU1), (he2, HE2)):
+        await world.status(relay_id)
+        assert SUB_PORT in world.sim.hosts[ip].tcp and SUB_PORT not in world.sim.hosts[ip].optional, ip
+
+
+async def test_a_run_that_was_refused_leaves_the_port_a_required_one(world: Roles) -> None:
+    ru1, _ = await _pair(world)
+    await world.failover.enable(ADMIN)
+    await world.failover.subscription_leaves()
+    await world.status(ru1)
+    assert world.sim.hosts[RU1].optional == [SUB_PORT], "the run may still go on"
+    world.mono[0] += SUB_LEAVES_SECONDS
+    await world.status(ru1)
+    assert world.sim.hosts[RU1].tcp == [443, SUB_PORT] and world.sim.hosts[RU1].optional == []
+    applied = len(world.sim.requests(RU1, "apply"))
+    await world.status(ru1)
+    assert len(world.sim.requests(RU1, "apply")) == applied
+
+
+async def test_a_relay_that_was_not_told_loses_the_port_of_a_subscription_that_is_off(world: Roles, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Switched off by an older bot, by hand, or while the relay did not answer: the port is a
+    required one there, and nothing listens on it."""
+    ru1, he2 = await _pair(world)
+    await world.failover.enable(ADMIN)
+    world.sim.hosts[RU1].tcp = [443, SUB_PORT, 8080]
+    _restarted(world, monkeypatch, subscription=False)
+    for relay_id, ip, left in ((ru1, RU1, [443, 8080]), (he2, HE2, [443, SOCKS_PORT])):
+        world.sim.hosts[ip].closed = {SUB_PORT}
+        await world.status(relay_id)
+        assert world.sim.hosts[ip].tcp == left, ip
 
 
 @pytest.mark.parametrize("works", [True, False])

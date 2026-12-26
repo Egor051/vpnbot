@@ -1504,11 +1504,15 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None,
     try:
         try:
             verdict, reason, message = _upgrade(host, scope, state, progress, repair=repair, remove=remove)
+            step = str(state.get("step") or "")
+            if state.pop("mended", False):
+                settle(host, state, progress)   # the repair changed packages, no upgrade came after it
         except Exception as exc:
+            step = str(state.get("step") or "")
+            state.pop("mended", None)
             verdict, reason = "failed", "crashed"
             message = phrase("upgrade_crashed", "the upgrade broke off at «{step}»: {name}: {exc}",
                              step=str(state.get("step") or ""), name=type(exc).__name__, exc=scrub(str(exc))[:TEXT_CHARS])
-        step = str(state.get("step") or "")
         if state.pop("changed", False):
             recheck(host, progress, broken=step if reason in BROKEN_REASONS else "")
         return finish(progress, verdict, reason=reason, message=message, step=step)
@@ -1532,6 +1536,8 @@ def repair_packages(host: Host, state: dict[str, Any], progress: Progress) -> No
 
     state["repair_rc"] = host.stream(["dpkg", "--force-confdef", "--force-confold", "--configure", "-a"],
                                      env=APT_ENV, on_line=on_line)
+    if repaired:
+        state["mended"] = True
 
 
 class Broken:
@@ -1605,6 +1611,7 @@ def fix_broken(host: Host, state: dict[str, Any], progress: Progress, remove: st
             progress.note(line)
             progress.save()
 
+    state["mended"] = True
     # Without a list agreed to, apt itself refuses to remove anything.
     rc = host.stream(["apt-get", *APT_OPTS, *([] if found.remove else ["--no-remove"]), "-f", "install"], env=APT_ENV, on_line=on_line)
     if rc != 0:
@@ -1614,9 +1621,22 @@ def fix_broken(host: Host, state: dict[str, Any], progress: Progress, remove: st
     return None
 
 
+def settle(host: Host, state: dict[str, Any], progress: Progress) -> None:
+    """Packages changed: the services that run an old library, and what the host says of itself."""
+    state.pop("mended", None)
+    progress.step("restart", phrase("needrestart_services_run_old_library", "needrestart: the services that run an old library"))
+    state["restarts"] = restart_services(host, progress)
+    progress.step("after", phrase("host_after_upgrade", "the host after the upgrade"))
+    state["reboot"] = reboot_facts(host)
+    state["kernel"] = kernel_facts(host)
+    state["failed_units"] = failed_units(host)
+    state["system_state"] = system_state(host)
+
+
 def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, *, repair: bool, remove: str = "") -> tuple[str, str, str]:
     """run_upgrade's work: (the verdict, the reason, the message). ``changed`` in *state*: the
-    packages may differ from the last check — it is made again."""
+    packages may differ from the last check — it is made again. ``mended``: the repair changed some
+    and :func:`settle` is still owed."""
     state["failed_before"] = failed_units(host)
     progress.step("preflight", phrase("pre_checks", "pre-checks ({scope})", scope=scope))
     items = preflight(host, kernel=False)
@@ -1691,13 +1711,7 @@ def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, 
     conffiles |= {p for p in dist_files(host) - before}
     state["conffiles"] = sorted(conffiles)[:MAX_CONFFILES]
     state["apt_rc"] = rc
-    progress.step("restart", phrase("needrestart_services_run_old_library", "needrestart: the services that run an old library"))
-    state["restarts"] = restart_services(host, progress)
-    progress.step("after", phrase("host_after_upgrade", "the host after the upgrade"))
-    state["reboot"] = reboot_facts(host)
-    state["kernel"] = kernel_facts(host)
-    state["failed_units"] = failed_units(host)
-    state["system_state"] = system_state(host)
+    settle(host, state, progress)
     _arc, aout = host.run(["dpkg", "--audit"], timeout=120)
     state["dpkg_audit"] = tail(aout, 3) if aout.strip() else ""
     if rc != 0:

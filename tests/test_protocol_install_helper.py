@@ -257,6 +257,17 @@ def test_a_kept_config_fills_what_env_lacks(host: InstallHost) -> None:
     assert not host.plan()["env"] and any("XRAY_PUBLIC_HOST, XRAY_REALITY_PUBLIC_KEY" in w for w in host.plan()["warnings"])
 
 
+def test_a_kept_config_that_is_too_large_is_not_read(host: InstallHost) -> None:
+    """The server has 1 GB: its values are not taken from there, and that is told."""
+    host.file(PI.XRAY_ETC).mkdir()
+    with host.file(PI.XRAY_CONFIG).open("wb") as fh:
+        fh.truncate(PI.XRAY_CONFIG_MAX + 1)   # sparse
+    env = host.file("/opt/vpn-service/.env")
+    env.write_text("".join(line for line in env.read_text().splitlines(keepends=True) if not line.startswith("XRAY_REALITY_PUBLIC_KEY")))
+    plan = host.plan()
+    assert not plan["env"] and any("XRAY_REALITY_PUBLIC_KEY" in w for w in plan["warnings"])
+
+
 API_VHOST = "server {\n  listen 127.0.0.1:8443 ssl http2;\n  server_name api.example.com;\n  return 404;\n}\n"
 
 
