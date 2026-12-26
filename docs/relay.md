@@ -833,7 +833,8 @@ It takes a clean Ubuntu 24.04 (x86_64 or arm64). What comes next is the same for
    ([which server reaches a relay](#which-server-reaches-a-relay)); when only a relay abroad gets there, everything below
    goes through that one, and its permission for this address is closed at the end, whatever the end is.
 2. **Your own SSH key**, when the bot has none yet: the login by password will be closed, and without a key of a person
-   nobody but the bot would get in.
+   nobody but the bot would get in. The bot adds this key to every later relay too, so the question takes a fresh TOTP
+   code.
 3. **The server's key**, taken without logging in. Its fingerprint can be compared in the hoster's console. After
    «✅ Продолжить» the bot connects only to a server with this key.
 4. **The password**, asked only now. The message is deleted at once.

@@ -37,7 +37,7 @@ from bot.relay_access_views import access_text
 from bot.relay_setup_notifier import TYPED
 from bot.relay_setup_views import access_keyboard, question, run_keyboard, run_view, title_of, way_screen
 from bot.relays import pairing_text
-from bot.totp_gate import require_totp, still_elevated
+from bot.totp_gate import require_totp, resume_keyboard, still_elevated
 from i18n import t
 from services import relay_setup as rs
 from services.errors import InvalidOperation, ServiceError
@@ -158,6 +158,9 @@ async def setup_open(callback: CallbackQuery, state: FSMContext, services: Servi
         if setup is None:
             await safe_callback_answer(callback, t("rsetup_err_stale"), show_alert=True)
             return
+        # Its answer is a key that gets into every relay: asked for with the code, like «🔑 Добавить мой SSH-ключ».
+        if setup.stage == rs.OPERATOR and not await require_totp(callback, state, services, action="relay_ssh_key"):
+            return
         await safe_callback_answer(callback)
         await _present(callback, state, services, setup)
     except Exception as exc:
@@ -266,14 +269,20 @@ async def setup_look(callback: CallbackQuery, state: FSMContext, services: Servi
 
 @router.message(AdminRelayStates.setup_key)
 async def setup_operator_key(message: Message, state: FSMContext, services: Services) -> None:
-    """The owner's own key, before the installation: without it password login must stay open."""
+    """The owner's own key, before the installation: without it password login must stay open. It is
+    kept for every later relay too, so the code of the dialog's start must still be fresh."""
     try:
         if not await _guard_message(message, services):
             return
         assert message.from_user is not None
         actor, setup_id = message.from_user.id, await _typed_for(message, state)
         try:
-            setup = await _service(services).operator_key(actor, setup_id, parse_operator_key(message.text or ""))
+            key = parse_operator_key(message.text or "")
+            if not await still_elevated(services, actor):
+                await state.clear()
+                await message.answer(t("relay_reauth"), reply_markup=resume_keyboard("rset:open"))
+                return
+            setup = await _service(services).operator_key(actor, setup_id, key)
         except InvalidOperation as exc:
             if refusal_reason(exc) == "private":
                 with contextlib.suppress(Exception):
