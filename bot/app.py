@@ -139,6 +139,7 @@ from services.cert_coverage import CertCoverage, WildcardOffer
 from services.settings_params import SettingsParamsService
 from services.drift import DriftService
 from services.repair import RepairService
+from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
@@ -1160,6 +1161,12 @@ async def _build_app(
     repair_service = RepairService(users=user_service, wizard=wizard_service, warp=warp_manager, split=warp_split_manager,
                                    answer_dir=settings.helper_staging_root / "wizard")
 
+    # «🔗 All-in-One» on and off (services/subscription_switch.py, docs/subscription.md): the
+    # wizard's «subscription» runs; the relays that carry main's ports follow.
+    subscription_switch_service = SubscriptionSwitchService(
+        users=user_service, wizard=wizard_service, bundles=key_bundles_repo,
+        relays_follow=relay_failover_service.sync_in_background)
+
     # «🌐 Смена IP» (services/ip_change.py, docs/ip-change.md): the address drift detector
     # (WAN interface + egress against the address stored in schema_meta), the bot's part of
     # the wizard's «ipchange» runs — its A records and the failover set, answered through
@@ -1411,6 +1418,7 @@ async def _build_app(
         settings_params=settings_params_service,
         drift=drift_service,
         repair=repair_service,
+        subscription_switch=subscription_switch_service,
         domain_change=domain_change_service,
         full_backup=full_backup_service,
         postboot=postboot_service,

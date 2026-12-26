@@ -1,0 +1,531 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-subscription — «🔗 All-in-One»: the subscription endpoint on or off (docs/subscription.md).
+
+`action=on`, in the order the endpoint needs it:
+
+  plan      everything it needs, all that is missing in one list: the name of the links (.env's
+            Hysteria2 name) under the certificate the bot manages, a free port (.env's own, else
+            the first free one of PORTS), the system user, the new .env through the checkout's
+            real load_settings. Nothing changes.
+  apply     a dead-man; a backup; the unit of this version; the certificate's files
+            (vpn-bot-cert deploy); .env and the unit's own cut of it; the unit enabled and
+            started, both its ports listen; the firewall (vpn-bot-ufw-apply) opens the public
+            one; the bot restarts.
+  verify    the bot polls Telegram, the endpoint answers on its public port with the bot's
+            certificate (vpn-bot-cert served: a strict TLS handshake).
+  rollback  the previous .env, unit and environment file (created by this run: they go), the
+            unit as it was, running or not, the firewall by that .env, the bot back. The copy of
+            the certificate stays: other readers may have it.
+
+`action=off`: .env's flag, the unit stopped and disabled, the firewall closes the port, the bot
+restarts. The port and the certificate stay in .env: switched on again, the subscriptions given
+out work at the same address.
+
+The parts that read .env, restart and wait are «⚙️ Параметры»'s (vpn-bot-wizard-settings, loaded
+from the file next to this one). Stdlib only, every command an argv list. TEST SEAM: the lib's
+(VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module_name: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+settings = _load("vpn-bot-wizard-settings", "vpn_bot_wizard_settings")
+lib = settings.lib
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
+MODE = "subscription"
+HELPER = "vpn-bot-wizard-subscription"
+PLAN_ARTIFACT = "subscription-plan.json"
+JOURNAL_ARTIFACT = "subscription-journal.json"
+# The steps of apply and verify, in order (i18n install_step_<key>, bot/progress.py).
+STEPS_ON = ("sub_files", "sub_start", "sub_port", "sub_ready", "sub_check")
+STEPS_OFF = ("sub_env", "sub_stop", "sub_port", "sub_ready", "sub_check")
+NAME = "subscription"
+UNIT = lib.SERVICE_ENVS[NAME]
+UNIT_PATH = f"/etc/systemd/system/{UNIT}"
+UNIT_SOURCE = f"{lib.APP_DIR}/deploy/{UNIT}"
+ENV_COPY = lib.service_env_path(NAME)
+# The certificate's files as vpn-bot-cert lays them out for this reader.
+TLS = {"SUBSCRIPTION_TLS_CERT": "/etc/vpn-bot/tls/fullchain.pem", "SUBSCRIPTION_TLS_KEY": "/etc/vpn-bot/tls/privkey.pem"}
+CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
+# Offered when .env names none, the first free one: ports a client's network rarely blocks for TLS.
+PORTS = (2096, 2083, 2087, 2053, 8447)
+BIND_PORT = 8445
+# What the endpoint's process takes (the interpreter with the bot's own rendering code).
+MEMORY_MB = 170
+ON_WORDS = ("1", "true", "yes", "y", "on")
+# Longer than apply + verify of the lib's MODES: the runner, not the timer, rolls back.
+DEADMAN_SECONDS = 1600
+
+
+def msg(text: Any) -> str:
+    """A phrase of the lib, typed; its code stays with it (str() would drop it)."""
+    out: str = text
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# What is there
+# --------------------------------------------------------------------------- #
+def port_of(env: dict[str, str], key: str, default: int) -> int:
+    raw = env.get(key, "").strip()
+    return int(raw) if raw.isdigit() and len(raw) <= 5 else default
+
+
+def is_on(env: dict[str, str]) -> bool:
+    return env.get("SUBSCRIPTION_ENABLED", "").strip().lower() in ON_WORDS
+
+
+def listeners(ctx: Any) -> dict[int, str]:
+    """TCP port → the program that listens on it ("" when ss does not say)."""
+    rc, out = lib.run_cmd(["ss", "-Hltnp"])
+    if rc != 0:
+        raise lib.WizardError(phrase("sub_ss_failed", "the ports in use cannot be read: {out}", out=out.strip()[-200:]))
+    found: dict[int, str] = {}
+    for line in out.splitlines():
+        fields = line.split()
+        port = fields[3].rsplit(":", 1)[-1] if len(fields) >= 4 else ""
+        if port.isdigit():
+            who = re.search(r'users:\(\("([^"]{1,64})"', line)
+            found[int(port)] = found.get(int(port)) or (who.group(1) if who else "")
+    return found
+
+
+def unit_active(ctx: Any) -> bool:
+    return bool(settings.running(ctx, [NAME]))
+
+
+def unit_enabled(ctx: Any) -> bool:
+    rc, out = lib.run_cmd(["systemctl", "is-enabled", UNIT])
+    return bool(rc == 0 and out.strip().splitlines()[-1:] == ["enabled"])
+
+
+def free_memory() -> int | None:
+    """MemAvailable in MB, None when the kernel does not say."""
+    try:
+        text = lib.host_path("/proc/meminfo").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r"^MemAvailable:\s+(\d+) kB", text, re.MULTILINE)
+    return int(m.group(1)) // 1024 if m else None
+
+
+def cert_call(ctx: Any, *args: str, timeout: int = 180) -> tuple[int, dict[str, Any], str]:
+    """vpn-bot-cert <args> --json: (exit code, its JSON object, why it failed)."""
+    rc, out = ctx.run([Path(CERT_HELPER).name if lib.SELFTEST else CERT_HELPER, *args, "--json"], timeout=timeout)
+    report: dict[str, Any] = {}
+    rest = []
+    for line in out.splitlines():
+        if line.startswith("{") and not report:
+            with contextlib.suppress(ValueError):
+                parsed = json.loads(line)
+                if isinstance(parsed, dict):
+                    report = parsed
+                    continue
+        rest.append(line)
+    why = str(report.get("refused") or report.get("error") or (rest[-1].strip()[-200:] if rest else f"exit {rc}"))
+    return rc, report, why
+
+
+# --------------------------------------------------------------------------- #
+# plan
+# --------------------------------------------------------------------------- #
+def cert_blocker(ctx: Any, host: str) -> str:
+    """"" when the certificate the bot manages is good for *host*."""
+    rc, report, why = cert_call(ctx, "status")
+    if rc != 0 or "domains" not in report:
+        return msg(phrase("sub_cert_unreadable", "the state of the certificate cannot be read: {why}", why=why))
+    name = report.get("domain")
+    if not name:
+        return msg(phrase("sub_no_cert", "the bot manages no certificate here yet: issue or adopt one in «🔐 Certificate and DNS»"))
+    named = [d for d in report["domains"] if d.get("name") == name]
+    domain = next((d for d in named if d.get("dir") == report.get("target_dir")), named[0] if named else {})
+    if domain.get("error") or not domain.get("key_ok"):
+        return msg(phrase("sub_cert_broken", "the certificate of {domain} cannot be used: {why}", domain=name, why=domain.get("error") or "?"))
+    days = domain.get("days_left")
+    if isinstance(days, int | float) and days <= 0:
+        return msg(phrase("sub_cert_expired", "the certificate of {domain} has expired: renew it in «🔐 Certificate and DNS»", domain=name))
+    if not lib.covers(domain.get("san") or [], host):
+        return msg(phrase("sub_cert_other_name", "the certificate of {domain} is not for {host}: add this name in «🔐 Certificate and DNS»", domain=name, host=host))
+    return ""
+
+
+def pick_port(env: dict[str, str], busy: dict[int, str], ours: bool) -> tuple[int, str]:
+    """(the public port, who holds .env's own one: "" when that one is good). *ours*: the endpoint
+    is on already, its port is not somebody else's."""
+    bind = port_of(env, "SUBSCRIPTION_BIND_PORT", BIND_PORT)
+    own = port_of(env, "SUBSCRIPTION_PUBLIC_PORT", 0)
+    if own and own != bind and (ours or own not in busy):
+        return own, ""
+    # Nor a port that another service of .env is to have, running now or not.
+    named = {port_of(env, key, 0) for key in env if key.endswith("_PORT")} | {bind}
+    port = next((port for port in PORTS if port not in busy and port not in named), 0)
+    return port, (UNIT if own == bind else busy.get(own) or "?") if own else ""
+
+
+def plan_on(ctx: Any, env: dict[str, str], data: bytes) -> dict[str, Any]:
+    """{"blocked": [...]} or the plan. Everything is looked at: one list of all that is missing."""
+    blocked: list[str] = []
+    host = (env.get("HYSTERIA2_SNI", "").strip() or env.get("HYSTERIA2_HOST", "").strip()).lower()
+    if not host:
+        blocked.append(phrase("sub_no_host", "the server has no domain for the links: they use the one of Hysteria2. Install Hysteria2 in «⚙️ Protocol modules» first"))
+    elif lib.ipv4_ok(host) or "." not in host:
+        blocked.append(phrase("sub_host_not_name", "the address of the links is {host}: a domain is needed, a certificate is issued for a name", host=host))
+    elif why := cert_blocker(ctx, host):
+        blocked.append(why)
+    busy, ours = listeners(ctx), unit_active(ctx)
+    port, taken_by = pick_port(env, busy, ours and is_on(env))
+    bind = port_of(env, "SUBSCRIPTION_BIND_PORT", BIND_PORT)
+    if not port:
+        blocked.append(phrase("sub_no_port", "no free port: {ports} are all taken", ports=", ".join(map(str, PORTS))))
+    if bind in busy and not ours:
+        blocked.append(phrase("sub_bind_taken", "the port {port}, which the service uses inside the server, is taken by {who}", port=bind, who=busy[bind] or "?"))
+    if lib._bot_uid() is None and not lib.SELFTEST:
+        blocked.append(phrase("sub_no_user", "the server has no system user for the service. The installation of Hysteria2 from the bot makes it"))
+    try:
+        unit = lib.host_path(UNIT_SOURCE).read_bytes()
+    except OSError as exc:
+        raise lib.WizardError(phrase("sub_no_unit", "the service's file is not in this version of the bot: {exc}", exc=exc.strerror)) from None
+    rules: dict[str, Any] = {}
+    try:
+        rules = lib.ufw_plan(ctx)
+        if rules["pending"]:
+            blocked.append(lib.ufw_pending())
+    except lib.WizardError as exc:
+        blocked.append(exc.args[0])
+    changes: dict[str, str | None] = {"SUBSCRIPTION_ENABLED": "true", "SUBSCRIPTION_PUBLIC_PORT": str(port), **TLS}
+    changes = {key: value for key, value in changes.items() if env.get(key, "").strip() != value}
+    if not blocked:
+        answer = settings.load_check(ctx, settings.candidate(data, changes), [])
+        if not answer["ok"]:
+            blocked.append(phrase("settings_env_refused", "the bot would not start with these values: {error}", error=str(answer.get("error") or "?")))
+    if blocked:
+        return {"blocked": blocked}
+    lines = [phrase("sub_plan_on", "The subscription is switched on at https://{host}:{port}", host=host, port=port)]
+    if taken_by:
+        lines.append(phrase("sub_plan_port_moved", "The port {old} is taken by {who}, so {port} is used. Subscriptions given out earlier with the old port have to be given out again",
+                            old=env["SUBSCRIPTION_PUBLIC_PORT"].strip(), who=taken_by, port=port))
+    foreign = [env[key].strip() for key, path in TLS.items() if env.get(key, "").strip() not in ("", path)]
+    if foreign:
+        lines.append(phrase("sub_plan_tls", "The certificate the bot manages is used instead of {files}", files=", ".join(foreign)))
+    free = free_memory()
+    lines.append(phrase("sub_plan_service", "The service of the subscriptions starts. It takes about {need} MB of memory", need=MEMORY_MB) if free is None or ours else
+                 phrase("sub_plan_service_free", "The service of the subscriptions starts. It takes about {need} MB of memory, {free} MB are free now", need=MEMORY_MB, free=free))
+    installed = lib.host_path(UNIT_PATH)
+    if installed.is_file() and installed.read_bytes() != unit:
+        lines.append(phrase("sub_plan_unit", "The service's settings are replaced with those of this version of the bot, the previous ones are kept in the backup"))
+    lines.append(phrase("sub_plan_port", "The firewall opens {port}/tcp", port=port))
+    more = lib.ufw_lines({**rules, "add": [rule for rule in rules["add"] if not opens(rule, port)]})
+    if more:
+        lines += [phrase("sub_plan_ufw", "The firewall is put in order as a whole, so also:"), *(f"  {line}" for line in more)]
+        if rules["policy"] or rules["enable"]:
+            lines.append(lib.ufw_ssh_note())
+    lines.append(phrase("sub_plan_restart", "The bot restarts, up to two minutes. If the service does not answer, everything goes back by itself"))
+    return {"said": lines, "changes": changes, "host": host, "port": port,
+            "noop": not changes and ours and {port, bind} <= busy.keys()}
+
+
+def opens(rule: str, port: int) -> bool:
+    return re.search(rf"\b{port}/tcp\b", rule) is not None
+
+
+def plan_off(ctx: Any, env: dict[str, str], data: bytes) -> dict[str, Any]:
+    port = port_of(env, "SUBSCRIPTION_PUBLIC_PORT", 0)
+    changes = {"SUBSCRIPTION_ENABLED": "false"} if is_on(env) else {}
+    try:
+        if lib.ufw_plan(ctx)["pending"]:
+            return {"blocked": [lib.ufw_pending()]}
+    except lib.WizardError as exc:
+        return {"blocked": [exc.args[0]]}
+    lines = [phrase("sub_plan_off", "The service of the subscriptions stops. The apps no longer update them; the keys already in the apps go on working")]
+    if port:
+        lines.append(phrase("sub_plan_off_port", "The firewall closes {port}/tcp", port=port))
+    lines.append(phrase("sub_plan_off_restart", "The bot restarts, up to two minutes"))
+    return {"said": lines, "changes": changes, "host": "", "port": port, "noop": not changes and not unit_active(ctx)}
+
+
+def step_plan(ctx: Any) -> int:
+    data = settings.read_env()
+    env = lib.env_file_values(settings.env_path())
+    on = ctx.params["action"] == "on"
+    plan = (plan_on if on else plan_off)(ctx, env, data)
+    if plan.get("blocked"):
+        head = phrase("sub_blocked", "The subscription is not switched on. What is missing:") if on else phrase("sub_blocked_off", "The subscription is not switched off:")
+        ctx.event("result", text="\n".join([head, *(f"• {why}" for why in plan["blocked"])]), verdict="refused")
+        return 1
+    if plan["noop"]:
+        ctx.event("plan", text=phrase("sub_nothing_on", "The subscription is on already and its service works") if on
+                  else phrase("sub_nothing_off", "The subscription is off already"), noop=True)
+        return 0
+    lines = plan.pop("said")
+    plan.update(action=ctx.params["action"], sha=settings.sha(data))
+    settings.save_json(ctx, PLAN_ARTIFACT, plan)
+    settings.steps_event(ctx, dict.fromkeys(STEPS_ON if on else STEPS_OFF, "wait"))
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 0
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan: dict[str, Any] | None = settings.load_json(ctx, PLAN_ARTIFACT)
+    if plan is None or plan.get("action") != ctx.params["action"]:
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
+    return plan
+
+
+# --------------------------------------------------------------------------- #
+# apply
+# --------------------------------------------------------------------------- #
+class Failed(Exception):
+    """A step did not work out; the text says why."""
+
+
+class Run:
+    """The steps of one apply / verify as the bot shows them, and the run's journal."""
+
+    def __init__(self, ctx: Any, steps: tuple[str, ...], journal: dict[str, Any], done: int = 0) -> None:
+        self.ctx, self.journal = ctx, journal
+        self.states = {key: "ok" if i < done else "wait" for i, key in enumerate(steps)}
+
+    def save(self, **fields: Any) -> None:
+        self.journal.update(fields)
+        settings.save_json(self.ctx, JOURNAL_ARTIFACT, self.journal)
+
+    def begin(self, key: str) -> None:
+        self.states = {step: "ok" if state == "run" else state for step, state in self.states.items()}
+        self.states[key] = "run"
+        settings.steps_event(self.ctx, self.states)
+
+    def end(self) -> None:
+        self.states = {step: "ok" if state == "run" else state for step, state in self.states.items()}
+        settings.steps_event(self.ctx, self.states)
+
+    def fail(self, why: str) -> int:
+        step = next((key for key, state in self.states.items() if state == "run"), next(iter(self.states)))
+        code: int = settings.fail(self.ctx, self.states, step, why)
+        return code
+
+
+def systemctl(ctx: Any, *args: str, timeout: int = 120) -> None:
+    rc, out = ctx.run(["systemctl", *args], timeout=timeout)
+    if rc != 0:
+        raise Failed(phrase("sub_systemctl", "systemd did not take the change ({command}): {out}", command=" ".join(args), out=out.strip()[-200:]))
+
+
+def journal_line(ctx: Any) -> str:
+    """The last line of the service's journal that names an error, "" when there is none."""
+    _, out = ctx.run(["journalctl", "-u", UNIT, "-n", "40", "--no-pager", "-o", "cat"], timeout=30)
+    lines = [line.strip() for line in out.splitlines() if re.search(r"Error\b|\bERROR\b|\bCRITICAL\b|Exception\b", line)]
+    return lines[-1][:300] if lines else ""
+
+
+def firewall(ctx: Any, *, opened: int = 0, closed: int = 0) -> str:
+    """The rules by .env as it is now; "" when the port *opened* is open and *closed* is not after
+    it (0: none). The helper also says no because of a listener it does not know, which is no
+    fault of this run."""
+    rc, out = lib.ufw(ctx, "apply", timeout=600)
+    try:
+        left = lib.ufw_plan(ctx)
+    except lib.WizardError as exc:
+        return msg(exc.args[0])
+    if any(port and opens(rule, port) for port, wanted in ((opened, "add"), (closed, "delete")) for rule in left[wanted]):
+        said = [line for line in out.splitlines() if "FAIL" in line] or out.strip().splitlines()[-2:]
+        return msg(phrase("repair_ufw_not_applied", "the firewall did not take everything: {out}", out=" ".join(said)[:300] or f"exit {rc}"))
+    return ""
+
+
+def install_unit(ctx: Any) -> None:
+    data, target = lib.host_path(UNIT_SOURCE).read_bytes(), lib.host_path(UNIT_PATH)
+    if target.is_file() and target.read_bytes() == data:
+        return
+    if target.exists():
+        lib.replace_file(target, data)
+    else:
+        lib.write_private(target, data, mode=0o644)
+        if os.geteuid() == 0 and not lib.SELFTEST:
+            os.chown(target, 0, 0)
+    systemctl(ctx, "daemon-reload")
+
+
+def switch_on(ctx: Any, plan: dict[str, Any], run: Run) -> None:
+    run.begin("sub_files")
+    install_unit(ctx)
+    rc, _, why = cert_call(ctx, "deploy", timeout=300)
+    if rc != 0:
+        raise Failed(phrase("sub_cert_not_laid_out", "the certificate could not be handed to the service: {why}", why=why))
+    lib.replace_file(settings.env_path(), settings.candidate(settings.read_env(), plan["changes"]))
+    lib.refresh_service_envs(ctx, create=(NAME,))
+    run.begin("sub_start")
+    systemctl(ctx, "enable", UNIT)
+    ctx.run(["systemctl", "reset-failed", UNIT], timeout=30)
+    systemctl(ctx, "restart", UNIT)
+    if why := settings.wait_listeners(ctx, [NAME]):
+        said = journal_line(ctx)
+        raise Failed(phrase("sub_not_started", "{why}. The service says: {said}", why=why, said=said) if said else why)
+    run.begin("sub_port")
+    if why := firewall(ctx, opened=plan["port"]):
+        raise Failed(why)
+
+
+def switch_off(ctx: Any, plan: dict[str, Any], run: Run) -> None:
+    run.begin("sub_env")
+    lib.replace_file(settings.env_path(), settings.candidate(settings.read_env(), plan["changes"]))
+    lib.refresh_service_envs(ctx)
+    run.begin("sub_stop")
+    if lib.host_path(UNIT_PATH).exists():
+        systemctl(ctx, "disable", "--now", UNIT)
+    run.begin("sub_port")
+    if plan["port"] and (why := firewall(ctx, closed=plan["port"])):
+        raise Failed(why)
+
+
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    on = plan["action"] == "on"
+    data = settings.read_env()
+    if settings.sha(data) != plan["sha"]:
+        ctx.event("result", text=phrase("settings_env_changed_plan", "the file .env changed since the plan: nothing was changed — start again"), verdict="failed")
+        return 1
+    active = unit_active(ctx)
+    run = Run(ctx, STEPS_ON if on else STEPS_OFF, {
+        "run": ctx.run_id, "backup": None, "deadman": True, "active": active, "enabled": unit_enabled(ctx),
+        # Did it answer before: the rollback waits for no more than there was.
+        "worked": active and set(settings.listener_ports(NAME)) <= listeners(ctx).keys(),
+        # What this run brings goes with its rollback. The certificate's files stay: other
+        # readers of vpn-bot-cert's registry may have them by then.
+        "created": [path for path in (ENV_COPY, UNIT_PATH) if not lib.host_path(path).exists()] if on else [],
+        "bot": False,
+    })
+    lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
+    run.save()
+    others = [lib.service_env_path(name) for name in lib.SERVICE_ENVS]
+    run.save(backup=str(lib.backup_paths(ctx.run_id, [settings.ENV_FILE, *others, UNIT_PATH], log=ctx.log)))
+    try:
+        (switch_on if on else switch_off)(ctx, plan, run)
+        run.begin("sub_ready")
+        run.save(bot=True)
+        seen, why = settings.restart_all(ctx, [])
+        run.save(seen=seen)
+        if why:
+            raise Failed(why)
+    except (OSError, lib.WizardError, Failed) as exc:
+        return run.fail(exc.args[0] if isinstance(exc, (lib.WizardError, Failed)) else str(exc))
+    ctx.event("result", text=phrase("repair_applied", "done; checking"), verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# verify / rollback
+# --------------------------------------------------------------------------- #
+def answers(ctx: Any) -> str:
+    """"" when the endpoint shows the bot's certificate on its public port to a strict client."""
+    if why := settings.wait_listeners(ctx, [NAME]):
+        return msg(why)
+    _, report, why = cert_call(ctx, "served", timeout=300)
+    checks = [check for check in report.get("checks") or [] if str(check.get("who", "")).split(" ")[0] == NAME]
+    if "checks" not in report or not checks:
+        return msg(phrase("sub_not_checked", "the answer of the service could not be checked: {why}", why=why if "checks" not in report else "?"))
+    bad = [str(check.get("text") or "") for check in checks if check.get("state") != "ok"]
+    return "; ".join(bad)
+
+
+def still_listens(ctx: Any, port: int) -> str:
+    who = listeners(ctx).get(port) if port else None
+    return "" if who is None else msg(phrase("sub_still_listens", "the port {port} is still in use by {who}", port=port, who=who or "?"))
+
+
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    on = plan["action"] == "on"
+    journal = settings.load_json(ctx, JOURNAL_ARTIFACT) or {}
+    run = Run(ctx, STEPS_ON if on else STEPS_OFF, journal, done=3)
+    run.begin("sub_ready")
+    if why := settings.wait_bot(ctx, journal.get("seen") or {"offset": 0, "restarts": 0, "listen": []}):
+        return run.fail(why)
+    run.begin("sub_check")
+    if why := answers(ctx) if on else still_listens(ctx, plan["port"]):
+        return run.fail(why)
+    if not lib.deadman_disarm(ctx.run_id, log=ctx.log):
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
+        return 1
+    run.end()
+    ctx.event("result", text=phrase("sub_done_on", "The subscription works at https://{host}:{port}. Users now see «All-in-One» when they create a key", host=plan["host"], port=plan["port"])
+              if on else phrase("sub_done_off", "The subscription is off. Its address is kept: switched on again, the subscriptions given out work as before"), verdict="ok")
+    return 0
+
+
+def put_back(ctx: Any, journal: dict[str, Any]) -> str:
+    """The files, the unit and the firewall as before the run; "" or what did not come back."""
+    if not journal.get("active"):
+        ctx.run(["systemctl", "stop", UNIT], timeout=120)
+    if not journal.get("enabled"):
+        ctx.run(["systemctl", "disable", UNIT], timeout=60)
+    lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+    for path in journal.get("created") or []:
+        lib.fence(lib.host_path(path))
+        lib.host_path(path).unlink(missing_ok=True)
+    ctx.run(["systemctl", "daemon-reload"], timeout=60)
+    if journal.get("enabled"):
+        ctx.run(["systemctl", "enable", UNIT], timeout=60)
+    env = lib.env_file_values(settings.env_path())
+    before = port_of(env, "SUBSCRIPTION_PUBLIC_PORT", 0) if is_on(env) else 0
+    asked = load_plan(ctx)["port"]
+    return firewall(ctx, opened=before, closed=asked if asked != before else 0)
+
+
+def step_rollback(ctx: Any) -> int:
+    journal = settings.load_json(ctx, JOURNAL_ARTIFACT)
+    if journal is None or journal.get("rolled_back"):
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
+                  verdict="ok")
+        return 0
+    why = ""
+    if journal.get("backup"):
+        try:
+            why = put_back(ctx, journal)
+        except (OSError, lib.WizardError, ValueError) as exc:
+            why = msg(phrase("settings_env_not_restored", "the previous .env could not be put back: {exc}", exc=exc))
+        names = [NAME] if journal.get("active") else []
+        if journal.get("bot"):
+            seen, late = settings.restart_all(ctx, names, back=True)
+            why = why or late or settings.wait_bot(ctx, seen)
+        elif names:
+            ctx.run(["systemctl", "restart", UNIT], timeout=120)
+        why = why or settings.wait_listeners(ctx, names if journal.get("worked") else [])
+    if journal.get("deadman") and not ctx.deadman:
+        lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["rolled_back"] = not why
+    settings.save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if why:
+        ctx.event("result", text=phrase("sub_rollback_failed", "not everything could be put back: {why}", why=why), verdict="failed")
+        return 1
+    ctx.event("result", text=phrase("drift_rolled_back", "everything is as it was before the change"), verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

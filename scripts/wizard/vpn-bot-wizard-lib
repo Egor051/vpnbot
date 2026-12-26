@@ -617,6 +617,16 @@ MODES: dict[str, Mode] = {
         params={"changes": Param("settings", ""), "base": Param("digest", "")},
         timeouts={"plan": 180, "apply": 300, "verify": 600, "rollback": 700},
     ),
+    # «🔗 All-in-One» (docs/subscription.md): the subscription endpoint switched on or off. `on`:
+    # its name, the certificate, a free port, .env through the real load_settings, the unit and
+    # its environment file, the listener, the firewall, a TLS handshake; `off`: all of it back
+    # but the port in .env (the subscriptions given out keep their address).
+    "subscription": Mode(
+        helper="vpn-bot-wizard-subscription",
+        read_only=False,
+        params={"action": Param("enum", "on", choices=("on", "off"))},
+        timeouts={"plan": 300, "apply": 900, "verify": 600, "rollback": 900},
+    ),
     # «🔧 Привести к репозиторию» (docs/drift.md): what stopped an update — the finding `code` of
     # deploy.sh's stop line, about the file `path` — brought to the version of origin/main, with a
     # backup, a check and a rollback. verify of an SSH fix waits up to ten minutes for the owner's
@@ -1425,14 +1435,16 @@ def service_env_path(name: str) -> str:
     return f"{SERVICE_ENV_DIR}/{name}.env"
 
 
-def refresh_service_envs(ctx: Ctx) -> list[str]:
+def refresh_service_envs(ctx: Ctx, *, create: Sequence[str] = ()) -> list[str]:
     """Cut the services' environment files from .env again, with the deploy's own
-    deploy/service-env.py. Only the files this host has; the names whose file changed.
+    deploy/service-env.py. Only the files this host has, and those of *create* (a service this
+    run brings: root:vpn-bot 0640, as the deploy makes them); the names whose file changed.
     Without this a unit restarted after a change of .env still starts with the old values."""
     changed: list[str] = []
     for name in SERVICE_ENVS:
         path = host_path(service_env_path(name))
-        if not path.is_file():
+        new = not path.is_file()
+        if new and name not in create:
             continue
         app = host_path(APP_DIR)
         # No log: the output carries the file's values.
@@ -1442,10 +1454,14 @@ def refresh_service_envs(ctx: Ctx) -> list[str]:
             raise WizardError(phrase("service_env_failed", "{path} could not be rebuilt from .env (exit {rc})",
                                      path=service_env_path(name), rc=rc))
         data = out.encode("utf-8", errors="surrogateescape")
-        if data != path.read_bytes():
+        if new:
+            write_private(path, data, mode=0o640)
+        elif data != path.read_bytes():
             replace_file(path, data)
-            changed.append(name)
-            ctx.log.write(f"{service_env_path(name)}: rebuilt from .env")
+        else:
+            continue
+        changed.append(name)
+        ctx.log.write(f"{service_env_path(name)}: rebuilt from .env")
     return changed
 
 
@@ -1708,6 +1724,71 @@ def restore_backup(archive: Path, log: RunLog | None = None) -> list[str]:
     if log is not None:
         log.write(f"restored from {archive}: {', '.join(restored) or 'nothing'}")
     return restored
+
+
+# --------------------------------------------------------------------------- #
+# The firewall: vpn-bot-ufw-apply computes the rules from .env, a mode asks it for its plan and
+# lets it converge (docs/host-state.md#the-firewall-ufw)
+# --------------------------------------------------------------------------- #
+UFW_HELPER = "/usr/local/sbin/vpn-bot-ufw-apply"
+UFW_SHOWN = 12
+
+
+def ufw(ctx: Ctx, *args: str, timeout: int = 300) -> tuple[int, str]:
+    return ctx.run([Path(UFW_HELPER).name if SELFTEST else UFW_HELPER, *args], timeout=timeout)
+
+
+def ufw_plan(ctx: Ctx) -> dict[str, Any]:
+    """The helper's own plan: what it adds and deletes, the policy, the listeners it does not know."""
+    rc, out = ufw(ctx, "plan")
+    found: dict[str, Any] = {"add": [], "delete": [], "policy": [], "unknown": [], "enable": False, "active": True, "pending": False}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        parts = value.split("|")
+        if key == "error":
+            raise WizardError(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=value[:200]))
+        if key == "rule" and len(parts) >= 4 and parts[0] in ("add", "delete"):
+            found[parts[0]].append(parts[3])
+        elif key == "policy" and len(parts) == 3 and parts[2] not in ("-", parts[1]):
+            found["policy"].append(f"{parts[0]}: {parts[1]} → {parts[2]}")
+        elif key == "listener" and len(parts) >= 4 and parts[0] == "FAIL":
+            found["unknown"].append(f"{parts[2]}/{parts[1]}")
+        elif key == "active":
+            found["active"] = value == "yes"
+        elif key == "deadman":
+            found["pending"] = value.startswith("PENDING")
+        elif key == "summary":
+            found["enable"] = " enable=yes" in line
+    if rc not in (0, 4) or "summary=" not in out:
+        raise WizardError(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=out.strip()[-200:]))
+    return found
+
+
+def ufw_lines(found: Mapping[str, Any]) -> list[str]:
+    """What `apply` would change, as a plan says it."""
+    lines: list[str] = []
+    if found["add"]:
+        lines.append(phrase("repair_ufw_add", "Opened: {rules}", rules="; ".join(found["add"][:UFW_SHOWN])))
+    if found["delete"]:
+        lines.append(phrase("repair_ufw_delete", "No longer open: {rules}", rules="; ".join(found["delete"][:UFW_SHOWN])))
+    if found["policy"]:
+        lines.append(phrase("repair_ufw_policy", "Default policy: {changes}", changes="; ".join(found["policy"])))
+    if found["enable"]:
+        lines.append(phrase("repair_ufw_enable", "The firewall is switched on"))
+    return lines
+
+
+def ufw_pending() -> str:
+    return phrase("repair_ufw_pending", "a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back")
+
+
+def ufw_ssh_note() -> str:
+    return phrase("repair_ufw_ssh", "The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached")
+
+
+def ufw_unknown(found: Mapping[str, Any]) -> str:
+    return phrase("repair_ufw_unknown", "Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone",
+                  ports=", ".join(found["unknown"][:UFW_SHOWN]))
 
 
 # --------------------------------------------------------------------------- #

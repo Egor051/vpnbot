@@ -4,7 +4,8 @@ A **separate process** (`python -m subscription_server`, unit
 `deploy/vpn-bot-subscription.service`) that serves `GET /sub/{token}` — the base64 subscription
 body for an all-in-one bundle: every child key of that bundle rendered as its ordinary client
 link. It is **disabled by default** (`SUBSCRIPTION_ENABLED=false`, in which case every request
-is answered with `404` and the bot shows nothing about bundles). Its only other route,
+is answered with `404` and users see nothing about bundles); a superadmin
+[switches it on from the bot](#switching-it-on-and-off-from-the-bot). Its only other route,
 [`POST /relay/ssh-probe`](#relay-ssh-probe-post-relayssh-probe), answers the relays of the
 admin panel and nobody else.
 
@@ -123,7 +124,8 @@ e.g. `🇷🇺➜` → `hy2_x7k2p_🇷🇺➜🇫🇮`). The relay label is foll
 A bundle keeps the composition it was created with: turning a protocol on or off does not change
 existing bundles by itself (one server's members are added on its page in «🖥 Серверы»,
 [servers.md](servers.md)). The superadmin brings them in
-line from the admin panel → «🧩 Протоколы и маршрутизация» → **«🔗 All-in-One»** (shown only while `SUBSCRIPTION_ENABLED=true`):
+line from the admin panel → «🧩 Протоколы и маршрутизация» → **«🔗 All-in-One»** (while the endpoint is off the section only offers
+to [switch it on](#switching-it-on-and-off-from-the-bot)):
 
 - **«🔄 Синхронизировать подписки с настройками»** — every active bundle gets the composition its
   own [template](key-templates.md) would give a new bundle right now: missing members are created
@@ -252,10 +254,11 @@ only, a throttled one a `WARNING` with the bucket.
 
 ## Bot UI
 
-Everything below appears **only while `SUBSCRIPTION_ENABLED=true`**. With the flag off the bot
-is byte-identical to what it was before the feature: no option in «Create key», no group in «My
+Everything below appears **only while `SUBSCRIPTION_ENABLED=true`**. With the flag off users see
+nothing of the feature: no option in «Create key», no group in «My
 keys», and a `bundle:*` callback that arrives anyway (replayed, or hand-typed) is refused by a
-guard before any service is reached. There is **no new button in the main menu**.
+guard before any service is reached; a superadmin sees one screen, «🔗 All-in-One», with
+[«✅ Включить подписку»](#switching-it-on-and-off-from-the-bot). There is **no new button in the main menu**.
 
 | Where | What |
 |---|---|
@@ -379,7 +382,43 @@ sudo /usr/local/sbin/acme-reload.sh --dry-run
 > If that is not `/usr/local/sbin/acme-reload.sh`, re-run the `--install-cert` command above (it
 > rewrites the stored value) — before the next renewal, not after.
 
-## Go-live (the deploy installs the unit)
+## Switching it on and off from the bot
+
+«🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🔗 All-in-One». A superadmin only. It is a run of the wizard's mode
+`subscription` ([wizard.md](wizard.md#-all-in-one-subscription), helper `vpn-bot-wizard-subscription`) in a unit of its
+own; TOTP (`wizard_subscription`) under the plan of switching on and before switching off.
+
+**«✅ Включить подписку»** starts a plan. Nothing changes until «✅ Применить», and all that is missing comes in one list:
+
+| What | Where it comes from | When it is missing |
+|---|---|---|
+| The name of the links | `HYSTERIA2_SNI`, else `HYSTERIA2_HOST`; an address is not enough | install Hysteria2 in «⚙️ Модули протоколов» |
+| The certificate | the one the bot manages ([certificate.md](certificate.md)): a good pair, not expired, for that name | «🔐 Сертификат и DNS» |
+| The public port | `SUBSCRIPTION_PUBLIC_PORT`, when nobody else listens on it; else the first free one of 2096, 2083, 2087, 2053, 8447 that no other `*_PORT` of `.env` names | — |
+| The inner port | `SUBSCRIPTION_BIND_PORT` (8445) is free | the plan names the program that has it |
+| The new `.env` | the checkout's real `load_settings` (`config/settings_check.py`) | the plan says what it refuses |
+
+A configured port that somebody else took is replaced, and the plan says so: subscriptions given out with the old port
+have to be given out again. The plan also names the memory the process takes and what else the firewall gets, because
+`vpn-bot-ufw-apply` always brings the whole set in order.
+
+«✅ Применить»: a dead-man and a backup; the unit of this version; the certificate's files (`vpn-bot-cert deploy`); `.env`
+(the flag, the port, the two TLS paths) and `/etc/vpn-bot/env/subscription.env`; the unit is enabled and started, both ports
+listen; the firewall opens the public one; the bot restarts and polls; then a strict TLS handshake on the public port
+(`vpn-bot-cert served`). Any step that fails puts back `.env`, the unit, its environment file, the firewall and the
+bot; only the copy of the certificate stays, other readers may have it by then. The relays that carry main's ports take
+this one ([failover.md](failover.md)). When the flag is on but there is no public port, the section has the same button.
+
+**«⏹ Выключить подписку»** first says what stops working and for how many subscriptions: the apps cannot update them
+(the keys they already have go on working), the bundles leave the bot's screens, the [geo files](#geo-files-get-geosecretfile)
+are not served, and a relay's new input filter is [not confirmed by itself](#relay-ssh-probe-post-relayssh-probe). Then: the flag, the unit
+stopped and disabled, the port closed, the bot restarted. The port and the TLS paths stay in `.env`, so the links given
+out work again after the next switch on.
+
+## Go-live by hand (the deploy installs the unit)
+
+The section above does all of this. The commands below are the reference, and the way for a host without the bot's
+certificate registry.
 
 `scripts/deploy.sh` installs `deploy/vpn-bot-subscription.service` and its env file
 `/etc/vpn-bot/env/subscription.env` from `MANAGED_HOST_FILES` (`gate=SUBSCRIPTION`): while
@@ -494,10 +533,10 @@ Practical consequences:
 - The delay is startup-only. It costs nothing per request: `GET /sub/{token}` is served by an
   already-warm process.
 
-Flipping `SUBSCRIPTION_ENABLED` needs a restart of **both** units — `systemctl restart
-vpn-bot-subscription vpn-bot`: each process reads `.env` at startup, the endpoint for its routes
+Flipping `SUBSCRIPTION_ENABLED` by hand needs a restart of **both** units — `systemctl restart
+vpn-bot-subscription vpn-bot` (the bot's switch does it): each process reads `.env` at startup, the endpoint for its routes
 and the bot for its UI. The flag is a **live `.env` edit, never a commit**: the repository default
-stays `false`. The unit stays active either way — with the flag off it keeps the
+stays `false`. After an edit by hand the unit stays active either way («⏹ Выключить подписку» stops it) — with the flag off it keeps the
 loopback socket and simply answers `404`, so its state does not flap with the feature flag — but
 the **public listener is not started at all while the flag is off**, since a port that could only
 ever answer `404` is attack surface with no function.

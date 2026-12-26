@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The subscription is switched on and off from the bot** (docs/subscription.md): «🔗 All-in-One» is there while it is off
+  too. «✅ Включить подписку» checks the name of the links, the certificate, a free port and the new `.env`, and shows
+  all that is missing in one list or the plan; after a confirmation (TOTP) it installs and starts the service, opens the
+  port, restarts the bot and makes a TLS handshake, and puts everything back when a step fails. «⏹ Выключить подписку» says
+  how many subscriptions stop updating, and keeps their address for the next time. Nothing changes after the deploy by itself.
+
 - **«🔧 Починить» under the self-check's report** (docs/repair.md), its daily alert and the report after a boot: a
   button for each red or yellow item that can be repaired. A failed service of the bot is started (one that is not the
   bot's only loses its mark; SSH, the network, the resolver, dbus and `even-day-reboot.service` are never started), file

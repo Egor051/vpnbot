@@ -665,6 +665,7 @@ OUT_OF_REPO_HELPERS=(
   "scripts/wizard/vpn-bot-wizard-settings|/usr/local/sbin/vpn-bot-wizard-settings|required"
   "scripts/wizard/vpn-bot-wizard-drift|/usr/local/sbin/vpn-bot-wizard-drift|required"
   "scripts/wizard/vpn-bot-wizard-repair|/usr/local/sbin/vpn-bot-wizard-repair|required"
+  "scripts/wizard/vpn-bot-wizard-subscription|/usr/local/sbin/vpn-bot-wizard-subscription|required"
   # «🌐 Смена домена» (docs/domain-change.md): the host's part of a domain change (the
   # certificate through vpn-bot-cert, REALITY serverNames, nginx's server_name, .env; the
   # bot's DNS and relays through the wizard's asks). Run by the launcher's unit like every
