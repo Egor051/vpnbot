@@ -21,7 +21,7 @@ from services.drift import ssh_question
 from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
-from bot.repair_views import left_line, repair_end, report_rows, retired_only
+from bot.repair_views import repair_end, report_left, report_rows, retired_only
 from services.settings_param import has_flag
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.display_time import DATETIME_S, when
@@ -297,7 +297,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if run.mode == "repair" and snap.report:
         # The report the repair was started from, with its item checked again.
         rest = [item for item in snap.report if item.level != "green"]
-        lines += ["", left_line([item.level for item in rest]), *([items_block(rest)] if rest else [])]
+        lines += ["", *report_left([item.level for item in rest], whole=snap.report_whole), *([items_block(rest)] if rest else [])]
     return "\n".join(lines)
 
 
@@ -431,7 +431,7 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "drift":
         rows += drift_end_rows(run)
     rows += report_rows(run, snap)
-    if retired_only(run):
+    if retired_only(run) or (run.mode == "repair" and snap is not None and not snap.report_whole):
         rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact and not stopped:

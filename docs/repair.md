@@ -61,7 +61,7 @@ managed. The journal lines reach the report without secrets.
 ## What the bot does not do
 
 - No `awg-quick up` for `out-warp`: without the routes the tunnel would take the server's own traffic, SSH with it.
-  If that is what a start came to, WARP is stopped at once.
+  If that is what a start came to, WARP is stopped at once; a tunnel the bot runs itself is switched off in the bot too.
 - It does not switch on a WARP that is off in the bot.
 - It does not repair netplan: that is a separate job ([ip-change.md](ip-change.md)).
 - It takes no commands: Telegram sends only the name of an action from the list and the name of a failed service.
@@ -76,7 +76,8 @@ The self-check writes into the event `item` what repairs it (`fix`) and, for the
 the last lines of its journal (`units`). The bot shows buttons by these fields only (`services/repair.py`) and takes
 a press only when that report offers it; the helper checks everything again on the server. The check after a repair is
 the self-check's own function. The report is put together along the chain of `origin`: the fresh items stand where
-the old ones stood. An old report without these fields is shown without buttons.
+the old ones stood. When the first report is gone (pruned, or more than 30 repairs ago), the message says so and
+offers a new self-check instead of calling the rest clean. An old report without these fields is shown without buttons.
 
-Two parts are done by the bot's own WARP managers at the helper's request ([wizard.md](wizard.md)): the restart of a
-tunnel the bot owns, and the split routes.
+Two parts are done by the bot's own WARP managers at the helper's request ([wizard.md](wizard.md)): the restart (or
+the switching off) of a tunnel the bot owns, and the split routes.

@@ -84,6 +84,9 @@ def repair_end(run: WizardRun) -> str:
     return t("repair_end_back" if kept else "repair_end_failed")
 
 
-def left_line(levels: Sequence[str]) -> str:
+def report_left(levels: Sequence[str], *, whole: bool) -> list[str]:
+    """What the report still has. Not *whole*: the self-check it began with is out of reach, so
+    nothing is said about the rest of it — and never that nothing is left."""
     red, yellow = levels.count("red"), levels.count("yellow")
-    return t("repair_report_left", red=red, yellow=yellow) if red or yellow else t("repair_report_clean")
+    left = [t("repair_report_left", red=red, yellow=yellow)] if red or yellow else [t("repair_report_clean")] if whole else []
+    return left if whole else [t("repair_report_part"), *left]

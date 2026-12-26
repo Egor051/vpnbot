@@ -2807,6 +2807,8 @@ PHRASES: dict[str, str] = {
     "svc_drift_file_big": "{path} is larger than {mib} MiB: that is not a settings file",
     # «⚠️ Что разошлось» (vpn-bot-wizard-drift)
     "svc_drift_config_link": "{path} is a link to {link}, not a file: the new configuration would replace the link",
+    # «🔧 Починить» (vpn-bot-wizard-repair)
+    "svc_repair_warp_host_held": "WARP took the server's own traffic and could not be stopped: switch it off in «📡 WARP tunnel»",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

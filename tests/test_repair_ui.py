@@ -25,7 +25,7 @@ from i18n.ru import STRINGS as RU
 from models.dto import WizardRun
 from services.repair import SCREENS, RepairService, offers
 from services.settings_param import decode
-from services.wizard import FailedUnit, Item, StatusSnapshot, WizardService, parse_status, replaced
+from services.wizard import MAX_REPAIR_CHAIN, MAX_REPORT_BYTES, FailedUnit, Item, StatusSnapshot, WizardService, parse_status, replaced
 from services.wizard_modes import REPAIR_ACTIONS
 
 XRAY = {"unit": "xray.service", "class": "managed", "why": ["exited with 1"]}
@@ -265,8 +265,32 @@ async def test_a_repair_shows_the_report_it_was_started_from_with_its_item_repla
     refused = _done("repair", id=10, params={"action": "disk", "unit": "", "origin": "9"}, state="failed", phase="plan")
     snap = await service.snapshot(10)
     assert [i.key for i in snap.report] == ["perms", "disk", "listeners"] and t("repair_end_unchanged") in final_text(refused, snap)
+    assert snap.report_whole
     path(7).unlink()
-    assert [i.key for i in (await service.snapshot(9)).report] == ["perms"], "the first report was pruned: what is left of the chain"
+    snap = await service.snapshot(9)
+    assert [i.key for i in snap.report] == ["perms"] and not snap.report_whole, "the first report was pruned"
+    text = final_text(run, snap)
+    assert t("repair_report_part") in text and t("repair_report_clean") not in text, "what it had besides is not known"
+    assert "wiz:start:selfcheck" in _callbacks(final_keyboard(run, snap=snap))
+
+
+@pytest.mark.parametrize("case", [pytest.param("long", id="a_long_chain"), pytest.param("large", id="a_large_file")])
+async def test_a_report_that_cannot_be_put_together_is_not_called_clean(tmp_path: Path, case: str) -> None:
+    """31 repairs after the self-check, or a file no report has: it is never read whole."""
+    service = WizardService.__new__(WizardService)
+    service.state_dir = tmp_path
+    steps = {"event": "steps", "steps": {"repair_do": "ok"}, "order": ["repair_do"]}
+    service.status_path(1).write_text(_text(_item("red", "disk", "disk"), outcome="succeeded"), encoding="utf-8")
+    last = 1 + (MAX_REPAIR_CHAIN + 1 if case == "long" else 1)
+    for run_id in range(2, last + 1):
+        service.status_path(run_id).write_text(
+            _text({"event": "origin", "of": run_id - 1}, steps, _item("green", "perms"), outcome="succeeded"), encoding="utf-8")
+    if case == "large":
+        with service.status_path(1).open("ab") as fh:
+            fh.truncate(MAX_REPORT_BYTES + 1)
+    snap = await service.snapshot(last)
+    assert [i.key for i in snap.report] == ["perms"] and not snap.report_whole
+    assert (await service.snapshot(last - 1)).report_whole, "one repair less still reaches it"
 
 
 def test_a_repair_that_had_nothing_to_take_back_is_not_called_rolled_back() -> None:
@@ -295,12 +319,15 @@ async def test_the_bots_own_managers_do_their_part(world: World) -> None:
         return await world.repair.asks.answer_now(run, Ask(what=what, nonce="0" * 16, step="apply", fields={}))
 
     assert await ask("warp_restart") == {"ok": True}
+    assert await ask("warp_off") == {"ok": True}
+    assert world.warp.calls.pop() == "disable"
     assert await ask("warp_split") == {"ok": True}
     world.warp.state = "off"
     assert await ask("warp_split") == {"ok": True}
     assert world.warp.calls == ["restart", "restart_routes", "disable"]
     assert (await ask("reboot"))["ok"] is False
     world.repair.warp = world.repair.split = None
+    assert not (await ask("warp_off"))["ok"]
     assert not (await ask("warp_restart"))["ok"] and not (await ask("warp_split"))["ok"]
 
 
