@@ -149,6 +149,8 @@ have leaked, revoke it at @BotFather.
 `vpn-bot-rescue.service` runs `/usr/local/sbin/vpn-bot-rescue run` with the system's `python3` and the standard
 library: no `.venv`, no database, no project code. Its memory limit is 64 MB. The unit has no tie to
 `vpn-bot.service`, does not start without a token, and is installed with the bot and by every deploy, never enabled by either.
+A deploy that changed its program restarts it where it runs; when it does not come back, that is a warning, and the
+update of the main bot stays.
 
 | Path | What it holds |
 |---|---|

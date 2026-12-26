@@ -199,6 +199,20 @@ def test_off_stops_it_and_keeps_the_address(host: SubscriptionHost) -> None:
     assert host.env_text == on and host.read("sub") == "active"
 
 
+def test_off_asks_when_the_firewall_would_change_more_than_its_port(host: SubscriptionHost) -> None:
+    """Switching off is confirmed before its plan; what that screen did not name needs a yes of its own."""
+    host.switch()
+    assert host.step("plan", "off", run=6)["outcome"] == "planned"
+    plan = host.last_of("plan", 6)
+    assert plan["ask"] is False and "sub_plan_ufw" not in json.dumps(plan)
+    host.say("ufw-more", "rule=delete|mtproto|yes|allow 8443/tcp|the module is off\npolicy=incoming|allow|deny\n")
+    assert host.step("plan", "off", run=7)["outcome"] == "planned"
+    plan = host.last_of("plan", 7)
+    assert plan["ask"] is True and plan["noop"] is False
+    assert "allow 8443/tcp" in plan["text"] and "incoming: allow" in plan["text"] and "SSH" in plan["text"]
+    assert "allow 2096" not in plan["text"], "its own port has its own line"
+
+
 def test_a_repeated_switch_changes_nothing(host: SubscriptionHost) -> None:
     host.step("plan", "off", run=6)
     assert host.last_of("plan", 6)["noop"] is True

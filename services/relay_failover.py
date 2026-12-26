@@ -84,8 +84,9 @@ SYNC_BACKOFF_SECONDS = 1800.0
 MAX_TRACKED = 64
 # «⏹ Выключить подписку» (:meth:`RelayFailoverService.subscription_leaves`): how long the relays may
 # do without its port before it is a required one again (a run that was refused; one that went on
-# restarts the bot), and how long the run waits for one pass over the relays.
-SUB_LEAVES_SECONDS = 900.0
+# restarts the bot): its plan may wait half an hour for «Применить», the run itself takes as long at
+# most. And how long the run waits for one pass over the relays.
+SUB_LEAVES_SECONDS = 3600.0
 SUB_LEAVES_WAIT = 60.0
 # What the audit calls the two sides of the switch (:meth:`RelayFailoverService.decided`).
 ON_ACTION = "relay_failover_enabled"

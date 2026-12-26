@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from test_deploy_host_state import BOTH, PHASE1, PHASE2, Lab
+from test_deploy_uninstall_markers import _run as run_deploy_functions
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY_SH = ROOT / "scripts" / "deploy.sh"
@@ -281,3 +282,19 @@ def test_the_rollback_restores_the_wrapper_and_restarts_mtproxy_again(tmp_path: 
     assert dst.read_text(encoding="utf-8") == WRAPPER_OLD
     assert [ln for ln in lab.mutating_systemctl() if ln == "systemctl restart mtproxy.service"] == [
         "systemctl restart mtproxy.service"] * 2
+
+
+@pytest.mark.parametrize(("unit", "stays"), [
+    pytest.param("vpn-bot-rescue.service", True, id="the_rescue_bot"),
+    pytest.param("xray.service", False, id="any_other"),
+])
+def test_only_the_rescue_bot_may_stay_down_after_a_deploy(tmp_path: Path, unit: str, stays: bool) -> None:
+    """It is there for when the main bot is down: no reason to take a good update back."""
+    state = tmp_path / "state"
+    state.mkdir()
+    for name, text in ((f"{unit}.load", "loaded"), (f"{unit}.state", "active")):
+        (state / name).write_text(text, encoding="utf-8")
+    done = run_deploy_functions(tmp_path, f'echo failed > "$STATE_DIR/{unit}.state"\nunit_set_regression_check\necho CHECKED\n')
+    assert unit in done.stdout.splitlines()[0]
+    assert ("CHECKED" in done.stdout) is stays and ("ROLLBACK_NOW" in done.stdout) is not stays, done.stdout
+    assert f"{unit}: was active before" in done.stdout or not stays

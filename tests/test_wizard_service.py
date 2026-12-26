@@ -752,6 +752,21 @@ async def test_a_confirmed_plan_ready_before_a_restart_goes_on_after_it(world: W
     assert "plan_ready" not in world.notifier.kinds()
 
 
+async def test_a_plan_that_does_more_than_was_confirmed_waits_after_all(world: World) -> None:
+    svc = world.service()
+    run = await svc.start(ADMIN, "subscription", {"action": "off"}, chat_id=5, message_id=7, confirmed=True)
+    world.emit(run.id, "launched", phase="plan")
+    world.emit(run.id, "plan", text="the firewall too", ask=True)
+    world.emit(run.id, "finished", phase="plan", outcome="planned")
+    world.alive(run.id, "inactive")
+    await svc.poll_once()
+    after = await svc.get(run.id)
+    assert after.phase == "plan" and after.plan_ready and "plan_ready" in world.notifier.kinds()
+    await world.service().poll_once()  # nor does a restart carry it out
+    assert (await svc.get(run.id)).phase == "plan"
+    assert (await svc.confirm(ADMIN, run.id)).phase == "execute"
+
+
 async def test_an_unconfirmed_update_still_waits_for_its_plan(world: World) -> None:
     svc = world.service()
     run = await svc.start(ADMIN, "update", chat_id=5)
