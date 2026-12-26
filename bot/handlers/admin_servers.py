@@ -28,6 +28,7 @@ from bot.guards import require_superadmin
 from bot.handlers.admin_bundles import (
     ProgressReporter,
     note_run,
+    planning,
     reconcile_issue_blocks,
     reconcile_plan_steps_text,
     reconcile_report_text,
@@ -278,13 +279,14 @@ async def server_close_plan(callback: CallbackQuery, services: Services) -> None
             await safe_callback_answer(callback, t("aio_already_running"), show_alert=True)
             return
         svc = _service(services)
-        await svc.view(actor, server_id)  # gone: said at once
-        await safe_callback_answer(callback, t("aio_planning"))
+        server = (await svc.view(actor, server_id)).server  # gone: said at once
+        await safe_callback_answer(callback)
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
     try:
-        plan = await svc.close_plan(actor, server_id, scope)
+        async with planning(callback.message, server_title_html(server)) as on_progress:
+            plan = await svc.close_plan(actor, server_id, scope, on_progress=on_progress)
         await safe_edit_message_text(
             callback.message, close_plan_text(plan), reply_markup=close_confirm_keyboard(server_id, scope))
     except Exception as exc:
@@ -339,13 +341,14 @@ async def server_add_plan(callback: CallbackQuery, services: Services) -> None:
             await safe_callback_answer(callback, t("aio_already_running"), show_alert=True)
             return
         server = (await _service(services).view(actor, server_id)).server
-        await safe_callback_answer(callback, t("aio_planning"))
+        await safe_callback_answer(callback)
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
     try:
-        summary = await services.key_bundles.reconcile_server_members(
-            server.name, ServerMembersAction.ADD, actor_user_id=actor, dry_run=True)
+        async with planning(callback.message, server_title_html(server)) as on_progress:
+            summary = await services.key_bundles.reconcile_server_members(
+                server.name, ServerMembersAction.ADD, actor_user_id=actor, dry_run=True, on_progress=on_progress)
     except Exception as exc:
         await show_callback_error(callback, exc, server_back_keyboard(server_id))
         return

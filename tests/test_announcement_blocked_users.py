@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from stage_log import StageLog
 
 import i18n
 from adapters.clock import ClockProvider
@@ -171,7 +172,9 @@ async def test_the_text_broadcast_counts_the_blocked_apart(world: tuple[Database
     _db, _repo, service = world
     bot = _Bot(flaky_failures=1)
 
-    result = await service.send_text_to_all(actor_user_id=ADMIN, bot=bot, text="maintenance")  # type: ignore[arg-type]
+    stages = StageLog()
+    result = await service.send_text_to_all(actor_user_id=ADMIN, bot=bot, text="maintenance", on_stage=stages)  # type: ignore[arg-type]
+    assert stages == [("send", number, 4) for number in range(4)]
 
     assert result.blocked_user_ids == (BLOCKER,)
     assert result.failed_user_ids == (FLAKY,) and result.failed == 1

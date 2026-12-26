@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Awaitable
 from dataclasses import asdict
 from typing import Any
 
@@ -53,6 +54,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import reading, working
 from bot.totp_gate import require_totp
 from i18n import t
 from services.dns import DnsService, RecordPlan, parse_ttl, record_name, spec_of, with_field
@@ -206,9 +208,13 @@ async def _record_screen(services: Services, state: FSMContext, notice: str | No
     return record_text(zone, record, impact, notice), record_keyboard(record, int(data.get(_PAGE) or 1))
 
 
-async def _show(callback: CallbackQuery, screen: tuple[str, InlineKeyboardMarkup]) -> None:
-    text, markup = screen
+async def _show(callback: CallbackQuery, screen: Awaitable[tuple[str, InlineKeyboardMarkup]] | tuple[str, InlineKeyboardMarkup]) -> None:
+    """*screen*, or the reading of one: Cloudflare is asked with the press answered already."""
     await safe_callback_answer(callback)
+    if not isinstance(screen, tuple):
+        async with reading(callback.message, t("dns_title")):
+            screen = await screen
+    text, markup = screen
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
@@ -233,7 +239,7 @@ async def dns_zones(callback: CallbackQuery, state: FSMContext, services: Servic
     try:
         if not await _guard(callback, services):
             return
-        await _show(callback, await _zones_screen(services, state))
+        await _show(callback, _zones_screen(services, state))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -244,7 +250,7 @@ async def dns_zones_page(callback: CallbackQuery, state: FSMContext, services: S
         if not await _guard(callback, services):
             return
         assert callback.data is not None
-        await _show(callback, await _zones_screen(services, state, _page_arg(callback.data.rsplit(":", 1)[1])))
+        await _show(callback, _zones_screen(services, state, _page_arg(callback.data.rsplit(":", 1)[1])))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -259,7 +265,7 @@ async def dns_zone(callback: CallbackQuery, state: FSMContext, services: Service
         zones = data.get(_ZONES)
         picked = zones[_index(callback.data.rsplit(":", 1)[1], zones)]  # type: ignore[index]
         await state.update_data({_ZONE: [str(picked[0]), str(picked[1])]})
-        await _show(callback, await _records_screen(services, state, 1))
+        await _show(callback, _records_screen(services, state, 1))
     except Exception as exc:
         await _show_error(callback, state, exc)
 
@@ -270,7 +276,7 @@ async def dns_records_page(callback: CallbackQuery, state: FSMContext, services:
         if not await _guard(callback, services):
             return
         assert callback.data is not None
-        await _show(callback, await _records_screen(services, state, _page_arg(callback.data.rsplit(":", 1)[1])))
+        await _show(callback, _records_screen(services, state, _page_arg(callback.data.rsplit(":", 1)[1])))
     except Exception as exc:
         await _show_error(callback, state, exc)
 
@@ -285,7 +291,7 @@ async def dns_record(callback: CallbackQuery, state: FSMContext, services: Servi
         recs = data.get(_RECS)
         rid = recs[_index(callback.data.rsplit(":", 1)[1], recs)]  # type: ignore[index]
         await state.update_data({_REC: str(rid), _ACK: None, _PENDING: None, _PLAN: None})
-        await _show(callback, await _record_screen(services, state))
+        await _show(callback, _record_screen(services, state))
     except Exception as exc:
         await _show_error(callback, state, exc)
 
@@ -296,7 +302,7 @@ async def dns_card(callback: CallbackQuery, state: FSMContext, services: Service
         if not await _guard(callback, services):
             return
         await state.update_data({_PLAN: None, _FIELD: None})
-        await _show(callback, await _record_screen(services, state))
+        await _show(callback, _record_screen(services, state))
     except Exception as exc:
         await _show_error(callback, state, exc)
 
@@ -309,9 +315,9 @@ async def dns_back(callback: CallbackQuery, state: FSMContext, services: Service
             return
         data = await _data(state)
         if not data.get(_ZONE):
-            await _show(callback, await _zones_screen(services, state))
+            await _show(callback, _zones_screen(services, state))
             return
-        await _show(callback, await _records_screen(services, state, int(data.get(_PAGE) or 1)))
+        await _show(callback, _records_screen(services, state, int(data.get(_PAGE) or 1)))
     except Exception as exc:
         await _show_error(callback, state, exc)
 
@@ -351,8 +357,9 @@ async def _change(callback: CallbackQuery, state: FSMContext, services: Services
     dns = _dns(services)
     data = await _data(state)
     zone, rid = _zone_of(data), _record_id(data)
-    record = await dns.get(zone.id, rid)
-    impact = (await dns.impact_index()).of(record.name, record.type)
+    async with reading(callback.message, t("dns_title")):
+        record = await dns.get(zone.id, rid)
+        impact = (await dns.impact_index()).of(record.name, record.type)
     if record.type not in EDITABLE_TYPES:
         raise ServiceError("тип только для чтения", key="dns_err_type_read_only", params={"type": record.type})
     if impact.owned and data.get(_ACK) != rid:
@@ -509,7 +516,9 @@ async def dns_apply(callback: CallbackQuery, state: FSMContext, services: Servic
         # (this very button) finds the plan.
         if not await require_totp(callback, state, services, action="dns_record", keep_dialog=True):
             return
-        change = await _dns(services).apply(callback.from_user.id, plan, ack_owned=ack)
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("dns_title"), t("fb_step_dns"), handled=(ServiceError,)):
+            change = await _dns(services).apply(callback.from_user.id, plan, ack_owned=ack)
         data = await _data(state)
         await state.set_state(None)
         await state.update_data({_PLAN: None, _ACK: None, _PENDING: None})

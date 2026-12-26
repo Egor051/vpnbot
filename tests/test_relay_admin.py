@@ -29,6 +29,7 @@ from urllib.parse import unquote
 
 import aiosqlite
 import pytest
+from stage_log import StageLog
 from conftest import make_relay
 from test_relay import (
     ADMIN,
@@ -614,7 +615,10 @@ async def test_delete_with_keys_goes_through_the_key_delete_path(world: _World) 
     relay_children = [k for k in estate["bundle"].keys if k.relay]
     direct_children = [k for k in estate["bundle"].keys if not k.relay]
 
-    report = await world.relays.delete(ADMIN, relay.id, with_keys=True)
+    stages = StageLog()
+    report = await world.relays.delete(ADMIN, relay.id, with_keys=True, on_stage=stages)
+    count = len(report.deleted_key_ids)
+    assert count and stages == [*(("keys", number, count) for number in range(count)), ("record", None, None)]
 
     assert report.deleted
     assert sorted(report.deleted_key_ids) == sorted(

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from stage_log import StageLog
 
 import bot.handlers.admin_modules as handlers
 from adapters.clock import ClockProvider
@@ -143,7 +144,9 @@ async def test_the_module_is_off_before_the_purge_starts(tmp_path: Path) -> None
             return await inner(actor_id, key_id)
 
         modules._key_purgers[VpnKeyType.XRAY] = purger
-        assert await modules.disable_protocol("xray", ADMIN) == (3, 0)
+        stages = StageLog()
+        assert await modules.disable_protocol("xray", ADMIN, on_stage=stages) == (3, 0)
+        assert stages == [("purge", number, 3) for number in range(3)]
         assert seen == [False] * len(key_ids)
     finally:
         await db.close()
@@ -163,7 +166,7 @@ async def test_disable_without_a_purger_changes_nothing(tmp_path: Path) -> None:
 
 
 async def test_an_error_after_the_answer_goes_into_the_message(tmp_path: Path) -> None:
-    """The callback is answered («⏳ …») before the work: a second answer would be dropped as
+    """The callback is answered before the work: a second answer would be dropped as
     stale and the error lost — it is written into the message instead (Z05-011)."""
     from bot.handlers.common import service_error_text
 
@@ -172,7 +175,7 @@ async def test_an_error_after_the_answer_goes_into_the_message(tmp_path: Path) -
         services.modules._key_purgers.clear()
         callback = _Callback("admin:module:disable:xray:exec")
         await handlers.admin_module_disable_exec(callback, services)  # type: ignore[arg-type]
-        assert callback.answers == [(t("module_disabling"), None)], "answered once"
+        assert callback.answers == [("", None)], "answered once"
         assert callback.message.sent, "the error is in the message"
         text, markup = callback.message.sent[-1]
         assert text == service_error_text(InvalidOperation(
@@ -185,7 +188,7 @@ async def test_an_error_after_the_answer_goes_into_the_message(tmp_path: Path) -
         services.modules.enable_protocol = boom
         callback = _Callback("admin:module:enable:xray:exec")
         await handlers.admin_module_enable_exec(callback, services)  # type: ignore[arg-type]
-        assert callback.answers == [(t("module_enabling"), None)]
+        assert callback.answers == [("", None)]
         assert callback.message.last_text == t("internal_error")
     finally:
         await db.close()

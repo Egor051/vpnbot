@@ -279,7 +279,9 @@ via `systemd-run`) — needrestart may restart the bot or the agent's connection
   `user@`, getty, its own unit or the bot's long operations; `vpn-bot.service` last. The ones not
   restarted wait for a reboot (said in the report);
 - the output streams into `/var/lib/vpn-pkg-update/run.log` (at most 8 MiB; the last lines in
-  `run.json`, which the bot shows as progress).
+  `run.json`). Its steps (`repair`, `preflight`, `update`, `upgrade`, `restart`, `after`, `recheck`) and the
+  count of packages are shown in the [one progress view](wizard.md#progress-one-view) — on main, on a relay,
+  and for several relays in one message; an agent older than these fields is shown the same way, as the one step «Upgrading the packages».
 
 `vpn-pkg-update` answers in English and puts a code with its arguments beside every text (`msg` / `args`,
 [docs/relay.md](relay.md#the-agent-vpn-relay-agent)); the bot shows the phrase in its own language, and

@@ -15,6 +15,7 @@ from bot.handlers.common import answer_callback_error, main_menu_markup, profile
 from bot.keyboards.proxy import proxy_back_keyboard, proxy_confirm_keyboard, proxy_menu_keyboard
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
+from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
 from models.enums import ProxyAccessType
@@ -145,15 +146,16 @@ async def proxy_confirm(callback: CallbackQuery, state: FSMContext, services: Se
             # throttled retry keeps the same valid nonce.
             rate_limiter.check(callback.from_user.id, "proxy_issue", 10)
             await state.clear()
-            await safe_callback_answer(callback, t("executing_proxy"))
+            await safe_callback_answer(callback)
             profile = profile_from_tg(callback.from_user)
-            if access_type == ProxyAccessType.SOCKS5.value:
-                await services.socks5.issue_socks5_proxy(callback.from_user.id, profile)
-            elif access_type == ProxyAccessType.MTPROTO.value:
-                await services.mtproto.issue_mtproto_proxy(callback.from_user.id, profile)
-            else:
-                await safe_edit_message_text(callback.message, t("proxy_unknown_type"), reply_markup=proxy_back_keyboard())
-                return
+            async with working(callback.message, t("proxy_run_title"), t("proxy_step_create")) as view:
+                if access_type == ProxyAccessType.SOCKS5.value:
+                    await services.socks5.issue_socks5_proxy(callback.from_user.id, profile)
+                elif access_type == ProxyAccessType.MTPROTO.value:
+                    await services.mtproto.issue_mtproto_proxy(callback.from_user.id, profile)
+                else:
+                    await view.result(t("proxy_unknown_type"), proxy_back_keyboard())
+                    return
 
             text, markup = await _proxy_menu_view(services, callback.from_user.id)
             await safe_edit_message_text(callback.message, text, reply_markup=markup)

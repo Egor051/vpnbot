@@ -57,6 +57,10 @@ class DecisionCard:
         """bot/progress.py's edit. A card deleted meanwhile is replaced by a new message."""
         return await self._screen.edit(None, text, reply_markup=reply_markup)
 
+    async def frame(self, text: str, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+        """bot/progress.py's frame: the card in place, also behind the code prompt."""
+        return await self._screen.frame(text, reply_markup)
+
     async def outdated(self) -> None:
         """Nothing waits for this decision any more: its buttons go, «✅ Ок» is left under the card."""
         await self.drop_prompt()

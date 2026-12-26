@@ -18,6 +18,7 @@ from bot.keyboards.admin_modules import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
+from bot.progress import working
 from bot.totp_gate import require_totp
 from bot.uninstall_texts import uninstall_plan_text, uninstall_report_text
 from bot.wizard_views import mode_title, run_view
@@ -165,10 +166,12 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
-    await safe_callback_answer(callback, t("module_disabling"))
+    await safe_callback_answer(callback)
     try:
         label = PROTOCOL_DISPLAY.get(name, name)
-        deleted, failed = await services.modules.disable_protocol(name, callback.from_user.id)
+        async with working(callback.message, t("module_disable_title", label=label), [("purge", t("module_step_purge"))],
+                           handled=(Exception,)) as view:
+            deleted, failed = await services.modules.disable_protocol(name, callback.from_user.id, on_stage=view.stage)
         modules = await services.modules.get_all()
         text = t("module_disabled_ok", label=label, deleted=deleted)
         if failed > 0:
@@ -184,7 +187,7 @@ async def admin_module_disable_exec(callback: CallbackQuery, services: Services,
 
 
 async def _failed_after_answer(callback: CallbackQuery, services: Services, exc: Exception, name: str, verb: str) -> None:
-    """The callback was answered already («⏳ …»): a second answer would be dropped as
+    """The callback was answered already: a second answer would be dropped as
     stale and the error lost — it goes into the message, under the panel's buttons."""
     if isinstance(exc, ServiceError):
         text = service_error_text(exc)
@@ -273,10 +276,12 @@ async def admin_module_enable_exec(callback: CallbackQuery, services: Services, 
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
-    await safe_callback_answer(callback, t("module_enabling"))
+    await safe_callback_answer(callback)
     try:
         label = PROTOCOL_DISPLAY.get(name, name)
-        firewall = await services.modules.enable_protocol(name, callback.from_user.id)
+        async with working(callback.message, t("module_enable_title", label=label), t("module_step_enable"),
+                           handled=(Exception,)):
+            firewall = await services.modules.enable_protocol(name, callback.from_user.id)
         modules = await services.modules.get_all()
         text = t("module_enabled_ok", label=label)
         if firewall is not None:
@@ -313,6 +318,10 @@ async def admin_module_env_off(callback: CallbackQuery, services: Services) -> N
 
 
 # ── Removal from the server (protocol uninstall) ─────────────────────────────────
+def _uninstall_title(name: str) -> str:
+    return t("module_uninstall_plan_title", label=PROTOCOL_DISPLAY.get(name, name))
+
+
 def _plan_markup(name: str, plan: UninstallPlan) -> InlineKeyboardMarkup:
     applicable = not plan.nothing_to_do and not plan.blocking
     return module_uninstall_plan_keyboard(name, plan.sha_prefix if applicable else None)
@@ -323,7 +332,7 @@ async def admin_module_uninstall_plan(callback: CallbackQuery, services: Service
     """Show the helper's plan for removing the protocol from the server."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("module_uninstall_planning"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     try:
@@ -332,7 +341,8 @@ async def admin_module_uninstall_plan(callback: CallbackQuery, services: Service
         uninstall = _uninstall(services)
         if name not in PROTOCOL_NAMES or uninstall is None:
             return
-        plan = await uninstall.plan(name, callback.from_user.id)
+        async with working(callback.message, _uninstall_title(name), t("module_step_plan")):
+            plan = await uninstall.plan(name, callback.from_user.id)
         await safe_edit_message_text(
             callback.message, uninstall_plan_text(plan), reply_markup=_plan_markup(name, plan)
         )
@@ -346,7 +356,7 @@ async def admin_module_uninstall_exec(callback: CallbackQuery, services: Service
 
     The callback is answered at once — the removal takes minutes and a late answer
     is rejected by Telegram — so every outcome, failures included, is written into
-    the message itself rather than an alert.
+    the message itself rather than an alert. The stages run in it meanwhile.
     """
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
@@ -371,10 +381,11 @@ async def admin_module_uninstall_exec(callback: CallbackQuery, services: Service
     if sha is None:
         await safe_callback_answer(callback, t("module_uninstall_plan_expired"), show_alert=True)
         return
-    await safe_callback_answer(callback, t("module_uninstall_running"))
-    await safe_edit_message_text(callback.message, t("module_uninstall_running"))
+    await safe_callback_answer(callback)
+    steps = [("check", t("module_step_check")), ("purge", t("module_step_purge")), ("remove", t("module_step_remove"))]
     try:
-        report = await uninstall.apply(name, sha, callback.from_user.id)
+        async with working(callback.message, _uninstall_title(name), steps, handled=(Exception,)) as view:
+            report = await uninstall.apply(name, sha, callback.from_user.id, on_stage=view.stage)
     except PlanChangedError as exc:
         await safe_edit_message_text(
             callback.message,

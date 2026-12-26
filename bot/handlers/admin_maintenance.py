@@ -24,6 +24,7 @@ from bot.keyboards.admin import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import ProgressMessage, working
 from bot.totp_gate import require_totp, still_elevated
 from utils.display_time import when
 from i18n import t
@@ -111,11 +112,9 @@ async def admin_maintenance_enable_message(message: Message, state: FSMContext, 
         if not await still_elevated(services, message.from_user.id):
             await message.answer(t("relay_reauth"), reply_markup=maintenance_panel_keyboard(services.maintenance.is_enabled()))
             return
-        await _enable_and_broadcast(message.from_user.id, message.text, services, bot)
-        await message.answer(
-            _panel_text(services),
-            reply_markup=maintenance_panel_keyboard(True),
-        )
+        async with working(message, t("maintenance_panel_title"), _steps(on=True), reply=True) as view:
+            await _enable_and_broadcast(message.from_user.id, message.text, services, bot, view)
+        await view.result(_panel_text(services), maintenance_panel_keyboard(True))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -126,14 +125,15 @@ async def admin_maintenance_enable_default(callback: CallbackQuery, state: FSMCo
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     await state.clear()
-    await safe_callback_answer(callback, t("maintenance_enabling"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="maintenance"):
             return
-        await _enable_and_broadcast(callback.from_user.id, None, services, bot)
+        async with working(callback.message, t("maintenance_panel_title"), _steps(on=True)) as view:
+            await _enable_and_broadcast(callback.from_user.id, None, services, bot, view)
         await safe_edit_message_text(
             callback.message,
             _panel_text(services),
@@ -173,19 +173,21 @@ async def admin_maintenance_disable(callback: CallbackQuery, state: FSMContext, 
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
     await state.clear()
-    await safe_callback_answer(callback, t("maintenance_disabling"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="maintenance"):
             return
-        await services.maintenance.disable(callback.from_user.id)
-        result = await services.announcements.send_text_to_all(
-            actor_user_id=callback.from_user.id,
-            bot=bot,
-            text=t("maintenance_broadcast_off"),
-        )
+        async with working(callback.message, t("maintenance_panel_title"), _steps(on=False)) as view:
+            await services.maintenance.disable(callback.from_user.id)
+            result = await services.announcements.send_text_to_all(
+                actor_user_id=callback.from_user.id,
+                bot=bot,
+                text=t("maintenance_broadcast_off"),
+                on_stage=view.stage,
+            )
         await safe_edit_message_text(
             callback.message,
             _panel_text(services) + "\n\n" + t("maintenance_disabled_ok", count=result.success),
@@ -195,11 +197,16 @@ async def admin_maintenance_disable(callback: CallbackQuery, state: FSMContext, 
         await answer_callback_error(callback, exc)
 
 
-async def _enable_and_broadcast(actor_id: int, message: str | None, services: Services, bot: Bot) -> None:
+def _steps(*, on: bool) -> list[tuple[str, str]]:
+    return [("mode", t("maintenance_step_on" if on else "maintenance_step_off")), ("send", t("maintenance_step_send"))]
+
+
+async def _enable_and_broadcast(actor_id: int, message: str | None, services: Services, bot: Bot, view: ProgressMessage) -> None:
     """Enable maintenance, then push the on-banner to all users (best-effort)."""
     await services.maintenance.enable(actor_id, message)
     await services.announcements.send_text_to_all(
         actor_user_id=actor_id,
         bot=bot,
         text=t("maintenance_broadcast_on", banner=services.maintenance.banner_text()),
+        on_stage=view.stage,
     )

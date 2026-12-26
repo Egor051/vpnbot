@@ -16,11 +16,12 @@ name (services/ip_change.py). Every change of the host is a run of the wizard's
 
 from __future__ import annotations
 
-import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from typing import cast
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -44,21 +45,23 @@ from bot.ipchange_views import (
     screen_text,
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.notice_run import notify_in_background
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working, reading
 from bot.totp_gate import require_totp, still_elevated
-from bot.wizard_views import mode_title, run_view
+from bot.wizard_start import run_title, start_run
+from bot.wizard_views import mode_title
 from i18n import t
+from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
-from services.ip_change import IpChangeService, LinksCandidate, LinksOverview, NoticeResult
-from services.notices import with_ok
+from services.ip_change import IpChangeService, LinksCandidate, LinksOverview
 from services.wizard import WizardService
 from services.wizard_modes import ipv4_ok
 from utils.formatting import code, h
+from utils.stages import OnStage
 
 router = Router()
 logger = logging.getLogger(__name__)
-# The notices being sent (a reference keeps the task alive until it is done).
-_SENDING: set[asyncio.Task[None]] = set()
 
 
 def _service(services: Services) -> IpChangeService:
@@ -105,25 +108,28 @@ async def ipchange_menu(callback: CallbackQuery, state: FSMContext, services: Se
             return
         assert callback.from_user is not None
         await state.clear()
-        text, markup = await ipchange_view(services, callback.from_user.id)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("ipchange")):
+            text, markup = await ipchange_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _start(message: Message, actor: int, services: Services, new: str) -> None:
-    """The run's plan on *message* (the caller checked TOTP and that nothing runs)."""
-    wizard = _wizard(services)
-    async with wizard.exclusive():
-        busy = await wizard.active()
-        if busy is not None:
-            await safe_edit_message_text(message, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
-                                         reply_markup=cancel_keyboard())
-            return
-        run = await _service(services).start(actor, new, chat_id=message.chat.id, message_id=message.message_id)
-        text, markup = run_view(run, await wizard.snapshot(run.id))
-        await safe_edit_message_text(message, text, reply_markup=markup)
+async def _start(message: Message, actor: int, services: Services, new: str, *, reply: bool = False) -> None:
+    """The run's plan on *message*, or under it (*reply*: the address typed). The caller checked TOTP
+    and that nothing runs."""
+
+    async def start(chat: int, message_id: int | None) -> WizardRun:
+        return await _service(services).start(actor, new, chat_id=chat, message_id=message_id)
+
+    async with working(message, run_title("ipchange"), t("wizard_step_launch"), reply=reply) as view:
+        try:
+            await start_run(view, _wizard(services), start, cancel_keyboard())
+        except InvalidOperation as exc:
+            if not reply:
+                raise
+            await view.result(h(service_error_text(exc)), cancel_keyboard())
 
 
 @router.callback_query(F.data.regexp(r"^ipc:plan:[0-9.]{7,15}$"))
@@ -181,11 +187,7 @@ async def ipchange_new_input(message: Message, state: FSMContext, services: Serv
             await message.answer(t("ipc_err_bad_ipv4", value=h(value[:40])), reply_markup=cancel_keyboard())
             return
         await state.clear()
-        holder = await message.answer(t("ipc_starting", new=code(value)))
-        try:
-            await _start(holder, message.from_user.id, services, value)
-        except InvalidOperation as exc:
-            await safe_edit_message_text(holder, h(service_error_text(exc)), reply_markup=cancel_keyboard())
+        await _start(message, message.from_user.id, services, value, reply=True)
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -255,28 +257,17 @@ async def ipchange_links_pick(callback: CallbackQuery, services: Services) -> No
         await answer_callback_error(callback, exc)
 
 
-def _send_in_background(bot: Bot, chat_id: int, service: IpChangeService, actor: int, spec: dict[str, object] | None) -> None:
-    async def run() -> None:
-        try:
-            result: NoticeResult = await service.send_notice(actor, spec)
-            await bot.send_message(chat_id, t("ipc_notice_sent", owners=result.owners, keys=result.keys, sent=result.sent,
-                                              failed=result.failed), reply_markup=with_ok())
-        except Exception as exc:
-            logger.warning("IP notice failed (%s: %s)", type(exc).__name__, exc)
-            try:
-                # A refusal in its own words; never raised out of the task (the admin may be
-                # unreachable too).
-                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))), reply_markup=with_ok())
-            except Exception as again:
-                logger.warning("IP notice failure not reported (%s)", type(again).__name__)
+def _sender(service: IpChangeService, actor: int, spec: dict[str, object] | None) -> Callable[[OnStage], Awaitable[str]]:
+    """The broadcast of *spec* (None: the pending one), for bot/notice_run.py."""
 
-    task = asyncio.create_task(run())
-    _SENDING.add(task)
-    task.add_done_callback(_SENDING.discard)
+    async def send(on_stage: OnStage) -> str:
+        return t("ipc_notice_sent", **asdict(await service.send_notice(actor, spec, on_stage=on_stage)))
+
+    return send
 
 
 @router.callback_query(F.data.regexp(r"^ipc:lkgo:[0-9a-f]{10}$"))
-async def ipchange_links_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def ipchange_links_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The switch (TOTP): direct links on the name, then «обновите ключ» to the owners of
     standalone direct keys — at once, in the background."""
     try:
@@ -298,7 +289,7 @@ async def ipchange_links_go(callback: CallbackQuery, state: FSMContext, services
             return
         count = len(spec.get("key_ids") or [])
         if count:
-            _send_in_background(bot, callback.message.chat.id, service, actor, spec)
+            notify_in_background(callback.message, _sender(service, actor, spec))
         text, markup = await links_view(services, actor, t("ipc_links_switched", host=code(candidate.name), keys=count))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
@@ -358,7 +349,7 @@ async def ipchange_notify(callback: CallbackQuery, services: Services) -> None:
 
 
 @router.callback_query(F.data == "ipc:notify:go")
-async def ipchange_notify_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def ipchange_notify_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -369,7 +360,7 @@ async def ipchange_notify_go(callback: CallbackQuery, state: FSMContext, service
         if await service.pending_notice(callback.from_user.id) is None:
             await safe_callback_answer(callback, t("ipc_notice_none"), show_alert=True)
             return
-        _send_in_background(bot, callback.message.chat.id, service, callback.from_user.id, None)
+        notify_in_background(callback.message, _sender(service, callback.from_user.id, None))
         text, markup = await ipchange_view(services, callback.from_user.id, t("ipc_notice_sending"))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
