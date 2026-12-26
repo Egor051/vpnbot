@@ -779,6 +779,29 @@ async def test_the_backup_address_is_offered_and_never_added_by_the_bot(bot: Bot
     assert not bot.config.backup and not await world.repo.get_setting(META_SUB_BACKUP_HOST)
 
 
+async def test_the_offer_comes_when_both_halves_start_together(bot: Bot) -> None:
+    """The usual server: the names were set long ago, so the first start is a whole one."""
+    await bot.names()
+    await bot.world.add("he2", HE2, "external")
+    await bot.world.add("ru1", RU1, "internal")
+    await bot.quiet()
+    [(text, buttons)] = bot.said
+    assert bot.on == (True, True) and text.startswith(t("ft_auto_on"))
+    assert t("ft_auto_backup_offer", host=f"<code>ru1.{ZONE}</code>") in text and buttons == OFFER and not bot.config.backup
+
+
+async def test_the_offer_comes_with_a_relay_in_russia_after_the_names(bot: Bot) -> None:
+    await bot.names()
+    await bot.world.add("he2", HE2, "external")
+    await bot.quiet()
+    [(_, buttons)] = bot.said
+    assert bot.on[1] and buttons == ["admin:ft"], "no relay could serve it yet"
+    bot.said.clear()
+    await bot.world.add("ru1", RU1, "internal")
+    await bot.quiet()
+    assert [buttons for _, buttons in bot.said] == [OFFER]
+
+
 async def test_the_offer_says_that_the_certificate_does_not_cover_it(bot: Bot) -> None:
     bot.world.coverage.san = [ZONE]
     await bot.world.add("he2", HE2, "external")

@@ -319,7 +319,8 @@ class FailoverStart:
         if failed:
             self._back_off()
         # Offered once, with the first relay in Russia that works.
-        offer = on[0] and not (before.told or on[1:])[0] and plan.adds_backup is not None
+        known = before.told is not None and before.told[0]
+        offer = on[0] and not known and plan.adds_backup is not None
         told = on if before.told is None else (on[0] or before.told[0], on[1] or before.told[1])
         await self._edit(owed=False, told=told, why=_added(before.why, why) if failed else (),
                          unsent=(*before.unsent, (await self._report(plan, on, outcomes, offer=offer), offer)) if news else before.unsent)
