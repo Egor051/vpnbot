@@ -56,9 +56,11 @@ A relay only tells: it cannot switch the server on. The hoster's panel does.
 | What | Why not the bot |
 |---|---|
 | The very first install of the main server: [`scripts/install.sh`](install.md) | there is no bot yet |
+| The first install of AmneziaWG and MTProto | the bot has no installer for them: it has one for Xray, Hysteria2 and SOCKS5. AmneziaWG and MTProto that the bot removed come back with «↩️ Вернуть» |
 | A server without a network or SSH: the console in the hoster's panel | nobody reaches such a server, neither the bot nor the rescue bot |
 | The TOTP reset: `vpn-bot-totp-reset` ([wizard.md](wizard.md#totp)) | TOTP protects against whoever got hold of your Telegram. A reset button in Telegram would undo that |
 | The secrets of `.env`: the bot's token, the MTProto secret | the bot neither shows nor takes secrets in «⚙️ Параметры». What it changes itself (REALITY's key and others) is in «🚨 Компрометация» |
+| Settings somebody else made: a second REALITY inbound with a key of its own, a site outside `/etc/nginx`, a DNS zone the bot has no access to | only their author knows what is right in them. The bot names the file and the line |
 | The line for the console when a relay is added | the spare way: when the server lets the bot in neither by password nor by key |
 | A server where the bot does not run as root (`deploy/vpn-bot.nonroot.example.service`) | some actions are closed there on purpose, the administrator does them |
 
