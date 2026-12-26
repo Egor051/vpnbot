@@ -339,9 +339,9 @@ class FleetService:
             logger.info("The commit of main is not known: %s", exc)
             return ""
 
-    async def _ahead(self, base: str) -> int | None:
+    async def _ahead(self, base: str, *, fresh: bool = False) -> int | None:
         try:
-            return await self.releases.ahead(base)
+            return await self.releases.ahead(base, fresh=fresh)
         except GithubError as exc:
             logger.info("main was not compared with %s: %s", base[:12], exc)
             return None
@@ -350,7 +350,10 @@ class FleetService:
         """The servers *ids* (None: all): now → then; one that is there already is left out."""
         await self.users.require_superadmin(actor)
         release = await self.latest(fresh=fresh)
-        after = await self._ahead(release.tag)
+        # The commit first: when main moves right after it, what follows sees the newer one and the run
+        # stops before its first server. The other way round the main server would pass for up to date.
+        head = await self._head(fresh=fresh)
+        after = await self._ahead(release.tag, fresh=fresh)
         try:
             commit = (await asyncio.to_thread(checkout_of, self.root))[2]
         except ServiceError:
@@ -360,11 +363,11 @@ class FleetService:
             if ids is not None and server.id not in ids:
                 continue
             server.then = f"{release.tag}+{after}" if server.main and after else release.tag
-            there = await self._ahead(commit) == 0 if server.main and commit else version_of(server.now) == version_of(release.tag)
+            there = await self._ahead(commit, fresh=fresh) == 0 if server.main and commit else version_of(server.now) == version_of(release.tag)
             if there and (server.main or "-" not in server.now):
                 server.state = NOOP
             rows.append(server)
-        return Plan(release.tag, tuple(rows), after, await self._head(fresh=fresh))
+        return Plan(release.tag, tuple(rows), after, head)
 
     # ---------------------------------------------------------------- «Выбрать серверы»
     def picked(self, actor: int) -> frozenset[int]:

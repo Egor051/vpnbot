@@ -1344,6 +1344,12 @@ async def test_bot_startup_creates_nothing_from_env_and_warns_once(
             for observer in (dp.message, dp.callback_query):
                 assert any(isinstance(m, InputPromptMiddleware) for m in observer.middleware)
             assert any(isinstance(m, ShownMessagesMiddleware) for m in bot.session.middleware)
+            # Another superadmin reaches the rescue bot and the relays that watch this server.
+            told: list[str] = []
+            monkeypatch.setattr(services.rescue, "poke", lambda: told.append("rescue"))
+            monkeypatch.setattr(services.main_watch, "poke", lambda: told.append("watch"))
+            services.settings.admin_ids.changed()
+            assert told == ["rescue", "watch"]
         finally:
             await bot.session.close()
             await db.close()
