@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
@@ -70,6 +71,7 @@ from bot.messages import cap_telegram_html, safe_callback_answer, safe_edit_mess
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, running_step, steps_of, working
 from bot.schedule_views import conflict_line
+from bot.relay_access_views import access_text, pairing_access_keyboard, relay_access_keyboard, way_text
 from bot.stored_message import StoredMessage
 from bot.resilience import relays_list_line
 from bot.relays import (
@@ -88,6 +90,7 @@ from models.dto import Relay, RelayPairing
 from services.deploy_result import DEPLOY_STEPS, deploy_warnings_from
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.fleet import DETAIL_MAX, RelayEnd, Tell
+from services.relay_access import AccessReport
 from services.relay_health import LEVEL_ICONS
 from services.relay_operator_keys import parse_operator_key, refusal_reason
 from services.relay_pairing import format_ports
@@ -119,6 +122,7 @@ from services.relays import (
     agent_release,
     agent_uninstalled,
     host_is_ipv4,
+    parse_address,
     parse_relay_host,
 )
 from utils.display_time import TIME, when
@@ -472,6 +476,31 @@ async def relay_check_now(callback: CallbackQuery, services: Services) -> None:
             reason=reason(probe) if reason is not None else "",
         )
         await _show_card(callback, services, relay_id, notice)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(_RELAY_ACTION + r":access$"))
+async def relay_access_check(callback: CallbackQuery, services: Services) -> None:
+    """«🔎 Проверить доступ»: which own server reaches the relay's SSH, all of them asked."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        try:
+            relay = await services.relays.get(callback.from_user.id, _relay_id(callback.data))
+        except NotFound:
+            await _relay_gone(callback, services)
+            return
+        if relay.agent is None or services.relay_access is None:
+            await _refuse_on_card(callback, services, relay.id, t("relay_agent_not_managed"))
+            return
+        await safe_callback_answer(callback)
+        stages = [(key, t(f"relay_work_{key}")) for key in ("main", "relays")]
+        async with working(callback.message, _title(relay), stages) as view:
+            report = await services.relay_access.who_reaches(callback.from_user.id, relay.agent.ssh_host, relay.agent.ssh_port,
+                                                             relay_id=relay.id, everybody=True, on_stage=view.stage)
+        await _edit(callback, access_text(report, relay=relay), relay_access_keyboard(report, relay))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -2402,17 +2431,94 @@ async def relay_connect_address(message: Message, state: FSMContext, services: S
         if not await still_elevated(services, message.from_user.id):
             await _reauth(message, state)
             return
-        async with working(message, t("relay_connect_title"), t("relay_work_host_key"), reply=True) as view:
-            try:
-                probe = await services.relays.probe_host_key(message.from_user.id, pairing_id, message.text or "")
-            except ServiceError as exc:
-                await view.result(t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id))
-                return
+        await _reach_new_relay(message, state, services, message.from_user.id, pairing_id, message.text or "", reply=True)
+    except Exception as exc:
+        await answer_message_error(message, exc)
+
+
+async def _reach_new_relay(
+    message: Message, state: FSMContext, services: Services, actor: int, pairing_id: int, address: str, *, reply: bool,
+) -> None:
+    """Which own server reaches *address* (services/relay_access.py), then the relay's host key
+    that way. *reply*: the admin typed it — the answer is a message of its own."""
+    stages = [(key, t(f"relay_work_{key}")) for key in ("main", "relays", "host_key")]
+    report: AccessReport | None = None
+    async with working(message, t("relay_connect_title"), stages, reply=reply) as view:
+        try:
+            host, port = parse_address(address)
+            await services.relays.show(actor, pairing_id)   # still pending?
+            if services.relay_access is not None:
+                report = await services.relay_access.who_reaches(actor, host, port, on_stage=view.stage)
+                if report.way is None:
+                    await state.update_data(relay_pairing=pairing_id, relay_address=address)
+                    await view.result(access_text(report), pairing_access_keyboard(report, pairing_id))
+                    return
+            view.stage("host_key")
+            probe = await services.relays.probe_host_key(actor, pairing_id, address, through=report.way if report is not None else None)
+        except ServiceError as exc:
+            await view.result(t("relay_connect_failed", error=h(service_error_text(exc))), pairing_retry_keyboard(pairing_id))
+            return
         await state.clear()
-        await view.result(
-            t("relay_host_key_check", ssh=code(f"{probe.ssh_host}:{probe.ssh_port}"), fingerprint=code(probe.fingerprint)),
-            host_key_keyboard(pairing_id, probe.tag),
-        )
+        text = t("relay_host_key_check", ssh=code(f"{probe.ssh_host}:{probe.ssh_port}"), fingerprint=code(probe.fingerprint))
+        await view.result(f"{way_text(report)}\n\n{text}" if report is not None else text, host_key_keyboard(pairing_id, probe.tag))
+
+
+@router.callback_query(F.data.regexp(r"^admin:rpair:\d+:(?:again|port:\d{1,5})$"))
+async def relay_connect_again(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«🔁 Повторить» and «Порт N» under «nobody reaches it»: the same address once more. After a
+    restart of the bot the address is gone: it is asked for again."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        parts = callback.data.split(":")
+        pairing_id, data = int(parts[2]), await state.get_data()
+        address = str(data.get("relay_address") or "")
+        if not address or data.get("relay_pairing") != pairing_id or not await still_elevated(services, callback.from_user.id):
+            await _start_connect(callback, state, services, pairing_id)
+            return
+        if len(parts) > 4:
+            address = f"{parse_address(address)[0]}:{parts[4]}"
+        await safe_callback_answer(callback)
+        await _reach_new_relay(_message(callback), state, services, callback.from_user.id, pairing_id, address, reply=False)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^admin:rpair:\d+:port$"))
+async def relay_connect_port(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«🔢 Другой порт»: the address stays, the port is typed."""
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.from_user is not None and callback.data is not None
+        pairing_id, data = _pairing_id(callback.data), await state.get_data()
+        if not data.get("relay_address") or data.get("relay_pairing") != pairing_id or not await still_elevated(services, callback.from_user.id):
+            await _start_connect(callback, state, services, pairing_id)
+            return
+        await state.set_state(AdminRelayStates.pair_port)
+        await safe_callback_answer(callback)
+        await _message(callback).answer(t("relay_ask_port"), reply_markup=relay_cancel_keyboard("admin:relays"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.message(AdminRelayStates.pair_port)
+async def relay_connect_port_typed(message: Message, state: FSMContext, services: Services) -> None:
+    try:
+        if not await _guard_message(message, services):
+            return
+        assert message.from_user is not None
+        if not await still_elevated(services, message.from_user.id):
+            await _reauth(message, state)
+            return
+        data, typed = await state.get_data(), (message.text or "").strip()
+        if not re.fullmatch(r"[0-9]{1,5}", typed) or not 1 <= int(typed) <= 65535:
+            await message.answer(t("relay_ssh_port_bad", value=h(typed[:20])), reply_markup=relay_cancel_keyboard("admin:relays"))
+            return
+        address = f"{parse_address(str(data.get('relay_address') or ''))[0]}:{int(typed)}"
+        await state.set_state(AdminRelayStates.pair_address)
+        await _reach_new_relay(message, state, services, message.from_user.id, int(data.get("relay_pairing") or 0), address, reply=True)
     except Exception as exc:
         await answer_message_error(message, exc)
 

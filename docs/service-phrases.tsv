@@ -46,6 +46,7 @@ scripts/vpn-relay-agent:1640	main_watch_refused	Карточка relay, «Обн
 scripts/vpn-relay-agent:1642	main_watch_failed	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the watch over the main server was not set up (exit {rc})	слежение за основным сервером не настроено (код {rc})
 scripts/vpn-relay-agent:1652	main_watch_not_off	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the watch over the main server was not switched off (exit {rc})	слежение за основным сервером не выключено (код {rc})
 scripts/vpn-relay-agent:1662	probe	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	probe: {error}	проверка пути: {error}
+scripts/vpn-relay-agent:1701	tcp_not_public_ipv4	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	{item} is not a public IPv4 address	{item} — не публичный IPv4-адрес
 scripts/vpn-relay-agent:1708	vpn_relay_apply_apply_exit_relay	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=off — .env put back ({restored}): {out}	входной фильтр не выключился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1723	vpn_relay_apply_apply_exit_relay_2	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	vpn-relay-apply apply exit {returncode} with RELAY_INPUT_FILTER=on — the live .env applied again ({restored}): {out}	входной фильтр не включился (код {returncode}), прежние настройки: {restored}. {out}
 scripts/vpn-relay-agent:1762	update_unit_ended_without_result_exit	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	the update unit ended without a result (exit {returncode}): {out}	обновление оборвалось и не сообщило результат (код {returncode}). {out}
@@ -2362,7 +2363,7 @@ scripts/wizard/vpn-bot-wizard-repair:307	repair_dirty	Мастер настро�
 scripts/wizard/vpn-bot-wizard-repair:331	repair_no_source	Мастер настройки: починить	{src} is not a file of the bot's version	{src} — не файл версии бота
 scripts/wizard/vpn-bot-wizard-repair:314	repair_helpers	Мастер настройки: починить	Installed again from the bot's version on this server: {names}	Заново ставятся из версии бота на этом сервере: {names}
 scripts/wizard/vpn-bot-wizard-repair:315	repair_helpers_backup	Мастер настройки: починить	The present copies are saved first. Nothing restarts	Сначала сохраняются нынешние копии. Ничего не перезапускается
-scripts/wizard/vpn-bot-wizard-repair:375	drift_moved_on	Мастер настройки: починить	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
+scripts/wizard/vpn-bot-wizard-repair:341	drift_moved_on	Мастер настройки: починить	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
 scripts/wizard/vpn-bot-wizard-repair:413	repair_ufw_not_applied	Мастер настройки: починить	the firewall did not take everything: {out}	файрвол принял не всё: {out}
 scripts/wizard/vpn-bot-wizard-repair:495	host_has_no_route_no_default	Мастер настройки: починить	the host has no route to {egress_probe} (no default route?)	у сервера нет выхода в интернет (проверка {egress_probe})
 scripts/wizard/vpn-bot-wizard-repair:430	repair_egress_direct	Мастер настройки: починить	the server's own traffic does not go through {iface}	собственный трафик сервера не идёт через {iface}
@@ -2895,6 +2896,7 @@ services/relays.py:2372	failover_pin		failover-pin to={upstream}	—
 services/relays.py:2379	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
 services/relays.py:2416	probe_deep_1_targets		probe deep=1 targets=	—
 services/relays.py:2416	probe_targets		probe targets=	—
+services/relays.py:2450	tcp_probe_targets		tcp-probe targets={targets}	—
 services/relays.py:2472	pkg_check_refresh_1		pkg-check refresh=1	—
 services/relays.py:2502	owner_bot_ubuntu		owner: bot | ubuntu	—
 services/relays.py:2508	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—

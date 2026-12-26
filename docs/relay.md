@@ -950,7 +950,8 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
 
 ### Completing the pairing
 
-«🔌 Подключить» (TOTP) → send the relay's SSH address (`IP`, `IP:port` or a DNS name). The bot:
+«🔌 Подключить» (TOTP) → send the relay's SSH address (`IP`, `IP:port` or a DNS name). The bot looks at [who
+reaches it](#which-server-reaches-a-relay), chooses the way, and then:
 
 1. connects as `root` with its key — **trust on first use, confirmed by you**: one ssh with an
    empty known_hosts learns the relay's host key. Its request is a `status` the unpaired agent
@@ -983,6 +984,45 @@ A relay that was set up by hand — `/etc/vpn-relay.nft`, a `vpn-relay.service` 
 5. the [health monitor](#health-monitor) watches it from the next pass on and alerts the
    superadmins when its state changes (`RELAY_HEALTH_INTERVAL`, default 300 s; with `0` the result
    says there will be no alerts).
+
+### Which server reaches a relay
+
+Before it learns the key of a new server the bot looks at who reaches it. **«🔎 Проверить доступ»** on the page
+of a relay with an agent shows the same. Nothing is sent to the address: a server opens a TCP connection and
+waits for the first words of SSH (`SSH-2.0-`), and an SSH server speaks first.
+
+The main server looks first. When it gets there, the new relay is connected at once. When it does not, the bot
+asks the other relays with agent 23 or later (`tcp-probe`): six at most, the ones abroad first, and always those
+in Russia. The button on a relay's page asks them all at once. A name with several A records is looked at on all of
+them, up to four: one that answers is enough. The screen shows what each server says, and what it
+means:
+
+| Who gets there | What it means | What next |
+|---|---|---|
+| The main server | «Going directly» | the connection goes on by itself |
+| Only a relay abroad | «The main server does not get there. Going through the relay …» | it goes on by itself [through that relay](#managing-a-relay-through-another-one); the new relay gets «🛟 Управлять через другой relay» at once |
+| Only relays in Russia | it looks as if the address were closed at the border | another port, or another IP at the hoster |
+| The port is open, SSH says nothing | a server in Russia: it looks like SSH being filtered at the border; otherwise another program is on the port, or SSH is overloaded | another port, another way |
+| The port refuses | SSH is on another port or has not started yet | the bot tries `22` and `SSH_PORT` of its own `.env`; when SSH is there, a button has that port |
+| Nobody, and the own servers see each other | the server is off, the IP or the port is wrong, the hoster's firewall closes it | «🔁 Повторить», «🔢 Другой порт», «✏️ Другой адрес» |
+| Nobody, and no working way is confirmed | check that at least one of your servers is not blocked | the list of the own servers and how they are |
+| The name does not resolve | — | correct the DNS record or give the IP |
+
+«The own servers see each other» is an answer of at least one relay to this very question, and when there are
+relays in Russia, an answer of one of them or their last look at the upstreams. A time-out alone proves no block,
+so the bot says «it looks». How the own servers are comes from what is known already: the [health
+monitor](#health-monitor), what the relays in Russia report of their upstreams, and the [check from
+Russia](failover.md#the-screen) for the main server.
+
+«Проверка из РФ» counts for 35 minutes, the reports of the upstreams as long as the failover trusts them.
+
+The jump line opens the new address for one step (the host key, then `hello`) and is closed after it, whatever
+the outcome. The bot remembers which relay abroad it got through and begins with that one. One call tries two of
+them; when neither gets there, the next call begins with those not tried yet.
+
+**The errors of SSH.** When the bot did not get into a relay it says what happened: no answer, an open port with
+SSH silent, a refusal, no route, a name that does not resolve, the bot's key not taken, the relay in between not
+answering. The words of `ssh` itself are in the folded «Технические подробности».
 
 ### The relay's host key: fingerprint
 
@@ -1073,6 +1113,7 @@ The rest goes into «Технические подробности» at the end 
 | `pkg-status` | Agent 14. The upgrade's `run.json` (state, step, progress, the report) and `unit` (`systemctl is-active vpn-pkg-update.service`), lock-free, read-only — the bot follows it across a lost connection and its own restart. From agent 16 also `alive` (the upgrade's process lives) and `end` (why its unit ended without a verdict). |
 | `main-watch-set` | Agent 22, a relay abroad. The config of [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off) as JSON on stdin (at most 32 KB), the rescue bot's token in it — never in the request; `vpn-relay-watch set` checks and keeps it, `0600`. `failed` says why it was not: `start` (the admin has not opened the bot), `token`, `net`. |
 | `main-watch-off` | Agent 22. The config, the token in it and the counters are deleted. |
+| `tcp-probe targets=<ipv4>:<port>[,…]` | Agent 23. Up to four addresses: whether the TCP connection opened (6 s), whether an SSH server answered `SSH-2.0-` (5 s), how many ms, the word of the error. Public IPv4 only; sends nothing, read-only, no lock — [Which server reaches a relay](#which-server-reaches-a-relay). |
 
 **The units** are not a list in the agent. They are read from the checkout by the same rule deploy.sh,
 install.sh and the host check use (`relay_unit_names`): every `deploy/relay/*.service` and `*.timer` of
@@ -1129,7 +1170,7 @@ address of that moment. The relay therefore never puts a name into the table:
 
 A relay with an agent shows «агент vX», the SSH address, the target and the ports, and the agent's
 last `status` (the live DNAT target, the units, `vpn-relay-apply check`, the version, the last
-update). Its page adds: «⬆️ Обновить агент» (`update`), «⚙️ Порты / цель» (`apply` — send
+update). Its page adds: «🔎 Проверить доступ» ([which server reaches it](#which-server-reaches-a-relay)), «⬆️ Обновить агент» (`update`), «⚙️ Порты / цель» (`apply` — send
 `vpn.example.com tcp=443 udp=443`), «🔌 Отключить агент», and «🗑 Удалить» runs `uninstall` on the
 relay before the row goes (a relay that does not answer offers «Удалить только запись»). An agent
 call that takes minutes (update, apply, uninstall) marks only THAT relay busy — the screen stays

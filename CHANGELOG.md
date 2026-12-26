@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🔎 Проверить доступ»** on the page of a relay with an agent (docs/relay.md, «Which server reaches a relay»): the
+  main server and the other relays look whether SSH answers at its address, and the screen says who gets there and what
+  that means. A new relay is looked at the same way before it is connected: when only a relay abroad reaches it, the
+  bot goes through that one by itself; when nobody does, it says whether the server is off, on another port, or none of
+  the own servers has a proven way out, with «🔁 Повторить» and «🔢 Другой порт». Agent 23 (`tcp-probe`).
+- **The errors of SSH to a relay in plain words**: no answer, an open port with SSH silent, a refusal, no route, a name
+  that does not resolve, a key not taken. Each says that the request did not get there and what to press; the words of
+  `ssh` are in the folded details.
+
 - **«⬆️ Обновить все серверы»** (docs/fleet-update.md; «🧙 Мастер настройки»): the relays one after another, the main
   server last, with one confirmation (TOTP) and one message. The plan names every server's version now and then, the
   order, about how long it takes, and how many commits the main server gets after the release. After each relay the

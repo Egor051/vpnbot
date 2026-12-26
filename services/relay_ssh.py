@@ -91,6 +91,8 @@ _JUMP_OPEN = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}"
 # `failover-set` / `probe` (docs/failover.md): an upstream, a target.
 _VIA = r"[a-z0-9][a-z0-9-]{0,31}@[A-Za-z0-9.-]{1,253}"
 _PROBE = r"[A-Za-z0-9.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9.-]{1,253}"
+# `tcp-probe` (services/relay_access.py): an address.
+_TCP = r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}"
 # `pkg-…`: the scopes and the admin's labels of the OS packages (docs/packages.md).
 _PKG_SCOPES = r"(?:security|all|nored|green|security-nored|security-green)"
 _PKG_LABEL = r"[a-z0-9][a-z0-9+.-]{1,54}:[ryg]"
@@ -112,6 +114,7 @@ _REQUEST = re.compile(
     rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return|failover-pin to=[a-z0-9][a-z0-9-]{{0,31}}"
     r"|failover-drill to=[a-z0-9][a-z0-9-]{0,31} seconds=[0-9]{1,3}"
     rf"|probe(?: deep=1)? targets={_PROBE}(?:,{_PROBE}){{0,7}}"
+    rf"|tcp-probe targets={_TCP}(?:,{_TCP}){{0,3}}"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"
 )
 
@@ -487,6 +490,9 @@ class RelayAgentClient:
         if result.returncode == 255:
             raise _ssh_failure(result.stderr.strip(), via=via, target=f"{host}:{port}")
         payload = _last_json(result.stdout)
+        if not payload and (reason := ssh_reason(result.returncode, result.stdout, result.stderr)) is not None:
+            # The server let ssh in and ran something else than the agent.
+            raise ssh_reason_error(reason, f"{host}:{port}", result.stderr or result.stdout)
         return AgentReply(returncode=result.returncode, payload=payload, learned_host_key=learned)
 
 
@@ -505,6 +511,63 @@ _DROPPED_MARKS = (
     re.compile(r"^Timeout, server \S+ not responding\.", re.M),
     re.compile(r"^(?:client_loop: send disconnect|Read from remote host \S+|Write failed): ", re.M),
 )
+
+
+# Why ssh did not get in, by its own words (OpenSSH 9.6 of Ubuntu 24.04). The first that
+# fits: a banner that never came is a time-out as well.
+TCP_TIMEOUT, BANNER_TIMEOUT, BANNER_CUT, CONN_REFUSED, NO_ROUTE, DNS = (
+    "tcp_timeout", "banner_timeout", "banner_cut", "refused", "no_route", "dns")
+KEY_REFUSED, BAD_PASSWORD, PASSWORD_DISABLED, PASSWORD_EXPIRED, ROOT_DISABLED, HOST_KEY_CHANGED = (
+    "key_refused", "bad_password", "password_disabled", "password_expired", "root_disabled", "host_key_changed")
+_REASONS = (
+    (HOST_KEY_CHANGED, re.compile(r"Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED")),
+    (DNS, re.compile(r"Could not resolve hostname")),
+    (BANNER_TIMEOUT, re.compile(r"Connection timed out during banner exchange")),
+    (TCP_TIMEOUT, re.compile(r"(?:Connection|Operation) timed out|^Connection to \S+ port \d+ timed out", re.M)),
+    (CONN_REFUSED, re.compile(r"Connection refused")),
+    (NO_ROUTE, re.compile(r"No route to host|Network is unreachable")),
+    (PASSWORD_EXPIRED, re.compile(r"Password change required but no TTY available")),
+    (ROOT_DISABLED, re.compile(r'Please login as the user "')),
+    (BANNER_CUT, re.compile(
+        r"^(?:kex_exchange_identification|banner exchange): |^Connection (?:closed|reset) by \S+ port \d+", re.M)),
+)
+_DENIED = re.compile(r"Permission denied \((?P<ways>[a-z,-]{1,80})\)")
+# Nothing was asked of the relay when a call ends with one of these.
+SSH_REASONS = (*(name for name, _ in _REASONS if name != HOST_KEY_CHANGED), KEY_REFUSED, BAD_PASSWORD, PASSWORD_DISABLED)
+SSH_REASON_KEYS = frozenset(f"relay_ssh_{name}" for name in SSH_REASONS)
+
+
+def ssh_reason(returncode: int, stdout: str, stderr: str, *, password: bool = False) -> str | None:
+    """Why ssh did not let us in, one of the words above; None — it does not say, or it did.
+    *password*: the login was by a password, not by the bot's key.
+
+    Two of them are not ssh's 255: an expired password ends the session with 1, and an image
+    that wants another user than root (`command=` in its authorized_keys) says so on stdout."""
+    text = f"{stderr[-8192:]}\n{stdout[-2048:] if returncode != 255 else ''}"
+    if returncode != 255:
+        return next((name for name, mark in _REASONS if name in (PASSWORD_EXPIRED, ROOT_DISABLED) and mark.search(text)), None)
+    denied = _DENIED.search(text)
+    if denied is not None:
+        if not password:
+            return KEY_REFUSED
+        return BAD_PASSWORD if {"password", "keyboard-interactive"} & set(denied["ways"].split(",")) else PASSWORD_DISABLED
+    return next((name for name, mark in _REASONS if mark.search(text)), None)
+
+
+def _last_line(text: str) -> str:
+    return next((line.strip()[:300] for line in reversed(text.splitlines()) if line.strip()), "—")
+
+
+def ssh_reason_error(reason: str, target: str, said: str) -> RelaySshError:
+    if reason == HOST_KEY_CHANGED:
+        return RelayHostKeyMismatch("ключ хоста relay не совпадает с закреплённым", key="relay_ssh_host_key_changed")
+    return RelaySshError(f"ssh не вошёл на {target}: {_last_line(said)}", key=f"relay_ssh_{reason}", params={"target": target, "source": _last_line(said)})
+
+
+def _hub_failed(stderr: str, hub: str) -> str | None:
+    """What the hop TO the hub said, when it is that hop that failed: ssh names its host."""
+    named = re.compile(rf"(?:connect to host|resolve hostname|Connection to|closed by|reset by) {re.escape(hub)}\b")
+    return next((line.strip()[:300] for line in stderr.splitlines() if named.search(line)), None)
 
 
 def _session_cut(stderr: str) -> bool:
@@ -531,6 +594,8 @@ def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshE
                 f"hub {via.host} не достучался до {target}", key="relay_ssh_jump_connect",
                 params={"hub": via.host, "value": target, "error": last},
             )
+        if (said := _hub_failed(stderr, via.host)) is not None:
+            return RelaySshError(f"hub {via.host} не ответил: {said}", key="relay_ssh_hub_down", params={"hub": via.host, "source": said})
     if "Host key verification failed" in stderr or "REMOTE HOST IDENTIFICATION HAS CHANGED" in stderr:
         if via is not None:
             return RelayHostKeyMismatch(
@@ -544,6 +609,8 @@ def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshE
         # stop) — say that, not «SSH: —».
         return RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped",
                              params={"error": last if stderr else ""})
+    if (reason := ssh_reason(255, "", stderr)) is not None:
+        return ssh_reason_error(reason, target, stderr)
     return RelaySshError(
         f"ssh: {last if stderr else 'ошибка соединения'}",
         key="relay_ssh_failed",

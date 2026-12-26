@@ -2863,6 +2863,8 @@ PHRASES: dict[str, str] = {
     "svc_main_watch_refused": "relay не принял настройки слежения: {error}",
     "svc_main_watch_failed": "слежение за основным сервером не настроено (код {rc})",
     "svc_main_watch_not_off": "слежение за основным сервером не выключено (код {rc})",
+    # Which server reaches an address (agent 23).
+    "svc_tcp_not_public_ipv4": "{item} — не публичный IPv4-адрес",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

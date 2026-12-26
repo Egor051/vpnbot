@@ -2860,6 +2860,8 @@ PHRASES: dict[str, str] = {
     "svc_main_watch_refused": "main-watch-set: {error}",
     "svc_main_watch_failed": "the watch over the main server was not set up (exit {rc})",
     "svc_main_watch_not_off": "the watch over the main server was not switched off (exit {rc})",
+    # Which server reaches an address (agent 23).
+    "svc_tcp_not_public_ipv4": "{item} is not a public IPv4 address",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}
