@@ -472,21 +472,65 @@ def structure_of(path: str) -> str:
     return "xray:" + hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
+def open_bot_lock(path: Path) -> int | None:
+    """The bot's lock in its staging directory. Before the bot's first write there is none: it is made
+    then, as the bot makes it and as its own, for a bot that comes meanwhile to wait at. None: a bot
+    that runs as root locks next to the file. The directories are the bot's, so no link of theirs is
+    followed."""
+    lib.fence(path)
+    a_dir = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    a_lock = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    with contextlib.ExitStack() as stack:
+        try:
+            root = os.open(path.parents[1], a_dir)
+        except FileNotFoundError:
+            return None
+        stack.callback(os.close, root)
+        bot = os.fstat(root)
+        makes, made = lib.SELFTEST or bot.st_uid != 0, False
+        if makes:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path.parent.name, 0o700, dir_fd=root)
+                made = True
+        try:
+            staging = os.open(path.parent.name, a_dir, dir_fd=root)
+        except FileNotFoundError:
+            return None
+        stack.callback(os.close, staging)
+        if made:
+            os.fchown(staging, bot.st_uid, bot.st_gid)
+        for _ in range(3):
+            try:
+                return os.open(path.name, a_lock, dir_fd=staging)
+            except FileNotFoundError:
+                if not makes:
+                    return None
+            with contextlib.suppress(FileExistsError):   # the bot has just made its own
+                fd = os.open(path.name, a_lock | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=staging)
+                os.fchown(fd, bot.st_uid, bot.st_gid)
+                return fd
+    return None
+
+
 @contextlib.contextmanager
 def xray_locked(config: Path, *, staging_only: bool = False) -> Iterator[None]:
     """Every lock a writer of config.json takes: the bot's (next to the file, or in its staging
-    directory in the helper model — never created there: a root-owned one would lock the bot out)
-    and that of vpn-bot-xray-apply. *staging_only*: around backend-config-sync.py, which takes
-    the two next to the file itself."""
+    directory in the helper model) and that of vpn-bot-xray-apply. *staging_only*: around
+    backend-config-sync.py, which takes the two next to the file itself."""
     bot_lock = hp(XRAY_BOT_LOCK)
-    paths = [bot_lock] if bot_lock.is_file() and not bot_lock.is_symlink() else []
+    paths = [bot_lock]
     if not staging_only:
         paths = [config.with_name(f".{config.name}.lock"), *paths, config.with_name(f".{config.name}.helper.lock")]
     deadline = time.monotonic() + XRAY_LOCK_WAIT
     with contextlib.ExitStack() as stack:
         for path in paths:
-            lib.fence(path)
-            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if path == bot_lock else os.O_CREAT), 0o600)
+            if path == bot_lock:
+                fd = open_bot_lock(path)
+                if fd is None:
+                    continue
+            else:
+                lib.fence(path)
+                fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_CREAT, 0o600)
             stack.callback(os.close, fd)
             while True:
                 try:
