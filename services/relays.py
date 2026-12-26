@@ -1241,7 +1241,7 @@ class RelayService:
         self._jump_lock = asyncio.Lock()
         # {relay behind the hub: the external relay to begin with}, when it is none of the first
         # JUMP_TRIES: the one the last call went through, or the next one to try. Lost with a
-        # restart, found again within a few calls.
+        # restart, found again within a few calls. Only of relays there are (refresh_catalog).
         self._hops: dict[int, int] = {}
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
@@ -1277,6 +1277,8 @@ class RelayService:
         """Re-read the table into the bot's snapshot (after every write, and at startup)."""
         snapshot = await self.load_snapshot()
         self.catalog.replace(snapshot)
+        for gone in self._hops.keys() - {relay.id for relay in snapshot.relays}:
+            del self._hops[gone]
         for listener in self.catalog_listeners:
             try:
                 await listener()
