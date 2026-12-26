@@ -2743,6 +2743,10 @@ PHRASES: dict[str, str] = {
     "svc_update_unit_ended_without_result_update": "обновление прервалось, итог неизвестен. Причина — в логе обновления: «📄 Лог»",
     # WARP split: the limit is a parameter of the bot
     "svc_nothing_applied_either_raise_limit_prefixes": "{cause}. Ничего не применено. Поднимите предел числа префиксов в «⚙️ Параметры → 🌐 WARP» или выключите вычитание, чтобы взять основной источник целиком.",
+    # a .env that is no .env
+    "svc_env_too_large": "{path} больше {limit} байт: это не файл настроек",
+    # a file that is no settings file
+    "svc_drift_file_big": "{path} больше {mib} МиБ: это не файл настроек",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

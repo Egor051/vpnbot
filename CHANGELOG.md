@@ -70,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A quote inside a value of `.env` (`Bob's`) no longer takes the lines after it into a service's environment
+  file**: `deploy/service-env.py` opens a quote only where systemd does, at the start of a value.
 - **The subscription learns about a new address, domain or REALITY key at once.** «🌐 Смена IP», «🌐 Смена домена»,
   «🔑 Ротация REALITY», «🚨 Компрометация», the installation of a protocol and «♻️ Восстановление» changed `.env`, but
   the subscription server reads a file of its own (`/etc/vpn-bot/env/subscription.env`), which only a deploy rebuilt:

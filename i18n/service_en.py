@@ -2740,6 +2740,10 @@ PHRASES: dict[str, str] = {
     "svc_update_unit_ended_without_result_update": "the update unit ended without a result — the update's log has the cause",
     # WARP split: the limit is a parameter of the bot
     "svc_nothing_applied_either_raise_limit_prefixes": "{cause}. Nothing was applied. Either raise the limit of the prefixes in «⚙️ Parameters → 🌐 WARP», or turn the subtraction off and take the base source whole.",
+    # a .env that is no .env
+    "svc_env_too_large": "{path} is larger than {limit} bytes: that is not a settings file",
+    # a file that is no settings file
+    "svc_drift_file_big": "{path} is larger than {mib} MiB: that is not a settings file",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

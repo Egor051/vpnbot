@@ -1148,6 +1148,7 @@ scripts/wizard/vpn-bot-wizard-lib:939,975	larger_than_bytes_3	Мастер на�
 scripts/wizard/vpn-bot-wizard-lib:994	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
 scripts/wizard/vpn-bot-wizard-lib:1000	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
 scripts/wizard/vpn-bot-wizard-lib:1002	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1234	env_too_large	Мастер настройки: все режимы	{path} is larger than {limit} bytes: that is not a settings file	{path} больше {limit} байт: это не файл настроек
 scripts/wizard/vpn-bot-wizard-lib:1326	not_regular_file_3	Мастер настройки: все режимы	{env_file} is not a regular file	{env_file} — не обычный файл
 scripts/wizard/vpn-bot-wizard-lib:1371	service_env_failed	Мастер настройки: все режимы	{path} could not be rebuilt from .env (exit {rc})	не удалось пересобрать {path} из .env (код {rc})
 scripts/wizard/vpn-bot-wizard-lib:1126	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
@@ -2252,6 +2253,7 @@ scripts/wizard/vpn-bot-wizard-settings:400	already_rolled_back	Мастер на
 scripts/wizard/vpn-bot-wizard-settings:408	settings_env_not_restored	Мастер настройки: параметры	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
 scripts/wizard/vpn-bot-wizard-settings:417	settings_rollback_failed	Мастер настройки: параметры	the previous .env is back, but not everything runs: {why}	прежний .env вернулся, но работает не всё: {why}
 scripts/wizard/vpn-bot-wizard-settings:420	settings_rolled_back	Мастер настройки: параметры	the previous .env is back and the bot works with it	прежний .env вернулся, бот с ним работает
+scripts/wizard/vpn-bot-wizard-drift:148	drift_file_big	Мастер настройки: привести к репозиторию	{path} is larger than {mib} MiB: that is not a settings file	{path} больше {mib} МиБ: это не файл настроек
 scripts/wizard/vpn-bot-wizard-drift:201	drift_no_target	Мастер настройки: привести к репозиторию	the commit to take the files from is not known	неизвестно, из какого коммита брать файлы
 scripts/wizard/vpn-bot-wizard-drift:207	drift_export_failed	Мастер настройки: привести к репозиторию	the files of commit {target} could not be taken: {out}	не удалось взять файлы коммита {target}: {out}
 scripts/wizard/vpn-bot-wizard-drift:263	drift_no_repo_file	Мастер настройки: привести к репозиторию	{src} is not in the new version	в новой версии нет {src}
@@ -2262,6 +2264,7 @@ scripts/wizard/vpn-bot-wizard-drift:373	drift_on_host	Мастер настро�
 scripts/wizard/vpn-bot-wizard-drift:375	drift_in_repo	Мастер настройки: привести к репозиторию	In the repository:	В репозитории:
 scripts/wizard/vpn-bot-wizard-drift:401,403	drift_config_unreadable	Мастер настройки: привести к репозиторию	{path} cannot be read: {exc}	{path} не читается: {exc}
 scripts/wizard/vpn-bot-wizard-drift:403	not_object	Мастер настройки: привести к репозиторию	not an object	не объект JSON
+scripts/wizard/vpn-bot-wizard-drift:486	held_bot_writing_xray_config_try	Мастер настройки: привести к репозиторию	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
 scripts/wizard/vpn-bot-wizard-drift:414,454,478,493	drift_not_ours	Мастер настройки: привести к репозиторию	{path} is not a file this can fix	{path} — не тот файл, который бот может исправить
 scripts/wizard/vpn-bot-wizard-drift:419,423	drift_xray_no_merge	Мастер настройки: привести к репозиторию	the new structure does not fit this server's Xray configuration: {out}	новая структура не подходит к конфигурации Xray на этом сервере: {out}
 scripts/wizard/vpn-bot-wizard-drift:434	drift_xray_refuses	Мастер настройки: привести к репозиторию	Xray refuses the new configuration: {out}	Xray не принимает новую конфигурацию: {out}
