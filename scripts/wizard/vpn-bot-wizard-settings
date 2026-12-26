@@ -127,7 +127,7 @@ def load_check(ctx: Any, data: bytes, keys: list[str]) -> dict[str, Any]:
 
 def services_of(keys: list[str]) -> list[str]:
     """The neighbours that read one of *keys* (SERVICE_ENVS names), in a fixed order."""
-    wanted = {name for key in keys for name in lib.SETTINGS[key].services}
+    wanted = {name for key in keys if key in lib.SETTINGS for name in lib.SETTINGS[key].services}
     return [name for name in lib.SERVICE_ENVS if name in wanted]
 
 
@@ -188,7 +188,7 @@ def step_plan(ctx: Any) -> int:
     if not changes or after == data:
         ctx.event("plan", text=phrase("settings_nothing", "nothing to change: .env already says so"), noop=True)
         return 0
-    answer = load_check(ctx, after, sorted(changes))
+    answer = load_check(ctx, after, sorted(key for key in changes if key in lib.SETTINGS))
     plan: dict[str, Any] = {
         "sha": sha(data), "restart": services_of(sorted(changes)), "asked": ctx.params["changes"],
         "changes": [{"key": key, "before": values.get(key), "after": value,

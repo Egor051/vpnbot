@@ -21,6 +21,7 @@ from services.drift import ssh_question
 from services.service_text import packages_unfinished, say, say_block, say_check, say_document, with_source
 from services.packages import ALL_SCOPES
 from services.wizard import BackupChoice, Item, StatusSnapshot
+from bot.repair_views import left_line, repair_end, report_rows, retired_only
 from services.settings_param import has_flag
 from services.wizard_modes import DEPLOY_MODES, MODES
 from utils.display_time import DATETIME_S, when
@@ -65,6 +66,8 @@ def run_state_label(run: WizardRun, snap: StatusSnapshot | None) -> str:
     """«Состояние:» as it IS: a plan waiting for its confirmation, running (and in which
     step), or how it ended — never «план» once the run has started moving."""
     if not run.active:
+        if run.mode == "repair" and run.state == "rolled_back" and run.params.get("action") not in ("perms", "helpers", "safe"):
+            return state_label("failed")  # there was nothing to take back
         return state_label(run.state)
     if run.state == "planned" and run.plan_ready:
         return state_label("planned")
@@ -254,10 +257,10 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift", "repair") and snap.helper_steps:
         lines += run_changes(snap.settings)
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
-        if snap.items:
+        if snap.items and run.mode != "repair":
             lines += ["", items_block(snap.items)]
         if snap.result_text:
             lines += ["", deploy_report(snap.result_text) or say_block(snap.result_text, limit=_MAX_PRE)]
@@ -288,8 +291,13 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
     if snap.notes:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
-        end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)]}.get(run.mode)
+        end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)],
+               "repair": lambda: [repair_end(run)]}.get(run.mode)
         lines += ["", *(end() if end is not None else [t("wizard_failed_hint")])]
+    if run.mode == "repair" and snap.report:
+        # The report the repair was started from, with its item checked again.
+        rest = [item for item in snap.report if item.level != "green"]
+        lines += ["", left_line([item.level for item in rest]), *([items_block(rest)] if rest else [])]
     return "\n".join(lines)
 
 
@@ -422,6 +430,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
         rows += stopped_rows(run, snap)
     if run.mode == "drift":
         rows += drift_end_rows(run)
+    rows += report_rows(run, snap)
+    if retired_only(run):
+        rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))
     if artifact and not stopped:
         rows.append(_row(t("btn_drift_diff" if run.mode == "drift" else "btn_wizard_artifact"), f"wiz:art:{run.id}"))

@@ -1,0 +1,843 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-repair — «🔧 Починить» under a report of the self-check (docs/repair.md).
+
+One action of a fixed list for one item of the report, then the check of that item alone:
+
+  unit_start   a unit of this project that failed: `reset-failed`, start, is it up; else the last
+               lines of its journal
+  unit_reset   somebody else's unit: only the failed mark goes, nothing is started
+  perms        the database's owner and modes (vpn-bot-db-perms), .env: the spare bits, the owner
+  helpers      the installed copies of the checkout's helpers (deploy.sh OUT_OF_REPO_HELPERS), from
+               a clean checkout only
+  safe         perms and helpers in one run
+  ufw          `vpn-bot-ufw-apply apply` with its own dead-man
+  warp_routes  the tunnel and its routes through warp-routes.service — never a bare awg-quick up:
+               without the routes the tunnel takes the host's own traffic, SSH with it
+  warp_split   the split list into the routing table, by the bot's own manager
+  disk         systemd's journal, apt's cache, the copies of configurations over the limit
+  root_dir     / back to 0755 root:root, then the units it brought down
+
+Never started here: the periodic reboot's service, and never restarted: ssh, the network, the
+resolver, dbus (PROTECTED) — their way out is a reboot. Which unit is whose is decided by the
+self-check (vpn-bot-wizard-selfcheck, loaded from the file next to this one), as every check is.
+
+  plan      what will be done, and that it still is needed
+  apply     the action
+  verify    the item's own check, its result in the run
+  rollback  the modes and the helpers go back; the other actions have nothing to take back
+
+TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import grp
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import stat
+import sys
+import tarfile
+import tempfile
+import time
+import zlib
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load(name: str, module_name: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / name
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load("vpn-bot-wizard-lib", "vpn_bot_wizard_lib")
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
+selfcheck = _load("vpn-bot-wizard-selfcheck", "vpn_bot_wizard_selfcheck")
+MODE = "repair"
+PLAN_ARTIFACT = "repair-plan.json"
+JOURNAL_ARTIFACT = "repair-journal.json"
+STEPS = ("repair_do", "repair_check")
+FAST = bool(lib.SELFTEST)
+UNIT_WAIT = 2.0 if FAST else 60.0
+POLL = 0.05 if FAST else 1.0
+DB_PERMS = "/usr/local/sbin/vpn-bot-db-perms"
+WARP_ROUTES = "warp-routes.service"
+WARP_REASSERT = "warp-routes-reassert.service"
+BOT_UNIT = "vpn-bot.service"
+APT_ARCHIVES = "/var/cache/apt/archives"
+JOURNAL_KEEP_MB = 100
+# The runs whose configuration backups stay (/var/lib/vpn-bot-wizard/backups/<run>).
+WIZARD_BACKUPS_KEEP = 20
+# adapters/backup.py's names and limits: (path in .env, its default, limit in .env, its default).
+CONFIG_COPIES = (
+    ("XRAY_CONFIG_PATH", "/usr/local/etc/xray/config.json", "XRAY_CONFIG_BACKUP_KEEP", 10),
+    ("AWG_CONFIG_PATH", "/etc/amnezia/amneziawg/awg0.conf", "CONFIG_BACKUP_KEEP_LAST", 20),
+)
+COPY_SUFFIX = r"\.[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}(?:[_-][0-9]{4}|Z)?\.[0-9]+\.[A-Za-z0-9_-]{22}\.bak"
+MAX_JOURNAL_LINES = 12
+MAX_SHOWN = 12
+MIB = 1024 * 1024
+
+
+class Refused(Exception):
+    """The action cannot be done; the text says why. Nothing was changed."""
+
+
+# --------------------------------------------------------------------------- #
+# Small things
+# --------------------------------------------------------------------------- #
+def hp(path: str) -> Path:
+    out: Path = lib.host_path(path)
+    return out
+
+
+def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o600)
+
+
+def steps_event(ctx: Any, states: dict[str, str]) -> None:
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def fail(ctx: Any, states: dict[str, str], step: str, text: str) -> int:
+    states[step] = "fail"
+    steps_event(ctx, states)
+    ctx.event("result", text=text, verdict="failed")
+    return 1
+
+
+def plan_of(lines: list[str], **data: Any) -> dict[str, Any]:
+    return {"said": lines, **data}
+
+
+def systemctl(ctx: Any, *args: str, timeout: int = 60) -> tuple[int, str]:
+    rc, out = ctx.run(["systemctl", *args], timeout=timeout)
+    return int(rc), str(out)
+
+
+def journal_tail(ctx: Any, unit: str) -> list[str]:
+    lines: list[str] = selfcheck.unit_reason(ctx, unit, MAX_JOURNAL_LINES)
+    return lines
+
+
+def mib(size: int) -> str:
+    return format(size / MIB, ".0f")
+
+
+# --------------------------------------------------------------------------- #
+# Units
+# --------------------------------------------------------------------------- #
+def unit_facts(ctx: Any, unit: str) -> dict[str, str]:
+    _, out = systemctl(ctx, "show", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Type", "-p", "Result", unit)
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def unit_ok(facts: dict[str, str]) -> bool:
+    """Up; or a oneshot that ran to its end."""
+    if facts.get("ActiveState") == "active":
+        return True
+    return facts.get("Type") == "oneshot" and facts.get("ActiveState") == "inactive" and facts.get("Result") == "success"
+
+
+def wait_unit(ctx: Any, unit: str) -> bool:
+    deadline = time.monotonic() + UNIT_WAIT
+    while True:
+        facts = unit_facts(ctx, unit)
+        if unit_ok(facts):
+            return True
+        if facts.get("ActiveState") not in ("activating", "deactivating", "reloading") or time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL)
+
+
+def start_unit(ctx: Any, unit: str, verb: str = "start") -> str:
+    """"" when *unit* came up, else what went wrong with the last lines of its journal."""
+    systemctl(ctx, "reset-failed", unit)
+    systemctl(ctx, verb, unit, timeout=150)
+    if wait_unit(ctx, unit):
+        return ""
+    tail = journal_tail(ctx, unit)
+    broken: str = phrase("repair_unit_down", "{unit} did not start", unit=unit)
+    if tail:
+        broken = phrase("repair_unit_down_why", "{unit} did not start. The last lines of its journal:\n{lines}", unit=unit, lines="\n".join(tail))
+    return broken
+
+
+def failed_managed(ctx: Any) -> list[str]:
+    return [unit for unit in selfcheck.failed_units(ctx) if selfcheck.unit_class(ctx, unit) == "managed"]
+
+
+def plan_unit_start(ctx: Any) -> dict[str, Any]:
+    unit = ctx.params["unit"]
+    if not unit or selfcheck.unit_class(ctx, unit) != "managed":
+        raise Refused(phrase("repair_unit_not_ours", "{unit} is not a unit this may start", unit=unit or "—"))
+    if unit not in selfcheck.failed_units(ctx):
+        raise Refused(phrase("repair_unit_fine", "{unit} is not marked as failed any more", unit=unit))
+    return plan_of([phrase("repair_unit_start", "{unit}: the failed mark goes, the unit starts. Others are not touched", unit=unit)])
+
+
+def do_unit_start(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    return start_unit(ctx, ctx.params["unit"])
+
+
+def plan_unit_reset(ctx: Any) -> dict[str, Any]:
+    unit = ctx.params["unit"]
+    if not unit or unit not in selfcheck.failed_units(ctx):
+        raise Refused(phrase("repair_unit_fine", "{unit} is not marked as failed any more", unit=unit or "—"))
+    if selfcheck.unit_class(ctx, unit) != "foreign":
+        raise Refused(phrase("repair_unit_not_ours", "{unit} is not a unit this may start", unit=unit))
+    return plan_of([phrase("repair_unit_reset", "{unit}: only the failed mark goes. The unit is not started: it is not the bot's", unit=unit)])
+
+
+def do_unit_reset(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    unit = ctx.params["unit"]
+    rc, out = systemctl(ctx, "reset-failed", unit)
+    if rc != 0:
+        broken: str = phrase("repair_reset_failed", "the mark of {unit} did not go: {out}", unit=unit, out=out.strip()[-200:])
+        return broken
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# Permissions
+# --------------------------------------------------------------------------- #
+def env_target(ctx: Any) -> tuple[Path, int, str]:
+    """(.env, the mode it should have, its group): root's; readable by the bot's group only where
+    the bot does not run as root."""
+    path = hp(f"{lib.APP_DIR}/.env")
+    st = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(st.st_mode):
+        raise Refused(phrase("repair_env_not_file", "{path} is not a plain file", path=path))
+    _, out = systemctl(ctx, "show", "-p", "User", BOT_UNIT)
+    user = out.strip().removeprefix("User=").strip()
+    mode = stat.S_IMODE(st.st_mode) & 0o640
+    if user and user != "root":
+        return path, mode | 0o640, lib.BOT_GROUP
+    try:
+        group = grp.getgrgid(st.st_gid).gr_name
+    except KeyError:
+        group = ""
+    return path, mode | 0o600, group if group in ("root", lib.BOT_GROUP) else "root"
+
+
+def plan_perms(ctx: Any) -> dict[str, Any]:
+    problems = selfcheck.perm_problems()[0]
+    if not problems:
+        raise Refused(phrase("repair_nothing", "there is nothing to repair here any more"))
+    path, mode, group = env_target(ctx)
+    return plan_of([
+        phrase("repair_perms", "The permissions of the database and of .env become the ones they should be:"),
+        *(f"  {problem}" for problem in problems),
+        phrase("repair_perms_env", ".env: root:{group} {mode}. The contents do not change, nothing restarts", group=group, mode=format(mode, "04o")),
+    ], env=[str(path), mode, group])
+
+
+def do_perms(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    path, mode, group = env_target(ctx)
+    st = os.stat(path, follow_symlinks=False)
+    journal["env"] = [stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid]
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    lib.fence(path)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if os.geteuid() == 0 and not lib.SELFTEST:
+            os.fchown(fd, 0, grp.getgrnam(group).gr_gid)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+    rc, out = ctx.run([Path(DB_PERMS).name if lib.SELFTEST else DB_PERMS], timeout=60)
+    if rc != 0:
+        broken: str = phrase("repair_perms_failed", "the permissions of the database were not set: {out}", out=out.strip()[-300:])
+        return broken
+    return ""
+
+
+def undo_perms(ctx: Any, journal: dict[str, Any]) -> None:
+    if journal.get("env"):
+        mode, uid, gid = journal["env"]
+        path = hp(f"{lib.APP_DIR}/.env")
+        lib.fence(path)
+        if os.geteuid() == 0 and not lib.SELFTEST:
+            os.chown(path, uid, gid, follow_symlinks=False)
+        os.chmod(path, mode)
+
+
+# --------------------------------------------------------------------------- #
+# The installed copies of the checkout's helpers
+# --------------------------------------------------------------------------- #
+def registry(ctx: Any) -> list[tuple[str, str, int]]:
+    """(source in the checkout, installed path, mode) of every copy that differs or is missing."""
+    text = selfcheck.checkout_text("scripts/deploy.sh")
+    modes = selfcheck.registry_modes(text)
+    _, drift, missing = selfcheck.helper_state(text)
+    return [(src, dst, modes.get(dst, 0o755)) for src, dst, _policy in (*missing, *drift)]
+
+
+def dirty(ctx: Any) -> list[str]:
+    rc, out = ctx.run(["git", "-C", str(hp(lib.APP_DIR)), "status", "--porcelain", "--untracked-files=no"], timeout=60)
+    if rc != 0:
+        raise Refused(phrase("repair_git_failed", "whether the bot's files are unchanged cannot be told: {out}", out=out.strip()[-200:]))
+    return [line[3:].strip() for line in out.splitlines() if line.strip()]
+
+
+def plan_helpers(ctx: Any) -> dict[str, Any]:
+    changed = dirty(ctx)
+    if changed:
+        raise Refused(phrase("repair_dirty", "the bot's files on the server were changed by hand ({files}): helpers are installed only from an unchanged version. «⬆️ Update the bot» shows the changes and puts them aside",
+                             files=", ".join(changed[:6])))
+    rows = registry(ctx)
+    if not rows:
+        raise Refused(phrase("repair_nothing", "there is nothing to repair here any more"))
+    names = [Path(dst).name for _, dst, _ in rows]
+    return plan_of([
+        phrase("repair_helpers", "Installed again from the bot's version on this server: {names}", names=", ".join(names[:MAX_SHOWN])),
+        phrase("repair_helpers_backup", "The present copies are saved first. Nothing restarts"),
+    ], rows=[list(row) for row in rows])
+
+
+def do_helpers(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    app = hp(lib.APP_DIR)
+    paths = [str(dst) for _, dst, _ in plan["rows"]]
+    journal["absent"] = [dst for dst in paths if not hp(dst).exists()]
+    present = [dst for dst in paths if hp(dst).exists()]
+    if present:
+        journal["backup"] = str(lib.backup_paths(ctx.run_id, present, log=ctx.log))
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    for src, dst, mode in plan["rows"]:
+        source, target = app / src, hp(dst)
+        st = os.stat(source, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or not hp(dst).parent.is_dir():
+            broken: str = phrase("repair_no_source", "{src} is not a file of the bot's version", src=src)
+            return broken
+        install(target, source.read_bytes(), int(mode))
+    return ""
+
+
+def install(target: Path, data: bytes, mode: int) -> None:
+    """Atomic, root's: a helper that runs right now keeps its old file."""
+    lib.fence(target)
+    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            os.fchmod(fh.fileno(), mode)
+            if os.geteuid() == 0 and not lib.SELFTEST:
+                os.fchown(fh.fileno(), 0, 0)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def undo_helpers(ctx: Any, journal: dict[str, Any]) -> None:
+    if journal.get("backup"):
+        lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+    for dst in journal.get("absent") or []:
+        lib.fence(hp(dst))
+        hp(dst).unlink(missing_ok=True)
+
+
+def plan_safe(ctx: Any) -> dict[str, Any]:
+    """Both safe repairs; one that has nothing to do is left out."""
+    lines: list[str] = []
+    data: dict[str, Any] = {"parts": []}
+    refused: list[Refused] = []
+    for name in ("perms", "helpers"):
+        try:
+            part = ACTIONS[name].plan(ctx)
+        except Refused as exc:
+            refused.append(exc)
+            continue
+        lines += part["said"]
+        data.update({k: v for k, v in part.items() if k != "said"})
+        data["parts"].append(name)
+    if not data["parts"]:
+        raise refused[-1]
+    return plan_of(lines, **data)
+
+
+def do_safe(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    for name in plan["parts"]:
+        why = ACTIONS[name].do(ctx, plan, journal)
+        if why:
+            return why
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# The firewall
+# --------------------------------------------------------------------------- #
+def ufw(ctx: Any, *args: str, timeout: int = 300) -> tuple[int, str]:
+    rc, out = ctx.run([Path(selfcheck.UFW_HELPER).name if lib.SELFTEST else selfcheck.UFW_HELPER, *args], timeout=timeout)
+    return int(rc), str(out)
+
+
+def ufw_plan(ctx: Any) -> dict[str, Any]:
+    """The helper's own plan: what it adds and deletes, the policy, the listeners it does not know."""
+    rc, out = ufw(ctx, "plan")
+    found: dict[str, Any] = {"add": [], "delete": [], "policy": [], "unknown": [], "enable": False, "active": True, "pending": False}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        parts = value.split("|")
+        if key == "error":
+            raise Refused(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=value[:200]))
+        if key == "rule" and len(parts) >= 4 and parts[0] in ("add", "delete"):
+            found[parts[0]].append(parts[3])
+        elif key == "policy" and len(parts) == 3 and parts[2] not in ("-", parts[1]):
+            found["policy"].append(f"{parts[0]}: {parts[1]} → {parts[2]}")
+        elif key == "listener" and len(parts) >= 4 and parts[0] == "FAIL":
+            found["unknown"].append(f"{parts[2]}/{parts[1]}")
+        elif key == "active":
+            found["active"] = value == "yes"
+        elif key == "deadman":
+            found["pending"] = value.startswith("PENDING")
+        elif key == "summary":
+            found["enable"] = " enable=yes" in line
+    if rc not in (0, 4) or "summary=" not in out:
+        raise Refused(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=out.strip()[-200:]))
+    return found
+
+
+def unknown_line(found: dict[str, Any]) -> str:
+    line: str = phrase("repair_ufw_unknown", "Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone",
+                       ports=", ".join(found["unknown"][:MAX_SHOWN]))
+    return line
+
+
+def plan_ufw(ctx: Any) -> dict[str, Any]:
+    found = ufw_plan(ctx)
+    if found["pending"]:
+        raise Refused(phrase("repair_ufw_pending", "a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back"))
+    lines: list[str] = []
+    if found["add"]:
+        lines.append(phrase("repair_ufw_add", "Opened: {rules}", rules="; ".join(found["add"][:MAX_SHOWN])))
+    if found["delete"]:
+        lines.append(phrase("repair_ufw_delete", "No longer open: {rules}", rules="; ".join(found["delete"][:MAX_SHOWN])))
+    if found["policy"]:
+        lines.append(phrase("repair_ufw_policy", "Default policy: {changes}", changes="; ".join(found["policy"])))
+    if found["enable"]:
+        lines.append(phrase("repair_ufw_enable", "The firewall is switched on"))
+    if not lines:
+        raise Refused(unknown_line(found) if found["unknown"] and found["active"] else phrase("repair_nothing", "there is nothing to repair here any more"))
+    lines.append(phrase("repair_ufw_ssh", "The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached"))
+    if found["unknown"]:
+        lines.append(unknown_line(found))
+    return plan_of(lines, unknown=found["unknown"])
+
+
+def do_ufw(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    rc, out = ufw(ctx, "apply", timeout=600)
+    if rc != 0:
+        said = [line for line in out.splitlines() if "FAIL" in line] or out.strip().splitlines()[-2:]
+        broken: str = phrase("repair_ufw_not_applied", "the firewall did not take everything: {out}", out=" ".join(said)[:300])
+        return broken
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# WARP
+# --------------------------------------------------------------------------- #
+def warp_iface() -> str:
+    iface: str = selfcheck.app_env().get("WARP_INTERFACE", "").strip() or selfcheck.WARP_IFACE
+    return iface
+
+
+def check_host_egress(ctx: Any, items: Any) -> None:
+    """The report after a boot has this item: the server's own traffic, past the tunnel."""
+    iface = warp_iface()
+    if host_leaves_via(ctx) != iface:
+        items.add("green", "egress", phrase("repair_egress_direct", "the server's own traffic does not go through {iface}", iface=iface))
+
+
+def host_leaves_via(ctx: Any) -> str:
+    rc, out = ctx.run(["ip", "-4", "route", "get", selfcheck.PROBE_IPS[0]])
+    m = re.search(r"\bdev\s+(\S+)", out) if rc == 0 else None
+    return m.group(1) if m else ""
+
+
+def warp_wanted(ctx: Any) -> None:
+    if selfcheck.warp_settings_enabled(selfcheck.app_env()) is False:
+        raise Refused(phrase("repair_warp_off", "WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here"))
+    if not selfcheck.warp_deployed(ctx):
+        raise Refused(phrase("repair_warp_absent", "WARP is not set up on this server"))
+
+
+def plan_warp_routes(ctx: Any) -> dict[str, Any]:
+    warp_wanted(ctx)
+    owner = "systemd" if unit_facts(ctx, WARP_ROUTES).get("LoadState") == "loaded" else "bot"
+    return plan_of([
+        phrase("repair_warp_routes", "The tunnel, its rules and its address translation are set up again"),
+        phrase("repair_warp_break", "What goes through WARP breaks for a few seconds. The server's own traffic and SSH do not go through it"),
+    ], owner=owner)
+
+
+def do_warp_routes(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    if plan["owner"] == "bot":
+        return asked(ctx, "warp_restart")
+    iface = warp_iface()
+    tunnel = f"awg-quick@{iface}.service"
+    for unit in (*selfcheck.WARP_UNITS, tunnel):
+        systemctl(ctx, "reset-failed", unit)
+    # Its Requires= brings the tunnel up, its ExecStart takes the host's own traffic out of it.
+    why = start_unit(ctx, WARP_ROUTES, "restart")
+    if host_leaves_via(ctx) == iface:
+        systemctl(ctx, "stop", WARP_ROUTES, tunnel, timeout=120)
+        broken: str = phrase("repair_warp_host", "WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off")
+        return broken
+    if why:
+        return why
+    split = "vpn-bot-warp-split.service"
+    if unit_facts(ctx, split).get("LoadState") == "loaded" and systemctl(ctx, "is-enabled", split)[1].strip() == "enabled":
+        why = start_unit(ctx, split)
+    # The Hysteria2 mark goes with the tunnel's rules: this unit puts it back.
+    systemctl(ctx, "start", "--no-block", WARP_REASSERT)
+    return why
+
+
+def plan_warp_split(ctx: Any) -> dict[str, Any]:
+    warp_wanted(ctx)
+    direct = hp(selfcheck.app_env().get("WARP_SPLIT_DISABLED_MARKER_PATH", "").strip() or selfcheck.SPLIT_MARKER).exists()
+    return plan_of([
+        phrase("repair_split_off", "The split is off: the routes that are left in the table go, everything leaves directly") if direct else
+        phrase("repair_split_on", "The table of routes is filled from the saved list again. The list does not change"),
+        phrase("repair_split_tunnel", "The tunnel is not touched"),
+    ])
+
+
+def do_warp_split(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    return asked(ctx, "warp_split")
+
+
+def asked(ctx: Any, what: str) -> str:
+    """The work of the bot's own managers: "" when they did it."""
+    answer = lib.ask_bot(ctx, what, timeout=180)
+    if answer is None:
+        silent: str = phrase("repair_bot_silent", "the bot did not answer: it does this part itself")
+        return silent
+    if not answer.get("ok"):
+        broken: str = phrase("repair_bot_failed", "the bot could not do it: {error}", error=str(answer.get("text") or "?")[:300])
+        return broken
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# Disk
+# --------------------------------------------------------------------------- #
+def tree_size(path: Path, pattern: str = "*") -> int:
+    total = 0
+    for file in path.rglob(pattern) if path.is_dir() else ():
+        with_stat = os.lstat(file)
+        if stat.S_ISREG(with_stat.st_mode):
+            total += with_stat.st_blocks * 512
+    return total
+
+
+def config_copies() -> list[Path]:
+    """The bot's own copies of the Xray and AWG configurations beyond the limit it keeps."""
+    env = selfcheck.app_env()
+    out: list[Path] = []
+    for path_key, default, keep_key, keep_default in CONFIG_COPIES:
+        target = hp(env.get(path_key, "").strip() or default)
+        raw = env.get(keep_key, "").strip()
+        keep = max(1, int(raw)) if re.fullmatch(r"[0-9]{1,4}", raw) else keep_default
+        name_re = re.compile(re.escape(target.name) + COPY_SUFFIX)
+        found = [p for p in target.parent.iterdir() if name_re.fullmatch(p.name) and not p.is_symlink() and p.is_file()] if target.parent.is_dir() else []
+        found.sort(key=lambda p: (os.lstat(p).st_mtime_ns, p.name), reverse=True)
+        out += found[keep:]
+    return out
+
+
+def holds_database(archive: Path) -> bool:
+    """Whether a backup of the wizard holds the database (or cannot be read): it stays."""
+    try:
+        with tarfile.open(archive, "r|gz") as tar:
+            return any(re.search(r"\.db(?:-wal|-shm)?$|\.sqlite3?$", member.name) for member in tar)
+    except (OSError, tarfile.TarError, EOFError, zlib.error):
+        return True
+
+
+def wizard_copies(ctx: Any) -> list[Path]:
+    """The wizard's backups of configurations, of runs before the last WIZARD_BACKUPS_KEEP."""
+    root = lib.backup_dir(ctx.run_id).parent
+    runs = sorted((p for p in root.iterdir() if p.name.isdigit() and p.is_dir() and not p.is_symlink()), key=lambda p: int(p.name)) if root.is_dir() else []
+    out: list[Path] = []
+    for run in runs[:-WIZARD_BACKUPS_KEEP]:
+        archives = [p for p in run.iterdir() if re.fullmatch(r"backup-[0-9TZ~]+\.tar\.gz", p.name) and p.is_file() and not p.is_symlink()]
+        out += [p for p in archives if not holds_database(p)]
+    return out
+
+
+def plan_disk(ctx: Any) -> dict[str, Any]:
+    journal, apt = tree_size(hp("/var/log/journal")), tree_size(hp(APT_ARCHIVES), "*.deb")
+    copies, old = config_copies(), wizard_copies(ctx)
+    copies_size, old_size = (sum(os.lstat(p).st_blocks * 512 for p in paths) for paths in (copies, old))
+    lines: list[str] = []
+    todo: list[str] = []
+    total = 0
+    if journal > (JOURNAL_KEEP_MB + 1) * MIB:
+        total += journal - JOURNAL_KEEP_MB * MIB
+        todo.append("journal")
+        lines.append(phrase("repair_disk_journal", "The systemd journal: {size} MiB, the newest {keep} MiB stay", size=mib(journal), keep=JOURNAL_KEEP_MB))
+    if apt >= MIB:
+        total += apt
+        todo.append("apt")
+        lines.append(phrase("repair_disk_apt", "Downloaded packages of apt: {size} MiB, all of it", size=mib(apt)))
+    if copies:
+        total += copies_size
+        todo.append("copies")
+        lines.append(phrase("repair_disk_copies", "Old copies of the Xray and AWG configurations over the limit: {count}, {size} MiB", count=len(copies), size=mib(copies_size)))
+    if old:
+        total += old_size
+        todo.append("old")
+        lines.append(phrase("repair_disk_old", "The wizard's backups of configurations before the last {keep} runs: {count}, {size} MiB", keep=WIZARD_BACKUPS_KEEP, count=len(old), size=mib(old_size)))
+    if not todo:
+        raise Refused(phrase("repair_disk_nothing", "nothing here can be freed safely: the journal, apt's packages and the old copies are within their limits. A bigger disk is ordered at the hoster"))
+    return plan_of([
+        phrase("repair_disk", "To be freed: about {size} MiB", size=mib(total)), *lines,
+        phrase("repair_disk_never", "Backups of the database are not touched. What is freed cannot be brought back"),
+    ], todo=todo, copies=[str(p) for p in copies], old=[str(p) for p in old])
+
+
+def do_disk(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    said: list[str] = []
+    if "journal" in plan["todo"]:
+        rc, out = ctx.run(["journalctl", "--rotate", f"--vacuum-size={JOURNAL_KEEP_MB}M"], timeout=120)
+        said += [out.strip()[-200:]] if rc != 0 else []
+    if "apt" in plan["todo"]:
+        rc, out = ctx.run(["apt-get", "clean"], timeout=120)
+        said += [out.strip()[-200:]] if rc != 0 else []
+    # Counted again: only what is over the limit now, never a path taken from the plan's file alone.
+    now = {str(p) for p in (*config_copies(), *wizard_copies(ctx))}
+    for path in (*plan["copies"], *plan["old"]):
+        if path in now:
+            lib.fence(Path(path))
+            Path(path).unlink(missing_ok=True)
+    if said:
+        broken: str = phrase("repair_disk_partly", "not everything was freed: {out}", out="; ".join(said))
+        return broken
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# The root directory
+# --------------------------------------------------------------------------- #
+def plan_root_dir(ctx: Any) -> dict[str, Any]:
+    st = os.stat(hp("/"))
+    if stat.S_IMODE(st.st_mode) == 0o755 and (lib.SELFTEST or (st.st_uid, st.st_gid) == (0, 0)):
+        raise Refused(phrase("repair_nothing", "there is nothing to repair here any more"))
+    down = failed_managed(ctx)
+    lines = [phrase("repair_root", "/ becomes root:root 0755 again. The files in it are not touched")]
+    if down:
+        lines.append(phrase("repair_root_units", "Then these start: {units}", units=", ".join(down[:MAX_SHOWN])))
+    return plan_of(lines)
+
+
+def do_root_dir(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    root = hp("/")
+    if os.geteuid() == 0 and not lib.SELFTEST:
+        os.chown(root, 0, 0)
+    os.chmod(root, 0o755)  # noqa: S103 - what the root directory of a system has
+    for unit in failed_managed(ctx):
+        why = start_unit(ctx, unit)
+        if why:
+            return why
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# The actions: the plan, the work, its way back, the checks shown afterwards, «is it repaired»
+# --------------------------------------------------------------------------- #
+def nothing_back(ctx: Any, journal: dict[str, Any]) -> None:
+    return
+
+
+def unit_left(ctx: Any) -> str:
+    unit = ctx.params["unit"]
+    if unit in selfcheck.failed_units(ctx):
+        left: str = phrase("repair_unit_again", "{unit} is marked as failed again", unit=unit)
+        return left
+    return ""
+
+
+def perms_left(ctx: Any) -> str:
+    return "; ".join(selfcheck.perm_problems()[0])
+
+
+def helpers_left(ctx: Any) -> str:
+    names = [Path(dst).name for _, dst, _ in registry(ctx)]
+    left: str = phrase("repair_helpers_left", "still not as in the bot's version: {names}", names=", ".join(names[:MAX_SHOWN])) if names else ""
+    return left
+
+
+def warp_left(ctx: Any) -> str:
+    """The check itself says it (its red items); here only the state it exists for."""
+    left: str = phrase("repair_warp_host", "WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off") if host_leaves_via(ctx) == warp_iface() else ""
+    return left
+
+
+def nothing_left(ctx: Any) -> str:
+    return ""
+
+
+class Action:
+    def __init__(self, plan: Callable[[Any], dict[str, Any]], do: Callable[[Any, dict[str, Any], dict[str, Any]], str],
+                 checks: tuple[Callable[[Any, Any], None], ...], left: Callable[[Any], str],
+                 undo: Callable[[Any, dict[str, Any]], None] = nothing_back, strict: bool = False) -> None:
+        self.plan, self.do, self.checks, self.left, self.undo = plan, do, checks, left, undo
+        # The item's own check decides: red or yellow afterwards = not repaired.
+        self.strict = strict
+
+
+ACTIONS: dict[str, Action] = {
+    "unit_start": Action(plan_unit_start, do_unit_start, (selfcheck.check_failed_units,), unit_left),
+    "unit_reset": Action(plan_unit_reset, do_unit_reset, (selfcheck.check_failed_units,), unit_left),
+    "perms": Action(plan_perms, do_perms, (selfcheck.check_perms,), perms_left, undo_perms),
+    "helpers": Action(plan_helpers, do_helpers, (selfcheck.check_helpers,), helpers_left, undo_helpers),
+    "ufw": Action(plan_ufw, do_ufw, (selfcheck.check_listeners,), nothing_left),
+    "warp_routes": Action(plan_warp_routes, do_warp_routes, (selfcheck.check_warp, check_host_egress, selfcheck.check_failed_units), warp_left, strict=True),
+    "warp_split": Action(plan_warp_split, do_warp_split, (selfcheck.check_warp,), nothing_left, strict=True),
+    "disk": Action(plan_disk, do_disk, (selfcheck.check_disk,), nothing_left),
+    "root_dir": Action(plan_root_dir, do_root_dir, (selfcheck.check_root_dir, selfcheck.check_failed_units), nothing_left),
+}
+
+
+def undo_safe(ctx: Any, journal: dict[str, Any]) -> None:
+    undo_helpers(ctx, journal)
+    undo_perms(ctx, journal)
+
+
+def safe_left(ctx: Any) -> str:
+    plan = load_plan(ctx)
+    return next((why for why in (ACTIONS[name].left(ctx) for name in plan["parts"]) if why), "")
+
+
+ACTIONS["safe"] = Action(plan_safe, do_safe, (selfcheck.check_perms, selfcheck.check_helpers), safe_left, undo_safe)
+
+
+# --------------------------------------------------------------------------- #
+# The steps
+# --------------------------------------------------------------------------- #
+def step_plan(ctx: Any) -> int:
+    # Whose report it is: the bot shows that report again with the item checked anew.
+    ctx.event("origin", of=int(ctx.params["origin"]))
+    try:
+        plan = ACTIONS[ctx.params["action"]].plan(ctx)
+    except Refused as exc:
+        ctx.event("result", text=phrase("drift_refused", "{why}. Nothing was changed", why=exc.args[0]), verdict="refused")
+        return 1
+    lines = plan.pop("said")
+    plan.update(action=ctx.params["action"], unit=ctx.params["unit"])
+    save_json(ctx, PLAN_ARTIFACT, plan)
+    steps_event(ctx, dict.fromkeys(STEPS, "wait"))
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 0
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is None or (plan.get("action"), plan.get("unit")) != (ctx.params["action"], ctx.params["unit"]):
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
+    return plan
+
+
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    states = {"repair_do": "run", "repair_check": "wait"}
+    steps_event(ctx, states)
+    journal: dict[str, Any] = {"started": True}
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    try:
+        why = ACTIONS[plan["action"]].do(ctx, plan, journal)
+    except (OSError, lib.WizardError, Refused) as exc:
+        why = exc.args[0] if isinstance(exc, (lib.WizardError, Refused)) else str(exc)
+    if why:
+        return fail(ctx, states, "repair_do", why)
+    states["repair_do"] = "ok"
+    steps_event(ctx, states)
+    ctx.event("result", text=phrase("repair_applied", "done; checking"), verdict="ok")
+    return 0
+
+
+def recheck(ctx: Any, action: Action) -> dict[str, int]:
+    """The item's own check again: its items go into this run, the bot puts them in the report's
+    place (services/wizard.py)."""
+    items = selfcheck.Items(ctx)
+    for check in action.checks:
+        check(ctx, items)
+    ctx.event("summary", **items.counts)
+    counts: dict[str, int] = items.counts
+    return counts
+
+
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    action = ACTIONS[plan["action"]]
+    states = {"repair_do": "ok", "repair_check": "run"}
+    steps_event(ctx, states)
+    why = action.left(ctx)
+    counts = recheck(ctx, action)
+    if not why and action.strict and counts["red"]:
+        why = phrase("repair_still_red", "the check still finds it: see the report below")
+    if why:
+        return fail(ctx, states, "repair_check", why)
+    states["repair_check"] = "ok"
+    steps_event(ctx, states)
+    lines = [phrase("repair_done", "Repaired, the check passed")]
+    if plan["action"] == "ufw" and plan.get("unknown"):
+        lines = [phrase("repair_ufw_done", "The firewall is as it should be"), unknown_line(plan)]
+    elif plan["action"] == "disk":
+        lines = [phrase("repair_disk_done", "The space is freed")]
+    elif plan["action"] == "unit_reset":
+        lines = [phrase("repair_reset_done", "The mark is gone. The unit was not started")]
+    ctx.event("result", text="\n".join(lines), verdict="ok")
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    if journal is None or journal.get("rolled_back"):
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
+                  verdict="ok")
+        return 0
+    action = ACTIONS[ctx.params["action"]]
+    try:
+        action.undo(ctx, journal)
+    except (OSError, lib.WizardError, ValueError, tarfile.TarError) as exc:
+        ctx.event("result", text=phrase("drift_not_restored", "the previous files could not all be put back: {exc}", exc=exc), verdict="failed")
+        return 1
+    # What the report shows is what is there now.
+    if not any(event.get("event") == "summary" for event in lib.read_events(ctx.run_id)) or action.undo is not nothing_back:
+        recheck(ctx, action)
+    journal["rolled_back"] = True
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    ctx.event("result", text=phrase("repair_nothing_back", "this repair has nothing to take back: the server is as the check shows it") if action.undo is nothing_back
+              else phrase("drift_rolled_back", "everything is as it was before the change"), verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

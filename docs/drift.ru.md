@@ -110,7 +110,8 @@ dead-man (30 минут): оборвалось посередине — всё �
 | `ssh_config`, `host_beaten`, `host_mismatch`, `host_mask`, `hy2_auth_unit`, `dirty_tree`, `branch_held` | [таблица выше](#-привести-к-репозиторию) | привести |
 | `config_unreadable` | конфигурацию не прочитать | — |
 | `host_file`, `host_latent`, `host_effect`, `host_check`, `ssh_port`, `ufw_plan`, `ufw_listener` | состояние сервера | — |
-| `env_optimize`, `env_model`, `env_ports`, `model_switch`, `nonroot_setup`, `sudoers` | `.env` и права | — |
+| `env_optimize` | строка `PYTHONOPTIMIZE` в `.env` | «🧹 Убрать эту строку из .env» ([repair.ru.md](repair.ru.md)) |
+| `env_model`, `env_ports`, `model_switch`, `nonroot_setup`, `sudoers` | `.env` и права | — |
 | `not_root`, `node_role`, `deploy_args`, `tools_missing`, `app_dir`, `tmp_files`, `venv_missing`, `disk_space`, `log_dir` | условия запуска | — |
 | `repo_file`, `unit_invalid`, `unit_hardening` | ошибка самой версии | — |
 | `rollback_archive`, `rollback_refused` | откат | — |

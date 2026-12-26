@@ -41,6 +41,7 @@ the rest of a failed install):
 | `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, by their risk labels: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
 | `vpn-bot-wizard-settings` | Mode «⚙️ Параметры» (the chosen parameters of `.env` and nothing else of it: checked by the real `load_settings` before the disk, an atomic replacement, the services' environment files, the restart of what reads them, verify by the bot's polling, rollback, [parameters.md](parameters.md)) |
 | `vpn-bot-wizard-drift` | Mode «🔧 Привести к репозиторию» (one difference that stopped an update: the files and the tools of the target commit, a backup, a check, the restart, the rollback; for SSH your own login within 10 minutes, [drift.md](drift.md)) |
+| `vpn-bot-wizard-repair` | Mode «🔧 Починить» (one action of a fixed list for one item of the self-check's report, then that item's check: a failed unit, permissions, helpers, the firewall, WARP, disk space, [repair.md](repair.md)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot) |
 
 In the helper-nonroot model the bot reaches the launcher through one sudoers line
@@ -112,10 +113,12 @@ for the dump — its file. Every action is in the audit log (entity `wizard`):
 
 ### 🩺 Самопроверка (read-only)
 
-Changes nothing. Each check is a green / yellow / red item:
+Changes nothing. Each check is a green / yellow / red item; under the report stand the buttons that repair the red and
+yellow ones ([repair.md](repair.md)):
 
 | Check | Red | Yellow |
 |---|---|---|
+| `root_dir` — `/` itself is `0755 root:root` | anything else: every service that does not run as root is down | — |
 | `listeners` — `vpn-bot-ufw-apply listeners` | a public TCP listener the firewall set neither allows nor declares closed | no verdict / helper missing |
 | `warp` — only when WARP is deployed (`WARP_CONFIG_PATH`, default `/etc/amnezia/out-warp.conf`, or `warp-routes` enabled); see [below](#the-warp-items-intent-against-fact) | WARP turned on but `out-warp` has no fwmark table; full tunnel without its default route | the split routes in table T do not match the intent |
 | `warp:rule` — only while AWG is installed | no `ip rule from <AWG_NETWORK> lookup T` (selective / full tunnel) | the same with split off (harmless until it is turned on) |
@@ -503,6 +506,13 @@ button in the wizard's menu: «⚠️ Что разошлось» and the alert 
 from the target commit; the parameters only pick from that list. Dangerous: TOTP (`wizard_drift`). The actions and
 the checks: [drift.md](drift.md).
 
+### 🔧 Починить
+
+The mode `repair` (helper `vpn-bot-wizard-repair`): parameters `action` (of `REPAIR_ACTIONS`), `unit` (the failed unit it
+is about) and `origin` (the run whose report the button stood under). No button in the wizard's menu: the reports of the
+self-check and of a boot start it. Dangerous: TOTP (`wizard_repair`). The actions and what is never started:
+[repair.md](repair.md).
+
 ### 🛰 Relay
 
 Not a mode: the wizard's «🛰 Relay» opens the admin panel's ONE relay screen — see
@@ -690,7 +700,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_repair`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

@@ -162,6 +162,10 @@ PROTOCOL_FLAGS: dict[str, str] = {
     "mtproto": "MTPROTO_ENABLED",
 }
 
+# Lines the bot no longer reads (config/settings.py LEGACY_RELAY_ENV_VARS), or must not have
+# (utils/optimize_guard.py): «🔧 Починить» removes them through the same mode, nothing sets them.
+RETIRED: tuple[str, ...] = ("RELAY_ENABLED", "RELAY_NAME", "RELAY_HOST", "RELAY_SOURCE_IPS", "PYTHONOPTIMIZE")
+
 _SECRET = "a secret: never shown, never changed from here"  # noqa: S105 - a reason, not a secret
 _PATH = "a path or a directory of this server"
 _UNIT = "the name of a systemd unit, of an interface or of an account"

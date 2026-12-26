@@ -1125,6 +1125,7 @@ scripts/wizard/vpn-bot-wizard-lib:291	must_package_labels	Мастер наст�
 scripts/wizard/vpn-bot-wizard-lib:296	must_be_a_time	Мастер настройки: все режимы	must be a time in seconds	нужно время в секундах
 scripts/wizard/vpn-bot-wizard-lib:429	must_accepted_findings	Мастер настройки: все режимы	must be a list of findings (code:hash)	должно быть списком расхождений (код:хэш)
 scripts/wizard/vpn-bot-wizard-lib:433	must_absolute_path	Мастер настройки: все режимы	must be an absolute path	должно быть полным путём
+scripts/wizard/vpn-bot-wizard-lib:443	must_unit_name	Мастер настройки: все режимы	must be the name of a systemd unit	нужно имя юнита systemd
 scripts/wizard/vpn-bot-wizard-lib:298	unknown_parameter_kind		unknown parameter kind {kind}	—
 scripts/wizard/vpn-bot-wizard-lib:328	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
 scripts/wizard/vpn-bot-wizard-lib:542	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
@@ -2185,6 +2186,8 @@ scripts/wizard/vpn-bot-wizard-selfcheck:219	not_installed_listeners_not_checked_
 scripts/wizard/vpn-bot-wizard-selfcheck:232	every_public_listener_allowed_firewall_set	Мастер настройки: самопроверка	every public listener is allowed by the firewall set or declared closed	все открытые наружу порты разрешены брандмауэром или отмечены закрытыми
 scripts/wizard/vpn-bot-wizard-selfcheck:234	not_firewall_set_not_declared_closed	Мастер настройки: самопроверка	not in the firewall set and not declared closed: {fails}	открыты наружу, но не разрешены и не отмечены закрытыми: {fails}
 scripts/wizard/vpn-bot-wizard-selfcheck:237	listener_check_gave_no_verdict_exit	Мастер настройки: самопроверка	listener check gave no verdict (exit {rc})	проверка портов не дала результата (код {rc})
+scripts/wizard/vpn-bot-wizard-selfcheck:741	root_dir_fine	Мастер настройки: самопроверка	the permissions of / are as they should be	права корневого каталога / в порядке
+scripts/wizard/vpn-bot-wizard-selfcheck:743	root_dir_wrong	Мастер настройки: самопроверка	/ is {owner} {mode} (want root:root 0755): services that do not run as root cannot start	/ сейчас {owner} {mode} (нужно root:root 0755): службы, которые работают не от root, не запускаются
 scripts/wizard/vpn-bot-wizard-selfcheck:650	systemctl_failed_did_not_answer_exit	Мастер настройки: самопроверка	systemctl --failed did not answer (exit {rc})	systemctl не показал сломанные службы (код {rc})
 scripts/wizard/vpn-bot-wizard-selfcheck:655	failed_units_2	Мастер настройки: самопроверка	failed units: {failed}	не работают службы: {failed}
 scripts/wizard/vpn-bot-wizard-selfcheck:657	no_failed_units	Мастер настройки: самопроверка	no failed units	сломанных служб нет
@@ -2326,6 +2329,70 @@ scripts/wizard/vpn-bot-wizard-drift:1049	nothing_roll_back_host	Мастер н�
 scripts/wizard/vpn-bot-wizard-drift:1049	already_rolled_back	Мастер настройки: привести к репозиторию	already rolled back	всё уже возвращено
 scripts/wizard/vpn-bot-wizard-drift:1060	drift_not_restored	Мастер настройки: привести к репозиторию	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
 scripts/wizard/vpn-bot-wizard-drift:1073	drift_rolled_back	Мастер настройки: привести к репозиторию	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-repair:181	repair_unit_down	Мастер настройки: починить	{unit} did not start	{unit} не запустился
+scripts/wizard/vpn-bot-wizard-repair:183	repair_unit_down_why	Мастер настройки: починить	"{unit} did not start. The last lines of its journal:
+{lines}"	"{unit} не запустился. Последние строки его журнала:
+{lines}"
+scripts/wizard/vpn-bot-wizard-repair:194,209	repair_unit_not_ours	Мастер настройки: починить	{unit} is not a unit this may start	{unit} отсюда не запускают
+scripts/wizard/vpn-bot-wizard-repair:196,207	repair_unit_fine	Мастер настройки: починить	{unit} is not marked as failed any more	{unit} больше не помечен как упавший
+scripts/wizard/vpn-bot-wizard-repair:197	repair_unit_start	Мастер настройки: починить	{unit}: the failed mark goes, the unit starts. Others are not touched	{unit}: пометка о сбое снимается, юнит запускается. Остальные не затрагиваются
+scripts/wizard/vpn-bot-wizard-repair:210	repair_unit_reset	Мастер настройки: починить	{unit}: only the failed mark goes. The unit is not started: it is not the bot's	{unit}: снимается только пометка о сбое. Юнит не запускается: он не относится к боту
+scripts/wizard/vpn-bot-wizard-repair:217	repair_reset_failed	Мастер настройки: починить	the mark of {unit} did not go: {out}	пометка {unit} не снялась: {out}
+scripts/wizard/vpn-bot-wizard-repair:231	repair_env_not_file	Мастер настройки: починить	{path} is not a plain file	{path} — не обычный файл
+scripts/wizard/vpn-bot-wizard-repair:247,311,444,650	repair_nothing	Мастер настройки: починить	there is nothing to repair here any more	здесь больше нечего чинить
+scripts/wizard/vpn-bot-wizard-repair:250	repair_perms	Мастер настройки: починить	The permissions of the database and of .env become the ones they should be:	Права базы и .env станут такими, как должны быть:
+scripts/wizard/vpn-bot-wizard-repair:252	repair_perms_env	Мастер настройки: починить	.env: root:{group} {mode}. The contents do not change, nothing restarts	.env: root:{group} {mode}. Содержимое не меняется, ничего не перезапускается
+scripts/wizard/vpn-bot-wizard-repair:271	repair_perms_failed	Мастер настройки: починить	the permissions of the database were not set: {out}	права базы не выставлены: {out}
+scripts/wizard/vpn-bot-wizard-repair:300	repair_git_failed	Мастер настройки: починить	whether the bot's files are unchanged cannot be told: {out}	не удалось узнать, менялись ли файлы бота: {out}
+scripts/wizard/vpn-bot-wizard-repair:307	repair_dirty	Мастер настройки: починить	the bot's files on the server were changed by hand ({files}): helpers are installed only from an unchanged version. «⬆️ Update the bot» shows the changes and puts them aside	файлы бота на сервере изменены вручную ({files}): хелперы ставятся только из неизменённой версии. «⬆️ Обновить бота» покажет изменения и уберёт их в архив
+scripts/wizard/vpn-bot-wizard-repair:314	repair_helpers	Мастер настройки: починить	Installed again from the bot's version on this server: {names}	Заново ставятся из версии бота на этом сервере: {names}
+scripts/wizard/vpn-bot-wizard-repair:315	repair_helpers_backup	Мастер настройки: починить	The present copies are saved first. Nothing restarts	Сначала сохраняются нынешние копии. Ничего не перезапускается
+scripts/wizard/vpn-bot-wizard-repair:331	repair_no_source	Мастер настройки: починить	{src} is not a file of the bot's version	{src} — не файл версии бота
+scripts/wizard/vpn-bot-wizard-repair:406,420	repair_ufw_failed	Мастер настройки: починить	the firewall cannot be read: {out}	файрвол не читается: {out}
+scripts/wizard/vpn-bot-wizard-repair:425	repair_ufw_unknown	Мастер настройки: починить	Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone	Это порты не служб бота: {ports}. Снаружи их закрывает файрвол. Пункт останется красным, пока программа, которая там слушает, не будет убрана
+scripts/wizard/vpn-bot-wizard-repair:433	repair_ufw_pending	Мастер настройки: починить	a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back	изменение файрвол уже ждёт подтверждения: нажмите «Подтвердить» в его сообщении или дождитесь отката
+scripts/wizard/vpn-bot-wizard-repair:436	repair_ufw_add	Мастер настройки: починить	Opened: {rules}	Откроется: {rules}
+scripts/wizard/vpn-bot-wizard-repair:438	repair_ufw_delete	Мастер настройки: починить	No longer open: {rules}	Больше не будет открыто: {rules}
+scripts/wizard/vpn-bot-wizard-repair:440	repair_ufw_policy	Мастер настройки: починить	Default policy: {changes}	Политика по умолчанию: {changes}
+scripts/wizard/vpn-bot-wizard-repair:442	repair_ufw_enable	Мастер настройки: починить	The firewall is switched on	Файрвол включится
+scripts/wizard/vpn-bot-wizard-repair:445	repair_ufw_ssh	Мастер настройки: починить	The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached	Порт SSH остаётся открытым. Смена политики откатится сама через несколько минут, если новое подключение по SSH или ваше «Подтвердить» не докажет, что сервер доступен
+scripts/wizard/vpn-bot-wizard-repair:455	repair_ufw_not_applied	Мастер настройки: починить	the firewall did not take everything: {out}	файрвол принял не всё: {out}
+scripts/wizard/vpn-bot-wizard-repair:472	repair_egress_direct	Мастер настройки: починить	the server's own traffic does not go through {iface}	собственный трафик сервера не идёт через {iface}
+scripts/wizard/vpn-bot-wizard-repair:483	repair_warp_off	Мастер настройки: починить	WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here	WARP выключен в боте: он включается в «📡 WARP-туннель», а не здесь
+scripts/wizard/vpn-bot-wizard-repair:485	repair_warp_absent	Мастер настройки: починить	WARP is not set up on this server	WARP на этом сервере не настроен
+scripts/wizard/vpn-bot-wizard-repair:492	repair_warp_routes	Мастер настройки: починить	The tunnel, its rules and its address translation are set up again	Туннель, его правила и трансляция адресов настраиваются заново
+scripts/wizard/vpn-bot-wizard-repair:493	repair_warp_break	Мастер настройки: починить	What goes through WARP breaks for a few seconds. The server's own traffic and SSH do not go through it	То, что идёт через WARP, прервётся на несколько секунд. Собственный трафик сервера и SSH через него не идут
+scripts/wizard/vpn-bot-wizard-repair:508,697	repair_warp_host	Мастер настройки: починить	WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off	WARP забрал собственный трафик сервера, поэтому снова остановлен: сервер доступен, WARP выключен
+scripts/wizard/vpn-bot-wizard-repair:524	repair_split_off	Мастер настройки: починить	The split is off: the routes that are left in the table go, everything leaves directly	Split выключен: оставшиеся в таблице маршруты убираются, весь трафик идёт напрямую
+scripts/wizard/vpn-bot-wizard-repair:525	repair_split_on	Мастер настройки: починить	The table of routes is filled from the saved list again. The list does not change	Таблица маршрутов заново заполняется из сохранённого списка. Сам список не меняется
+scripts/wizard/vpn-bot-wizard-repair:526	repair_split_tunnel	Мастер настройки: починить	The tunnel is not touched	Туннель не затрагивается
+scripts/wizard/vpn-bot-wizard-repair:538	repair_bot_silent	Мастер настройки: починить	the bot did not answer: it does this part itself	бот не ответил: эту часть делает он сам
+scripts/wizard/vpn-bot-wizard-repair:541	repair_bot_failed	Мастер настройки: починить	the bot could not do it: {error}	бот не смог это сделать: {error}
+scripts/wizard/vpn-bot-wizard-repair:603	repair_disk_journal	Мастер настройки: починить	The systemd journal: {size} MiB, the newest {keep} MiB stay	Журнал systemd: {size} МиБ, останутся последние {keep} МиБ
+scripts/wizard/vpn-bot-wizard-repair:607	repair_disk_apt	Мастер настройки: починить	Downloaded packages of apt: {size} MiB, all of it	Скачанные пакеты apt: {size} МиБ, удаляются все
+scripts/wizard/vpn-bot-wizard-repair:611	repair_disk_copies	Мастер настройки: починить	Old copies of the Xray and AWG configurations over the limit: {count}, {size} MiB	Старые копии конфигов Xray и AWG сверх лимита: {count}, {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:615	repair_disk_old	Мастер настройки: починить	The wizard's backups of configurations before the last {keep} runs: {count}, {size} MiB	Бэкапы конфигов мастера старше последних {keep} запусков: {count}, {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:617	repair_disk_nothing	Мастер настройки: починить	nothing here can be freed safely: the journal, apt's packages and the old copies are within their limits. A bigger disk is ordered at the hoster	безопасно освободить здесь нечего: журнал, пакеты apt и старые копии в пределах лимитов. Диск побольше заказывают у хостера
+scripts/wizard/vpn-bot-wizard-repair:619	repair_disk	Мастер настройки: починить	To be freed: about {size} MiB	Освободится примерно {size} МиБ
+scripts/wizard/vpn-bot-wizard-repair:620	repair_disk_never	Мастер настройки: починить	Backups of the database are not touched. What is freed cannot be brought back	Бэкапы базы не затрагиваются. Удалённое вернуть нельзя
+scripts/wizard/vpn-bot-wizard-repair:639	repair_disk_partly	Мастер настройки: починить	not everything was freed: {out}	освободилось не всё: {out}
+scripts/wizard/vpn-bot-wizard-repair:652	repair_root	Мастер настройки: починить	/ becomes root:root 0755 again. The files in it are not touched	/ снова станет root:root 0755. Файлы в нём не затрагиваются
+scripts/wizard/vpn-bot-wizard-repair:654	repair_root_units	Мастер настройки: починить	Then these start: {units}	Затем запустятся: {units}
+scripts/wizard/vpn-bot-wizard-repair:680	repair_unit_again	Мастер настройки: починить	{unit} is marked as failed again	{unit} снова помечен как упавший
+scripts/wizard/vpn-bot-wizard-repair:691	repair_helpers_left	Мастер настройки: починить	still not as in the bot's version: {names}	всё ещё не как в версии бота: {names}
+scripts/wizard/vpn-bot-wizard-repair:749	drift_refused	Мастер настройки: починить	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-repair:762	no_plan_run_plan_first_2	Мастер настройки: починить	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-repair:780	repair_applied	Мастер настройки: починить	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-repair:803	repair_still_red	Мастер настройки: починить	the check still finds it: see the report below	проверка всё ещё находит это: смотрите отчёт ниже
+scripts/wizard/vpn-bot-wizard-repair:808	repair_done	Мастер настройки: починить	Repaired, the check passed	Починено, проверка прошла
+scripts/wizard/vpn-bot-wizard-repair:810	repair_ufw_done	Мастер настройки: починить	The firewall is as it should be	Файрвол такой, каким должен быть
+scripts/wizard/vpn-bot-wizard-repair:812	repair_disk_done	Мастер настройки: починить	The space is freed	Место освобождено
+scripts/wizard/vpn-bot-wizard-repair:814	repair_reset_done	Мастер настройки: починить	The mark is gone. The unit was not started	Пометка снята. Юнит не запускался
+scripts/wizard/vpn-bot-wizard-repair:822	nothing_roll_back_host	Мастер настройки: починить	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-repair:822	already_rolled_back	Мастер настройки: починить	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-repair:829	drift_not_restored	Мастер настройки: починить	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
+scripts/wizard/vpn-bot-wizard-repair:836	repair_nothing_back	Мастер настройки: починить	this repair has nothing to take back: the server is as the check shows it	у этой починки нечего откатывать: сервер такой, каким его показывает проверка
+scripts/wizard/vpn-bot-wizard-repair:837	drift_rolled_back	Мастер настройки: починить	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—
