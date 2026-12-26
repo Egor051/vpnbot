@@ -507,10 +507,10 @@ class FleetService:
             self._go()
 
     async def _work(self) -> None:
-        run = self._run
-        assert run is not None
-        with use_locale(await self.locale()):
-            while run.state == RUNNING:
+        """Until nothing runs: a run confirmed while this one still sends the last one's report has
+        no other worker (:meth:`_go`)."""
+        while (run := self._run) is not None and run.state == RUNNING:
+            with use_locale(await self.locale()):
                 server = run.current
                 if server is None:
                     await self._over(DONE)

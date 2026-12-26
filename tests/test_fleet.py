@@ -924,6 +924,46 @@ async def test_a_gone_message_that_could_not_be_replaced_at_once_is_replaced_lat
     await screen._live[1].end()
 
 
+async def test_a_message_deleted_during_the_run_is_replaced(world: World, fake_timer: Any) -> None:
+    """The run may take hours: without its message there is neither the progress nor «⏸»."""
+    bot = FakeBot()
+    run = FleetRun(5, ADMIN, *AT, "v3.7.0", [fleet_module.Server(2, "he2", "v3.6.0", "v3.7.0", state="run")])
+    world.store.meta[META_RUN] = run.dump()
+    screen = TelegramFleetScreen(bot, world.fleet)  # type: ignore[arg-type]
+    world.fleet.screen = screen.show
+    await world.fleet.set_notices(ADMIN, False)
+    assert await world.fleet.watch(ADMIN, AT)
+    await fake_timer.parked(1)
+    bot.gone = frozenset({10})
+    await fake_timer.advance(3.0)   # a frame finds nothing to edit and sends nothing
+    assert bot.sent == []
+    await world.fleet.progress("тесты", 400, 800)
+    assert len(bot.sent) == 1 and world.run.message_id == 501 and "400/800" in bot.sent[0][1]
+    await world.fleet.progress("тесты", 500, 800)
+    await world.fleet.tick()
+    assert len(bot.sent) == 1, "one message, and it moves"
+    assert screen._live is not None and not screen._live[1].gone
+    await screen._live[1].end()
+
+
+async def test_a_run_confirmed_while_the_last_ones_report_is_being_sent_does_not_hang(world: World) -> None:
+    sending, sent = asyncio.Event(), asyncio.Event()
+
+    async def slow(run: FleetRun, now: bool) -> int | None:
+        if run.state == "done" and not sent.is_set():
+            sending.set()
+            await sent.wait()
+        return await world.screen(run, now)
+
+    world.fleet.screen = slow
+    await world.fleet.start(ADMIN, {HE2}, "v3.7.0", AT, choice=choice_of({HE2}))
+    await sending.wait()
+    await world.fleet.start(ADMIN, {RU1}, "v3.7.0", AT, choice=choice_of({RU1}))
+    sent.set()
+    await world.settle()
+    assert world.updated == [HE2, RU1] and world.run.state == "done" and world.states() == {"ru1": "ok"}
+
+
 async def test_a_result_telegram_did_not_take_is_shown_later(world: World) -> None:
     async def away(*_: Any) -> int | None:
         raise RuntimeError("no network")
@@ -991,6 +1031,18 @@ async def test_after_a_restart_the_relay_is_followed_and_not_updated_again(prod:
     assert bot.texts() == [], "the run of all servers goes on with it, not the relay's own message"
     end = await admin_relays.update_relay_for_fleet(services, ADMIN, 1, lambda *step: _tell([], *step))
     assert end.state == "ok" and "update" not in relay.requests()
+
+
+async def test_a_rollback_it_was_attached_to_is_followed_as_one_after_a_restart(prod: Any, fake_timer: Any) -> None:  # noqa: F811
+    await _agent_v(prod, "12")
+    services = _svc(prod)
+    relay = Relay(prod, [status("succeeded", age=50, kind="rollback", message="rolled back to v3.5.0", release="v3.5.0", unit="inactive")],
+                  running=True)
+    op = _op(command="rollback")
+    op.data["fleet"] = True
+    await services.tracked_ops.put(op)
+    end = await admin_relays.update_relay_for_fleet(services, ADMIN, 1, lambda *step: _tell([], *step))
+    assert (end.state, end.release) == ("ok", "v3.5.0") and not {"update", "rollback"} & set(relay.requests())
 
 
 async def test_a_relay_that_is_updated_from_its_own_page_is_busy(prod: Any) -> None:  # noqa: F811
