@@ -30,11 +30,13 @@ When a new release comes out while the plan is being read, nothing starts: the b
 it comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that
 one was not confirmed. The same goes for new commits in `main`: all of the main server's update is made of them, and a
 relay's update begins with `redeploy.sh` of `main`. And for the release's tag when it is moved to other code or
-deleted: the bot keeps what the tag pointed at when you confirmed. The run stops before the next server and asks for a
-new plan. When GitHub does not confirm the plan's code at the press of the button, the run does not start: there would
-be nothing to compare with later. When GitHub falls silent during the run, the run goes on. The check comes right
-before each server's start; on the main server that is after the wait for a busy wizard. The server fetches the code
-from GitHub by itself a few seconds later, and that pause is not covered.
+deleted: the bot keeps what the tag pointed at when you confirmed. The list of tags is compared too: a relay takes the
+newest tag even when it has no release, so an extra tag lets no run start and stops one that runs. The main server
+does not depend on tags. The run stops before the next server and asks for a new plan. When GitHub does not confirm
+the plan's code at the press of the button, the run does not start: there would be nothing to compare with later. When
+GitHub falls silent during the run, the run goes on. The check comes right before each server's start; on the main
+server that is after the wait for a busy wizard. The server fetches the code from GitHub by itself a few seconds
+later, and that pause is not covered.
 
 ## The order
 
