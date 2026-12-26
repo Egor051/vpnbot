@@ -2,7 +2,7 @@
 
 * ``flt:menu`` — the servers and their versions (a run that is open: its message); ``flt:ntf:<0|1>``
   — the notice of new releases; ``flt:pick`` / ``flt:one:<id>`` — «Выбрать серверы»;
-* ``flt:all`` / ``flt:plan`` — the plan; ``flt:go:<tag>`` — the ONE confirmation of the whole run
+* ``flt:all`` / ``flt:plan`` — the plan; ``flt:go:<tag>:<its servers>`` — the ONE confirmation of the whole run
   (TOTP ``fleet_update``: the code on the plan is it);
 * ``flt:stp:<run>:<0|1>`` stop after the current server · ``flt:rty:<run>`` try again or go on ·
   ``flt:skp:<run>`` leave this one out · ``flt:end:<run>``: the confirmed run's own buttons, no code
@@ -22,6 +22,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from bot.container import Services
 from bot.fleet_views import (
+    go_data,
     menu_keyboard,
     menu_text,
     pick_keyboard,
@@ -146,58 +147,66 @@ async def fleet_plan(callback: CallbackQuery, state: FSMContext, services: Servi
         if callback.data == "flt:all":
             service.pick(actor, {s.id for s in await service.servers()})
         await safe_callback_answer(callback)
+        ids = service.picked(actor) or {MAIN_ID}
         try:
             async with reading(callback.message, t("fleet_title")):
-                plan = await service.plan(actor, service.picked(actor) or {MAIN_ID})
+                plan = await service.plan(actor, ids)
         except FleetError as exc:
             await _menu(callback, service, h(service_error_text(exc)))
             return
         if plan.due and not await require_totp_in_place(
             callback, state, services, action="fleet_update", screen=plan_text(plan, needs_code=True),
-            resume=f"flt:go:{plan.target}", back="flt:menu", edit=safe_edit_message_text,
+            resume=go_data(plan.target, ids), back="flt:menu", edit=safe_edit_message_text,
         ):
             return
-        await _show(callback.message, plan_text(plan), plan_keyboard(plan))
+        await _show(callback.message, plan_text(plan), plan_keyboard(plan, ids))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _start(message: Message, actor: int, services: Services, target: str) -> None:
-    service = _service(services)
+async def _start(message: Message, actor: int, services: Services, data: str) -> None:
+    service, (_, _, target, choice) = _service(services), data.split(":")
     try:
-        await service.start(actor, service.picked(actor), target, (message.chat.id, message.message_id))
+        await service.start(actor, service.picked(actor) or {MAIN_ID}, target, (message.chat.id, message.message_id), choice=choice)
     except ServiceError as exc:
         await _show(message, h(service_error_text(exc)), InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_back"), callback_data="flt:menu")]]))
 
 
-@router.callback_query(F.data.regexp(r"^flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}$"))
+GO = r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}:[0-9a-f]{12}"
+
+
+@router.callback_query(F.data.regexp(f"^{GO}$"))
 async def fleet_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """«✅ Обновить»: the one confirmation of the whole run."""
     try:
         if not await _guard(callback, services):
             return
-        service, actor, target = _service(services), callback.from_user.id, str(callback.data).rsplit(":", 1)[1]
+        service, actor, data = _service(services), callback.from_user.id, str(callback.data)
         if await _open_run(callback, service):
             return
+        ids = service.picked(actor) or {MAIN_ID}
+        if data != go_data(data.split(":")[2], ids):
+            await safe_callback_answer(callback, t("fleet_err_choice"), show_alert=True)
+            return
         async with reading(callback.message, t("fleet_title")):
-            plan = await service.plan(actor, service.picked(actor) or {MAIN_ID})
+            plan = await service.plan(actor, ids)
         if not await require_totp_in_place(
             callback, state, services, action="fleet_update", screen=plan_text(plan, needs_code=True),
-            resume=f"flt:go:{target}", back="flt:menu", edit=safe_edit_message_text,
+            resume=data, back="flt:menu", edit=safe_edit_message_text,
         ):
             return
         await safe_callback_answer(callback)
-        await _start(cast(Message, callback.message), actor, services, target)
+        await _start(cast(Message, callback.message), actor, services, data)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@register_resume(r"flt:go:v\d{1,4}\.\d{1,4}\.\d{1,4}")
+@register_resume(GO)
 async def fleet_go_resume(resume: Resume) -> None:
     """A correct code on the plan: it was the confirmation."""
     await require_superadmin(resume.services, resume.user.id)
-    await _start(resume.message, resume.user.id, resume.services, resume.data.rsplit(":", 1)[1])
+    await _start(resume.message, resume.user.id, resume.services, resume.data)
 
 
 @router.callback_query(F.data.regexp(r"^flt:(stp:\d+:[01]|(rty|skp|end):\d+)$"))
@@ -208,7 +217,6 @@ async def fleet_run_button(callback: CallbackQuery, services: Services) -> None:
             return
         service, actor, at = _service(services), callback.from_user.id, _place(callback)
         _, what, number, *rest = str(callback.data).split(":")
-        await safe_callback_answer(callback)
         try:
             if what == "stp":
                 await service.stop_after(actor, int(number), rest == ["1"], at)
@@ -217,6 +225,13 @@ async def fleet_run_button(callback: CallbackQuery, services: Services) -> None:
             else:
                 await service.go_on(actor, int(number), at, skip=what == "skp")
         except FleetError as exc:
+            run = await service.run()
+            if run is not None and run.id == int(number) and run.open:
+                await safe_callback_answer(callback, service_error_text(exc), show_alert=True)   # the run waits on
+                return
+            await safe_callback_answer(callback)
             await _menu(callback, service, h(service_error_text(exc)))
+            return
+        await safe_callback_answer(callback)
     except Exception as exc:
         await answer_callback_error(callback, exc)

@@ -65,7 +65,11 @@ are needed.
 
 ## What is refused
 
-- A run does not start while another one, the wizard or an upgrade of OS packages on a relay is at work.
+- A run does not start while another one, the wizard or an upgrade of OS packages on a relay is at work. A stopped run does
+  not go on while OS packages are being upgraded.
+- The button confirms the servers and the release its plan showed: when either has changed since, nothing starts and the bot
+  asks to open the plan again.
+- What an update that went well warns of (no personal SSH key, tests without a memory limit) is under the list of servers.
 - While the servers are being updated no OS packages are installed, neither by a button nor by themselves. While the run
   is stopped and waits for you, they may be.
 
