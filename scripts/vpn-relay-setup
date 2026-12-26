@@ -11,7 +11,9 @@ answer). It is never installed on a host:
                 for the bot's key:
                     restrict,command="/usr/bin/python3 -I /var/lib/vpn-relay-setup/runner" ssh-ed25519 <key>
                 every other line of that key goes (the hoster's one is a root shell). ufw with
-                standard rules is switched off here, when the admin agreed to it
+                standard rules is switched off here, when the admin agreed to it; when it neither
+                goes off nor comes back (`ufw_back`), the line is there all the same: `setup-clean`
+                is the bot's way to try again
 
 From there on the bot needs no password: its key runs the forced command above, and that one
 knows four requests and nothing else:
@@ -489,13 +491,22 @@ def prepare(data: dict[str, Any]) -> dict[str, Any]:
     before = read_json(CONFIG).get("removed")
     want["removed"] = [*(before if isinstance(before, list) else []), *(line for line in removed if FORCED not in line)][:20]
     want["authorized_keys"] = str(keys)
-    want["ufw"] = (data.get("ufw_off") is True and ufw_off()) or read_json(CONFIG).get("ufw") is True
+    lost: Failed | None = None
+    try:
+        off = data.get("ufw_off") is True and ufw_off()
+    except Failed as exc:
+        if exc.code != "ufw_back":
+            raise   # ufw is on again, and nothing was changed
+        off, lost = True, exc
+    want["ufw"] = off or read_json(CONFIG).get("ufw") is True
     write(RUNNER, SOURCE)
     write(CONFIG, json.dumps(want))
     for old in (STATE, STAGES, CODE):
         old.unlink(missing_ok=True)
     keys.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     write(keys, "".join(f"{line}\n" for line in [*kept, mine]), like=keys.stat() if keys.exists() else None)
+    if lost is not None:
+        raise lost
     return {}
 
 

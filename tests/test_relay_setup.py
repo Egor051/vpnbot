@@ -66,6 +66,7 @@ class Server:
         self.loses: str | None = None   # of `prepare`, with the connection: the "request" or the "answer"
         self.renews: str | None = "Fresh-passw0rd-of-the-bot"
         self.ufw_returns = True
+        self.ufw_goes = True
 
     def _call(self, what: str, via: JumpHost | None, host_key: str | None = HOST_KEY) -> None:
         self.calls.append((what, via.host if via is not None else None))
@@ -100,6 +101,8 @@ class Server:
         if action == "prepare":
             if self.loses != "request":
                 self.line = SETUP
+            if not self.ufw_goes:
+                return SetupReply(False, {"ok": False, "code": "ufw_back", "error": "ufw --force enable: exit 1"})
             if self.loses:
                 self.loses = None
                 raise _error("relay_ssh_dropped")
@@ -675,6 +678,27 @@ def _pushed(bench: Bench) -> list[str]:
     return [c["stdin"].strip() for c in bench.world.client.calls if c["request"] == "authorized-key-add"]
 
 
+async def test_a_bot_that_stops_between_the_relays_row_and_its_keys_brings_them_after_all(
+        bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, push = bench.world.service, bench.world.service._push_operator_keys
+
+    async def killed(*_: Any, **__: Any) -> None:
+        monkeypatch.setattr(service, "_push_operator_keys", push)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(service, "_push_operator_keys", killed)
+    setup = await bench.installed()
+    assert (setup.stage, setup.step, setup.relay_id) == (rs.RUN, "pair", None) and _pushed(bench) == []
+    assert setup.pairing is not None and await service.setup_relay(setup.pairing) is not None, "the relay is there already"
+    # A key kept meanwhile was in no plan: it does not go there.
+    await service.keep_operator_key(ADMIN, parse_operator_key(OTHER))
+    await bench.boot().resume()
+    setup = await bench.over()
+    assert setup.stage == rs.DONE and setup.failed == {} and _pushed(bench) == [OWNER]
+    asked = [c["request"] for c in bench.world.client.calls]
+    assert asked.index("authorized-key-add") < asked.index("sshd-keyonly") and asked.count("hello") == 1
+
+
 @pytest.mark.parametrize("when", ["installing", "stopped"])
 async def test_a_key_added_after_the_plan_waits_for_a_new_one(bench: Bench, when: str) -> None:
     add = bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER))
@@ -711,6 +735,23 @@ async def test_a_firewall_that_does_not_come_back_is_no_end(bench: Bench) -> Non
     assert setup.pairing is not None and "exit 1" in setup.detail
     setup = await bench.setup.end(ADMIN, setup.id, anyway=True)
     assert (setup.stage, setup.left, bench.server.line) == (rs.ENDED, rs.NO_UFW, None)
+
+
+async def test_a_firewall_lost_in_the_preparation_is_no_end_either(bench: Bench) -> None:
+    """The bot's line is there: «Повторить» puts ufw back, also after the server was away for a while."""
+    server = bench.server
+    server.problems = [{"code": "ufw", "args": {"rules": "ufw allow 22/tcp"}}]
+    await bench.installed()
+    server.problems, server.ufw_goes, server.ufw_returns = [], False, False
+    setup = await bench.on(ufw_off=True)
+    assert (setup.stage, setup.step, setup.why, setup.left, server.line) == (rs.STOPPED, "prepare", "ufw_back", rs.NO_UFW, SETUP)
+    for lost in (False, True, False):
+        server.line = None if lost else SETUP
+        setup = await bench.setup.end(ADMIN, setup.id)
+        assert (setup.stage, setup.why, setup.left) == (rs.STOPPED, "ufw_back", rs.NO_UFW), "still to be tried again"
+    server.ufw_returns = True
+    setup = await bench.setup.end(ADMIN, setup.id)
+    assert (setup.stage, setup.left, server.line) == (rs.ENDED, rs.UNTOUCHED, None)
 
 
 async def test_giving_up_takes_the_bots_line_and_the_pairing_away(bench: Bench) -> None:
