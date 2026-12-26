@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from types import SimpleNamespace
@@ -306,11 +307,53 @@ async def test_an_old_agent_a_silent_and_a_busy_relay_say_nothing(world: World, 
     world.client.errors = [_ssh_failure("ssh: connect to host x port 22: Connection timed out", via=None, target="x")]
     net.probes[world.ru1.id] = ProbeResult(ok=False, checked_at="", host="", tcp=False, level="down",
                                            agent=AgentCheck(ok=False, error_key="relay_ssh_tcp_timeout"))
-    net.report = RuReport("ru1", (Check("direct", "vpn.example.com", False, "tcp"),), ())
+    net.report = RuReport("ru1", (Check("direct", "vpn.example.com", False, "tcp"),), (), at=time.time())
     report = await net.service.who_reaches(ADMIN, NEW, 22)
     assert {look.name: look.answer for look in report.looks} == {"main": "timeout", "he1": "old", "ru1": "silent", "ru2": "busy"}
     assert report.kind == "alone" and report.looks[0].from_ru is False
     assert next(look for look in report.looks if look.name == "ru1").state == "cut_off"
+
+
+async def test_an_old_check_from_russia_is_no_evidence(world: World, net: Net) -> None:
+    """It said yes an hour ago; since then nobody in Russia could look, and all are silent now."""
+    world.client.errors = [_ssh_failure("ssh: connect to host x port 22: Connection timed out", via=None, target="x")] * 9
+    for age, kind, seen in ((60, "gone", True), (3600, "alone", None)):
+        net.report = RuReport("ru1", (Check("direct", "vpn.example.com", True, ""),), (), at=time.time() - age)
+        report = await net.service.who_reaches(ADMIN, NEW, 22)
+        assert (report.kind, report.looks[0].from_ru) == (kind, seen)
+
+
+async def test_every_address_of_a_name_is_looked_at(world: World, net: Net) -> None:
+    dead = "192.0.2.99"
+    net.names["new.example.net"] = [dead, NEW]
+    net.main[AT] = TcpAnswer(True, True, ms=12)
+    report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
+    assert (report.kind, report.ip) == ("direct", NEW) and world.client.calls == []
+    # Only a relay gets to the second one.
+    net.main.clear()
+    net.agents({f"{dead}:22": NOTHING, AT: SSH})
+    report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
+    assert (report.kind, report.way, report.ip) == ("through", world.hub.id, NEW)
+    assert {request for _, request, _ in world.client.requests()} == {f"tcp-probe targets={dead}:22,{AT}"}
+    # The other port is looked for at the address that refuses.
+    net.main |= {AT: TcpAnswer(False, error="refused"), f"{NEW}:54321": TcpAnswer(True, True)}
+    net.agents({f"{dead}:22": NOTHING, AT: NOTHING})
+    report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
+    assert (report.kind, report.ip, report.other_port) == ("refused", NEW, 54321)
+
+
+async def test_the_country_is_looked_up_beside_the_event_loop(world: World, net: Net) -> None:
+    """The first look after an update of the base reads all of it."""
+    threads: list[int] = []
+
+    def country(_ip: str) -> str | None:
+        threads.append(threading.get_ident())
+        return None
+
+    net.service._country = country
+    net.main[AT] = TcpAnswer(True, True)
+    await net.service.who_reaches(ADMIN, NEW, 22)
+    assert threads and threading.get_ident() not in threads
 
 
 async def test_an_agents_answer_is_not_trusted_to_have_a_shape(world: World, net: Net) -> None:

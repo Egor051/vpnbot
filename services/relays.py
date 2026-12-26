@@ -1239,6 +1239,10 @@ class RelayService:
         # Pairing id -> the relay's host key step 1 learned, until «Совпадает» / «Нет».
         self._probes: dict[int, HostKeyProbe] = {}
         self._jump_lock = asyncio.Lock()
+        # {relay behind the hub: the external relay to begin with}, when it is none of the first
+        # JUMP_TRIES: the one the last call went through, or the next one to try. Lost with a
+        # restart, found again within a few calls.
+        self._hops: dict[int, int] = {}
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
         self.status_listeners: list[Callable[[Relay, Mapping[str, Any]], Awaitable[None]]] = []
@@ -1922,6 +1926,8 @@ class RelayService:
                     # Main does not reach its SSH: every later call goes the way this one went.
                     await self.relays.set_via_hub(relay.id, True, now=now, updated_by=actor_user_id)
                     relay = await self._require(relay.id)
+                if probe.via:
+                    self._hops[relay.id] = probe.via
                 await self.refresh_catalog()
         fingerprint = {"fingerprint": probe.fingerprint}
         if target is None:
@@ -3459,10 +3465,16 @@ class RelayService:
         relay then). One whose jump line is not what the bot last wrote (installed anew,
         edited by hand) gets it again, once."""
         first: ServiceError | None = None
-        for host in (await self._jump_hosts(relay))[:JUMP_TRIES]:
+        hosts = await self._jump_hosts(relay)
+        begin = next((i for i, host in enumerate(hosts) if host.id == self._hops.get(relay.id)), 0)
+        if begin >= JUMP_TRIES:
+            hosts = hosts[begin:] + hosts[:begin]
+        for host in hosts[:JUMP_TRIES]:
             for force in (False, True):
                 try:
-                    return await ask(await self._jump_to(host, extra, force=force))
+                    reply = await ask(await self._jump_to(host, extra, force=force))
+                    self._hops[relay.id] = host.id
+                    return reply
                 except ServiceError as exc:
                     if exc.key not in _JUMP_NEXT_KEYS:
                         raise
@@ -3471,6 +3483,8 @@ class RelayService:
                         break
                     logger.info("Relay %s: %s refused the forward — %s", relay.name, host.name,
                                 "rewriting its jump line" if not force else "again")
+        if len(hosts) > JUMP_TRIES:
+            self._hops[relay.id] = hosts[JUMP_TRIES].id   # the next call begins where this one ended
         assert first is not None
         raise first
 
