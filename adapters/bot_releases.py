@@ -77,6 +77,7 @@ class BotReleases:
         kept = self._cache.get(key)
         if kept is not None and not fresh and now - kept[0] < CACHE_SECONDS:
             return kept[1]
+        self._cache.pop(key, None)   # what it said is not true any more, whatever comes now
         body = await self._get(path, params)
         while len(self._cache) >= CACHE_MAX:
             self._cache.pop(next(iter(self._cache)))

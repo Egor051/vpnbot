@@ -108,7 +108,8 @@ The bot hands the rescue bot's token and the superadmins' ids to the relay on th
 another list of superadmins and another address of the server are passed on by the bot itself, at the latest within 30
 minutes. «⏹ Switch off», disconnecting the rescue bot and detaching the agent delete the token on the relay. When the
 relay does not answer then, the bot says that the token is still there. After «⏹ Switch off» it deletes it as soon as
-the relay answers; a relay that was forgotten is out of its reach, and the token has to be revoked at @BotFather.
+the relay answers; a relay that was forgotten is out of its reach, and the token has to be revoked at @BotFather. An
+agent that is connected again does not watch the server until you switch that on, on the relay's card.
 
 Whoever gets root on such a relay gets the rescue bot's token: they can send messages in its name and read what is
 written to it. They cannot pose as a superadmin or control the server, and their buttons restart and roll back

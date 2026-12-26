@@ -26,13 +26,15 @@ and about how long it takes:
 Every server runs all the tests, tens of minutes on 1 vCPU, so the whole run takes hours. The VPN works meanwhile, but
 for the short restart of the services at the end of each server's update.
 
-When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When it
-comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that one was
-not confirmed. The same goes for new commits in `main`: all of the main server's update is made of them, and a relay's
-update begins with `redeploy.sh` of `main`. And for the release's tag when it is moved to other code: the bot keeps what
-the tag pointed at when you confirmed. The run stops before the next server and asks for a new plan. The check comes right
-before each server's start; on the main server that is after the wait for a busy wizard. The server fetches the code from
-GitHub by itself a few seconds later, and that pause is not covered.
+When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When
+it comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that
+one was not confirmed. The same goes for new commits in `main`: all of the main server's update is made of them, and a
+relay's update begins with `redeploy.sh` of `main`. And for the release's tag when it is moved to other code or
+deleted: the bot keeps what the tag pointed at when you confirmed. The run stops before the next server and asks for a
+new plan. When GitHub does not confirm the plan's code at the press of the button, the run does not start: there would
+be nothing to compare with later. When GitHub falls silent during the run, the run goes on. The check comes right
+before each server's start; on the main server that is after the wait for a busy wizard. The server fetches the code
+from GitHub by itself a few seconds later, and that pause is not covered.
 
 ## The order
 
