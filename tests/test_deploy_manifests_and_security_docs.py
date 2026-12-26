@@ -110,7 +110,7 @@ def test_sudoers_example_grants_only_fixed_helpers() -> None:
     granted = re.search(r"vpn-bot\s+ALL=\(root\)\s+NOPASSWD: (.+)", text)
     assert granted is not None
     # An alias that is written down but not granted is a button that does nothing.
-    assert re.findall(r"^Cmnd_Alias (\w+) =", text, re.MULTILINE) == granted.group(1).split(", ")
+    assert sorted(re.findall(r"^Cmnd_Alias (\w+) =", text, re.MULTILINE)) == sorted(granted.group(1).split(", "))
 
 
 def test_setup_removes_stale_legacy_tg_warp_files() -> None:
