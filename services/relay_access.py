@@ -100,11 +100,19 @@ class AccessReport:
     russian: bool | None = None
     # SSH answers there instead (``refused``).
     other_port: int = 0
+    # The name leads to more than one address.
+    several: bool = False
 
     @property
     def way(self) -> int | None:
         """HostKeyProbe.via: 0 — directly, a relay's id — through it, None — nobody gets there."""
         return {DIRECT: MAIN_ID, THROUGH: self.hop.server if self.hop is not None else None}.get(self.kind)
+
+    @property
+    def target(self) -> str:
+        """What to connect to: the address that answered, when the name alone could lead elsewhere:
+        it has several, or a relay looks it up instead of this server."""
+        return self.ip if self.ip and (self.several or self.way) else self.host
 
 
 def answer_of(found: TcpAnswer) -> str:
@@ -240,7 +248,7 @@ class RelayAccess:
         # The base of the addresses is read anew when it has changed: seconds of work.
         country = await asyncio.to_thread(self._country, ip)
         return AccessReport(host, port, kind, ip, tuple(looks), hop, None if country is None else country.upper() == "RU",
-                            await self._other_port(looks, port) if kind == WRONG_PORT else 0)
+                            await self._other_port(looks, port) if kind == WRONG_PORT else 0, len(found) > 1)
 
     async def _ask_all(self, relays: Sequence[Relay], relay_id: int | None, addresses: Sequence[str], port: int) -> list[Look]:
         """Abroad first, in the order the bot goes through them, then those in Russia: each side

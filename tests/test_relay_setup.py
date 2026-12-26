@@ -63,6 +63,7 @@ class Server:
         self.codes: list[str] = []
         self.requests: list[Mapping[str, Any]] = []
         self.dies_at: str | None = None
+        self.loses: str | None = None   # of `prepare`, with the connection: the "request" or the "answer"
         self.renews: str | None = "Fresh-passw0rd-of-the-bot"
 
     def _call(self, what: str, via: JumpHost | None, host_key: str | None = HOST_KEY) -> None:
@@ -84,6 +85,8 @@ class Server:
                 raise _error("relay_ssh_key_refused")
             if self.line == AGENT:
                 return SetupReply(False, {"ok": False, "agent": "24", "error": "refused"})
+            if self.line == SETUP:
+                return SetupReply(False, {"ok": False, "code": "refused", "error": "this key only installs a relay"})
         elif self.password is None:
             raise _error("relay_ssh_password_disabled")
         elif password != self.password:
@@ -92,14 +95,19 @@ class Server:
             raise _error("relay_ssh_password_expired")
         self.requests.append(data)
         if action == "prepare":
-            self.line = SETUP
+            if self.loses != "request":
+                self.line = SETUP
+            if self.loses:
+                self.loses = None
+                raise _error("relay_ssh_dropped")
             return SetupReply(True, {"ok": True})
         return SetupReply(True, {"ok": True, "problems": self.problems, "facts": {"now": self.now}})
 
     async def request(self, host: str, port: int, request: str, *, alias: str, host_key: str, via: JumpHost | None = None,
                       stdin: str | None = None, sensitive: Any = ()) -> SetupReply:
         self._call(request, via, host_key)
-        assert self.line in (SETUP, AGENT), "the key has no line there"
+        if self.line not in (SETUP, AGENT):
+            raise _error("relay_ssh_key_refused" if self.line is None else "rsetup_err_answer")
         if request == "setup-start":
             assert stdin is not None and stdin.strip() in sensitive
             self.codes.append(stdin.strip())
@@ -374,6 +382,18 @@ async def test_a_server_that_takes_no_passwords_is_not_asked_for_one(bench: Benc
 
 
 # ── the host key ─────────────────────────────────────────────────────────────
+async def test_a_name_with_two_addresses_is_installed_at_the_one_that_answered(bench: Bench) -> None:
+    setup = await bench.setup.begin(ADMIN, name="new1", host=HOST, target=TARGET, location="external", way=rs.KEY)
+    report = AccessReport("new.example.net", 22, DIRECT, ip=NEW, several=True)
+
+    async def who(actor: int, host: str, port: int, **_: object) -> AccessReport:
+        return report
+
+    bench.who_reaches = who  # type: ignore[method-assign]
+    await bench.setup.address(ADMIN, setup.id, "new.example.net")
+    assert (setup.ssh_host, setup.ssh_port, setup.ip) == (NEW, 22, NEW)
+
+
 async def test_only_the_key_that_was_shown_can_be_confirmed(bench: Bench) -> None:
     setup = await bench.setup.begin(ADMIN, name="new1", host=HOST, target=TARGET, location="external", way=rs.PASSWORD)
     await bench.setup.address(ADMIN, setup.id, NEW)
@@ -401,7 +421,7 @@ async def test_another_host_key_later_stops_the_run(bench: Bench) -> None:
 @pytest.mark.parametrize(("at", "asks", "again"), [
     ("preflight", True, {"preflight": 2, "prepare": 1}),
     ("prepare", True, {"preflight": 1, "prepare": 2}),
-    ("setup-status", True, {"preflight": 1, "prepare": 2}),
+    ("setup-status", True, {"preflight": 1, "prepare": 1}),
     ("setup-start", False, {"prepare": 1, "setup-start": 2}),
     ("shell", False, {"prepare": 1, "setup-start": 1}),
 ], ids=lambda value: value if isinstance(value, str) else "")
@@ -414,12 +434,45 @@ async def test_a_killed_bot_goes_on_from_the_same_step(bench: Bench, at: str, as
     await service.resume()
     setup = await bench.over()
     if asks:   # the password died with the process
-        assert (setup.stage, setup.why, setup.left) == (rs.STOPPED, "password", rs.UNTOUCHED)
+        assert (setup.stage, setup.why, setup.left) == (rs.STOPPED, "password", rs.UNTOUCHED if at == "preflight" else rs.UNKNOWN)
         assert (await bench.on()).stage == rs.SECRET
         await service.password(ADMIN, setup.id, PASSWORD, AT, go=True)
         setup = await bench.over()
     assert setup.stage == rs.DONE and len(await bench.world.repo.list_all()) == 4
     assert {what: bench.server.did(what) for what in again} == again
+
+
+@pytest.mark.parametrize(("lost", "asked"), [("answer", 1), ("request", 2)])
+@pytest.mark.parametrize("way", rs.WAYS)
+async def test_a_lost_answer_of_the_preparation_is_found_again(bench: Bench, way: str, lost: str, asked: int) -> None:
+    """The key it prepared opens nothing but the installation: a second `prepare` with it is refused."""
+    bench.server.line, bench.server.loses = SHELL if way == rs.KEY else None, lost
+    setup = await bench.installed(way)
+    assert (setup.stage, setup.why, setup.left) == (rs.STOPPED, "relay_ssh_dropped", rs.UNKNOWN)
+    assert (await bench.on()).stage == rs.DONE and bench.server.did("prepare") == asked
+
+
+@pytest.mark.parametrize("lost", ["answer", "request"])
+async def test_giving_up_after_a_lost_answer_leaves_nothing_there(bench: Bench, lost: str) -> None:
+    bench.server.loses = lost
+    setup = await bench.installed()
+    setup = await bench.setup.end(ADMIN, setup.id)
+    assert (setup.left, bench.server.line, bench.server.did("setup-clean")) == (rs.UNTOUCHED, None, 1)
+
+
+async def test_a_preparation_that_was_not_let_in_changed_nothing(bench: Bench) -> None:
+    setup = await bench.ready()
+    real = bench.server.login
+
+    async def login(host: str, port: int, action: str, data: Mapping[str, Any], **kw: Any) -> SetupReply:
+        if action == "prepare":
+            raise _error("relay_ssh_refused")
+        return await real(host, port, action, data, **kw)
+
+    bench.server.login = login  # type: ignore[method-assign]
+    await bench.setup.start(ADMIN, setup.id, AT)
+    setup = await bench.over()
+    assert (setup.why, setup.left, setup.asked) == ("relay_ssh_refused", rs.UNTOUCHED, False)
 
 
 async def test_a_finished_or_absent_one_does_nothing_at_the_start(bench: Bench) -> None:

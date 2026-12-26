@@ -197,6 +197,9 @@ async def main() -> None:
                     )
                 else:
                     logger.warning("Relay health monitor not started: XRAY_SNI is empty")
+            # The relays that watch this server: what one of them did not take before the restart.
+            if services.main_watch is not None:
+                services.main_watch.poke()
             # Xray, AWG and SOCKS5 marked as degraded are reconciled again until they pass
             # (docs/operations.md, "A backend in trouble").
             if services.backend_recovery is not None:

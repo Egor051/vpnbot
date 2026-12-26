@@ -20,6 +20,8 @@ from typing import Any
 import pytest
 from test_wizard_helpers import LAUNCHER, Host
 
+from services.wizard import parse_status
+
 pytestmark = pytest.mark.timeout(120)
 
 SECRET = "123456789:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
@@ -227,6 +229,17 @@ def test_perms_that_do_not_take_are_given_back(host: RepairHost) -> None:
     assert host.repair("perms").returncode != 0
     assert host.outcome() == "rolled_back" and mode(env) == 0o666
     assert host.items()["perms"]["level"] == "red", "the report shows what is there now"
+
+
+def test_the_check_after_a_rollback_takes_the_place_of_the_one_before_it(host: RepairHost) -> None:
+    """The check of a failed repair and the one after its rollback are both in the run's status."""
+    (host.app / "data" / "vpn.db").chmod(0o644)
+    host.stub("vpn-bot-db-perms", "exit 0\n")  # it says yes and does nothing
+    assert host.repair("perms").returncode != 0
+    assert host.outcome() == "rolled_back"
+    events = host.events(5)
+    assert [e["key"] for e in events if e["event"] == "item"].count("perms") == 2
+    assert [(i.key, i.level) for i in parse_status("\n".join(map(json.dumps, events))).items] == [("perms", "red")]
 
 
 def test_the_databases_own_modes_come_back_too(host: RepairHost) -> None:

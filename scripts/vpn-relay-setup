@@ -50,6 +50,7 @@ import os
 import platform
 import pwd
 import re
+import selectors
 import shutil
 import socket
 import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
@@ -97,6 +98,7 @@ MIN_FREE_MB = 300
 TOOLS = ("sha256sum", "flock", "install", "mktemp", "tac", "cmp", "sed", "ip", "ss", "getent", "sshd", "sysctl", "systemd-run")
 MAX_STDIN = 64 << 10
 MAX_FILE = 1 << 20
+MAX_SAID = 1 << 20   # of a command's output, each stream
 LOG_TAIL = 96 << 10
 APT_WAIT = 600.0
 APT_POLL = 5.0
@@ -139,17 +141,37 @@ def environment(**extra: str) -> dict[str, str]:
     return env
 
 
-def run(args: Sequence[str], *, timeout: float = 30, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    argv = [tool(args[0]), *args[1:]]
+def run(args: Sequence[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
+    """A short command. What it says beyond MAX_SAID is read and dropped: a relay has 1 GB of memory."""
+    argv, until = [tool(args[0]), *args[1:]], time.monotonic() + timeout
     try:
-        return subprocess.run(  # noqa: S603 — argv only, fixed programs, never a shell
-            argv, capture_output=True, text=True, errors="replace", timeout=timeout, env=environment(), check=False,
-            **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}),
-        )
+        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,  # noqa: S603 — argv only
+                                 env=environment())
     except FileNotFoundError:
         return subprocess.CompletedProcess(argv, 127, "", f"{args[0]}: not found")
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(argv, 124, "", f"{args[0]}: no answer in {timeout:g} s")
+    said = (bytearray(), bytearray())
+    with child, selectors.DefaultSelector() as pipes:
+        try:
+            for stream, kept in zip((child.stdout, child.stderr), said, strict=True):
+                assert stream is not None
+                pipes.register(stream, selectors.EVENT_READ, kept)
+            while pipes.get_map():
+                ready = pipes.select(max(0.0, until - time.monotonic()))
+                if not ready:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                for key, _ in ready:
+                    if chunk := os.read(key.fd, 64 << 10):
+                        key.data.extend(chunk[:max(0, MAX_SAID - len(key.data))])
+                    else:
+                        pipes.unregister(key.fileobj)
+            code = child.wait(max(0.0, until - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 124, "", f"{args[0]}: no answer in {timeout:g} s")
+        finally:
+            if child.poll() is None:
+                child.kill()
+    out, err = (bytes(kept).decode("utf-8", errors="replace") for kept in said)
+    return subprocess.CompletedProcess(argv, code, out, err)
 
 
 def read_text(path: Path, limit: int = MAX_FILE) -> str:
