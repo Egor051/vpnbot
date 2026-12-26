@@ -8,7 +8,8 @@ those runners only (2026-12-22, run 51145339273). Pinned here:
    the names go to the direct resolver first, then exactly that one unit is stopped, 443 must be
    free and a request must leave the runner; a step that fails puts both back; a runner without
    the unit is left alone.
-2. The wiring: both e2e scripts do it before root's network is closed; the CI jobs give a runner
+2. The wiring: the setup and the restore do it before root's network is closed, the relay's
+   installation before the bot looks at the server; the CI jobs give a runner
    without the unit a stand-in at the same address; no production file knows the name.
 """
 
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "tests" / "e2e" / "runner_proxy.sh"
 SETUP = ROOT / "tests" / "e2e" / "run_setup_e2e.sh"
 RESTORE = ROOT / "tests" / "e2e" / "run_restore_e2e.sh"
+RELAY_SETUP = ROOT / "tests" / "e2e" / "run_relay_setup_e2e.sh"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 UNIT = "egress-outbound-proxy.service"
 DROPIN_TEXT = "[Resolve]\nDNS=\nDomains=~.\n"
@@ -197,9 +199,17 @@ def test_the_e2e_stops_it_before_the_network_is_closed_for_root(script: Path) ->
     assert "runner_proxy_back" not in text
 
 
+def test_the_relays_e2e_stops_it_before_the_bot_looks_at_the_server() -> None:
+    text = RELAY_SETUP.read_text(encoding="utf-8")
+    assert '. "${REPO_ROOT}/tests/e2e/runner_proxy.sh"' in text and "runner_proxy_back" not in text
+    aside = text.index('runner_proxy_aside "${WORK}/resolved.conf.d" \\\n  || fail ')
+    assert text.index("apt-get -o DPkg::Lock::Timeout=300 install") < aside < text.index("tests/e2e/drive_relay_setup.py\" \"$WORK\"")
+
+
 @pytest.mark.parametrize(("job", "run_step"), [
     ("setup-e2e", "Run the first setup end to end"),
     ("restore-e2e", "Restore the backup on this clean host"),
+    ("relay-setup-e2e", "Install a relay as the bot does"),
 ])
 def test_the_ci_job_gives_every_runner_a_proxy_at_the_same_address(job: str, run_step: str) -> None:
     ci = CI.read_text(encoding="utf-8")

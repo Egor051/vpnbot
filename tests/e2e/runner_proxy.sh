@@ -1,14 +1,16 @@
 # shellcheck shell=bash
 #
-# The outbound proxy of the CI RUNNER, not of a server — sourced by tests/e2e/run_setup_e2e.sh
-# and tests/e2e/run_restore_e2e.sh (tests/test_e2e_runner_proxy.py drives it).
+# The outbound proxy of the CI RUNNER, not of a server — sourced by tests/e2e/run_setup_e2e.sh,
+# tests/e2e/run_restore_e2e.sh and tests/e2e/run_relay_setup_e2e.sh (tests/test_e2e_runner_proxy.py
+# drives it).
 #
 # Some GitHub-hosted ubuntu-24.04 runners run an egress-outbound-proxy.service of their own; it
 # listens on 127.0.0.2:443 (next to the resolved drop-in of runner_resolved.sh). A server has
 # nothing there, and xray's 0.0.0.0:443 cannot be bound beside it: the setup rightly stopped at
 # xray_start with «0.0.0.0:443 is taken by something else … outbound-proxy», so these e2e jobs
 # failed or passed by the runner they landed on (2026-12-22, run 51145339273). The installer keeps
-# no exception: on a server a taken 443 stops the install, whoever holds it.
+# no exception: on a server a taken 443 stops the install, whoever holds it. A relay's
+# installation looks at 443 too and stops for the same reason.
 #
 # So the runner's names go to its direct resolver first (runner_resolved_aside: the proxy is
 # reached by name), then this ONE unit — its exact name, never a pattern — is stopped, 443 must be
