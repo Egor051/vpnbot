@@ -235,7 +235,8 @@ class RelayAccess:
             on_stage("relays")
             looks += await self._ask_all(relays, relay_id, public, port)
         kind, hop = verdict(looks)
-        ip = next((look.ip for look in looks if look.answer == OK and look.ip), looks[0].ip)
+        # The address to go by is the one that answered to the server the bot goes through.
+        ip = hop.ip if hop is not None else next((look.ip for look in looks if look.answer == OK), looks[0].ip)
         # The base of the addresses is read anew when it has changed: seconds of work.
         country = await asyncio.to_thread(self._country, ip)
         return AccessReport(host, port, kind, ip, tuple(looks), hop, None if country is None else country.upper() == "RU",

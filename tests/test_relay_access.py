@@ -335,6 +335,10 @@ async def test_every_address_of_a_name_is_looked_at(world: World, net: Net) -> N
     report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
     assert (report.kind, report.way, report.ip) == ("through", world.hub.id, NEW)
     assert {request for _, request, _ in world.client.requests()} == {f"tcp-probe targets={dead}:22,{AT}"}
+    # A relay in Russia gets to the other one: the address is the one the relay to go through sees.
+    net.agents({f"{dead}:22": NOTHING, AT: SSH}, {f"{dead}:22": SSH, AT: NOTHING})
+    report = await net.service.who_reaches(ADMIN, "new.example.net", 22)
+    assert (report.way, report.ip) == (world.hub.id, NEW)
     # The other port is looked for at the address that refuses.
     net.main |= {AT: TcpAnswer(False, error="refused"), f"{NEW}:54321": TcpAnswer(True, True)}
     net.agents({f"{dead}:22": NOTHING, AT: NOTHING})
