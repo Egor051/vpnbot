@@ -1275,12 +1275,27 @@ def core_settings(env: Mapping[str, str]) -> dict[str, Any]:
     return {"keep": keep}
 
 
+MAX_ENV_BYTES = 1024 * 1024  # as deploy/service-env.py and services/settings_params.py
+
+
+def read_env_file(path: Path) -> bytes:
+    """An environment file whole, within a bound: OSError when it cannot be read, WizardError
+    when it is larger than any .env."""
+    with path.open("rb") as fh:
+        data = fh.read(MAX_ENV_BYTES + 1)
+    if len(data) > MAX_ENV_BYTES:
+        raise WizardError(phrase("env_too_large", "{path} is larger than {limit} bytes: that is not a settings file",
+                                 path=path.name, limit=MAX_ENV_BYTES))
+    return data
+
+
 def env_file_values(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of a .env (quotes, `export`, inline comments; last one wins)."""
+    """KEY=VALUE lines of a .env (quotes, `export`, inline comments; last one wins). A file
+    that cannot be read, or is larger than any .env, has none."""
     values: dict[str, str] = {}
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = read_env_file(path).decode("utf-8", errors="replace")
+    except (OSError, WizardError):
         return values
     for line in text.splitlines():
         m = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$", line)
@@ -1300,30 +1315,18 @@ def env_file_values(path: Path) -> dict[str, str]:
 _ENV_ENTRY_RE = re.compile(r"(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)\Z", re.DOTALL)
 
 
-def _value_goes_on(text: str) -> bool:
-    """Whether the value of an entry continues on the next line (an open quote, a trailing
-    backslash) — as deploy/service-env.py reads it."""
-    quote = ""
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if ch == "\\" and quote != "'":
-            if i + 1 == len(text):
-                return True
-            i += 2
-            continue
-        if quote:
-            if ch == quote:
-                quote = ""
-        elif ch in ("'", '"'):
-            quote = ch
-        i += 1
-    return bool(quote)
+# A quoted value as python-dotenv (the reader of .env) takes it: the quote opens it only as its
+# first character, and it may run over several lines. A quote further on is a character.
+_ENV_QUOTED_RE = re.compile(r"""[^\S\r\n]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*")""")
 
 
 def env_blocks(lines: Sequence[str]) -> list[tuple[str, int, int]]:
-    """(key, first line, the line after it) of every assignment, in file order. *lines* may
-    keep their ends."""
+    """(key, first line, the line after it) of every assignment, in file order. *lines* keep
+    their ends. A quote that nothing closes takes its own line only, as in python-dotenv."""
+    text = "".join(lines)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
     out: list[tuple[str, int, int]] = []
     i = 0
     while i < len(lines):
@@ -1334,9 +1337,8 @@ def env_blocks(lines: Sequence[str]) -> list[tuple[str, int, int]]:
         m = _ENV_ENTRY_RE.match(lines[first].rstrip("\r\n"))
         if not m:
             continue
-        value = m.group(3)
-        while _value_goes_on(value) and i < len(lines):
-            value += "\n" + lines[i].rstrip("\r\n")
+        quoted = _ENV_QUOTED_RE.match(text, starts[first] + m.start(3))
+        while quoted and i < len(lines) and starts[i] < quoted.end():
             i += 1
         out.append((m.group(2), first, i))
     return out

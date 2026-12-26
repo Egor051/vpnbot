@@ -333,7 +333,9 @@ class SettingsParamsService:
             )
         if run.started_by is not None:
             draft = await self._draft(run.started_by)
-            left = {key: value for key, value in draft.items() if key not in {c.key for c in changes}}
+            # A value drafted for the same parameter while the run worked is another choice: it stays.
+            applied = {c.key: c.after for c in changes}
+            left = {key: value for key, value in draft.items() if key not in applied or applied[key] != value}
             if left != draft:
                 await self._save_draft(run.started_by, left)
         notes = []

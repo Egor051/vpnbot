@@ -86,7 +86,8 @@ def env_path() -> Path:
 
 def read_env() -> bytes:
     try:
-        return env_path().read_bytes()
+        data: bytes = lib.read_env_file(env_path())
+        return data
     except OSError as exc:
         raise lib.WizardError(phrase("env_unreadable", ".env cannot be read: {exc}", exc=exc.strerror)) from None
 
@@ -249,14 +250,20 @@ def restarts_of(facts: dict[str, str]) -> int:
     return int(value) if value.isdigit() else 0
 
 
-def restart_all(ctx: Any, names: list[str]) -> tuple[dict[str, Any], str]:
-    """Restart the neighbours that run and then the bot: ({"offset", "restarts", "listen"}, why
-    it failed or "")."""
+def running(ctx: Any, names: list[str]) -> list[str]:
+    """Those of the neighbours *names* that work now: a stopped one is never started."""
+    return [name for name in names if unit_facts(ctx, lib.SERVICE_ENVS[name]).get("ActiveState") == "active"]
+
+
+def restart_all(ctx: Any, names: list[str], *, back: bool = False) -> tuple[dict[str, Any], str]:
+    """Restart the neighbours *names* and then the bot: ({"offset", "restarts", "listen"}, why
+    it failed or ""). *back*: a rollback — they may have fallen since, so the units' failures
+    are forgotten first (systemd refuses a unit that fell too often)."""
     seen: dict[str, Any] = {"offset": 0, "restarts": 0, "listen": []}
+    if back:
+        ctx.run(["systemctl", "reset-failed", *(lib.SERVICE_ENVS[name] for name in names), BOT_UNIT], timeout=30)
     for name in names:
         unit = lib.SERVICE_ENVS[name]
-        if unit_facts(ctx, unit).get("ActiveState") != "active":
-            continue
         rc, out = ctx.run(["systemctl", "restart", unit], timeout=120)
         if rc != 0:
             return seen, phrase("settings_unit_restart_failed", "{unit} did not restart: {out}", unit=unit, out=out.strip()[-200:])
@@ -302,7 +309,10 @@ def listener_ports(name: str) -> list[int]:
     if name != "subscription":
         return []
     env = lib.env_file_values(env_path())
-    ports = [env.get("SUBSCRIPTION_BIND_PORT") or "8445", env.get("SUBSCRIPTION_PUBLIC_PORT") or "0"]
+    ports = [env.get("SUBSCRIPTION_BIND_PORT") or "8445"]
+    # Switched off, the endpoint keeps only its loopback port (subscription_server/__main__.py).
+    if env.get("SUBSCRIPTION_ENABLED", "").strip().lower() in ("1", "true", "yes", "y", "on"):
+        ports.append(env.get("SUBSCRIPTION_PUBLIC_PORT") or "0")
     return [int(port) for port in ports if port.isdigit() and int(port)]
 
 
@@ -334,7 +344,7 @@ def step_apply(ctx: Any) -> int:
     if sha(data) != plan["sha"]:
         ctx.event("result", text=phrase("settings_env_changed_plan", "the file .env changed since the plan: nothing was changed — start again"), verdict="failed")
         return 1
-    journal: dict[str, Any] = {"run": ctx.run_id, "backup": None, "deadman": True, "restarted": False, "restart": plan["restart"]}
+    journal: dict[str, Any] = {"run": ctx.run_id, "backup": None, "deadman": True, "restarted": False, "restart": []}
     lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     states["set_env"] = "run"
@@ -355,9 +365,10 @@ def step_apply(ctx: Any) -> int:
         return fail(ctx, states, "set_files", str(exc))
     states.update(set_files="ok", set_restart="run")
     steps_event(ctx, states)
-    journal["restarted"] = True
+    # Which neighbours worked before: the rollback starts exactly them, also a fallen one.
+    journal.update(restarted=True, restart=running(ctx, plan["restart"]))
     save_json(ctx, JOURNAL_ARTIFACT, journal)
-    seen, why = restart_all(ctx, plan["restart"])
+    seen, why = restart_all(ctx, journal["restart"])
     journal["seen"] = seen
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     if why:
@@ -405,7 +416,7 @@ def step_rollback(ctx: Any) -> int:
         except (OSError, lib.WizardError, ValueError) as exc:
             why = phrase("settings_env_not_restored", "the previous .env could not be put back: {exc}", exc=exc)
     if not why and journal.get("restarted"):
-        seen, why = restart_all(ctx, list(journal.get("restart") or []))
+        seen, why = restart_all(ctx, list(journal.get("restart") or []), back=True)
         why = why or wait_bot(ctx, seen) or wait_listeners(ctx, list(seen["listen"]))
     if journal.get("deadman") and not ctx.deadman:
         lib.deadman_disarm(ctx.run_id, log=ctx.log)

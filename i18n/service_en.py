@@ -2801,6 +2801,10 @@ PHRASES: dict[str, str] = {
     "svc_repair_disk_done": "The space is freed",
     "svc_repair_reset_done": "The mark is gone. The unit was not started",
     "svc_repair_nothing_back": "this repair has nothing to take back: the server is as the check shows it",
+    # a .env that is no .env
+    "svc_env_too_large": "{path} is larger than {limit} bytes: that is not a settings file",
+    # a file that is no settings file
+    "svc_drift_file_big": "{path} is larger than {mib} MiB: that is not a settings file",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}
