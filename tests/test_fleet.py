@@ -347,6 +347,16 @@ async def test_a_release_newer_than_the_one_kept_since_the_plan_is_seen_at_the_s
     assert caught.value.key == "fleet_err_changed" and world.updated == []
 
 
+async def test_main_that_moved_since_the_last_plan_is_not_taken_for_up_to_date(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The comparison is kept for a while too, not only the release and the commit."""
+    monkeypatch.setattr(fleet_module, "checkout_of", lambda _root: ("o", "r", "c" * 40))
+    world.ahead["c" * 40] = 0
+    assert [s.name for s in (await world.fleet.plan(ADMIN)).servers if s.state == "noop"] == ["main"]
+    world.ahead["c" * 40], world.head = 3, "b" * 40
+    await world.start()
+    assert world.run.head == "b" * 40 and world.states() == {"he2": "ok", "ru1": "ok", "he3": "ok", "main": "run"}
+
+
 async def test_a_release_that_comes_out_during_the_run_stops_it_before_the_next_relay(world: World) -> None:
     update = world.fleet.update_relay
     assert update is not None
@@ -804,6 +814,30 @@ async def test_a_message_that_is_gone_is_sent_anew(world: World) -> None:
     world.fleet.screen = TelegramFleetScreen(bot, world.fleet).show  # type: ignore[arg-type]
     await world.fleet.end(ADMIN, 5, AT)
     assert len(bot.sent) == 1 and world.run.message_id == 501
+
+
+async def test_a_gone_message_that_could_not_be_replaced_at_once_is_replaced_later(world: World, fake_timer: Any) -> None:
+    """After the bot's start the message is gone and Telegram does not take a new one yet."""
+    bot, send = FakeBot(gone=frozenset({10})), FakeBot.send_message
+    run = FleetRun(5, ADMIN, *AT, "v3.7.0", [fleet_module.Server(2, "he2", "v3.6.0", "v3.7.0", state="run")])
+    world.store.meta[META_RUN] = run.dump()
+    screen = TelegramFleetScreen(bot, world.fleet)  # type: ignore[arg-type]
+    world.fleet.screen = screen.show
+    await world.fleet.set_notices(ADMIN, False)
+
+    async def away(*_: Any, **__: Any) -> None:
+        raise RuntimeError("no network")
+
+    bot.send_message = away  # type: ignore[method-assign]
+    assert await world.fleet.watch(ADMIN, AT)
+    assert bot.sent == [] and world.run.message_id == 10
+    bot.send_message = lambda *a, **kw: send(bot, *a, **kw)  # type: ignore[method-assign]
+    await world.fleet.tick()
+    assert len(bot.sent) == 1 and world.run.message_id == 501
+    await world.fleet.tick()
+    assert len(bot.sent) == 1, "shown: nothing is owed any more"
+    assert screen._live is not None
+    await screen._live[1].end()
 
 
 async def test_a_result_telegram_did_not_take_is_shown_later(world: World) -> None:

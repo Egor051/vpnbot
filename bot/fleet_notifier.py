@@ -39,7 +39,10 @@ class TelegramFleetScreen:
             if run.state == RUNNING:
                 self._live = (at, view)
                 shown = await view.open()
-                view.begin(delay=PROGRESS_EDIT_INTERVAL_SECONDS)
+                if shown:
+                    view.begin(delay=PROGRESS_EDIT_INTERVAL_SECONDS)
+                elif self._live is not None and self._live[1] is view:
+                    self._live = None   # only an opening sends a message anew: the next try is one too
             else:
                 shown = await view.finish(footer, markup)
         else:
