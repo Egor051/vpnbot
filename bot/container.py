@@ -55,6 +55,7 @@ from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
+from services.failover_start import FailoverStart
 from services.fallback_auto import FallbackAutoSwitch
 from services.domain_change import DomainChangeService
 from services.ip_change import IpChangeService
@@ -184,6 +185,8 @@ class Services:
     # (services/relay_failover_monitor.py). None in test doubles.
     relay_failover: RelayFailoverService | None = None
     ru_checks: RuChecks | None = None
+    # It switches itself on (services/failover_start.py). None in test doubles.
+    failover_start: FailoverStart | None = None
     # «🧪 Учебная проверка» (services/relay_drill.py). None in test doubles.
     relay_drill: RelayDrillService | None = None
     # «🔎 Проверить доступ» (services/relay_access.py). None in test doubles.

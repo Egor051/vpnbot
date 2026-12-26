@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import logging
+from collections.abc import Collection
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -107,6 +108,9 @@ class _Audit:
 
     async def write(self, **kwargs: Any) -> None:
         self.rows.append(kwargs)
+
+    async def last_of(self, actions: Collection[str]) -> str | None:
+        return next((str(r["action"]) for r in reversed(self.rows) if r["action"] in actions), None)
 
     def actions(self, entity_type: AuditEntityType | None = None) -> list[str]:
         return [

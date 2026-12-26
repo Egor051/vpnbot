@@ -66,6 +66,7 @@ from repositories.users import UserRepository
 from services.announcements import AnnouncementResult, AnnouncementService
 from services.anomaly_detection import AnomalyDetectionService
 from services.compromise import CompromiseService
+from services.failover_start import place_keyboard
 from services.ip_change import IpChangeService
 from services.key_expiry import KeyExpiryService
 from services.miniapp import WAIT, Wizard
@@ -368,6 +369,7 @@ BROADCASTERS: dict[str, Callable[[Any, Path], Awaitable[None]]] = {
 # … or a card that waits for a decision.
 CARDS = {
     "bot/app._warp_split_card": warp_split_pending_keyboard,
+    "bot/app._relay_place_card": lambda: place_keyboard([SimpleNamespace(id=5, name="ru1")]),  # type: ignore[list-item]
     "bot/handlers/start._notify_admins": lambda: kb.access_request_keyboard(5),
     "bot/handlers/keys.trial_request_proto": lambda: kb.trial_request_keyboard(5),
 }
