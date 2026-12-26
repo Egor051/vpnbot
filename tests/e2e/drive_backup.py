@@ -117,12 +117,14 @@ def links_since(chat: int, after: int) -> list[str]:
 
 # --------------------------------------------------------------------------- #
 def _anchor(user: int) -> int:
-    """The answer to /start, a message to press a button on: the one with the main menu, not the last
-    one. The bot writes by itself too (after a restore the wizard's «🌐 Смена IP» starts within
-    seconds), and a run goes on editing its message over whatever a press showed there."""
+    """The answer to /start, a message to press a button on: the main menu, or «Слишком часто» with its
+    way to the menu (one /start per 20 s, bot/handlers/start.py). Not simply the last message: the bot
+    writes by itself too (after a restore the wizard's «🌐 Смена IP» starts within seconds), and a run
+    goes on editing its message over whatever a press showed there."""
     mark = last_id(user)
     say(user, "/start", "/start")
-    return int(wait_for("the main menu", lambda: find_button(user, "keys:list", mark), 60)[0])
+    return int(wait_for("the answer to /start",
+                        lambda: find_button(user, "keys:list", mark) or find_button(user, "menu:main", mark), 60)[0])
 
 
 def _issue_one(user: int, kind: str, link_prefix: str) -> tuple[int, str]:
