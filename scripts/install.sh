@@ -216,7 +216,8 @@ RELAY_CODE_SKEW=300
 # installs it itself on a relay this installer predates (ensure_python_venv).
 APT_RELAY_PACKAGES=(git ca-certificates curl nftables python3-venv conntrack)
 
-APT_PACKAGES=(git python3-venv ca-certificates curl)
+# openssh-client: the bot reaches its relays with it.
+APT_PACKAGES=(git python3-venv ca-certificates curl openssh-client)
 APT_OPTIONAL_PACKAGES=(qrencode)
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"

@@ -6,6 +6,9 @@ Every stub logs its argv to $CALLS. What it answers comes from a file next to th
   apt-sim / apt-sim-rc           the simulated upgrade (`apt-get -s …`)
   apt-run / apt-run-rc           the real install / upgrade (streamed); apt-run-touch: paths under
                                  the fake root it creates (a .dpkg-dist, /var/run/reboot-required …)
+  fix-sim                        `apt-get -s -f install`: while it is there, every other simulation says
+                                 «Unmet dependencies» (exit 100) and the real `-f install` (fix-argv,
+                                 fix-rc) takes it away
   apt-ties                       «a b»: a needs the new b — what the pinned simulation keeps back and
                                  what `install --only-upgrade a` brings along (apt-sim.py)
   held                           `apt-mark showhold`
@@ -110,6 +113,30 @@ NEEDRESTART-SVC: dbus.service
 NEEDRESTART-SVC: systemd-logind.service
 """
 
+# What apt 2.8 of Ubuntu 24.04 says of dependencies that do not fit (tried).
+FIX_INSTALL = """Reading package lists...
+Correcting dependencies... Done
+The following NEW packages will be installed:
+  libcurl4
+0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.
+Inst libcurl4 (7.81.0-1ubuntu1.18 Ubuntu:22.04/jammy-updates [amd64])
+Conf libcurl4 (7.81.0-1ubuntu1.18 Ubuntu:22.04/jammy-updates [amd64])
+"""
+FIX_REMOVE = """Reading package lists...
+Correcting dependencies... Done
+The following packages will be REMOVED:
+  needs-third thirdparty
+0 upgraded, 0 newly installed, 2 to remove and 0 not upgraded.
+Remv needs-third [2.0-1] [thirdparty:amd64 ]
+Remv thirdparty [1.0]
+"""
+FIX_NO_WAY = """Correcting dependencies... failed.
+The following packages have unmet dependencies:
+ thirdparty : Depends: nobody-has-this (>= 9) but it is not installable
+E: Error, pkgProblemResolver::Resolve generated breaks, this may be caused by held packages.
+E: Unable to correct dependencies
+"""
+
 UU_LOG = """2026-12-17 06:12:01,100 INFO Starting unattended upgrades script
 2026-12-17 06:12:05,200 INFO No packages found that can be upgraded unattended and no pending auto-removals
 2026-12-18 06:31:12,532 INFO Starting unattended upgrades script
@@ -149,6 +176,18 @@ STUBS: dict[str, str] = {
     "apt-get": r'''
 case " $* " in
   *" update "*) cat "$SD/apt-update" 2>/dev/null; exit "$(cat "$SD/apt-update-rc" 2>/dev/null || echo 0)" ;;
+  *" -s -o "*" -f install "*) cat "$SD/fix-sim" 2>/dev/null; grep -q "^E: " "$SD/fix-sim" 2>/dev/null && exit 100; exit 0 ;;
+  *" -f install "*)
+    printf '%s\n' "$*" >> "$SD/fix-argv"
+    if grep -q "^Remv " "$SD/fix-sim" && [[ " $* " == *" --no-remove "* ]]; then echo "E: Packages need to be removed but remove is disabled."; exit 100; fi
+    [[ -f "$SD/fix-rc" ]] && exit "$(cat "$SD/fix-rc")"
+    rm -f "$SD/fix-sim"; exit 0 ;;
+esac
+if [[ -f "$SD/fix-sim" && " $* " == *" -s "* ]]; then
+  echo "You might want to run 'apt --fix-broken install' to correct these."
+  echo "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution)."; exit 100
+fi
+case " $* " in
   *" -s "*Dir::Etc::Preferences=*|*" -s "*" install "*) exec "${PY:-python3}" -I "$SD/apt-sim.py" "$@" ;;
   *" -s "*) cat "$SD/apt-sim" 2>/dev/null; exit "$(cat "$SD/apt-sim-rc" 2>/dev/null || echo 0)" ;;
 esac

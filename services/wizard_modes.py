@@ -465,10 +465,12 @@ MODES: dict[str, WizardMode] = {
         read_only=False,
         dangerous=True,
         needs_confirmation=True,
-        # repair: dpkg --configure -a first («🩹 Доделать»); check: a fresh check, nothing to confirm.
+        # repair: the packages are put in order first («🩹 Доделать»), remove: with the removal of
+        # exactly this list (scripts/vpn-pkg-update removal_id); check: a fresh check, nothing to confirm.
         # owner / choice: who installs the security updates from now on (scripts/vpn-pkg-security).
         params={"scope": ParamSpec("enum", "security", choices=("security", "all", "nored", "green", "security-nored", "security-green")),
-                "repair": ParamSpec("bool", "0"), "check": ParamSpec("bool", "0"), "risk": ParamSpec("labels", ""),
+                "repair": ParamSpec("bool", "0"), "remove": ParamSpec("digest", ""), "check": ParamSpec("bool", "0"),
+                "risk": ParamSpec("labels", ""),
                 "owner": ParamSpec("enum", "none", choices=("none", "ubuntu", "bot")), "choice": ParamSpec("stamp", "")},
         menu=False,
     ),

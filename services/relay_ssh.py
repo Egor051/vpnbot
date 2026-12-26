@@ -105,7 +105,7 @@ _REQUEST = re.compile(
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|main-watch-set|main-watch-off|reboot-offset-set minutes=[0-9]{1,3}"
     rf"|pkg-check(?: refresh=[01])?{_PKG_RISK}|pkg-plan scope={_PKG_SCOPES}{_PKG_RISK}"
-    rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1)?{_PKG_RISK}|pkg-status"
+    rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1(?: remove=[0-9a-f]{{16}})?)?{_PKG_RISK}|pkg-status"
     r"|pkg-security owner=(?:bot|ubuntu) choice=[0-9]{1,11}"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"

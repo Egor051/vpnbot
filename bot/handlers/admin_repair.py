@@ -7,6 +7,7 @@ is wiz:ok with its TOTP); what may be repaired is what that report offers (servi
   rpr:unit:<run>:<n>       a failed unit: whose it is and the last lines of its journal
   rpr:us:<run>:<n>         the plan for that unit: start ours, take the mark off somebody else's
   rpr:env:<run>            the plan of «⚙️ Параметры» that takes the old RELAY_* lines out of .env
+  rpr:net:<run>            the plan of «🌐 Смена IP» from the address netplan would bring back
   rpr:opt                  … and PYTHONOPTIMIZE, which stops an update (docs/drift.md)
 """
 
@@ -118,6 +119,19 @@ async def repair_legacy_env(callback: CallbackQuery, state: FSMContext, services
         actor = callback.from_user.id
         await _plan(callback, state, services,
                     lambda service, chat, message: service.remove_legacy_env(actor, chat_id=chat, message_id=message))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^rpr:net:\d{1,10}$"))
+async def repair_netplan(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    try:
+        if not await _guard(callback, services):
+            return
+        assert callback.data is not None
+        actor, run_id = callback.from_user.id, int(callback.data.rsplit(":", 1)[1])
+        await _plan(callback, state, services,
+                    lambda service, chat, message: service.fix_netplan(actor, run_id, chat_id=chat, message_id=message))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

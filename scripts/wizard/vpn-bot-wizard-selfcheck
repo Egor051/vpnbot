@@ -216,13 +216,14 @@ MESSAGES = {
     "legacy_relay_env": "obsolete in .env, not read by the bot (relays live in the database): {names} — delete them",
     "legacy_relay_env_none": "no obsolete RELAY_* variables in .env",
     "netplan_dhcp": "{iface} gets its address by DHCP (dhcp4 in {file}): a new address from the hoster is taken up by itself",
-    "netplan_static": "{iface} has a static address in {file} ({addresses}): if the hoster moves the server to another IP, the host keeps the old one and loses the network — the bot cannot see or fix that; change netplan from the hoster's console (or use dhcp4 if the hoster gives the address by DHCP)",
+    "netplan_static": "{iface} has a static address in {file} ({addresses}): it is fixed for good. If the hoster moves the server to another IP, the server stays with the old one and offline, and only the hoster's panel helps then",
+    "netplan_stale": "{file} gives {iface} the address {old}, but the server works with {new}: the next reboot brings the old address back, and the server is offline",
     "netplan_absent": "the network is not configured by netplan here — not checked",
     "netplan_no_wan": "netplan does not describe {iface} — not checked",
 }
 
 
-SAY_FIX: dict[str, tuple[str, ...]] = {"legacy_relay_env": ("legacy_env",)}
+SAY_FIX: dict[str, tuple[str, ...]] = {"legacy_relay_env": ("legacy_env",), "netplan_stale": ("netplan",)}
 
 
 class Items:
@@ -1166,6 +1167,11 @@ def netplan_blocks(text: str) -> dict[str, dict[str, Any]]:
     return found
 
 
+def wan_ipv4(ctx: Any, dev: str) -> set[str]:
+    rc, out = ctx.run(["ip", "-4", "-o", "addr", "show", "dev", dev, "scope", "global"])
+    return set(re.findall(r"\binet\s+([0-9.]+)/", out)) if rc == 0 else set()
+
+
 def check_netplan(ctx: Any, items: Items) -> None:
     directory = lib.host_path(NETPLAN_DIR)
     try:
@@ -1197,6 +1203,8 @@ def check_netplan(ctx: Any, items: Items) -> None:
                 addresses = (v4, path.name)
     if dhcp is not None and dhcp[0]:
         items.say("green", "netplan", "netplan_dhcp", iface=wan, file=dhcp[1])
+    elif addresses is not None and (live := wan_ipv4(ctx, wan)) and not live & {a.partition("/")[0] for a in addresses[0]}:
+        items.say("red", "netplan", "netplan_stale", iface=wan, file=addresses[1], old=addresses[0][0].partition("/")[0], new=min(live))
     elif addresses is not None:
         items.say("yellow", "netplan", "netplan_static", iface=wan, file=addresses[1], addresses=", ".join(addresses[0]))
     else:

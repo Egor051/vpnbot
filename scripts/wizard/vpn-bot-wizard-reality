@@ -374,7 +374,11 @@ def rotation_plan(f: dict[str, Any], *, key: bool, sid: bool, grace: bool) -> di
     if inbounds and ("" in publics or len(publics) != 1):
         blocking.append(phrase("reality_inbounds_do_not_share_one", "the REALITY inbounds do not share one valid privateKey — the bot knows ONE public key; set the config right first"))
     elif inbounds and f.get("env_public") != next(iter(publics)):
-        blocking.append(phrase("privatekey_config_json_does_not_belong", "the privateKey in config.json does not belong to XRAY_REALITY_PUBLIC_KEY of .env — the links are already broken; set the two right first"))
+        # A new pair goes to both places: that is the repair. A shortId alone would leave it.
+        if key:
+            warnings.append(phrase("reality_new_key_repairs", "the privateKey in config.json does not belong to XRAY_REALITY_PUBLIC_KEY of .env: the bot's links do not work now; the new pair is written to both"))
+        else:
+            blocking.append(phrase("privatekey_config_json_does_not_belong", "the privateKey in config.json does not belong to XRAY_REALITY_PUBLIC_KEY of .env — the links are already broken; rotate the key: the new pair is written to both"))
     if key and not f.get("env_public_keys"):
         blocking.append(phrase("has_no_xray_reality_public_key", "{env_file} has no XRAY_REALITY_PUBLIC_KEY line to change",
                                env_file=ENV_FILE))
@@ -527,8 +531,8 @@ def write_reality(ctx: Any, plan: dict[str, Any], *, field: str, private: str) -
             if (now_public, now_sids) != (change[f"public_{other}"], change[f"sids_{other}"]):
                 raise lib.WizardError(phrase("xray_inbound_reality_key_shortids_changed", "Xray inbound {tag}: its REALITY key or shortIds changed by hand since the plan",
                                              tag=change['tag']))
-            if private and change[f"public_{field}"] != change[f"public_{other}"]:
-                if x25519_public(private) != change[f"public_{field}"]:
+            if change[f"public_{field}"] != change[f"public_{other}"]:
+                if not private or x25519_public(private) != change[f"public_{field}"]:
                     raise lib.WizardError(phrase("private_key_does_not_belong_planned", "the private key does not belong to the planned public key"))
                 reality["privateKey"] = private
             reality["shortIds"] = list(change[f"sids_{field}"])
@@ -579,6 +583,9 @@ def apply_host(ctx: Any, plan: dict[str, Any], journal: dict[str, Any], save: An
     .env's backup). (ok, what failed)."""
     if plan["inbounds"]:
         journal["private_before"] = current_private() if plan["key"] else ""
+        if plan["key"] and not journal["private_before"]:
+            # Without it there is no way back: nothing is begun.
+            return False, phrase("xray_old_private_key_not_read", "Xray: the REALITY key in config.json could not be read — nothing was changed")
         journal["xray"] = True
         save()
         try:
@@ -613,12 +620,8 @@ def rollback_host(ctx: Any, plan: dict[str, Any], journal: dict[str, Any], error
             except (OSError, lib.WizardError, ValueError) as exc2:
                 errors.append(f".env: {exc2}")
     if journal.get("xray"):
-        private = str(journal.get("private_before") or "")
-        if plan["key"] and not private:
-            errors.append(phrase("xray_old_private_key_not_journaled", "Xray: the old private key was not journaled — restore config.json from the run's backup"))
-            return
         try:
-            changed = write_reality(ctx, plan, field="before", private=private)
+            changed = write_reality(ctx, plan, field="before", private=str(journal.get("private_before") or ""))
             done.append(phrase("xray_reality_key_shortids_xray_restarted", "Xray's REALITY key and shortIds (xray restarted)") if changed else phrase("xray_already_as", "Xray (already as it was)"))
         except (OSError, ValueError, lib.WizardError) as exc:
             errors.append(phrase("xray_2", "Xray: {exc}", exc=exc))

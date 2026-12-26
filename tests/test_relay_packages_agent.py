@@ -89,6 +89,7 @@ def engine_calls(host: Host) -> list[str]:
         ("pkg-upgrade scope=security", {"scope": "security"}),
         ("pkg-upgrade scope=all", {"scope": "all"}),
         ("pkg-upgrade scope=all repair=1", {"scope": "all", "repair": "1"}),
+        ("pkg-upgrade scope=all repair=1 remove=0123456789abcdef", {"scope": "all", "repair": "1", "remove": "0123456789abcdef"}),
         ("pkg-upgrade scope=nored risk=curl:r,libssl3:y", {"scope": "nored", "risk": "curl:r,libssl3:y"}),
         ("pkg-upgrade scope=green repair=1 risk=-", {"scope": "green", "repair": "1", "risk": "-"}),
         ("pkg-check risk=g++:g", {"risk": "g++:g"}),
@@ -264,6 +265,17 @@ def test_a_repair_is_the_engines_repair(host: Host) -> None:
     _with(host)
     assert host.run("pkg-upgrade scope=all repair=1")[0] == 0
     assert engine_calls(host) == [f"{ENGINE} start --scope all --repair"]
+    assert host.run("pkg-upgrade scope=all repair=1 remove=0123456789abcdef risk=-")[0] == 0
+    assert engine_calls(host)[-1] == f"{ENGINE} start --scope all --repair --remove 0123456789abcdef --risk -"
+
+
+def test_a_conflict_of_the_packages_is_something_to_repair(host: Host) -> None:
+    _with(host)
+    kept = host.root / "var/lib/vpn-pkg-update/check.json"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps(
+        {**CHECK, "repair": {"audit": False, "conflict": True, "interrupted": "", "scope": "security"}}), encoding="utf-8")
+    assert host.run("status")[1]["packages"]["repair"] is True
 
 
 def test_status_of_a_broken_upgrade_says_why(host: Host) -> None:
@@ -366,6 +378,15 @@ def test_a_removed_relay_gives_them_back_to_ubuntu(host: Host) -> None:
     assert rc == 0, payload
     assert not (host.root / CONF).exists()
     assert "the security updates are Ubuntu's again" in payload["uninstall"]["steps"]
+
+
+def test_a_removed_relay_gives_them_back_without_the_helper(host: Host) -> None:
+    _installed(host, created_app_dir=True)
+    _switch(host)
+    assert host.run("pkg-security owner=bot choice=1766000000")[0] == 0 and (host.root / CONF).exists()
+    (host.bin / "vpn-pkg-security").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    rc, payload = host.run("uninstall")
+    assert rc == 0 and not (host.root / CONF).exists() and "the security updates are Ubuntu's again" in payload["uninstall"]["steps"]
 
 
 def test_a_damaged_state_is_no_choice(host: Host) -> None:

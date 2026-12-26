@@ -671,7 +671,8 @@ MODES: dict[str, Mode] = {
         # owner / choice: not an upgrade but who installs the security updates from now on, Ubuntu
         # or the bot (scripts/vpn-pkg-security set).
         params={"scope": Param("enum", "security", choices=("security", "all", "nored", "green", "security-nored", "security-green")),
-                "repair": Param("bool", "0"), "check": Param("bool", "0"), "risk": Param("labels", ""),
+                "repair": Param("bool", "0"), "remove": Param("digest", ""), "check": Param("bool", "0"),
+                "risk": Param("labels", ""),
                 "owner": Param("enum", "none", choices=("none", "ubuntu", "bot")), "choice": Param("stamp", "")},
         timeouts={"plan": 900, "apply": 5400, "verify": 300, "rollback": 60},
     ),

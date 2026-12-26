@@ -24,6 +24,7 @@ tests/pkg_fakes.py's apt world (VPN_PKG_UPDATE_SELFTEST: a fake root, stubs firs
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -751,7 +752,7 @@ def test_an_exception_is_a_verdict_with_its_step(host: PkgHost, monkeypatch: pyt
     run = host.json(eng.RUN_FILE)
     assert run["state"] == "failed" and run["reason"] == "crashed" and run["failed_step"] == "restart"
     assert "RuntimeError: no needrestart today" in run["message"] and len(run["installed"]) == 5
-    assert host.json(eng.CHECK_FILE)["repair"] == {"audit": False, "interrupted": "restart", "scope": "all"}
+    assert host.json(eng.CHECK_FILE)["repair"] == {"audit": False, "conflict": False, "interrupted": "restart", "scope": "all"}
     assert host.run("reboot-guard")[1]["reasons"][0]["key"] == "interrupted"
 
 
@@ -798,7 +799,7 @@ def test_a_run_makes_the_check_again(host: PkgHost) -> None:
     after = host.json(eng.CHECK_FILE)
     assert after["counts"] == {"security": 0, "kernel": 0, "other": 0, "kernel_security": 0}
     assert after["reboot"]["required"] is True and after["refreshed"] is True
-    assert after["repair"] == {"audit": False, "interrupted": "", "scope": "security"}
+    assert after["repair"] == {"audit": False, "conflict": False, "interrupted": "", "scope": "security"}
 
 
 def test_a_failed_check_after_the_run_keeps_the_verdict(host: PkgHost) -> None:
@@ -843,3 +844,78 @@ def test_repair_waits_for_the_dpkg_lock_like_any_run(host: PkgHost) -> None:
     with fk.dpkg_locked(host.root):
         rc, run = host.run("run", "--scope", "security", "--repair")
     assert rc == 1 and run["reason"] == "dpkg_lock" and not [c for c in host.called("dpkg") if "--configure" in c]
+
+
+# ── dependencies that do not fit: `apt-get -f install` (docs/packages.md) ──────
+def _listed(*names: str) -> str:
+    return hashlib.sha256(" ".join(sorted(names)).encode()).hexdigest()[:16]
+
+
+def _fixes(host: PkgHost) -> list[str]:
+    path = host.sd / "fix-argv"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def test_a_conflict_is_a_state_the_repair_ends(host: PkgHost) -> None:
+    host.put("fix-sim", fk.FIX_INSTALL)
+    rc, data = host.run("check")
+    assert rc == 1 and data["repair"]["conflict"] is True and data["repair"]["audit"] is False
+    rc, run = host.run("run", "--scope", "all")
+    assert rc == 1 and run["reason"] == "apt_simulate" and not _fixes(host), "nothing is put in order unasked"
+    rc, run = host.run("run", "--scope", "all", "--repair")
+    assert rc == 0 and run["state"] == "ok" and run["fixed"] == ["libcurl4"] and run["removed"] == [], run
+    (argv,) = _fixes(host)
+    assert "--no-remove -f install" in argv and "--force-confold" in argv
+    assert host.json(eng.CHECK_FILE)["repair"]["conflict"] is False
+
+
+def test_a_removal_is_asked_for_and_only_that_list_goes(host: PkgHost) -> None:
+    host.put("fix-sim", fk.FIX_REMOVE)
+    rc, run = host.run("run", "--scope", "all", "--repair")
+    assert rc == 1 and run["reason"] == "fix_remove" and run["failed_step"] == "repair" and not _fixes(host)
+    assert [(p["name"], p["from"], p["risk"]) for p in run["fix_remove"]] == [("needs-third", "2.0-1", "green"), ("thirdparty", "1.0", "green")]
+    agreed = run["fix_remove_id"]
+    assert agreed == _listed("needs-third", "thirdparty")
+    # Another list than the one that was shown is another question.
+    rc, run = host.run("run", "--scope", "all", "--repair", "--remove", _listed("thirdparty"))
+    assert rc == 1 and run["reason"] == "fix_remove" and not _fixes(host)
+    rc, started = host.run("start", "--scope", "all", "--repair", "--remove", agreed)
+    assert rc == 0 and host.called("systemd-run")[0].endswith(f"--repair --remove {agreed}"), started
+    rc, run = host.run("run", "--scope", "all", "--repair", "--remove", agreed)
+    assert rc == 0 and run["removed"] == ["needs-third", "thirdparty"] and "fix_remove" not in run
+    assert "--no-remove" not in _fixes(host)[0]
+
+
+@pytest.mark.parametrize("name", ["openssh-server", "linux-image-generic", "python3", "python3.12-minimal", "libpython3-stdlib"])
+def test_what_the_server_needs_is_never_removed(host: PkgHost, name: str) -> None:
+    host.put("fix-sim", f"{fk.FIX_REMOVE}Remv {name} [1:9.6p1]\n")
+    for remove in ((), ("--remove", _listed("needs-third", "thirdparty", name))):
+        rc, run = host.run("run", "--scope", "all", "--repair", *remove)
+        assert rc == 1 and run["reason"] == "fix_never" and name in run["message"] and not _fixes(host)
+        assert "fix_remove_id" not in run, "nothing to confirm"
+
+
+def test_a_label_of_the_admin_and_our_services_keep_a_package_too(host: PkgHost) -> None:
+    host.put("fix-sim", fk.FIX_REMOVE)
+    agreed = _listed("needs-third", "thirdparty")
+    host.run("check", "--risk", "thirdparty:r")
+    assert host.run("run", "--scope", "all", "--repair", "--remove", agreed)[1]["reason"] == "fix_never"
+    # A green label does not make a red package less needed.
+    assert eng.needed({"name": "ufw", "risk": "green", "rule": "red"}) and eng.needed({"name": "libfoo", "risk": "yellow", "used": ["cron", "xray"]})
+    assert not eng.needed({"name": "python3-foo", "risk": "yellow", "used": ["cron"]})
+
+
+def test_apt_without_a_way_out_is_told_as_it_is(host: PkgHost) -> None:
+    host.put("fix-sim", fk.FIX_NO_WAY)
+    rc, run = host.run("run", "--scope", "all", "--repair", "--remove", _listed("thirdparty"))
+    assert rc == 1 and run["reason"] == "fix_failed" and "Unable to correct" in run["message"] and not _fixes(host)
+    host.put("fix-sim", fk.FIX_INSTALL)
+    host.put("fix-rc", "100")
+    rc, run = host.run("run", "--scope", "all", "--repair")
+    assert rc == 1 and run["reason"] == "apt_failed" and not (host.sd / "apt-run-argv").exists(), "no upgrade on top of it"
+
+
+def test_remove_takes_an_id_and_nothing_else(host: PkgHost) -> None:
+    for bad in ("openssh-server", "ABCDEF0123456789", "0123456789abcdef0", "0123456789abcde"):
+        assert host.run("run", "--scope", "all", "--repair", "--remove", bad)[0] == 2
+    assert host.calls.read_text(encoding="utf-8") == ""

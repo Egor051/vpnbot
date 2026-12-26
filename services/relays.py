@@ -217,6 +217,8 @@ SECURITY_SCOPES = ("security-nored", "security-green")
 AGENT_UPDATE_UNIT = 12
 # 16 — `pkg-upgrade … repair=1`, `pkg-status` with `alive` / `end`, `past` in update.json.
 AGENT_PACKAGES_REPAIR = 16
+# 24 — `… repair=1 remove=<id>`: the packages the run before asked about (scripts/vpn-pkg-update).
+AGENT_PACKAGES_REMOVE = 24
 # 21 — `stops` in update.json: what stopped the deploy, by codes (docs/drift.md).
 # 19 — the packages' labels: pkg-plan, the scopes nored / green, risk= (scripts/vpn-pkg-update).
 AGENT_PACKAGES_RISK = 19
@@ -2730,24 +2732,26 @@ class RelayService:
         return (await self.checks(relay.host)).udp is not False
 
     async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str, *,
-                               repair: bool = False, risk: str = "") -> dict[str, Any]:
+                               repair: bool = False, remove: str = "", risk: str = "") -> dict[str, Any]:
         """``pkg-upgrade scope=…`` (agent 14+): the upgrade starts in the relay's own unit —
         {"started_at", "scope"} — or :class:`RelayPackagesRefused` with the agent's reason.
         A session cut before the answer: :class:`RelayDeployDetached` (follow ``pkg-status``).
         *actor_user_id* None: the bot itself (the maintenance window). *repair* (agent 16+):
-        `dpkg --configure -a` first. A scope by label (nored, green) and *risk*: agent 19+."""
+        `dpkg --configure -a` first; *remove* (agent 24+): the id of the list of packages it may
+        remove for that. A scope by label (nored, green) and *risk*: agent 19+."""
         if scope not in (*PACKAGE_SCOPES, *SECURITY_SCOPES):
             raise InvalidOperation(f"scope: {' | '.join(PACKAGE_SCOPES)}", key="packages_bad_scope")
         if actor_user_id is not None:
             await self.users.require_superadmin(actor_user_id)
         relay = await self._claim(relay_id)
         labels = not agent_older_than(relay.agent, AGENT_PACKAGES_RISK)
-        if ((repair and agent_older_than(relay.agent, AGENT_PACKAGES_REPAIR))
+        if ((repair and agent_older_than(relay.agent, AGENT_PACKAGES_REMOVE if remove else AGENT_PACKAGES_REPAIR))
                 or (scope not in ("security", "all") and not labels)
                 or (scope in SECURITY_SCOPES and agent_older_than(relay.agent, AGENT_SECURITY))):
             self._busy.discard(relay.id)
             raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
-        command = f"pkg-upgrade scope={scope}" + (" repair=1" if repair else "") + (_risk_word(risk) if labels else "")
+        fix = (" repair=1" + (" remove=" + remove if remove else "")) if repair else ""
+        command = f"pkg-upgrade scope={scope}" + fix + (_risk_word(risk) if labels else "")
         asked_at = int(time.time())
         try:
             try:

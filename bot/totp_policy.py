@@ -216,6 +216,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_repair.repair_go": "view: the plan of a repair, read-only; «Применить» under it is gated (wizard_repair)",
     "admin_repair.repair_unit_go": "view: the plan of a repair, read-only; «Применить» under it is gated (wizard_repair)",
     "admin_repair.repair_unit_why": "view: a failed unit's last journal lines, from the report",
+    "admin_repair.repair_netplan": "view: the plan of a change of IP that rights netplan; «Применить» under it is gated (wizard_ipchange)",
     "admin_repair.repair_legacy_env": "view: the plan that takes old lines out of .env; «Применить» under it is gated (wizard_settings)",
     "admin_repair.repair_optimize_env": "view: the plan that takes PYTHONOPTIMIZE out of .env; «Применить» under it is gated (wizard_settings)",
     "admin_params.params_menu": "view: the groups of parameters",

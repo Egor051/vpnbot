@@ -229,8 +229,32 @@ def test_existing_xray_and_config_are_kept(host: InstallHost) -> None:
     plan = host.plan()
     kept = {c["target"] for c in plan["changes"] if c["action"] == "keep"}
     assert {PI.XRAY_BIN, PI.XRAY_CONFIG} <= kept
-    assert not plan["env"], "the live config's keys are not known here: .env is left alone"
+    assert not plan["env"], "a config without REALITY says nothing for .env"
     assert plan["state"] == "partial"
+
+
+KNOWN_PAIR = ("iLNMs3bFQNewI21767HiJf-9UlGHyLWyX9p3LirWJXw", "zVECifX1_gxZpC9A--sqbV1TZ1LLSIiVh92Vi6Y-4HQ")
+
+
+def test_a_kept_config_fills_what_env_lacks(host: InstallHost) -> None:
+    """.env lost the REALITY values, the live config has them: the links work again without a new key."""
+    host.file(PI.XRAY_ETC).mkdir()
+    reality = {"privateKey": KNOWN_PAIR[0], "serverNames": ["other.example.net", DOMAIN], "shortIds": ["0123abcd", "ff"]}
+    live = {"inbounds": [{"tag": "vless-in", "streamSettings": {"realitySettings": reality}}]}
+    host.file(PI.XRAY_CONFIG).write_text(json.dumps(live))
+    env = host.file("/opt/vpn-service/.env")
+    lost = ("XRAY_PUBLIC_HOST", "XRAY_SNI", "XRAY_REALITY_PUBLIC_KEY", "XRAY_SHORT_ID")
+    env.write_text("".join(line for line in env.read_text().splitlines(keepends=True) if not line.startswith(lost)))
+    plan = host.plan()
+    assert {e["key"]: e["new"] for e in plan["env"]} == {
+        "XRAY_PUBLIC_HOST": DOMAIN, "XRAY_SNI": DOMAIN, "XRAY_REALITY_PUBLIC_KEY": KNOWN_PAIR[1], "XRAY_SHORT_ID": "0123abcd"}
+    assert KNOWN_PAIR[0] not in json.dumps(plan)
+    # What .env says stays as it is; a config that says nothing either is told.
+    env.write_text(env.read_text() + "XRAY_SNI=mine.example.net\n")
+    assert "XRAY_SNI" not in {e["key"] for e in host.plan()["env"]}
+    reality.update(privateKey="not a key")
+    host.file(PI.XRAY_CONFIG).write_text(json.dumps(live))
+    assert not host.plan()["env"] and any("XRAY_PUBLIC_HOST, XRAY_REALITY_PUBLIC_KEY" in w for w in host.plan()["warnings"])
 
 
 API_VHOST = "server {\n  listen 127.0.0.1:8443 ssl http2;\n  server_name api.example.com;\n  return 404;\n}\n"
@@ -695,7 +719,7 @@ def test_parse_x25519_reads_both_output_formats() -> None:
 
 @pytest.mark.parametrize(("private", "public"), [
     # Pairs printed by Xray v25.10.15's `xray x25519`.
-    ("iLNMs3bFQNewI21767HiJf-9UlGHyLWyX9p3LirWJXw", "zVECifX1_gxZpC9A--sqbV1TZ1LLSIiVh92Vi6Y-4HQ"),
+    KNOWN_PAIR,
     ("iCZp7VnIze6RAvLPt8tRf0tIsLuLiYzETODLKj4l7HE", "dVH8NRXqCSVT9lhQeGugnFi2ILWMXeLvoZLspWdoJB4"),
 ])
 def test_x25519_public_is_xrays(private: str, public: str) -> None:
