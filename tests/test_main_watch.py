@@ -3,6 +3,7 @@ docs/rescue-bot.md): a real relay service over simulated agents, no SSH, no Tele
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -251,6 +252,37 @@ async def test_a_forgotten_relay_does_not_keep_the_token(world: World, down: boo
     world.host(HE2).down = down
     report = await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
     assert report.watch_left is down and (world.host(HE2).config is None) is not down
+
+
+async def test_two_admins_at_once_do_not_undo_one_another(world: World) -> None:
+    first, second = await world.relay("he2", HE2), await world.relay("he3", HE3)
+    real = world.db.get_meta
+
+    async def slow(key: str) -> str | None:
+        found = await real(key)
+        await asyncio.sleep(0)   # the other one gets its turn between the read and the write
+        return found
+
+    world.watch.store = SimpleNamespace(get_meta=slow, set_meta=world.db.set_meta)  # type: ignore[assignment]
+    await asyncio.gather(world.watch.enable(ADMIN, first.id), world.watch.enable(ADMIN, second.id))
+    assert await world.watch.chosen() == {first.id, second.id}
+    await world.watch.sync()
+    assert all(world.host(ip).config is not None for ip in (HE2, HE3))
+    await asyncio.gather(world.watch.disable(ADMIN, first.id), world.watch.disable(ADMIN, second.id))
+    assert await world.watch.chosen() == set() and all(world.host(ip).config is None for ip in (HE2, HE3))
+
+
+async def test_a_sync_in_the_middle_of_switching_on_leaves_it_on(world: World) -> None:
+    he = await world.relay("he2", HE2)
+    real = world.watch._choose
+
+    async def choose(relay_id: int, on: bool) -> None:
+        await world.watch.sync()   # the kept status of the relay asked for it: it watches, and is not in the list yet
+        await real(relay_id, on)
+
+    world.watch._choose = choose  # type: ignore[method-assign]
+    assert (await world.watch.enable(ADMIN, he.id)).on and world.host(HE2).config is not None
+    assert world.sim.requests(HE2, "main-watch") == ["main-watch-set"]
 
 
 async def test_a_damaged_list_is_an_empty_one(world: World) -> None:
