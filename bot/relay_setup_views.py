@@ -13,7 +13,7 @@ from i18n import t
 from services import relay_setup as rs
 from services.notices import with_ok
 from services.relay_access import AccessReport
-from services.relay_operator_keys import OperatorKey, keys_tag
+from services.relay_operator_keys import OperatorKey
 from services.relay_setup import Setup
 from services.relays import HARDEN_SSH_PORT
 from services.service_text import say, with_source
@@ -121,9 +121,11 @@ def question(setup: Setup, public_key: str, keys: Sequence[OperatorKey] = ()) ->
     if setup.stage == rs.SECRET:
         text = t("rsetup_ask_password", ssh=_ssh(setup))
         return f"{title}\n\n{text}", _keyboard(_cancel(setup))
-    text = t("rsetup_plan", ssh=_ssh(setup), way=t(f"rsetup_way_{setup.way}"), port=HARDEN_SSH_PORT)
+    text = t("rsetup_plan", ssh=_ssh(setup), way=t(f"rsetup_way_{setup.way}"), fingerprint=code(setup.fingerprint), port=HARDEN_SSH_PORT)
+    if setup.confirmed and setup.agreed != setup.server:
+        text = f"{t('rsetup_plan_server_changed')}\n\n{text}"
     return (f"{title}\n\n{text}\n\n{_keys(setup, keys)}",
-            _keyboard(_row(t("btn_rsetup_install"), f"{base}:go:{keys_tag([k.line for k in keys])}"), _cancel(setup)))
+            _keyboard(_row(t("btn_rsetup_install"), f"{base}:go:{setup.plan_tag([k.line for k in keys])}"), _cancel(setup)))
 
 
 # ── the run, a stop, the report ──────────────────────────────────────────────

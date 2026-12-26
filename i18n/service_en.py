@@ -2694,6 +2694,7 @@ PHRASES: dict[str, str] = {
     "svc_drift_unit_no_restart": "{unit} does not run now and is not started",
     "svc_drift_legacy_move": "The file with the old name goes to {attic}, the repository's {dst} takes its place",
     "svc_drift_unit_restart_breaks": "{unit} restarts: open connections through it break for a few seconds",
+    "svc_drift_mask_later": "{unit} is not switched off yet, the next update does it",
     "svc_drift_mask": "The repository keeps {unit} switched off; this file stands where the switch goes. It moves to {attic}, the update switches the unit off",
     "svc_drift_hy2_masked": "The unit is switched off with «systemctl mask». The switch goes to {attic}, the update installs the repository's unit",
     "svc_drift_hy2_link": "It is a link to {link}. A plain file with the same content takes its place — nothing changes for the service, and the update can install the repository's unit",

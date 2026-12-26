@@ -28,7 +28,7 @@ from services import fleet as fleet_module
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.fleet import FAIL, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of
 from services.packages import PackagesService
-from services.tracked_ops import TrackedOps
+from services.tracked_ops import TrackedOp, TrackedOps
 from services.wizard import StatusSnapshot
 
 pytestmark = pytest.mark.timeout(20)
@@ -404,6 +404,27 @@ async def test_a_restart_in_the_middle_of_a_relay_goes_on_with_it(world: World) 
     await world.settle()
     assert world.updated == [HE2, HE2, RU1, HE3], "the same relay is followed on, the finished ones are not touched"
     assert world.states()["main"] == "run"
+
+
+@pytest.mark.parametrize("began", [pytest.param(True, id="the_update_runs"), pytest.param(False, id="it_did_not_begin")])
+async def test_code_that_changes_while_the_bot_is_down_stops_an_update_that_did_not_begin(world: World, began: bool) -> None:
+    """Marked as running before the bot stopped, the relay would start code nobody confirmed."""
+    world.gate = asyncio.Event()
+    await world.start((HE2, RU1))
+    await world.reached(HE2)
+    if began:
+        assert admin_relays.DEPLOY_OP_KIND == fleet_module.RELAY_UPDATE
+        await world.tracked.put(TrackedOp(kind=fleet_module.RELAY_UPDATE, target=str(HE2), started_at=1_800_000_000, initiator=ADMIN,
+                                          data={"fleet": True}))
+    await world.stop()
+    world.gate, world.head = None, "b" * 40
+    await world.boot().resume()
+    await world.settle()
+    if began:
+        assert world.updated == [HE2, HE2] and world.states() == {"he2": "ok", "ru1": "fail"}
+    else:
+        assert world.updated == [HE2] and world.states() == {"he2": "fail", "ru1": "wait"}
+    assert world.run.state == "stopped"
 
 
 async def test_the_restart_of_mains_own_update_does_not_lose_the_run(world: World) -> None:

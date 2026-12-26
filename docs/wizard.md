@@ -93,6 +93,9 @@ first (`services/wizard_modes.py`); a test keeps the two tables identical.
    | `plan` | `<helper> plan` — a dry run that prints what would change | `planned` (waits for «✅ Применить» / «✖️ Отменить», 30 min) or `failed` |
    | `execute` | `<helper> apply`, then `<helper> verify`; on any failure `<helper> rollback` | `succeeded`, `rolled_back` or `failed` |
 
+   A run started *confirmed* does not wait after its plan, unless the plan's event says `ask`: it
+   does more than the screen before the start named.
+
    A read-only mode skips the confirmation and goes straight to `execute`; its
    `rollback` only removes its own artifact and the run stays `failed`.
 4. Progress is JSON lines in `/var/lib/vpn-bot-wizard/<id>.status` (root:vpn-bot, 0640). The

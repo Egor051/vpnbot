@@ -25,7 +25,7 @@ from test_relay_jump import HUB_IP, World, _jump_requests, world
 from services import relay_setup as rs
 from services.errors import AccessDenied, InvalidOperation, ServiceError
 from services.relay_access import DIRECT, GONE, THROUGH, AccessReport, Look
-from services.relay_operator_keys import keys_tag, parse_operator_key
+from services.relay_operator_keys import parse_operator_key
 from services.relay_setup import RelaySetup, Setup, SetupError
 from services.relay_setup_ssh import HostKey, SetupReply
 from services.relay_ssh import AgentReply, JumpHost, RelaySshError
@@ -254,9 +254,12 @@ class Bench:
         assert setup is not None
         return setup
 
+    async def plan_tag(self, setup: Setup) -> str:
+        return setup.plan_tag([k.line for k in await self.setup.plan_keys(ADMIN)])
+
     async def go(self, setup: Setup) -> None:
         """«✅ Установить» of the plan as it is now."""
-        await self.setup.start(ADMIN, setup.id, AT, keys_tag([k.line for k in await self.setup.plan_keys(ADMIN)]))
+        await self.setup.start(ADMIN, setup.id, AT, await self.plan_tag(setup))
 
     async def installed(self, way: str = rs.PASSWORD) -> Setup:
         setup = await self.ready(way)
@@ -685,16 +688,43 @@ OTHER = OWNER.rsplit(" ", 1)[0][:-4] + "AAAA stranger@example.net"
 
 async def test_only_the_keys_the_plan_showed_can_be_confirmed(bench: Bench) -> None:
     setup = await bench.ready()
-    shown = keys_tag([k.line for k in await bench.setup.plan_keys(ADMIN)])
+    shown = await bench.plan_tag(setup)
     await bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER))
     with pytest.raises(SetupError) as refused:
         await bench.setup.start(ADMIN, setup.id, AT, shown)
-    assert refused.value.key == "rsetup_err_keys" and (setup.stage, setup.confirmed, setup.pairing) == (rs.PLAN, False, None)
+    assert refused.value.key == "rsetup_err_plan" and (setup.stage, setup.confirmed, setup.pairing) == (rs.PLAN, False, None)
     await bench.go(setup)
     assert (await bench.over()).stage == rs.DONE
     assert _pushed(bench) == [OWNER, OTHER]
     started = next(row for row in bench.world.audit.rows if row["action"] == "relay_setup_started")
     assert started["details"]["keys"] == [parse_operator_key(one).fingerprint for one in (OWNER, OTHER)]
+
+
+@pytest.mark.parametrize("what", ["host_key", "ssh_host", "ssh_port"])
+async def test_the_plan_of_another_server_confirms_nothing(bench: Bench, what: str) -> None:
+    """The root password goes to that server: its button is good for no other one."""
+    setup = await bench.ready()
+    shown = await bench.plan_tag(setup)
+    setattr(setup, what, {"host_key": HOST_KEY[:-4] + "AAAA", "ssh_host": "192.0.2.77", "ssh_port": 2222}[what])
+    with pytest.raises(SetupError) as refused:
+        await bench.setup.start(ADMIN, setup.id, AT, shown)
+    assert refused.value.key == "rsetup_err_plan" and not setup.confirmed and bench.server.did("preflight") == 0
+
+
+async def test_a_confirmed_run_never_goes_to_another_server_without_a_plan(bench: Bench) -> None:
+    bench.server.password = "another"
+    setup = await bench.installed()
+    assert setup.stage == rs.STOPPED and setup.confirmed
+    before = list(bench.server.calls)
+    await bench.setup.restart(ADMIN, setup.id, rs.PASSWORD)
+    await bench.setup.address(ADMIN, setup.id, f"{NEW}:2222")
+    await bench.setup.look(ADMIN, setup.id)
+    await bench.setup.trust(ADMIN, setup.id, setup.tag)
+    bench.server.password = PASSWORD
+    await bench.setup.password(ADMIN, setup.id, PASSWORD, AT, go=True)   # the code is still fresh
+    assert setup.stage == rs.PLAN and bench.server.calls == [*before, ("host_key", None)], "nobody logged in there"
+    await bench.go(setup)
+    assert (await bench.over()).stage == rs.DONE
 
 
 def _pushed(bench: Bench) -> list[str]:
