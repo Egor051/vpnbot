@@ -32,6 +32,7 @@ TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub 
 from __future__ import annotations
 
 import grp
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -301,11 +302,25 @@ def dirty(ctx: Any) -> list[str]:
     return [line[3:].strip() for line in out.splitlines() if line.strip()]
 
 
-def plan_helpers(ctx: Any) -> dict[str, Any]:
+def clean_checkout(ctx: Any) -> None:
     changed = dirty(ctx)
     if changed:
         raise Refused(phrase("repair_dirty", "the bot's files on the server were changed by hand ({files}): helpers are installed only from an unchanged version. «⬆️ Update the bot» shows the changes and puts them aside",
                              files=", ".join(changed[:6])))
+
+
+def source_bytes(src: str) -> bytes:
+    source = hp(lib.APP_DIR) / src
+    try:
+        if stat.S_ISREG(os.stat(source, follow_symlinks=False).st_mode):
+            return source.read_bytes()
+    except OSError:
+        pass
+    raise Refused(phrase("repair_no_source", "{src} is not a file of the bot's version", src=src))
+
+
+def plan_helpers(ctx: Any) -> dict[str, Any]:
+    clean_checkout(ctx)
     rows = registry(ctx)
     if not rows:
         raise Refused(phrase("repair_nothing", "there is nothing to repair here any more"))
@@ -313,24 +328,30 @@ def plan_helpers(ctx: Any) -> dict[str, Any]:
     return plan_of([
         phrase("repair_helpers", "Installed again from the bot's version on this server: {names}", names=", ".join(names[:MAX_SHOWN])),
         phrase("repair_helpers_backup", "The present copies are saved first. Nothing restarts"),
-    ], rows=[list(row) for row in rows])
+    ], rows=[[*row, hashlib.sha256(source_bytes(row[0])).hexdigest()] for row in rows])
 
 
 def do_helpers(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
-    app = hp(lib.APP_DIR)
-    paths = [str(dst) for _, dst, _ in plan["rows"]]
+    # The plan waited for an answer: the files are the ones it showed, all of them, before the first is written.
+    clean_checkout(ctx)
+    ready: list[tuple[Path, bytes, int]] = []
+    for src, dst, mode, sha in plan["rows"]:
+        data = source_bytes(src)
+        if hashlib.sha256(data).hexdigest() != sha:
+            changed: str = phrase("drift_moved_on", "the server changed since the plan was shown: nothing was changed — start again")
+            return changed
+        if not hp(dst).parent.is_dir():
+            nowhere: str = phrase("repair_no_source", "{src} is not a file of the bot's version", src=src)
+            return nowhere
+        ready.append((hp(dst), data, int(mode)))
+    paths = [str(row[1]) for row in plan["rows"]]
     journal["absent"] = [dst for dst in paths if not hp(dst).exists()]
     present = [dst for dst in paths if hp(dst).exists()]
     if present:
         journal["backup"] = str(lib.backup_paths(ctx.run_id, present, log=ctx.log))
     save_json(ctx, JOURNAL_ARTIFACT, journal)
-    for src, dst, mode in plan["rows"]:
-        source, target = app / src, hp(dst)
-        st = os.stat(source, follow_symlinks=False)
-        if not stat.S_ISREG(st.st_mode) or not hp(dst).parent.is_dir():
-            broken: str = phrase("repair_no_source", "{src} is not a file of the bot's version", src=src)
-            return broken
-        install(target, source.read_bytes(), int(mode))
+    for target, data, mode in ready:
+        install(target, data, mode)
     return ""
 
 
@@ -361,11 +382,12 @@ def undo_helpers(ctx: Any, journal: dict[str, Any]) -> None:
 
 
 def plan_safe(ctx: Any) -> dict[str, Any]:
-    """Both safe repairs; one that has nothing to do is left out."""
+    """Both safe repairs; one that has nothing to do is left out. The helpers come first: the
+    permissions are set by one of them, which may be the broken one."""
     lines: list[str] = []
     data: dict[str, Any] = {"parts": []}
     refused: list[Refused] = []
-    for name in ("perms", "helpers"):
+    for name in ("helpers", "perms"):
         try:
             part = ACTIONS[name].plan(ctx)
         except Refused as exc:
@@ -675,8 +697,14 @@ def helpers_left(ctx: Any) -> str:
 
 
 def warp_left(ctx: Any) -> str:
-    """The check itself says it (its red items); here only the state it exists for, never left standing."""
-    return free_the_host(ctx)
+    """The check itself says it (its red items); here the state it exists for, never left standing,
+    and WARP's own units: which others have failed is not this repair's matter."""
+    why = free_the_host(ctx)
+    if why or load_plan(ctx)["owner"] == "bot":
+        return why
+    fell = [unit for unit in selfcheck.failed_units(ctx) if selfcheck.unit_class(ctx, unit) == "warp"]
+    again: str = phrase("repair_unit_again", "{unit} is marked as failed again", unit=", ".join(fell)) if fell else ""
+    return again
 
 
 def nothing_left(ctx: Any) -> str:
@@ -686,8 +714,11 @@ def nothing_left(ctx: Any) -> str:
 class Action:
     def __init__(self, plan: Callable[[Any], dict[str, Any]], do: Callable[[Any, dict[str, Any], dict[str, Any]], str],
                  checks: tuple[Callable[[Any, Any], None], ...], left: Callable[[Any], str],
-                 undo: Callable[[Any, dict[str, Any]], None] = nothing_back, strict: bool = False) -> None:
+                 undo: Callable[[Any, dict[str, Any]], None] = nothing_back, strict: bool = False,
+                 also: tuple[Callable[[Any, Any], None], ...] = ()) -> None:
         self.plan, self.do, self.checks, self.left, self.undo = plan, do, checks, left, undo
+        # Shown anew in the report too, without a say in «is it repaired».
+        self.also = also
         # The item's own check decides: red or yellow afterwards = not repaired.
         self.strict = strict
 
@@ -698,7 +729,8 @@ ACTIONS: dict[str, Action] = {
     "perms": Action(plan_perms, do_perms, (selfcheck.check_perms,), perms_left, undo_perms),
     "helpers": Action(plan_helpers, do_helpers, (selfcheck.check_helpers,), helpers_left, undo_helpers),
     "ufw": Action(plan_ufw, do_ufw, (selfcheck.check_listeners,), nothing_left),
-    "warp_routes": Action(plan_warp_routes, do_warp_routes, (selfcheck.check_warp, check_host_egress, selfcheck.check_failed_units), warp_left, strict=True),
+    "warp_routes": Action(plan_warp_routes, do_warp_routes, (selfcheck.check_warp, check_host_egress), warp_left, strict=True,
+                          also=(selfcheck.check_failed_units,)),
     "warp_split": Action(plan_warp_split, do_warp_split, (selfcheck.check_warp,), nothing_left, strict=True),
     "disk": Action(plan_disk, do_disk, (selfcheck.check_disk,), nothing_left),
     "root_dir": Action(plan_root_dir, do_root_dir, (selfcheck.check_root_dir, selfcheck.check_failed_units), nothing_left),
@@ -762,15 +794,17 @@ def step_apply(ctx: Any) -> int:
     return 0
 
 
-def recheck(ctx: Any, action: Action) -> dict[str, int]:
+def recheck(ctx: Any, action: Action) -> int:
     """The item's own check again: its items go into this run, the bot puts them in the report's
-    place (services/wizard.py)."""
+    place (services/wizard.py). How many of them are red."""
     items = selfcheck.Items(ctx)
     for check in action.checks:
         check(ctx, items)
+    red = int(items.counts["red"])
+    for check in action.also:
+        check(ctx, items)
     ctx.event("summary", **items.counts)
-    counts: dict[str, int] = items.counts
-    return counts
+    return red
 
 
 def step_verify(ctx: Any) -> int:
@@ -779,8 +813,8 @@ def step_verify(ctx: Any) -> int:
     states = {"repair_do": "ok", "repair_check": "run"}
     steps_event(ctx, states)
     why = action.left(ctx)
-    counts = recheck(ctx, action)
-    if not why and action.strict and counts["red"]:
+    red = recheck(ctx, action)
+    if not why and action.strict and red:
         why = phrase("repair_still_red", "the check still finds it: see the report below")
     if why:
         return fail(ctx, states, "repair_check", why)

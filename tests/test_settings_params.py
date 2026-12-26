@@ -27,7 +27,7 @@ from config.settings_catalog import CATALOG, PARAMETERS
 from i18n import t
 from models.dto import WizardRun
 from services.settings_param import SettingsChange, SettingsChanges, decode
-from services.settings_params import META_DRAFT, SettingsParamsError, SettingsParamsService
+from services.settings_params import META_DRAFT, SettingsParamsError, SettingsParamsService, canonical, spell
 from services.wizard import StatusSnapshot, parse_status
 
 ADMIN = 1
@@ -248,10 +248,35 @@ async def test_a_run_that_succeeded_is_remembered_once_and_can_be_undone(world: 
     (written,) = world.audit.written
     assert written["action"] == "settings_changed" and written["details"] == {"changes": {"ANOMALY_CHECK_INTERVAL": "900 → 60"}}
     await world.service.drop(ADMIN)
-    view = await world.service.undo(ADMIN, 7)
-    assert [(s.param.name, s.draft) for s in view.drafted] == [("ANOMALY_CHECK_INTERVAL", "900")]
+    view, left = await world.service.undo(ADMIN, 7)
+    assert left == () and [(s.param.name, s.draft) for s in view.drafted] == [("ANOMALY_CHECK_INTERVAL", "900")]
     with pytest.raises(SettingsParamsError):
         await world.service.undo(ADMIN, 8)
+
+
+async def test_what_was_written_by_hand_is_brought_back_or_named_never_reset(world: World) -> None:
+    """load_settings takes more spellings than the buttons have: one it reads as a value of the
+    catalogue comes back as that value, another stays as it is now and is named."""
+    long_list = ",".join(map(str, range(12, 0, -1)))
+    world.wizard.snap = StatusSnapshot(settings=SettingsChanges((
+        SettingsChange("ANOMALY_CHECK_INTERVAL", "+900", "60", "60"),
+        SettingsChange("SERVER_FLAG_EMOJI", "FI <1>", "🇫🇮", "🇫🇮"),
+        SettingsChange("KEY_EXPIRY_NOTIFY_DAYS", long_list, "3", "3"),
+    )))
+    world.env.write_text("ANOMALY_CHECK_INTERVAL=60\nSERVER_FLAG_EMOJI=🇫🇮\nKEY_EXPIRY_NOTIFY_DAYS=3\n", encoding="utf-8")
+    await world.wizard.hook(_run(state="succeeded"))
+    view, left = await world.service.undo(ADMIN, 7)
+    assert [(s.param.name, s.draft, s.resetting) for s in view.drafted] == [("ANOMALY_CHECK_INTERVAL", "900", False)]
+    assert left == ("SERVER_FLAG_EMOJI", "KEY_EXPIRY_NOTIFY_DAYS")
+    history = await world.press("prm:hist")
+    assert "FI &lt;1&gt;" in history.message.edits[-1][0] and long_list in history.message.edits[-1][0]
+    undone = await world.press("prm:undo:7")
+    assert t("param_undo_left", names=f"{t(PARAMETERS['SERVER_FLAG_EMOJI'].text_key)}, {t(PARAMETERS['KEY_EXPIRY_NOTIFY_DAYS'].text_key)}") in undone.message.edits[-1][0]
+
+
+@pytest.mark.parametrize(("raw", "value"), [("+900", "900"), ("1_800", "1800"), (" 900 ", "900"), ("-5", None), ("9.5", None), ("", "300")])
+def test_a_number_is_read_as_load_settings_reads_it(raw: str, value: str | None) -> None:
+    assert canonical(PARAMETERS["ANOMALY_CHECK_INTERVAL"], raw, "300") == value
 
 
 async def test_a_value_drafted_while_the_run_worked_stays_in_the_draft(world: World) -> None:
@@ -378,6 +403,26 @@ async def test_the_history_offers_the_way_back(world: World) -> None:
     assert "5 мин → <b>15 мин</b>" in history.message.edits[-1][0] and "prm:undo:7" in _callbacks(history.message.edits[-1][1])
     undone = await world.press("prm:undo:7")
     assert "15 мин → <b>5 мин</b>" in undone.message.edits[-1][0]
+
+
+async def test_a_long_history_is_read_page_by_page(world: World) -> None:
+    """Every change that has «↩️ Вернуть» on a page is shown on it whole."""
+    everything = tuple(SettingsChange(p.name, spell(p.default), spell(p.default), "") for p in CATALOG)
+    world.wizard.snap = StatusSnapshot(settings=SettingsChanges(everything))
+    for run in (1, 2, 3):
+        await world.wizard.hook(_run(id=run, state="succeeded"))
+    seen: list[str] = []
+    for page in range(3):
+        shown = await world.press(f"prm:hist:{page}" if page else "prm:hist")
+        text, markup = shown.message.edits[-1]
+        assert len(text) <= 4096 and t("message_truncated_suffix") not in text and f"{page + 1}/3" in text
+        assert all(f"• {t(p.text_key)}:" in text for p in CATALOG)
+        data = _callbacks(markup)
+        seen += [d for d in data if d.startswith("prm:undo:")]
+        assert (f"prm:hist:{page + 1}" in data) == (page < 2) and (f"prm:hist:{page - 1}" in data) == (page > 0)
+    assert seen == ["prm:undo:3", "prm:undo:2", "prm:undo:1"]
+    beyond = await world.press("prm:hist:9")  # a page of an older, longer list
+    assert "3/3" in beyond.message.edits[-1][0]
 
 
 async def test_a_protocol_is_switched_on_or_sent_to_the_install(world: World) -> None:
