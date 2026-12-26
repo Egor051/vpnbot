@@ -1693,7 +1693,9 @@ async def update_relay_for_fleet(services: Services, actor: int, relay_id: int, 
     if op is not None and op.data.get("fleet") is not True:
         op = None
     screen = _FleetScreen(tell)
-    if await _relay_update_run(None, actor, relay_id, services, screen=screen, resumed=op) is None:
+    # The run may have been attached to a rollback that went there already.
+    rollback = op is not None and op.data.get("command") == "rollback"
+    if await _relay_update_run(None, actor, relay_id, services, rollback=rollback, screen=screen, resumed=op) is None:
         return RelayEnd("busy")
     end = screen.end
     return replace(end, detail=cap_telegram_html(end.detail, DETAIL_MAX))
