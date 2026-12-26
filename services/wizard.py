@@ -357,7 +357,6 @@ def parse_status(text: str) -> StatusSnapshot:
             snap.settings = settings_changes(rec)
         elif rec["event"] == "origin":
             snap.origin = _count(rec.get("of"))
-    batch_over = False
     for rec in records[start:]:
         kind = rec["event"]
         if kind == "launched":
@@ -396,16 +395,14 @@ def parse_status(text: str) -> StatusSnapshot:
             snap.backups = _backups(rec.get("backups"))
         elif kind == "item":
             level = str(rec.get("level") or "")
-            if batch_over:  # checked again after a rollback: what is there now, not both
-                snap.items.clear()
-                batch_over = False
             if level in ("green", "yellow", "red"):
                 snap.items.append(_item(rec, level))
+        elif kind == "recheck":
+            snap.items.clear()  # the check of a repair, or the one after its rollback: what is there now
         elif kind == "origin":
             snap.origin = _count(rec.get("of"))
         elif kind == "summary":
             snap.counts = {k: _count(rec.get(k)) for k in ("green", "yellow", "red")}
-            batch_over = True
         elif kind == "ask":
             what, nonce = rec.get("what"), rec.get("nonce")
             if isinstance(what, str) and _ASK_RE.match(what) and isinstance(nonce, str) and _NONCE_RE.match(nonce):

@@ -534,6 +534,42 @@ esac
     assert host.items()["egress"]["level"] == "red" and "no route to" in host.items()["egress"]["text"]
 
 
+@pytest.mark.parametrize("left", [pytest.param(True, id="the_table_stayed"), pytest.param(False, id="the_table_is_right")])
+def test_a_split_that_did_not_reach_the_table_is_not_called_repaired(host: RepairHost, left: bool) -> None:
+    """vpn-bot-warp-split says yes and changes nothing without a default route of the WAN: a yellow item is left."""
+    host.warp()
+    host.file("/etc/vpn-bot").mkdir(parents=True, exist_ok=True)
+    host.file("/etc/vpn-bot/warp-split.list").write_text("198.51.100.0/24\n", encoding="utf-8")
+    host.stub("awg", 'echo 0xca6c\n')
+    host.stub("iptables", 'echo "-A POSTROUTING -s 10.0.0.0/24 -o out-warp -j MASQUERADE"\n')
+    host.say("table", "default dev out-warp scope link\n198.51.100.0/24 dev out-warp scope link\n")
+    host.stub("ip", """case "$*" in
+  *"route get"*) echo "192.0.2.1 dev eth0" ;;
+  *"route show table"*) cat "$SD/table" ;;
+  *"rule show"*) echo "100: from 10.0.0.0/24 lookup 51820" ;;
+esac
+""")
+
+    def bot(_what: str) -> None:
+        if not left:
+            host.say("table", "198.51.100.0/24 dev out-warp scope link\n")
+
+    assert host.start(5, "plan", "warp_split").returncode == 0, host.last()
+    thread = answer(host, {"ok": True}, doing=bot)
+    done = host.start(5, "execute", "warp_split").returncode
+    thread.join(timeout=20)
+    assert (done != 0) is left, host.said()
+    assert host.items()["warp"]["level"] == ("yellow" if left else "green")
+    assert ("the check still finds it" in host.said()) is left
+
+
+def test_a_warning_after_a_whole_self_check_does_not_replace_it() -> None:
+    """The restore: its own items, the self-check with its summary, a yellow word of the installer's."""
+    item = {"event": "item", "level": "red", "text": "x"}
+    events = [{**item, "key": "schema"}, {**item, "key": "disk"}, {"event": "summary", "red": 1}, {**item, "level": "yellow", "key": "xray"}]
+    assert [i.key for i in parse_status("\n".join(map(json.dumps, events))).items] == ["schema", "disk", "xray"]
+
+
 @pytest.mark.parametrize(("action", "what"), [("warp_split", "warp_split"), ("warp_routes", "warp_restart")])
 def test_what_the_bot_owns_the_bot_does(host: RepairHost, action: str, what: str) -> None:
     host.warp()

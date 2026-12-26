@@ -229,6 +229,8 @@ class Items:
     def __init__(self, ctx: Any) -> None:
         self.ctx = ctx
         self.counts = {"green": 0, "yellow": 0, "red": 0}
+        # What the items so far offer to repair them with.
+        self.fixes: set[str] = set()
 
     def add(self, level: str, key: str, text: str, msg: str = "", args: dict[str, str] | None = None, *,
             fix: tuple[str, ...] = (), units: list[dict[str, Any]] | None = None) -> None:
@@ -237,6 +239,7 @@ class Items:
         fix = fix or (("cert",) if key.split(":")[0] == "cert" else ())
         if fix and level != "green":
             fields["fix"] = list(fix)
+            self.fixes.update(fix)
         if units:
             fields["units"] = units
         if msg:
