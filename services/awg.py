@@ -28,6 +28,8 @@ from services.backend_health import (
     UNKNOWN_AWG_PEER,
     UNKNOWN_AWG_RUNTIME_PEER,
     BackendHealth,
+    UnknownEntry,
+    unknown_entry,
 )
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.notes import normalize_note
@@ -846,6 +848,7 @@ class AwgService:
                     await self._mark_awg_degraded(
                         AWG_PEER_WITHOUT_KEY,
                         details={"client_ip": client_ip},
+                        unknown=self._unknown_peer(peer),
                     )
                     return {"recovered": recovered, "failed": 1}
                 await self.adapter.remove_peer(key_id=managed_key_id or 0, public_key=public_key)
@@ -871,6 +874,7 @@ class AwgService:
                     "client_ip": client_ip,
                     "managed_block": False,
                 },
+                unknown=self._unknown_peer(peer),
             )
             return {"recovered": recovered, "failed": 1}
         return {"recovered": recovered, "failed": 0}
@@ -909,6 +913,7 @@ class AwgService:
             await self._mark_awg_degraded(
                 UNKNOWN_AWG_RUNTIME_PEER,
                 details={"public_key_fingerprint": self._fingerprint(public_key)},
+                unknown=self._unknown_peer(peer),
             )
             return {"recovered": recovered, "failed": 1}
         return {"recovered": recovered, "failed": 0}
@@ -1007,9 +1012,42 @@ class AwgService:
                 return str(interface.ip)
         return ""
 
-    async def _mark_awg_degraded(self, reason: str, *, details: dict[str, object]) -> None:
-        self.backend_health.mark_degraded(VpnKeyType.AWG, reason)
+    def _unknown_peer(self, peer: dict[str, str]) -> UnknownEntry:
+        managed_key_id = self._managed_key_id_from_peer(peer)
+        name = str(peer.get("_managed_label") or "").strip() or self._client_ip_from_peer(peer) or str(peer.get("AllowedIPs") or "")
+        return unknown_entry(
+            name, str(peer.get("PublicKey") or "").strip(), f"block {managed_key_id}" if managed_key_id is not None else "",
+        )
+
+    async def remove_unknown_peer(self, actor_user_id: int, tag: str) -> str:
+        """Take the peer of *tag* that no key owns out of awg0.conf and the running interface, through
+        the adapter's usual path (backup, check, apply, read back). Its name. Read again under the
+        lock: a peer a key owns by now is refused, one that is gone is NotFound."""
+        async with self._lock:
+            for peer in [*self.adapter.list_config_peers(), *await self._list_runtime_peers()]:
+                entry = self._unknown_peer(peer)
+                if not tag or entry.tag != tag:
+                    continue
+                public_key = str(peer.get("PublicKey") or "").strip()
+                if await self._find_awg_historical_owner(public_key, self._client_ip_from_peer(peer)) is not None:
+                    raise InvalidOperation("AWG peer belongs to a key of the bot", key="err_backend_unknown_owned")
+                await self.adapter.remove_peer(key_id=self._managed_key_id_from_peer(peer) or 0, public_key=public_key or None)
+                await self._write_audit_best_effort(
+                    actor_user_id=actor_user_id,
+                    action="awg_unknown_peer_removed",
+                    entity_type=AuditEntityType.SYSTEM,
+                    entity_id=None,
+                    details={"label": entry.name, "public_key_fingerprint": tag},
+                )
+                return entry.name
+        raise NotFound("no such peer in the AWG config", key="err_backend_unknown_gone")
+
+    async def _mark_awg_degraded(self, reason: str, *, details: dict[str, object], unknown: UnknownEntry | None = None) -> None:
+        before = self.backend_health.mark_of(VpnKeyType.AWG)
+        self.backend_health.mark_degraded(VpnKeyType.AWG, reason, unknown=unknown)
         logger.critical("AWG backend degraded during reconciliation: %s", reason)
+        if before is not None and (before.reason, before.unknown) == (reason, unknown):
+            return  # the background check found the same again: one audit record per fault
         await self._write_audit_best_effort(
             actor_user_id=None,
             action="awg_startup_drift_degraded",
@@ -1105,6 +1143,8 @@ class AwgService:
         return bool(await verifier(key.public_key))
 
     async def _write_startup_reconcile_failure_audit(self, key: VpnKey, error: Exception) -> None:
+        if self.backend_health.mark_of(VpnKeyType.AWG) is not None:
+            return  # a repeated check of a known fault; the log has every one
         await self._write_audit_best_effort(
             actor_user_id=None,
             action="awg_startup_reconcile_failed",

@@ -375,6 +375,11 @@ class ProtocolUninstallService:
     def is_uninstalled(self, name: str) -> bool:
         return self._registry.is_uninstalled(name)
 
+    @property
+    def running(self) -> bool:
+        """A removal is under way: its helper stops units on purpose."""
+        return self._lock.locked()
+
     # ── boot ────────────────────────────────────────────────────────────────
     async def reconcile_markers(self) -> dict[str, str]:
         """Bring the DB columns in line with the markers (the truth) and say so.

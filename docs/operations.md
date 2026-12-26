@@ -803,6 +803,33 @@ The bot marks a backend DEGRADED when reconciliation or post-apply compensation 
 that SQLite and the server runtime are safe to mutate automatically. DEGRADED is
 backend-specific — other backends keep working unless they are also DEGRADED.
 
+### A backend in trouble
+
+Xray, AWG and SOCKS5 come back by themselves; nothing has to be pressed or restarted
+(`services/backend_recovery.py`, the `backend-recovery` task of `main.py`).
+
+- The task looks only at backends that are marked DEGRADED, and repeats for them the reconcile every start of
+  the bot does: after 1, 2, 5 and 10 minutes, then every 30. The mark goes when the reconcile passed **and** no
+  newer error came meanwhile. A backend that is removed from the host or switched off in «⚙️ Модули» is left
+  alone, and nothing is tried while the wizard applies something or a protocol is being removed.
+- The unit is down: `reset-failed` + `start`, once per attempt, three times an hour at most. A running unit is
+  never restarted, because that cuts the clients. (With `PRIVILEGE_HELPERS_ENABLED=true` the bot has no right to
+  start a unit; it reconciles as soon as the unit runs.)
+- The superadmins get **one** message about the fault — what happened, whether the service runs, when the next
+  attempt is — and **one** when it is over: how long it lasted and what the bot did. A restart of the bot in
+  between repeats nothing.
+- **A client in the config that no key of the bot owns** does not go away by itself, and the bot does not remove
+  it unasked. The message names it: «🗑 Убрать из конфига» (TOTP `backend_unknown_remove`) takes it out the usual
+  way — backup, `xray run -test` (for AWG: the check of the new config), apply, the previous config back on a
+  failure — and «🔁 Проверить снова» is for one you have removed yourself.
+- **«🔁 Проверить сейчас»** on «🔍 Диагностика серверов» runs the same check at once, for backends that are not
+  marked too.
+- A user blocked during the fault, or a protocol switched off during it, may keep some access: «🔁 Снять
+  оставшийся доступ» / «🔁 Снять оставшиеся записи» under that result revokes the rest.
+
+MTProto is different: a failed reconcile at the start stops the bot, and a mark that comes later stays until the
+next start. Hysteria2's mark follows its health probe. The commands below are for looking closer.
+
 ### Xray degraded recovery
 
 Xray DEGRADED blocks only Xray create/revoke/delete/manual reconcile. AWG, SOCKS5, and MTProto
@@ -817,8 +844,8 @@ sudo journalctl -u vpn-bot -n 150 --no-pager
 ```
 
 Check for manual clients/orphans, failed pending statuses, and config syntax errors. Restore
-from backup or remove only confirmed bot-managed drift, then restart `vpn-bot` and re-open
-admin backend diagnostics.
+from backup or remove only confirmed bot-managed drift, then press «🔁 Проверить сейчас» on
+«🔍 Диагностика серверов».
 
 ### AWG degraded recovery
 
@@ -834,7 +861,7 @@ sudo journalctl -u vpn-bot -n 150 --no-pager
 ```
 
 Do not print AWG private keys or preshared keys into tickets/chat. Compare public keys/client
-IPs only, fix confirmed drift from backup or manual state, then restart `vpn-bot`.
+IPs only, fix confirmed drift from backup or manual state, then press «🔁 Проверить сейчас».
 
 ### SOCKS5 degraded recovery
 
@@ -850,7 +877,7 @@ sudo journalctl -u vpn-bot -n 150 --no-pager
 
 Check that every managed Linux user starts with `SOCKS5_LOGIN_PREFIX`; do not print SOCKS5
 passwords. Lock/delete only confirmed bot-managed stray users, restore SQLite from backup if
-needed, then restart `vpn-bot`.
+needed, then press «🔁 Проверить сейчас».
 
 ### MTProto degraded recovery
 

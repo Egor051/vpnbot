@@ -691,7 +691,7 @@ def test_admin_diagnostics_handler_uses_run_bot_health(monkeypatch: pytest.Monke
     async def allow_private(*args: object, **kwargs: object) -> bool:
         return True
 
-    monkeypatch.setattr("bot.handlers.admin.run_bot_health", fake_run_bot_health)
+    monkeypatch.setattr("bot.backend_health_views.run_bot_health", fake_run_bot_health)
     monkeypatch.setattr("bot.handlers.admin.ensure_private_callback", allow_private)
 
     async def _no_modules() -> list[object]:
@@ -734,7 +734,7 @@ def test_admin_diagnostics_excludes_disabled_proxy_services(monkeypatch: pytest.
     async def allow_private(*args: object, **kwargs: object) -> bool:
         return True
 
-    monkeypatch.setattr("bot.handlers.admin.run_bot_health", fake_run_bot_health)
+    monkeypatch.setattr("bot.backend_health_views.run_bot_health", fake_run_bot_health)
     monkeypatch.setattr("bot.handlers.admin.ensure_private_callback", allow_private)
 
     async def _no_modules() -> list[object]:
@@ -777,7 +777,7 @@ def test_admin_diagnostics_includes_hysteria2_services_when_enabled(monkeypatch:
     async def allow_private(*args: object, **kwargs: object) -> bool:
         return True
 
-    monkeypatch.setattr("bot.handlers.admin.run_bot_health", fake_run_bot_health)
+    monkeypatch.setattr("bot.backend_health_views.run_bot_health", fake_run_bot_health)
     monkeypatch.setattr("bot.handlers.admin.ensure_private_callback", allow_private)
 
     async def _no_modules() -> list[object]:

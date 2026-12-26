@@ -388,7 +388,7 @@ def test_admin_unblock_first_callback_shows_warning_confirmation(monkeypatch) ->
 
         assert users.unblock_calls == 0
         assert "Подтвердите разблокировку пользователя" in edits[-1][0]
-        assert "Требуется ручная проверка VPN" in edits[-1][0]
+        assert "Доступ снят не полностью" in edits[-1][0]
         markup = edits[-1][1]
         callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
         assert callbacks == ["admin:unblock:confirm:200", "admin:user:200"]
@@ -396,7 +396,7 @@ def test_admin_unblock_first_callback_shows_warning_confirmation(monkeypatch) ->
     asyncio.run(run())
 
 
-def test_admin_unblock_confirm_after_warning_includes_manual_check(monkeypatch) -> None:
+def test_admin_unblock_confirm_after_warning_says_what_still_works(monkeypatch) -> None:
     edits: list[str] = []
 
     async def fake_edit(message: object, text: str, **kwargs: object) -> None:
@@ -436,7 +436,7 @@ def test_admin_unblock_confirm_after_warning_includes_manual_check(monkeypatch) 
 
         assert users.unblock_calls == 1
         assert "Пользователь разблокирован" in edits[-1]
-        assert "Проверьте службы Xray и AWG" in edits[-1]
+        assert "Блокировка сняла не весь доступ" in edits[-1] and "Ключи пользователя" in edits[-1]
 
     asyncio.run(run())
 

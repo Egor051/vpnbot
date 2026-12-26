@@ -148,12 +148,9 @@ STRINGS: dict[str, str] = {
     # ── block / unblock ───────────────────────────────────────────────────────
     "block_confirm_title": "<b>Подтвердите блокировку пользователя</b>",
     "block_keys_to_check": "Ключей к проверке/отзыву: {count}",
-    "block_action_warning": (
-        "Действие заблокирует доступ к боту и попытается отозвать VPN-ключи. "
-        "Если часть VPN-ключей не получится отключить автоматически, потребуется ручная проверка на сервере."
-    ),
+    "block_action_warning": "Действие заблокирует доступ к боту и отзовёт VPN-ключи и прокси. Если что-то не отзовётся сразу, под результатом будет кнопка «🔁 Снять оставшийся доступ».",
     "unblock_confirm_title": "<b>Подтвердите разблокировку пользователя</b>",
-    "unblock_manual_check": "<b>Требуется ручная проверка VPN</b>",
+    "unblock_manual_check": "<b>Доступ снят не полностью</b>",
     "unblock_manual_check_desc": "Ранее могли остаться активные или проблемные VPN-ключи.",
     "unblock_warning_last_error": "Последняя ошибка блокировки: {at}",
     "unblock_no_auto_fix": "Разблокировка восстановит доступ к боту, но не восстановит доступ Xray/AWG на сервере автоматически.",
@@ -164,10 +161,7 @@ STRINGS: dict[str, str] = {
     ),
     "unblock_confirm_success": "После подтверждения пользователь снова получит доступ к боту.",
     "unblock_success": "Пользователь разблокирован. Незавершённые диалоги сброшены, сценарии начнутся заново.",
-    "unblock_vpn_check_warning": (
-        "Внимание: перед разблокировкой были признаки неполного отзыва VPN-доступа. Проверьте службы Xray и AWG и "
-        "их конфиги вручную."
-    ),
+    "unblock_vpn_check_warning": "Блокировка сняла не весь доступ: часть ключей пользователя работала и работает дальше. Они видны по кнопке «Ключи пользователя», лишние отзовите там.",
     # ── audit log ─────────────────────────────────────────────────────────────
     "audit_title": "<b>Логи действий</b>",
     "audit_empty": "На этой странице записей нет.",
@@ -565,17 +559,12 @@ STRINGS: dict[str, str] = {
     "notify_approved": "Ваша заявка одобрена. Отправьте /start, чтобы открыть меню.",
     "notify_rejected": "Ваша заявка отклонена.",
     "user_approved_msg": "Пользователь одобрен.",
+    "err_finish_block_not_blocked": "Пользователь не заблокирован: снимать нечего.",
     "user_already_blocked": "Пользователь уже заблокирован.",
     "user_already_unblocked": "Пользователь уже не заблокирован.",
     "user_role_changed_since": "Роль пользователя уже изменилась — действие не выполнено. Ниже актуальные действия.",
     "user_blocked_success": "Пользователь заблокирован.\nОтключено VPN-ключей: {keys}\nОтключено прокси-доступов: {proxies}\nОшибок: 0\nТеперь пользователю доступен только /start для повторной заявки.",
-    "user_blocked_with_errors": (
-        "Пользователь заблокирован в боте, но не весь серверный доступ удалось отключить автоматически.\n"
-        "Отключено VPN-ключей: {keys}\n"
-        "Отключено прокси-доступов: {proxies}\n"
-        "Ошибок: {errors}\n"
-        "Проверьте службы Xray, AWG, SOCKS5 и MTProto и их конфиги вручную."
-    ),
+    "user_blocked_with_errors": "Пользователь заблокирован в боте, но часть его доступа ещё работает.\nОтключено VPN-ключей: {keys}\nОтключено прокси-доступов: {proxies}\nНе удалось отключить: {errors}\n\nОбычно так бывает, пока протокол на сервере в состоянии ошибки: бот восстанавливает его сам. Нажмите «🔁 Снять оставшийся доступ» — сейчас или через несколько минут.",
     "static_mtproto_block_warning": (
         "⚠️ MTProto работает с общим секретом: он продолжает работать для всех пользователей. Чтобы лишить доступа "
         "— смените MTPROTO_SECRET и перезапустите прокси."
@@ -1284,6 +1273,7 @@ STRINGS: dict[str, str] = {
     "btn_to_users": "К пользователям",
     "btn_block_confirm": "Подтвердить блокировку",
     "btn_unblock_confirm": "Подтвердить разблокировку",
+    "btn_finish_block": "🔁 Снять оставшийся доступ",
     "btn_refresh": "Обновить",
     # Under every message the bot sends by itself (services/notices.py).
     "btn_notice_ok": "✅ Ок",
@@ -1403,6 +1393,7 @@ STRINGS: dict[str, str] = {
     "btn_module_enable": "Включить",
     "btn_module_disable_step1": "Да, выключить →",
     "btn_module_disable_step2": "⚠️ ПОДТВЕРДИТЬ УДАЛЕНИЕ",
+    "btn_module_disable_again": "🔁 Снять оставшиеся записи",
     "btn_module_enable_confirm": "Включить протокол",
     "btn_modules_back": "← К модулям",
     "modules_panel_title": (
@@ -1456,11 +1447,7 @@ STRINGS: dict[str, str] = {
         "Протокол снова станет доступен пользователям. Старые данные не восстановятся."
     ),
     "module_disabled_ok": "✅ Протокол <b>{label}</b> выключен. Удалено записей: {deleted}.",
-    "module_disabled_partial": (
-        "⚠️ Не удалось снять на сервере записей: <b>{failed}</b>. Они остались в базе "
-        "(обычно в статусе DELETE_FAILED, у MTProto — REVOKE_FAILED), доступ может сохраниться; "
-        "смотри bot.log."
-    ),
+    "module_disabled_partial": "⚠️ Не удалось снять на сервере записей: <b>{failed}</b>. Они остались в базе, доступ по ним может работать. Нажмите «🔁 Снять оставшиеся записи»: бот проверит протокол и попробует ещё раз.",
     "module_enabled_ok": "✅ Протокол <b>{label}</b> включён.",
     "module_disable_title": "<b>⏹ Отключение протокола — {label}</b>",
     "module_enable_title": "<b>▶️ Включение протокола — {label}</b>",
@@ -1547,10 +1534,58 @@ STRINGS: dict[str, str] = {
     "module_uninstall_helper_refused": "Хелпер удаления отказал: {error} {detail}",
     "module_enable_blocked_uninstalled": "Протокол удалён с сервера, нужна переустановка.",
     "backend_uninstalled_blocked": "{label} удалён с сервера: операции невозможны до переустановки.",
-    "backend_degraded_blocked": (
-        "Действия с {label} временно заблокированы: служба работает с ошибкой ({reason}). Проверьте конфиг и "
-        "службу на сервере, затем перезапустите бота."
-    ),
+    "backend_degraded_blocked": "Действия с {label} временно недоступны: {reason}. Бот проверяет сам, следующая попытка в {at}.",
+    "backend_degraded_blocked_soon": "Действия с {label} временно недоступны: {reason}. Бот проверяет сам, следующая попытка — в ближайшие минуты.",
+    "backend_degraded_blocked_unknown": "Действия с {label} временно недоступны: {reason}. Нужно решение владельца бота: у него есть сообщение с кнопкой.",
+    "backend_degraded_blocked_start": "Действия с {label} временно недоступны: {reason}. Бот сверит его при следующем запуске, например после обновления.",
+    # A backend in trouble (services/backend_recovery.py, bot/backend_health_views.py, bot/handlers/backend_buttons.py).
+    "btn_backend_check": "🔁 Проверить сейчас",
+    "btn_backend_check_again": "🔁 Проверить снова",
+    "btn_backend_unknown_remove": "🗑 Убрать из конфига: {name}",
+    "btn_backend_unknown_confirm": "✅ Подтвердить",
+    "backend_unknown_no_name": "без имени ({tag})",
+    "backend_lasted_d": "{n} дн.",
+    "backend_lasted_h": "{n} ч",
+    "backend_lasted_m": "{n} мин",
+    "backend_lasted_moment": "меньше минуты",
+    "backend_fault": "⚠️ <b>{label}: сбой, изменения приостановлены</b>",
+    "backend_fault_what": "<b>Что случилось:</b> {reason}.",
+    "backend_fault_client": "<b>Неизвестный клиент:</b> {name}",
+    "backend_fault_server_running": "<b>Сервер:</b> служба {unit} работает, подключённых клиентов сбой не затронул. Выдача и отзыв доступов {label} ждут.",
+    "backend_fault_server_down": "<b>Сервер:</b> служба {unit} не работает, подключиться через {label} сейчас нельзя. Бот запускает её сам, не чаще трёх раз в час.",
+    "backend_fault_server_down_only": "<b>Сервер:</b> служба {unit} не работает, подключиться через {label} сейчас нельзя. В этой модели прав бот не может запустить службу; когда она заработает, он сверит всё сам.",
+    "backend_fault_server_unknown": "<b>Сервер:</b> состояние службы {unit} узнать не удалось. Выдача и отзыв доступов {label} ждут.",
+    "backend_fault_next": "<b>Что делать:</b> ничего. Бот проверяет сам, следующая попытка в {at}. Когда всё заработает, придёт сообщение.",
+    "backend_fault_next_unknown": "<b>Что делать:</b> сам бот никого не удаляет. Клиент лишний — «🗑 Убрать из конфига» (с бэкапом и проверкой конфига). Уже убрали его — «🔁 Проверить снова».",
+    "backend_recovered": "✅ <b>{label} снова работает</b>",
+    "backend_recovered_lasted": "Сбой длился: {lasted}.",
+    "backend_recovered_did": "Что сделал бот: {did}.",
+    "backend_did_start": "запустил службу {unit}",
+    "backend_did_remove": "убрал из конфига {name} по вашей кнопке",
+    "backend_did_repair": "исправил записей: {n}",
+    "backend_did_check": "сверил ключи с базой (попыток: {n})",
+    "backend_did_restart": "сверил ключи с базой при своём запуске",
+    "backend_attention_next": "🔁 {label}: бот проверяет сам, следующая попытка в {at}.",
+    "backend_attention_soon": "🔁 {label}: бот проверяет сам, следующая попытка — в ближайшие минуты.",
+    "backend_attention_unknown": "🗑 {label}: в конфиге неизвестный клиент {name}. Бот сам его не удалит: решение за вами.",
+    "backend_attention_start": "⏳ {label}: бот сверит его при следующем запуске, например после обновления.",
+    "backend_check_title": "🔁 <b>Проверка протоколов</b>",
+    "backend_check_step": "Сверка с базой: {names}",
+    "backend_check_running": "Проверка уже идёт, подождите немного.",
+    "backend_check_busy": "⏳ Сейчас идёт работа мастера или удаление протокола: службы остановлены намеренно. Проверка начнётся после неё.",
+    "backend_check_ok": "✅ {label}: ключи сверены, всё в порядке.",
+    "backend_check_failed": "❌ {label}: сбой остаётся.",
+    "backend_check_off": "⏸ {label}: не установлен или выключен, не проверялся.",
+    "backend_unknown_title": "🗑 <b>{label}: убрать неизвестного клиента</b>",
+    "backend_unknown_plan": "Клиент {name} есть в конфиге на сервере, но не принадлежит ни одному ключу бота. Бот сделает бэкап, уберёт клиента, проверит конфиг и применит его. Если проверка не пройдёт, вернёт прежний конфиг. Клиент сразу потеряет доступ, остальных это не затронет.",
+    "backend_unknown_confirm": "Убрать?",
+    "backend_unknown_confirm_code": "Чтобы подтвердить, отправьте код TOTP.",
+    "backend_unknown_step": "Убираю из конфига: {name}",
+    "backend_unknown_step_check": "Проверка",
+    "backend_unknown_done": "✅ Клиент {name} убран из конфига.",
+    "backend_unknown_failed": "❌ Клиент не убран: {error}",
+    "err_backend_unknown_gone": "Этого клиента в конфиге уже нет, или кнопка устарела. Нажмите «🔁 Проверить сейчас».",
+    "err_backend_unknown_owned": "Этот клиент теперь принадлежит ключу бота, поэтому остаётся в конфиге. Нажмите «🔁 Проверить сейчас».",
     "module_status_uninstalled_short": "удалён с сервера",
     "module_uninstall_step_backup": "бэкап",
     "module_uninstall_step_units": "юниты",
@@ -2528,6 +2563,7 @@ STRINGS: dict[str, str] = {
     "relay_reboot_auto_failed": "⚠️ {name}: {error}",
     "relay_reboot_auto_none": "Нет relay с агентом.",
     "dangerous_relay_sshd_override": "перенос чужой настройки входа по SSH на relay в /root/attic",
+    "dangerous_backend_unknown_remove": "удаление неизвестного клиента из конфига Xray или AWG",
     "dangerous_fallback_proxy_notice": "рассылка пользователям с прокси о новом адресе",
     "btn_relay_sshd_override": "🧹 Убрать чужую настройку входа: {name}",
     "relay_sshd_override_alert": (

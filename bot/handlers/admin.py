@@ -25,7 +25,6 @@ from bot.formatters import (
     XHTTP_PROFILE_CHOICES,
     xhttp_profile_prompt,
     keys_page_text,
-    system_diagnostics_text,
     unblock_user_confirm_text,
     unblock_user_success_text,
     user_card_text,
@@ -33,8 +32,8 @@ from bot.formatters import (
 )
 from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
 from services.awg import is_valid_awg_mtu
-from services.health import run_bot_health
 from bot.availability import current_availability
+from bot.backend_health_views import diagnostics_screen
 from bot.fsm.states import AdminCreateKeyStates, AdminAnnouncementStates, AdminEditUserNoteStates, AdminUserSearchStates
 from bot.guards import require_superadmin, require_moderator_or_admin
 from bot.handlers.admin_dashboard import stop_server_status_auto_refresh
@@ -88,7 +87,7 @@ from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
 import i18n
 from i18n import t
-from models.dto import RecipientFilter, TelegramUserProfile, User
+from models.dto import BlockUserResult, RecipientFilter, TelegramUserProfile, User
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
@@ -1266,32 +1265,61 @@ async def admin_block_user_confirm(
             # A blocked moderator is no moderator: the /moderator menu goes too.
             await clear_moderator_commands(bot, services.settings, user_id)
         await _safe_notify(bot, services, user_id, "notify_user_blocked")
-        if callback.message:
-            user = await services.users.get_user(user_id)
-            revoked_proxy_ids = getattr(result, "revoked_proxy_ids", ())
-            if result.errors:
-                text = t(
-                    "user_blocked_with_errors",
-                    keys=len(result.revoked_key_ids),
-                    proxies=len(revoked_proxy_ids),
-                    errors=len(result.errors),
-                )
-            else:
-                text = t(
-                    "user_blocked_success",
-                    keys=len(result.revoked_key_ids),
-                    proxies=len(revoked_proxy_ids),
-                )
-            mtproto = getattr(services, "mtproto", None)
-            if (
-                mtproto is not None
-                and getattr(mtproto.settings, "mtproto_enabled", False)
-                and getattr(mtproto.settings, "mtproto_mode", "static") == "static"
-                and revoked_proxy_ids
-            ):
-                text += "\n\n" + t("static_mtproto_block_warning")
-            has_used_trial = not await services.trial_access.can_request_trial(user_id)
-            await safe_edit_message_text(callback.message, text, reply_markup=user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
+        await _show_block_result(callback, services, actor, user_id, result)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+async def _show_block_result(
+    callback: CallbackQuery, services: Services, actor: User, user_id: int, result: BlockUserResult
+) -> None:
+    """How a block (or the rest of one) went, over the user's card; «🔁 Снять оставшийся доступ»
+    while something is left."""
+    if not callback.message:
+        return
+    user = await services.users.get_user(user_id)
+    revoked_proxy_ids = getattr(result, "revoked_proxy_ids", ())
+    figures = {"keys": len(result.revoked_key_ids), "proxies": len(revoked_proxy_ids)}
+    if result.errors:
+        text = t("user_blocked_with_errors", errors=len(result.errors), **figures)
+    else:
+        text = t("user_blocked_success", **figures)
+    mtproto = getattr(services, "mtproto", None)
+    if (
+        mtproto is not None
+        and getattr(mtproto.settings, "mtproto_enabled", False)
+        and getattr(mtproto.settings, "mtproto_mode", "static") == "static"
+        and revoked_proxy_ids
+    ):
+        text += "\n\n" + t("static_mtproto_block_warning")
+    has_used_trial = not await services.trial_access.can_request_trial(user_id)
+    await safe_edit_message_text(callback.message, text, reply_markup=user_actions_keyboard(
+        user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id,
+        finish_block=bool(result.errors),
+    ))
+
+
+@router.callback_query(F.data.regexp(r"^admin:block:finish:\d+$"))
+async def admin_finish_block(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter | None = None, state: FSMContext | None = None,
+) -> None:
+    """«🔁 Снять оставшийся доступ»: the keys and proxy accesses a block could not revoke, once
+    more. The rights and the TOTP of a block."""
+    if callback.from_user is None or callback.data is None:
+        return
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    try:
+        if rate_limiter is not None:
+            rate_limiter.check(callback.from_user.id, "admin_block_user", 5)
+        user_id = int(callback.data.rsplit(":", 1)[-1])
+        actor = await require_moderator_or_admin(services, callback.from_user.id)
+        if not await require_totp(callback, state, services, action="user_block"):
+            return
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("user_block_title"), t("user_step_revoke")):
+            result = await services.users.finish_block(actor.telegram_user_id, user_id)
+        await _show_block_result(callback, services, actor, user_id, result)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -1320,7 +1348,7 @@ async def admin_unblock_user(callback: CallbackQuery, services: Services) -> Non
             await safe_edit_message_text(
                 callback.message,
                 unblock_user_confirm_text(warning),
-                reply_markup=unblock_user_confirm_keyboard(warning.user),
+                reply_markup=unblock_user_confirm_keyboard(warning.user, finish_block=warning.can_finish_block),
             )
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -1523,43 +1551,9 @@ async def admin_backend_diagnostics(callback: CallbackQuery, services: Services)
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        settings = services.settings
-        uninstall = getattr(services, "protocol_uninstall", None)
-
-        def on_host(name: str) -> bool:
-            # A protocol removed from the host has no unit to check: the module
-            # list below reports it as removed instead of a failed service.
-            return uninstall is None or not uninstall.is_uninstalled(name)
-
-        service_names = ["vpn-bot"]
-        if on_host("xray"):
-            service_names.append(settings.xray_service_name)
-        if on_host("awg"):
-            service_names.append(f"awg-quick@{settings.awg_interface}")
-        if settings.socks5_enabled and on_host("socks5"):
-            service_names.append(settings.socks5_service_name)
-        if settings.mtproto_enabled and on_host("mtproto"):
-            service_names.append(settings.mtproto_service_name)
-        if settings.hysteria2_enabled and on_host("hysteria2"):
-            # The Hysteria2 data plane is two units: the auth endpoint the bot
-            # feeds (vpnbot-hy2-auth) and hysteria-server itself. Check both so a
-            # down hy2 data plane surfaces here exactly like Xray/AWG.
-            service_names.append(settings.hysteria2_auth_service_name)
-            service_names.append(settings.hysteria2_service_name)
         async with reading(callback.message, t("read_title_diagnostics")):
-            result = await run_bot_health(
-                backend_health=services.backend_health,
-                db=services.db,
-                privilege_helpers_enabled=settings.privilege_helpers_enabled,
-                xray_api_mode=settings.xray_apply_mode == "api",
-                service_names=service_names,
-            )
-        disabled_modules = [m for m in await services.modules.get_all() if not m.enabled]
-        await safe_edit_message_text(
-            callback.message,
-            system_diagnostics_text(result, disabled_modules=disabled_modules),
-            reply_markup=_simple_nav([], nav.way_out(nav.MONITORING)),
-        )
+            text, markup = await diagnostics_screen(services)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

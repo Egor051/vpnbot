@@ -443,8 +443,11 @@ def user_actions_keyboard(
     has_used_trial: bool = False,
     actor_role: UserRole = UserRole.MODERATOR,
     actor_user_id: int | None = None,
+    finish_block: bool = False,
 ) -> InlineKeyboardMarkup:
     """Build the user management actions keyboard for this actor and this target.
+
+    ``finish_block``: the block could not revoke everything — «🔁 Снять оставшийся доступ» on top.
 
     The ``actor_role`` default is intentionally the least-privileged role that
     still has a user card (MODERATOR): if a caller forgets to pass the real
@@ -471,6 +474,8 @@ def user_actions_keyboard(
     if can_block:
         rows.append([InlineKeyboardButton(text=t("btn_block"), callback_data=f"admin:block:{uid}")])
     if blocked:
+        if finish_block:
+            rows.append(finish_block_row(uid))
         rows.append([InlineKeyboardButton(text=t("btn_unblock"), callback_data=f"admin:unblock:{uid}")])
     if not is_moderator_actor:
         if user.role in {UserRole.APPROVED_USER, UserRole.MODERATOR, UserRole.SUPERADMIN, UserRole.PENDING_USER} and not blocked:
@@ -507,10 +512,16 @@ def block_user_confirm_keyboard(user: User) -> InlineKeyboardMarkup:
     )
 
 
-def unblock_user_confirm_keyboard(user: User) -> InlineKeyboardMarkup:
-    """Build the confirm/cancel keyboard for unblocking a user."""
+def finish_block_row(user_id: int) -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text=t("btn_finish_block"), callback_data=f"admin:block:finish:{user_id}")]
+
+
+def unblock_user_confirm_keyboard(user: User, *, finish_block: bool = False) -> InlineKeyboardMarkup:
+    """Build the confirm/cancel keyboard for unblocking a user; ``finish_block`` — some of the
+    access outlived the block and can be revoked first."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            *([finish_block_row(user.telegram_user_id)] if finish_block else []),
             [InlineKeyboardButton(text=t("btn_unblock_confirm"), callback_data=f"admin:unblock:confirm:{user.telegram_user_id}")],
             [InlineKeyboardButton(text=t("btn_cancel"), callback_data=f"admin:user:{user.telegram_user_id}")],
         ]

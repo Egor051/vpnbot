@@ -589,6 +589,9 @@ class UnblockUserWarning:
     previous_revoke_error_count: int
     last_block_error_at: str | None
     reasons: tuple[str, ...]
+    # «🔁 Снять оставшийся доступ» has something to do: a key or an access that can be revoked
+    # (a shared MTProto secret cannot), or a block that ended with errors.
+    can_finish_block: bool = False
 
 
 @dataclass(frozen=True, slots=True)

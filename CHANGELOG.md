@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Xray, AWG and SOCKS5 come back by themselves after a fault** (docs/operations.md, «A backend in trouble»). A
+  backend the bot marked as degraded refused new keys and revocations until the bot was restarted. Now the start's
+  reconcile is repeated after 1, 2, 5 and 10 minutes, then every 30; a unit that is down is started (three times an
+  hour at most), a running one is never restarted. The superadmins get one message about the fault and one about
+  its end. «🔁 Проверить сейчас» on «🔍 Диагностика серверов» does it at once.
+- **«🗑 Убрать из конфига»** (TOTP): a client in the Xray or AWG config that no key of the bot owns is named in the
+  message and removed at the button, with the usual backup, check and rollback. The bot removes none by itself.
+- **«🔁 Снять оставшийся доступ»** under a block that could not revoke everything, and **«🔁 Снять оставшиеся
+  записи»** under a protocol that was not switched off completely: the rest is revoked at the button.
+
 - **«🔔 Уведомления» on «📦 Пакеты ОС»** (docs/packages.md#notifications): what the bot writes about by itself, apart
   from what it installs and from who installs the security updates — everything, one message a day about all
   servers with the important news at once, only the important, or nothing. While the bot installed the security
@@ -45,6 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An unknown client found at the start was reported as a general failure of the reconcile**: the reason was
+  overwritten right after it was found.
+- **A new error of a backend can no longer be wiped by a check that began before it**: a mark is taken off only by
+  a check that saw this very mark.
 - **A text of the bot no longer sends to the console where a button does it.** Packages left half-done by an
   interrupted run are answered with «🩹 Доделать», on main and on a relay, and the button is under the message:
   a relay's blocked plan, a refused upgrade, any wizard run they stopped. «Подробности — в логе» names «📄 Лог»;
