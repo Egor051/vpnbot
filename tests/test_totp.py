@@ -280,17 +280,81 @@ async def test_a_code_the_rescue_bot_took_is_used_up_here_too(world: tuple[Datab
     clock.t += 30
     taken = otp.time_step(clock.t)
 
-    async def claim_step(user_id: int, step: int) -> bool:
-        assert user_id == USER
-        return step > taken
+    class Shared:
+        async def claim_step(self, user_id: int, step: int) -> tuple[bool, int]:
+            assert user_id == USER
+            return step > taken, 0
 
-    svc.claim_step = claim_step
+        async def wrong_code(self, user_id: int) -> tuple[int, bool]:
+            return 0, False
+
+    svc.shared = Shared()
     with pytest.raises(TotpError):
         await svc.verify(USER, otp.totp(key, clock.t), purpose="test")
     assert told == []
     clock.t += 30
     assert (await svc.verify(USER, otp.totp(key, clock.t), purpose="test")).method == "totp"
     assert told == [1] and await svc.used_steps({USER}) == {USER: taken + 1}
+
+
+class Closed:
+    """The rescue bot's list: closed after *left* more wrong codes, or already."""
+
+    def __init__(self, clock: Clock, left: int) -> None:
+        self.clock, self.left, self.until, self.calls = clock, left, 0, []
+
+    async def claim_step(self, user_id: int, step: int) -> tuple[bool, int]:
+        self.calls.append(("claim", step))
+        return (False, self.until) if self.until > self.clock.t else (True, 0)
+
+    async def wrong_code(self, user_id: int) -> tuple[int, bool]:
+        self.calls.append(("wrong", user_id))
+        if self.until > self.clock.t:
+            return self.until, False
+        self.left -= 1
+        if self.left > 0:
+            return 0, False
+        self.until = int(self.clock.t) + 900
+        return self.until, True
+
+
+@pytest.mark.parametrize("kind", ["right", "wrong", "backup"])
+async def test_a_lock_of_the_rescue_bot_holds_here_too(world: tuple[Database, Path], kind: str) -> None:
+    """Whatever is typed gets the same answer: it does not tell a right code from a wrong one."""
+    db, key_path = world
+    clock, alerts = Clock(), []
+    svc = make_service(db, key_path, clock, alerts=alerts)
+    key, backup = await enroll(svc, clock)
+    clock.t += 30
+    svc.shared = shared = Closed(clock, 0)
+    shared.until = int(clock.t) + 600
+    right = otp.totp(key, clock.t)
+    code = {"right": right, "wrong": "000000" if right != "000000" else "111111", "backup": backup[0]}[kind]
+    for _ in range(2):
+        with pytest.raises(TotpLocked) as exc:
+            await svc.verify(USER, code, purpose="test")
+        assert exc.value.locked_until == shared.until
+    assert len(shared.calls) == 1, "locked here now: the second code is not even looked at"
+    assert alerts == [] and (await svc.status(USER)).backup_left == 10, "the rescue bot told the superadmins; no backup code is spent"
+    clock.t += 630
+    assert (await svc.verify(USER, otp.totp(key, clock.t), purpose="test")).method == "totp"
+
+
+async def test_the_wrong_codes_of_both_bots_count_together(world: tuple[Database, Path]) -> None:
+    db, key_path = world
+    clock, alerts = Clock(), []
+    svc = make_service(db, key_path, clock, alerts=alerts)
+    key, _ = await enroll(svc, clock)
+    clock.t += 30
+    svc.shared = Closed(clock, 2)  # three were typed in the rescue bot
+    wrong = "000000" if otp.totp(key, clock.t) != "000000" else "111111"
+    for _ in range(2):
+        with pytest.raises(TotpError) as exc:
+            await svc.verify(USER, wrong, purpose="test")
+        assert exc.value.key == "totp_invalid_code"
+    assert len(alerts) == 1
+    with pytest.raises(TotpLocked):
+        await svc.verify(USER, otp.totp(key, clock.t), purpose="test")
 
 
 async def test_verify_and_replay_through_the_service_and_across_a_restart(world: tuple[Database, Path]) -> None:

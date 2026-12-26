@@ -145,7 +145,7 @@ class Server:
     # Traffic passed through the relay before its update: it must after it too.
     passed: bool | None = None
     wizard_run: int | None = None
-    # Why it failed: update · traffic · busy; and the words. The words alone: warnings of an update
+    # Why it failed: update · traffic · busy · one of NOT_CONFIRMED; and the words. The words alone: warnings of an update
     # that went well.
     why: str = ""
     detail: str = ""
@@ -165,6 +165,8 @@ class FleetRun:
     servers: list[Server]
     state: str = RUNNING
     stop_after: bool = False
+    # The commit of main at the confirmation; "": GitHub did not say.
+    head: str = ""
     # What runs on the current server now; not kept.
     doing: Doing | None = field(default=None, compare=False)
 
@@ -200,11 +202,13 @@ class FleetRun:
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """*after_tag*: how many commits main gets on top of the release (None: GitHub did not say)."""
+    """*after_tag*: how many commits main gets on top of the release (None: GitHub did not say);
+    *head*: the commit of main ("": as well)."""
 
     target: str
     servers: tuple[Server, ...]
     after_tag: int | None
+    head: str = ""
 
     @property
     def due(self) -> tuple[Server, ...]:
@@ -213,6 +217,10 @@ class Plan:
     @property
     def minutes(self) -> int:
         return sum(s.minutes for s in self.due)
+
+
+# A server that was left alone because this is not what was confirmed: only a new plan helps.
+NOT_CONFIRMED = ("release", "branch")
 
 
 def choice_of(ids: Collection[int]) -> str:
@@ -324,6 +332,13 @@ class FleetService:
             raise FleetError("нет релизов", key="fleet_err_github")
         return release
 
+    async def _head(self, *, fresh: bool = False) -> str:
+        try:
+            return await self.releases.head(fresh=fresh)
+        except GithubError as exc:
+            logger.info("The commit of main is not known: %s", exc)
+            return ""
+
     async def _ahead(self, base: str) -> int | None:
         try:
             return await self.releases.ahead(base)
@@ -349,7 +364,7 @@ class FleetService:
             if there and (server.main or "-" not in server.now):
                 server.state = NOOP
             rows.append(server)
-        return Plan(release.tag, tuple(rows), after)
+        return Plan(release.tag, tuple(rows), after, await self._head(fresh=fresh))
 
     # ---------------------------------------------------------------- «Выбрать серверы»
     def picked(self, actor: int) -> frozenset[int]:
@@ -362,9 +377,10 @@ class FleetService:
         self._picked[actor] = frozenset(ids)
 
     # ---------------------------------------------------------------- the superadmin's buttons
-    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str) -> None:
+    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str, head: str = "") -> None:
         """The plan the admin confirmed (with the code, when TOTP is on) runs. *choice*:
-        :func:`choice_of` the servers that plan showed — *ids* may have changed in another message."""
+        :func:`choice_of` the servers that plan showed — *ids* may have changed in another message;
+        *head*: how the commit of main began in it ("": it was not known)."""
         await self.users.require_superadmin(actor)
         async with self._lock:
             run = await self.run()
@@ -380,9 +396,11 @@ class FleetService:
             plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
             if plan.target != target:
                 raise FleetError("вышел новый релиз", key="fleet_err_changed", params={"tag": plan.target})
+            if head and plan.head and not plan.head.startswith(head):
+                raise FleetError("ветка main изменилась", key="fleet_err_moved")
             if not plan.due:
                 raise FleetError("нечего обновлять", key="fleet_err_nothing", params={"tag": plan.target})
-            self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers))
+            self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers), head=plan.head)
             await self._save()
         await self._audit("fleet_update_started", servers=[s.name for s in plan.due], target=plan.target)
         await self._show()
@@ -500,8 +518,8 @@ class FleetService:
 
     async def _relay(self, run: FleetRun, server: Server) -> None:
         if server.state == WAIT:
-            if await self._newer(run.target):
-                await self._failed(server, "release")
+            if moved := await self._moved(run):
+                await self._failed(server, moved)
                 return
             # Tried again: what passed before its first update is still owed.
             server.passed = server.passed or await self._traffic(server.id)
@@ -539,13 +557,18 @@ class FleetService:
         server.detail = ""
         await self._failed(server, "traffic")
 
-    async def _newer(self, target: str) -> bool:
-        """A run takes hours, and a relay takes the newest tag there is when its turn comes: only
-        *target* was confirmed. GitHub that does not answer stops nothing: the relay asks it itself."""
+    async def _moved(self, run: FleetRun) -> str:
+        """What came out after the confirmation: "release", "branch" or nothing. A run takes hours; a
+        relay takes the newest tag there is when its turn comes, and its redeploy.sh, like all of the
+        main server's update, is main's. GitHub that does not answer stops nothing: the servers ask
+        it themselves."""
         try:
-            return (await self.latest(fresh=True)).tag != target
+            if (await self.latest(fresh=True)).tag != run.target:
+                return "release"
         except FleetError:
-            return False
+            return ""
+        head = await self._head(fresh=True) if run.head else ""
+        return "branch" if head and head != run.head else ""
 
     async def _traffic(self, relay_id: int) -> bool | None:
         try:
@@ -563,6 +586,9 @@ class FleetService:
                 server.wizard_run = active.id
             else:
                 if server.state == WAIT:
+                    if moved := await self._moved(run):
+                        await self._failed(server, moved)
+                        return True
                     await self._begin(server)
                 waited = 0.0
                 while active is not None:

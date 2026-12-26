@@ -28,7 +28,8 @@ for the short restart of the services at the end of each server's update.
 
 When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When it
 comes out during the run, the run stops before the next relay: a relay takes the newest release there is, and that one was
-not confirmed.
+not confirmed. The same goes for new commits in `main`: all of the main server's update is made of them, and a relay's
+update begins with `redeploy.sh` of `main`. The run stops before the next server and asks for a new plan.
 
 ## The order
 

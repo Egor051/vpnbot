@@ -75,6 +75,7 @@ class MainWatchService:
         self._monotonic = monotonic
         self._failed: dict[int, float] = {}
         self._task: asyncio.Task[None] | None = None
+        self._retry: asyncio.TimerHandle | None = None
         self._again = False
         # The list is read and written back: two admins at once must not lose one another's choice.
         self._list = asyncio.Lock()
@@ -128,11 +129,15 @@ class MainWatchService:
         return await self.view(actor_user_id, relay_id)
 
     async def disable(self, actor_user_id: int, relay_id: int) -> WatchView:
-        """Off here first: a relay that does not answer is asked again by :meth:`sync`."""
+        """Off here first: a relay that does not answer is asked again until it does (:meth:`_later`)."""
         relay = await self.relays.get(actor_user_id, relay_id)
         await self._choose(relay_id, False)
         if watches_main(relay):
-            await self.relays.main_watch_off(actor_user_id, relay_id)
+            try:
+                await self.relays.main_watch_off(actor_user_id, relay_id)
+            except ServiceError:
+                self._later(owed=True)
+                raise
         return await self.view(actor_user_id, relay_id)
 
     # ---------------------------------------------------------------- what a relay is told
@@ -185,6 +190,13 @@ class MainWatchService:
         if run.mode in ("ipchange", "domain", "restore", "settings"):
             self.poke()
 
+    def _later(self, *, owed: bool) -> None:
+        """A relay that did not take it is asked again by itself: nothing else may ever wake this up,
+        without RELAY_HEALTH_INTERVAL and for a relay that is switched off in the list."""
+        if self._retry is not None:
+            self._retry.cancel()
+        self._retry = asyncio.get_running_loop().call_later(RETRY_SECONDS, self.poke) if owed else None
+
     def poke(self) -> None:
         self._again = True
         if self._task is None or self._task.done():
@@ -197,9 +209,13 @@ class MainWatchService:
                 await self.sync()
             except Exception:
                 logger.warning("The relays that watch this server were not brought in line", exc_info=True)
+        self._later(owed=bool(self._failed))
 
     async def sync(self) -> None:
-        for listed in await self.relays.managed_relays():
+        managed = await self.relays.managed_relays()
+        for gone in self._failed.keys() - {relay.id for relay in managed}:
+            del self._failed[gone]
+        for listed in managed:
             failed = self._failed.get(listed.id)
             if listed.id in self._changing or (failed is not None and self._monotonic() - failed < RETRY_SECONDS):
                 continue
@@ -216,6 +232,8 @@ class MainWatchService:
                 logger.info("Relay %s: its watch over this server was not brought in line: %s", relay.name, exc)
 
     async def shutdown(self) -> None:
+        if self._retry is not None:
+            self._retry.cancel()
         task, self._task = self._task, None
         if task is not None and not task.done():
             task.cancel()

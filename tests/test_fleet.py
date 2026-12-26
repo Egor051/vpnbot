@@ -141,6 +141,7 @@ class World:
         self.now = 1_800_000_000.0
         self.github: list[dict[str, Any]] | int = [release("v3.7.0")]
         self.ahead: dict[str, int] = {"v3.7.0": 0}
+        self.head: str | None = "a" * 40
         self.asked: list[str] = []
         self.packages_run = False
         self.shown: list[str] = []
@@ -174,6 +175,8 @@ class World:
             return Reply(self.github, None, {})
         if url.endswith("/releases"):
             return Reply(200, self.github, {})
+        if url.endswith("/git/ref/heads/main"):
+            return Reply(200, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.head}}, {}) if self.head else Reply(502, None, {})
         base = url.rsplit("/", 1)[1].partition("...")[0]
         return Reply(200, {"ahead_by": self.ahead[base]}, {}) if base in self.ahead else Reply(404, None, {})
 
@@ -298,6 +301,41 @@ async def test_a_release_that_came_out_meanwhile_is_not_what_was_confirmed(world
     with pytest.raises(FleetError) as caught:
         await world.start()
     assert caught.value.key == "fleet_err_changed" and META_RUN not in world.store.meta
+
+
+async def test_a_commit_that_came_to_main_while_the_plan_was_read_is_not_confirmed(world: World) -> None:
+    head = (await world.fleet.plan(ADMIN)).head
+    world.head = "b" * 40
+    with pytest.raises(FleetError) as caught:
+        await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), head=head[:12])
+    assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
+
+
+@pytest.mark.parametrize("at_main", [False, True], ids=["before_a_relay", "before_main"])
+async def test_a_commit_that_comes_to_main_during_the_run_stops_it(world: World, at_main: bool) -> None:
+    """Every server runs main's scripts as root, a relay's redeploy.sh too: only the confirmed commit was seen."""
+    world.gate = asyncio.Event()
+    await world.start((HE2, 0) if at_main else (HE2, RU1, 0))
+    await world.reached(HE2)
+    world.head = "b" * 40
+    world.gate.set()
+    world.gate = None
+    await world.settle()
+    left = "main" if at_main else "ru1"
+    shown_as = t("fleet_main_name") if at_main else "ru1"
+    assert world.updated == [HE2] and world.wizard.runs == {}
+    rest = {} if at_main else {"main": "wait"}
+    assert world.run.state == "stopped" and world.states() == {"he2": "ok", left: "fail", **rest}
+    assert t("fleet_fail_branch", name=shown_as) in world.shown[-1]
+    assert [b.callback_data for row in run_keyboard(world.run).inline_keyboard for b in row] == [f"flt:end:{world.run.id}"]
+
+
+async def test_a_commit_of_main_that_is_not_known_stops_nothing(world: World) -> None:
+    world.head = None
+    await world.start()
+    assert world.run.head == "" and world.updated == [HE2, RU1, HE3]
+    await world.main_ends()
+    assert world.run.state == "done"
 
 
 async def test_a_release_newer_than_the_one_kept_since_the_plan_is_seen_at_the_start(world: World) -> None:
@@ -670,8 +708,8 @@ async def test_from_the_menu_to_the_run(world: World) -> None:
     assert world.fleet.picked(ADMIN) == {HE2} and "flt:plan" in _callbacks(pick.message.edits[-1][1])
     plan = FakeCallback("flt:plan")
     await admin_fleet.fleet_plan(plan, _fsm(), services)  # type: ignore[arg-type]
-    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}), "flt:menu"]
-    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2})), _fsm(), services)  # type: ignore[arg-type]
+    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}, "a" * 40), "flt:menu"]
+    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2}, "a" * 40)), _fsm(), services)  # type: ignore[arg-type]
     await world.settle()
     assert world.updated == [HE2] and world.run.state == "done"
 

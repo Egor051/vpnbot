@@ -86,6 +86,15 @@ class BotReleases:
     async def latest(self, *, fresh: bool = False) -> BotRelease | None:
         return newest(await self._cached("releases", "releases", {"per_page": str(PER_PAGE)}, fresh=fresh))
 
+    async def head(self, *, fresh: bool = False) -> str:
+        """The commit `main` is at: what every update runs, a relay's too (its redeploy.sh)."""
+        body = await self._cached("head", "git/ref/heads/main", {}, fresh=fresh)
+        found = body.get("object") if isinstance(body, dict) else None
+        sha = found.get("sha") if isinstance(found, dict) else None
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise GithubError("GitHub did not name the commit of main")
+        return sha
+
     async def ahead(self, base: str, head: str = "main") -> int:
         """How many commits *head* has that *base* has not."""
         # The second page: the first one carries the changed files with their diffs.
