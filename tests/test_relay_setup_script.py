@@ -157,6 +157,22 @@ def test_what_stands_in_the_way_has_its_own_code(server: Server, arrange: Callab
     assert server.problems() == [code]
 
 
+@pytest.mark.parametrize("cut", [pytest.param(False, id="after_the_shown_ones"), pytest.param(True, id="beyond_what_is_read")])
+def test_a_rule_of_its_own_behind_many_usual_ones_is_seen(server: Server, cut: bool) -> None:
+    server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    many = "i=0; while [ $i -lt 30 ]; do echo 'ufw allow 22/tcp'; i=$((i+1)); done; "
+    server.tool("ufw", many + ("" if cut else "echo 'ufw deny from 192.0.2.0/24'"))
+    server.module.MAX_SAID = 500 if cut else 1 << 20
+    if cut:
+        assert server.problems() == ["ufw_rules"]
+    else:
+        found, = server.act("preflight")[1]["problems"]
+        assert found["code"] == "ufw_rules" and found["args"]["rules"].startswith("ufw deny from 192.0.2.0/24")
+    rc, said = server.act("prepare", ufw_off=True)
+    assert rc != 0 or not said.get("ok", True)
+    assert not [c for c in server.calls if "disable" in c]
+
+
 def test_this_bots_own_relay_may_be_installed_again(server: Server) -> None:
     server.write("/opt/vpn-service/.env", "NODE_ROLE=relay\n")
     (server.root / "opt/vpn-service/.git").mkdir()

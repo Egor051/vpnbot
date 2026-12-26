@@ -2031,12 +2031,14 @@ class RelayService:
         if relay is None:
             # Expired or cancelled meanwhile: nothing was written.
             raise NotFound("pairing не найден или закрыт", key="relay_pair_not_pending")
-        mismatch: tuple[str, ...] | None = None
-        if public_host != agent.ssh_host:
-            resolved = await self._resolve(public_host)
-            if not set(resolved) & set(found) and not any(_covers(sources, ip) for ip in resolved):
-                mismatch = tuple(resolved)
-        return relay, tuple(_sort_ips(found)), mismatch
+        return relay, tuple(_sort_ips(found)), await self.host_mismatch(relay)
+
+    async def host_mismatch(self, relay: Relay) -> tuple[str, ...] | None:
+        """What a new relay's public host resolves to instead of the relay; None: it is the relay's."""
+        if relay.agent is not None and relay.host == relay.agent.ssh_host:
+            return None
+        resolved = await self._resolve(relay.host)
+        return None if any(_covers(relay.source_ips, ip) for ip in resolved) else tuple(resolved)
 
     async def _complete_attach(
         self,

@@ -262,13 +262,15 @@ def os_release() -> dict[str, str]:
 
 
 def ufw_state() -> tuple[bool, bool, list[str]]:
-    """(on, only the usual ssh rules in it, the rules)."""
+    """(on, only the usual ssh rules in it, the first of the rules)."""
     if not re.search(r"^\s*ENABLED\s*=\s*yes", read_text(P("/etc/ufw/ufw.conf")), re.M):
         return False, True, []
     shown = run(["ufw", "show", "added"], timeout=20)
-    rules = [line.strip()[:120] for line in shown.stdout.splitlines() if line.startswith("ufw ")][:20]
+    rules = [line.strip() for line in shown.stdout.splitlines() if line.startswith("ufw ")]
     usual = re.compile(r"ufw (?:allow|limit) (?:in )?(?:OpenSSH|ssh|" + "|".join(map(str, ssh_ports() or [22])) + r")(?:/tcp)?(?: comment .*)?")
-    return True, shown.returncode == 0 and all(usual.fullmatch(rule) for rule in rules), rules
+    whole = shown.returncode == 0 and len(shown.stdout.encode("utf-8", "replace")) < MAX_SAID   # run() cuts what is longer
+    said = [rule[:120] for rule in sorted(rules, key=lambda rule: usual.fullmatch(rule) is not None)[:20]]   # the unusual ones first
+    return True, whole and all(usual.fullmatch(rule) for rule in rules), said
 
 
 def ssh_ports() -> list[int]:

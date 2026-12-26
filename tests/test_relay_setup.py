@@ -639,6 +639,22 @@ async def test_a_rebooted_server_is_started_again_only_by_the_button(bench: Benc
     assert (await bench.on()).stage == rs.DONE and bench.server.did("setup-start") == 2
 
 
+async def test_a_retry_that_comes_while_the_stop_is_being_told_runs(bench: Bench) -> None:
+    """Telegram showed the button, its answer to the bot is still on the way: the old worker is busy."""
+    bench.server.runs = [{"state": "failed", "code": "download", "rolled_back": "nothing"}, {"state": "ok"}]
+    setup, show, asked = await bench.ready(), bench.setup.screen, []
+
+    async def slow(shown: Setup, now: bool) -> int | None:
+        if shown.stage == rs.STOPPED and not asked:
+            asked.append(shown.step)
+            await bench.setup.go_on(ADMIN, shown.id, AT)
+        return await show(shown, now)   # type: ignore[misc]
+
+    bench.setup.screen = slow
+    await bench.go(setup)
+    assert (await bench.over()).stage == rs.DONE and asked == ["install"]
+
+
 async def test_a_code_that_expired_is_issued_again(bench: Bench) -> None:
     bench.server.runs = [{"state": "failed", "code": "download", "rolled_back": "nothing"}]
     setup = await bench.installed()
@@ -740,6 +756,7 @@ async def test_a_bot_that_stops_between_the_relays_row_and_its_keys_brings_them_
         raise asyncio.CancelledError
 
     monkeypatch.setattr(service, "_push_operator_keys", killed)
+    bench.checks = [True, False]
     setup = await bench.installed()
     assert (setup.stage, setup.step, setup.relay_id) == (rs.RUN, "pair", None) and _pushed(bench) == []
     assert setup.pairing is not None and await service.setup_relay(setup.pairing) is not None, "the relay is there already"
@@ -750,6 +767,10 @@ async def test_a_bot_that_stops_between_the_relays_row_and_its_keys_brings_them_
     assert setup.stage == rs.DONE and setup.failed == {} and _pushed(bench) == [OWNER]
     asked = [c["request"] for c in bench.world.client.calls]
     assert asked.index("authorized-key-add") < asked.index("sshd-keyonly") and asked.count("hello") == 1
+    # The report says what it would have said: UDP does not pass, the name has no A record, the key opens no shell.
+    assert ((setup.tcp, setup.udp), setup.names, setup.zone, setup.shell) == ((True, False), [], True, False)
+    await bench.setup.fix_name(ADMIN, setup.id)
+    assert bench.dns.wrote == [(HOST, NEW, {NEW})]
 
 
 @pytest.mark.parametrize("when", ["installing", "stopped"])
