@@ -208,7 +208,7 @@ class FleetRun:
 @dataclass(frozen=True, slots=True)
 class Plan:
     """*after_tag*: how many commits main gets on top of the release (None: GitHub did not say);
-    *head*: the commit of main, *tag*: what the release's tag points at ("": as well)."""
+    *head*: the commit of main, *tag*: what the release's tag points at ("": as well, GONE: not there)."""
 
     target: str
     servers: tuple[Server, ...]
@@ -230,6 +230,9 @@ class Plan:
     def minutes(self) -> int:
         return sum(s.minutes for s in self.due)
 
+
+# Instead of a commit: GitHub answered that there is no such branch or tag.
+GONE = "gone"
 
 # A server that was left alone because this is not what was confirmed: only a new plan helps.
 NOT_CONFIRMED = ("release", "branch", "tag")
@@ -350,14 +353,14 @@ class FleetService:
             return await self.releases.head(fresh=fresh)
         except GithubError as exc:
             logger.info("The commit of main is not known: %s", exc)
-            return ""
+            return GONE if exc.status == 404 else ""
 
     async def _tag(self, name: str, *, fresh: bool = False) -> str:
         try:
             return await self.releases.tag(name, fresh=fresh)
         except GithubError as exc:
             logger.info("The commit of %s is not known: %s", name, exc)
-            return ""
+            return GONE if exc.status == 404 else ""
 
     async def _ahead(self, base: str, *, fresh: bool = False) -> int | None:
         try:
@@ -414,8 +417,12 @@ class FleetService:
             plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
             if plan.target != target:
                 raise FleetError("вышел новый релиз", key="fleet_err_changed", params={"tag": plan.target})
-            if any(now and then and now != then for now, then in zip(plan.code.split("."), code.split("."), strict=True)):
+            commits = list(zip(plan.code.split("."), code.split("."), strict=True))
+            if any(now == GONE or (now and then and now != then) for now, then in commits):
                 raise FleetError("код изменился", key="fleet_err_moved")
+            if any(then and not now for now, then in commits):
+                # Without it the run would go on for hours with nothing to compare the code with.
+                raise FleetError("GitHub не подтвердил код", key="fleet_err_unsure")
             if not plan.due:
                 raise FleetError("нечего обновлять", key="fleet_err_nothing", params={"tag": plan.target})
             self._run = FleetRun(int(self.clock()), actor, *at, plan.target, list(plan.servers), head=plan.head, tag=plan.tag)
@@ -605,15 +612,15 @@ class FleetService:
         await self._failed(server, "traffic")
 
     async def _moved(self, run: FleetRun) -> str:
-        """What came out after the confirmation: "release", "branch", "tag" (moved to another commit) or
-        nothing. A run takes hours; a relay takes the newest tag there is when its turn comes, wherever
+        """What came out after the confirmation: "release", "branch", "tag" (moved to another commit, or
+        deleted) or nothing. A run takes hours; a relay takes the newest tag there is when its turn comes, wherever
         it points then, and its redeploy.sh, like all of the main server's update, is main's. GitHub that does not answer stops nothing: the servers ask
         it themselves."""
         try:
             if (await self.latest(fresh=True)).tag != run.target:
                 return "release"
         except FleetError:
-            return ""
+            pass   # what it does say about the code still counts
         tag = await self._tag(run.target, fresh=True) if run.tag else ""
         if tag and tag != run.tag:
             return "tag"

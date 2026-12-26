@@ -99,6 +99,7 @@ class World(Roles):
             relays=self.relay_service, rescue=self.rescue, store=self.db, settings=self.settings,  # type: ignore[arg-type]
             main_ipv4=AsyncMock(side_effect=lambda: self.main_ip), failover_on=lambda: self.failover.config.enabled, monotonic=lambda: self.mono[0])
         self.relay_service.status_listeners.append(self.watch.relay_status)
+        self.relay_service.leaving = self.watch.leaving
         return self
 
     async def relay(self, name: str, ip: str, location: str = "external", *, agent: str = "22") -> Relay:
@@ -421,6 +422,42 @@ async def test_a_relay_switched_on_while_it_is_being_forgotten_keeps_no_token(wo
     monkeypatch.setattr(world.relay_service, "_give_security_back", security)
     report = await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
     assert not report.watch_left and world.host(HE2).config is None
+
+
+async def test_a_pass_does_not_bring_the_token_back_while_the_relay_is_forgotten(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Between the token's deletion on the relay and the record's here the relay is still the bot's."""
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+    off = world.relay_service.main_watch_off
+
+    async def and_a_pass(actor: int | None, relay_id: int) -> dict[str, Any]:
+        done = await off(actor, relay_id)
+        world.watch.poke()
+        await _one_more_waits(world, relay_id, lambda: world.watch._task is None or world.watch._task.done())
+        return done
+
+    monkeypatch.setattr(world.relay_service, "main_watch_off", and_a_pass)
+    report = await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
+    assert world.watch._task is not None
+    await world.watch._task
+    assert not report.watch_left and world.host(HE2).config is None and await world.watch.chosen() == set()
+    assert world.sim.requests(HE2, "main-watch")[-1] == "main-watch-off"
+
+
+def test_the_bot_lets_the_watch_know_that_a_relay_leaves() -> None:
+    app = (Path(__file__).resolve().parents[1] / "bot/app.py").read_text(encoding="utf-8")
+    assert app.count("relay_service.leaving = main_watch_service.leaving") == 1
+
+
+async def test_an_agent_that_is_not_forgotten_after_all_watches_as_before(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    he = await world.relay("he2", HE2)
+    await world.watch.enable(ADMIN, he.id)
+    monkeypatch.setattr(world.relay_service.relays, "clear_agent", AsyncMock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError):
+        await world.relay_service.detach_agent(ADMIN, he.id, uninstall=False)
+    assert await world.watch.chosen() == {he.id} and world.watch._task is not None
+    await world.watch._task
+    assert world.host(HE2).config is not None
 
 
 async def test_a_damaged_list_is_an_empty_one(world: World) -> None:
