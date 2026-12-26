@@ -242,6 +242,17 @@ MODES: dict[str, WizardMode] = {
                 "origin": ParamSpec("int", "0", maximum=2_000_000_000)},
         menu=False,
     ),
+    # «🔗 All-in-One» (docs/subscription.md): the subscription endpoint on or off. Started from that
+    # screen, not from the menu.
+    "subscription": WizardMode(
+        key="subscription",
+        helper="vpn-bot-wizard-subscription",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"action": ParamSpec("enum", "on", choices=("on", "off"))},
+        menu=False,
+    ),
     # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report. Started
     # from the button under the item, not from the menu.
     "repair": WizardMode(

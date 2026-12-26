@@ -390,66 +390,24 @@ def do_safe(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 # The firewall
 # --------------------------------------------------------------------------- #
-def ufw(ctx: Any, *args: str, timeout: int = 300) -> tuple[int, str]:
-    rc, out = ctx.run([Path(selfcheck.UFW_HELPER).name if lib.SELFTEST else selfcheck.UFW_HELPER, *args], timeout=timeout)
-    return int(rc), str(out)
-
-
-def ufw_plan(ctx: Any) -> dict[str, Any]:
-    """The helper's own plan: what it adds and deletes, the policy, the listeners it does not know."""
-    rc, out = ufw(ctx, "plan")
-    found: dict[str, Any] = {"add": [], "delete": [], "policy": [], "unknown": [], "enable": False, "active": True, "pending": False}
-    for line in out.splitlines():
-        key, _, value = line.partition("=")
-        parts = value.split("|")
-        if key == "error":
-            raise Refused(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=value[:200]))
-        if key == "rule" and len(parts) >= 4 and parts[0] in ("add", "delete"):
-            found[parts[0]].append(parts[3])
-        elif key == "policy" and len(parts) == 3 and parts[2] not in ("-", parts[1]):
-            found["policy"].append(f"{parts[0]}: {parts[1]} → {parts[2]}")
-        elif key == "listener" and len(parts) >= 4 and parts[0] == "FAIL":
-            found["unknown"].append(f"{parts[2]}/{parts[1]}")
-        elif key == "active":
-            found["active"] = value == "yes"
-        elif key == "deadman":
-            found["pending"] = value.startswith("PENDING")
-        elif key == "summary":
-            found["enable"] = " enable=yes" in line
-    if rc not in (0, 4) or "summary=" not in out:
-        raise Refused(phrase("repair_ufw_failed", "the firewall cannot be read: {out}", out=out.strip()[-200:]))
-    return found
-
-
-def unknown_line(found: dict[str, Any]) -> str:
-    line: str = phrase("repair_ufw_unknown", "Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone",
-                       ports=", ".join(found["unknown"][:MAX_SHOWN]))
-    return line
-
-
 def plan_ufw(ctx: Any) -> dict[str, Any]:
-    found = ufw_plan(ctx)
+    try:
+        found = lib.ufw_plan(ctx)
+    except lib.WizardError as exc:
+        raise Refused(exc.args[0]) from None
     if found["pending"]:
-        raise Refused(phrase("repair_ufw_pending", "a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back"))
-    lines: list[str] = []
-    if found["add"]:
-        lines.append(phrase("repair_ufw_add", "Opened: {rules}", rules="; ".join(found["add"][:MAX_SHOWN])))
-    if found["delete"]:
-        lines.append(phrase("repair_ufw_delete", "No longer open: {rules}", rules="; ".join(found["delete"][:MAX_SHOWN])))
-    if found["policy"]:
-        lines.append(phrase("repair_ufw_policy", "Default policy: {changes}", changes="; ".join(found["policy"])))
-    if found["enable"]:
-        lines.append(phrase("repair_ufw_enable", "The firewall is switched on"))
+        raise Refused(lib.ufw_pending())
+    lines: list[str] = lib.ufw_lines(found)
     if not lines:
-        raise Refused(unknown_line(found) if found["unknown"] and found["active"] else phrase("repair_nothing", "there is nothing to repair here any more"))
-    lines.append(phrase("repair_ufw_ssh", "The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached"))
+        raise Refused(lib.ufw_unknown(found) if found["unknown"] and found["active"] else phrase("repair_nothing", "there is nothing to repair here any more"))
+    lines.append(lib.ufw_ssh_note())
     if found["unknown"]:
-        lines.append(unknown_line(found))
+        lines.append(lib.ufw_unknown(found))
     return plan_of(lines, unknown=found["unknown"])
 
 
 def do_ufw(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
-    rc, out = ufw(ctx, "apply", timeout=600)
+    rc, out = lib.ufw(ctx, "apply", timeout=600)
     if rc != 0:
         said = [line for line in out.splitlines() if "FAIL" in line] or out.strip().splitlines()[-2:]
         broken: str = phrase("repair_ufw_not_applied", "the firewall did not take everything: {out}", out=" ".join(said)[:300])
@@ -807,7 +765,7 @@ def step_verify(ctx: Any) -> int:
     steps_event(ctx, states)
     lines = [phrase("repair_done", "Repaired, the check passed")]
     if plan["action"] == "ufw" and plan.get("unknown"):
-        lines = [phrase("repair_ufw_done", "The firewall is as it should be"), unknown_line(plan)]
+        lines = [phrase("repair_ufw_done", "The firewall is as it should be"), lib.ufw_unknown(plan)]
     elif plan["action"] == "disk":
         lines = [phrase("repair_disk_done", "The space is freed")]
     elif plan["action"] == "unit_reset":

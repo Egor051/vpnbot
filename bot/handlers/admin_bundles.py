@@ -17,8 +17,10 @@ edited at most once per :data:`PROGRESS_EDIT_INTERVAL_SECONDS`; the report close
 Only one run per process at a time. It is stored (services/tracked_ops.py) while it goes:
 a bot that restarts continues it in the same message (:func:`run_bulk`).
 
-Superadmin only, and inert while ``SUBSCRIPTION_ENABLED`` is false — every
-handler checks both itself, so a replayed callback is refused, not just hidden.
+While ``SUBSCRIPTION_ENABLED`` is false the section is one screen: what the subscription is and
+«✅ Включить подписку» (services/subscription_switch.py: a run of the wizard's «subscription»); on,
+it has «⏹ Выключить подписку». Superadmin only, and the bulk run is inert while the flag is off —
+every handler checks both itself, so a replayed callback is refused, not just hidden.
 
 «🖥 Серверы» (bot/handlers/admin_servers.py) adds the members of one server and closes a
 server through the SAME :data:`runner`, so only one bulk run of any kind goes at a time.
@@ -31,13 +33,13 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
-from bot.bundles import require_subscription_ui
+from bot.bundles import require_subscription_ui, subscription_ui_enabled, subscription_url
 from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, service_error_text
@@ -46,6 +48,8 @@ from bot.keyboards.admin_bundles import (
     admin_bundles_back_keyboard,
     admin_bundles_confirm_keyboard,
     admin_bundles_panel_keyboard,
+    subscription_off_confirm_keyboard,
+    subscription_off_keyboard,
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
@@ -53,10 +57,14 @@ from bot.progress import PROGRESS_EDIT_INTERVAL_SECONDS as PROGRESS_INTERVAL
 from bot.progress import Edit, ProgressMessage, Timer, current_timer, steps_of
 from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
+from bot.wizard_views import mode_title, run_view
 from i18n import t
+from services.errors import ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
 from services.key_templates import MEMBERS
+from services.subscription_switch import SubscriptionSwitchService
 from services.tracked_ops import TrackedOp
+from services.wizard import WizardService
 from utils.formatting import h
 
 router = Router()
@@ -143,11 +151,99 @@ async def admin_bundles_panel(callback: CallbackQuery, services: Services) -> No
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        require_subscription_ui(services)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(
-            callback.message, t("aio_panel_title"), reply_markup=admin_bundles_panel_keyboard()
-        )
+        if not subscription_ui_enabled(services):
+            await safe_edit_message_text(callback.message, t("sub_off_title"), reply_markup=subscription_off_keyboard())
+            return
+        published = subscription_published(services)
+        text = t("aio_panel_title") if published else f"{t('sub_unpublished')}\n\n{t('aio_panel_title')}"
+        await safe_edit_message_text(callback.message, text, reply_markup=admin_bundles_panel_keyboard(published=published))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+def subscription_published(services: Services) -> bool:
+    """The endpoint has a public port and a name (bot/bundles.py ``subscription_url``)."""
+    return subscription_url(services.settings, "x") is not None
+
+
+def _switch_parts(services: Services) -> tuple[SubscriptionSwitchService, WizardService]:
+    if services.subscription_switch is None or services.wizard is None:
+        raise ServiceError("мастер не подключён", key="wizard_unavailable")
+    return services.subscription_switch, services.wizard
+
+
+async def _switch_busy(callback: CallbackQuery, services: Services) -> bool:
+    """Another run of the wizard goes, or the bulk one: it writes through the bot, and the
+    switch restarts the bot."""
+    active = await _switch_parts(services)[1].active()
+    if active is None and not runner.running:
+        return False
+    text = t("aio_already_running") if active is None else t("wizard_already_running", id=active.id, mode=mode_title(active.mode))
+    await safe_callback_answer(callback, text, show_alert=True)
+    return True
+
+
+async def _switch(callback: CallbackQuery, services: Services, *, on: bool) -> None:
+    """A run of the wizard's «subscription» on the message the button stands under."""
+    switch, wizard = _switch_parts(services)
+    message = cast(Message, callback.message)
+    async with wizard.exclusive():
+        run = await switch.start(callback.from_user.id, on, chat_id=message.chat.id, message_id=message.message_id)
+        await safe_callback_answer(callback, t("wizard_started", id=run.id))
+        text, markup = run_view(run, await wizard.snapshot(run.id))
+        await safe_edit_message_text(message, text, reply_markup=markup)
+
+
+@router.callback_query(F.data == "admin:aio:on")
+async def subscription_on(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«✅ Включить подписку»: the plan — what is missing, or what will be done."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None:
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        if await _switch_busy(callback, services):
+            return
+        await state.clear()
+        await _switch(callback, services, on=True)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "admin:aio:off")
+async def subscription_off(callback: CallbackQuery, services: Services) -> None:
+    """«⏹ Выключить подписку»: what stops working, before anything does."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None:
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        require_subscription_ui(services)
+        count = await _switch_parts(services)[0].given_out(callback.from_user.id)
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, t("sub_off_confirm", count=count), reply_markup=subscription_off_confirm_keyboard())
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "admin:aio:off:yes")
+async def subscription_off_run(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The run that switches it off (TOTP)."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None:
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        require_subscription_ui(services)
+        if await _switch_busy(callback, services):
+            return
+        if not await require_totp(callback, state, services, action="wizard_subscription"):
+            return
+        await _switch(callback, services, on=False)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

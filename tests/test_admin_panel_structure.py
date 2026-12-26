@@ -305,7 +305,7 @@ _A = AdminAnnouncementStates
 CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("admin_panel", lambda: kb.admin_panel_keyboard(pending_requests=2, pending_trials=1), None),
     *[
-        (f"group:{group}", lambda group=group: kb.admin_group_keyboard(group, subscription_enabled=True), None)
+        (f"group:{group}", lambda group=group: kb.admin_group_keyboard(group), None)
         for group in kb.ADMIN_GROUPS
     ],
     ("moderator_panel", kb.moderator_panel_keyboard, None),

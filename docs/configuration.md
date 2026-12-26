@@ -300,7 +300,7 @@ authenticate without a valid per-key secret.
 
 | Variable | Required | Default | Description | Example |
 |---|---|---|---|---|
-| `SUBSCRIPTION_ENABLED` | No | `false` | Enable all-in-one subscription bundles: one parent record (`key_bundles`) owning several VPN keys so a single subscription URL carries every protocol at once. While `false` the bundle service refuses every operation **and** the subscription endpoint answers `404` on every request. | `false` |
+| `SUBSCRIPTION_ENABLED` | No | `false` | Enable all-in-one subscription bundles: one parent record (`key_bundles`) owning several VPN keys so a single subscription URL carries every protocol at once. While `false` the bundle service refuses every operation **and** the subscription endpoint answers `404` on every request. Switched from the bot: [«🔗 All-in-One»](subscription.md#switching-it-on-and-off-from-the-bot). | `false` |
 | `SUBSCRIPTION_BIND_HOST` | No | `127.0.0.1` | Loopback bind host of the standalone subscription endpoint. Plain HTTP — must be a loopback address. | `127.0.0.1` |
 | `SUBSCRIPTION_BIND_PORT` | No | `8445` | Loopback bind port of that endpoint. Deliberately not `8443` (already used by `XRAY_XHTTP_PORT` on loopback and `MTPROTO_PORT` publicly). | `8445` |
 | `SUBSCRIPTION_PUBLIC_PORT` | No | `0` | Public HTTPS port the same process listens on (aiohttp terminates TLS itself; no reverse proxy in this stack). Empty or `0` disables it. When set, **both** TLS values below are mandatory — without them the process fail-closes and does not start. The deploy opens it in UFW (`scripts/vpn-bot-ufw-apply`, module `subscription`). | `2096` |

@@ -257,7 +257,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += ["", items_block(snap.items)]
     elif run.mode == "dump" and run.state == "succeeded":
         lines.append(t("wizard_dump_ready"))
-    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift", "repair") and snap.helper_steps:
+    elif run.mode in ("protocol", "site", "ipchange", "domain", "restore", "reality", "compromise", "core", "settings", "drift", "repair", "subscription") and snap.helper_steps:
         lines += run_changes(snap.settings)
         lines += ["", render_steps(t("wizard_install_steps_title"), helper_steps_view(snap, closed=run.state)).strip()]
         if snap.items and run.mode != "repair":
@@ -292,7 +292,7 @@ def final_text(run: WizardRun, snap: StatusSnapshot) -> str:
         lines += [""] + [h(say(note)) for note in snap.notes]
     if run.state in ("failed", "rolled_back"):
         end = {"settings": lambda: run_end(run, snap), "drift": lambda: [drift_end(run)],
-               "repair": lambda: [repair_end(run)]}.get(run.mode)
+               "repair": lambda: [repair_end(run)], "subscription": lambda: [subscription_end(run)]}.get(run.mode)
         lines += ["", *(end() if end is not None else [t("wizard_failed_hint")])]
     if run.mode == "repair" and snap.report:
         # The report the repair was started from, with its item checked again.
@@ -391,7 +391,15 @@ RUN_SCREENS = {
     "compromise": ("btn_wizard_compromise", "cmp:menu"),
     "core": ("btn_wizard_core", "core:menu"),
     "settings": ("btn_params", "prm:menu"),
+    "subscription": ("btn_admin_bundles", "admin:aio"),
 }
+
+
+def subscription_end(run: WizardRun) -> str:
+    """After a run that did not switch the subscription: what the server is like now."""
+    if run.phase == "plan":
+        return t("sub_end_missing" if run.params.get("action") == "on" else "sub_end_unchanged")
+    return t("sub_end_back" if run.state == "rolled_back" else "sub_end_failed")
 
 
 def plan_keyboard(run: WizardRun) -> InlineKeyboardMarkup:
@@ -431,6 +439,9 @@ def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[Back
     if run.mode == "drift":
         rows += drift_end_rows(run)
     rows += report_rows(run, snap)
+    if run.mode == "subscription" and run.state == "failed" and run.phase == "plan" and run.params.get("action") == "on":
+        # What is missing is put right there.
+        rows += [_row(t("btn_wizard_cert"), "cert:menu"), _row(t("btn_modules"), "admin:modules")]
     if retired_only(run):
         rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     rows.append(_row(t("btn_wizard_log"), f"wiz:log:{run.id}"))

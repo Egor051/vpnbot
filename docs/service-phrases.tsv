@@ -1165,6 +1165,14 @@ scripts/wizard/vpn-bot-wizard-lib:1241	bot_answer_not_json	Мастер наст
 scripts/wizard/vpn-bot-wizard-lib:1243	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
 scripts/wizard/vpn-bot-wizard-lib:1257	bad_ask		bad ask {what}	—
 scripts/wizard/vpn-bot-wizard-lib:1330	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
+scripts/wizard/vpn-bot-wizard-lib:1733,1747	repair_ufw_failed	Мастер настройки: все режимы	the firewall cannot be read: {out}	файрвол не читается: {out}
+scripts/wizard/vpn-bot-wizard-lib:1755	repair_ufw_add	Мастер настройки: все режимы	Opened: {rules}	Откроется: {rules}
+scripts/wizard/vpn-bot-wizard-lib:1757	repair_ufw_delete	Мастер настройки: все режимы	No longer open: {rules}	Больше не будет открыто: {rules}
+scripts/wizard/vpn-bot-wizard-lib:1759	repair_ufw_policy	Мастер настройки: все режимы	Default policy: {changes}	Политика по умолчанию: {changes}
+scripts/wizard/vpn-bot-wizard-lib:1761	repair_ufw_enable	Мастер настройки: все режимы	The firewall is switched on	Файрвол включится
+scripts/wizard/vpn-bot-wizard-lib:1766	repair_ufw_pending	Мастер настройки: все режимы	a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back	изменение файрвол уже ждёт подтверждения: нажмите «Подтвердить» в его сообщении или дождитесь отката
+scripts/wizard/vpn-bot-wizard-lib:1770	repair_ufw_ssh	Мастер настройки: все режимы	The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached	Порт SSH остаётся открытым. Смена политики откатится сама через несколько минут, если новое подключение по SSH или ваше «Подтвердить» не докажет, что сервер доступен
+scripts/wizard/vpn-bot-wizard-lib:1774	repair_ufw_unknown	Мастер настройки: все режимы	Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone	Это порты не служб бота: {ports}. Снаружи их закрывает файрвол. Пункт останется красным, пока программа, которая там слушает, не будет убрана
 scripts/wizard/vpn-bot-wizard-lib:1389	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
 scripts/wizard/vpn-bot-wizard-lib:1403	unexpected_argument_2		unexpected argument {flag}	—
 scripts/wizard/vpn-bot-wizard-lib:1405	run_n_required		--run N is required	—
@@ -2351,14 +2359,6 @@ scripts/wizard/vpn-bot-wizard-repair:307	repair_dirty	Мастер настро�
 scripts/wizard/vpn-bot-wizard-repair:314	repair_helpers	Мастер настройки: починить	Installed again from the bot's version on this server: {names}	Заново ставятся из версии бота на этом сервере: {names}
 scripts/wizard/vpn-bot-wizard-repair:315	repair_helpers_backup	Мастер настройки: починить	The present copies are saved first. Nothing restarts	Сначала сохраняются нынешние копии. Ничего не перезапускается
 scripts/wizard/vpn-bot-wizard-repair:331	repair_no_source	Мастер настройки: починить	{src} is not a file of the bot's version	{src} — не файл версии бота
-scripts/wizard/vpn-bot-wizard-repair:406,420	repair_ufw_failed	Мастер настройки: починить	the firewall cannot be read: {out}	файрвол не читается: {out}
-scripts/wizard/vpn-bot-wizard-repair:425	repair_ufw_unknown	Мастер настройки: починить	Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone	Это порты не служб бота: {ports}. Снаружи их закрывает файрвол. Пункт останется красным, пока программа, которая там слушает, не будет убрана
-scripts/wizard/vpn-bot-wizard-repair:433	repair_ufw_pending	Мастер настройки: починить	a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back	изменение файрвол уже ждёт подтверждения: нажмите «Подтвердить» в его сообщении или дождитесь отката
-scripts/wizard/vpn-bot-wizard-repair:436	repair_ufw_add	Мастер настройки: починить	Opened: {rules}	Откроется: {rules}
-scripts/wizard/vpn-bot-wizard-repair:438	repair_ufw_delete	Мастер настройки: починить	No longer open: {rules}	Больше не будет открыто: {rules}
-scripts/wizard/vpn-bot-wizard-repair:440	repair_ufw_policy	Мастер настройки: починить	Default policy: {changes}	Политика по умолчанию: {changes}
-scripts/wizard/vpn-bot-wizard-repair:442	repair_ufw_enable	Мастер настройки: починить	The firewall is switched on	Файрвол включится
-scripts/wizard/vpn-bot-wizard-repair:445	repair_ufw_ssh	Мастер настройки: починить	The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached	Порт SSH остаётся открытым. Смена политики откатится сама через несколько минут, если новое подключение по SSH или ваше «Подтвердить» не докажет, что сервер доступен
 scripts/wizard/vpn-bot-wizard-repair:455	repair_ufw_not_applied	Мастер настройки: починить	the firewall did not take everything: {out}	файрвол принял не всё: {out}
 scripts/wizard/vpn-bot-wizard-repair:472	repair_egress_direct	Мастер настройки: починить	the server's own traffic does not go through {iface}	собственный трафик сервера не идёт через {iface}
 scripts/wizard/vpn-bot-wizard-repair:483	repair_warp_off	Мастер настройки: починить	WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here	WARP выключен в боте: он включается в «📡 WARP-туннель», а не здесь
@@ -2396,6 +2396,53 @@ scripts/wizard/vpn-bot-wizard-repair:822	already_rolled_back	Мастер нас
 scripts/wizard/vpn-bot-wizard-repair:829	drift_not_restored	Мастер настройки: починить	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
 scripts/wizard/vpn-bot-wizard-repair:836	repair_nothing_back	Мастер настройки: починить	this repair has nothing to take back: the server is as the check shows it	у этой починки нечего откатывать: сервер такой, каким его показывает проверка
 scripts/wizard/vpn-bot-wizard-repair:837	drift_rolled_back	Мастер настройки: починить	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-subscription:107	sub_ss_failed	Мастер настройки: подписка	the ports in use cannot be read: {out}	занятые порты не читаются: {out}
+scripts/wizard/vpn-bot-wizard-subscription:150,355	exit_3	Мастер настройки: подписка	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-subscription:161	sub_cert_unreadable	Мастер настройки: подписка	the state of the certificate cannot be read: {why}	состояние сертификата не читается: {why}
+scripts/wizard/vpn-bot-wizard-subscription:164	sub_no_cert	Мастер настройки: подписка	the bot manages no certificate here yet: issue or adopt one in «🔐 Certificate and DNS»	нет сертификата, которым управляет бот: выпустите или примите его в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:168	sub_cert_broken	Мастер настройки: подписка	the certificate of {domain} cannot be used: {why}	сертификат {domain} не годится: {why}
+scripts/wizard/vpn-bot-wizard-subscription:171	sub_cert_expired	Мастер настройки: подписка	the certificate of {domain} has expired: renew it in «🔐 Certificate and DNS»	сертификат {domain} истёк: продлите его в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:173	sub_cert_other_name	Мастер настройки: подписка	the certificate of {domain} is not for {host}: add this name in «🔐 Certificate and DNS»	сертификат {domain} не подходит для {host}: добавьте это имя в «🔐 Сертификат и DNS»
+scripts/wizard/vpn-bot-wizard-subscription:195	sub_no_host	Мастер настройки: подписка	the server has no domain for the links: they use the one of Hysteria2. Install Hysteria2 in «⚙️ Protocol modules» first	нет домена для ссылок: они используют домен Hysteria2. Сначала установите Hysteria2 в «⚙️ Модули протоколов»
+scripts/wizard/vpn-bot-wizard-subscription:197	sub_host_not_name	Мастер настройки: подписка	the address of the links is {host}: a domain is needed, a certificate is issued for a name	адрес для ссылок — {host}, а нужен домен: сертификат выпускается на имя
+scripts/wizard/vpn-bot-wizard-subscription:204	sub_no_port	Мастер настройки: подписка	no free port: {ports} are all taken	нет свободного порта: {ports} заняты
+scripts/wizard/vpn-bot-wizard-subscription:206	sub_bind_taken	Мастер настройки: подписка	the port {port}, which the service uses inside the server, is taken by {who}	порт {port}, который служба использует внутри сервера, занят программой {who}
+scripts/wizard/vpn-bot-wizard-subscription:208	sub_no_user	Мастер настройки: подписка	the server has no system user for the service. The installation of Hysteria2 from the bot makes it	на сервере нет системного пользователя для службы. Его создаёт установка Hysteria2 из бота
+scripts/wizard/vpn-bot-wizard-subscription:212	sub_no_unit	Мастер настройки: подписка	the service's file is not in this version of the bot: {exc}	в этой версии бота нет файла службы: {exc}
+scripts/wizard/vpn-bot-wizard-subscription:225	settings_env_refused	Мастер настройки: подписка	the bot would not start with these values: {error}	с такими значениями бот не запустился бы: {error}
+scripts/wizard/vpn-bot-wizard-subscription:228	sub_plan_on	Мастер настройки: подписка	The subscription is switched on at https://{host}:{port}	Подписка включится по адресу https://{host}:{port}
+scripts/wizard/vpn-bot-wizard-subscription:230	sub_plan_port_moved	Мастер настройки: подписка	The port {old} is taken by {who}, so {port} is used. Subscriptions given out earlier with the old port have to be given out again	Порт {old} занят программой {who}, поэтому возьмём {port}. Подписки, выданные раньше со старым портом, нужно будет выдать заново
+scripts/wizard/vpn-bot-wizard-subscription:234	sub_plan_tls	Мастер настройки: подписка	The certificate the bot manages is used instead of {files}	Вместо {files} будет сертификат, которым управляет бот
+scripts/wizard/vpn-bot-wizard-subscription:236	sub_plan_service	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory	Запустится служба подписок. Ей нужно около {need} МБ памяти
+scripts/wizard/vpn-bot-wizard-subscription:237	sub_plan_service_free	Мастер настройки: подписка	The service of the subscriptions starts. It takes about {need} MB of memory, {free} MB are free now	Запустится служба подписок. Ей нужно около {need} МБ памяти, сейчас свободно {free} МБ
+scripts/wizard/vpn-bot-wizard-subscription:240	sub_plan_unit	Мастер настройки: подписка	The service's settings are replaced with those of this version of the bot, the previous ones are kept in the backup	Настройки службы заменятся на те, что в этой версии бота; прежние останутся в бэкапе
+scripts/wizard/vpn-bot-wizard-subscription:241	sub_plan_port	Мастер настройки: подписка	The firewall opens {port}/tcp	Файрвол откроет {port}/tcp
+scripts/wizard/vpn-bot-wizard-subscription:244	sub_plan_ufw	Мастер настройки: подписка	The firewall is put in order as a whole, so also:	Файрвол приводится в порядок целиком, поэтому ещё:
+scripts/wizard/vpn-bot-wizard-subscription:247	sub_plan_restart	Мастер настройки: подписка	The bot restarts, up to two minutes. If the service does not answer, everything goes back by itself	Бот перезапустится, это до двух минут. Если служба не ответит, всё вернётся само
+scripts/wizard/vpn-bot-wizard-subscription:264	sub_plan_off	Мастер настройки: подписка	The service of the subscriptions stops. The apps no longer update them; the keys already in the apps go on working	Служба подписок остановится. Приложения больше не смогут их обновлять; ключи, которые в них уже есть, продолжат работать
+scripts/wizard/vpn-bot-wizard-subscription:266	sub_plan_off_port	Мастер настройки: подписка	The firewall closes {port}/tcp	Файрвол закроет {port}/tcp
+scripts/wizard/vpn-bot-wizard-subscription:267	sub_plan_off_restart	Мастер настройки: подписка	The bot restarts, up to two minutes	Бот перезапустится, это до двух минут
+scripts/wizard/vpn-bot-wizard-subscription:277	sub_blocked	Мастер настройки: подписка	The subscription is not switched on. What is missing:	Подписка не включена. Чего не хватает:
+scripts/wizard/vpn-bot-wizard-subscription:277	sub_blocked_off	Мастер настройки: подписка	The subscription is not switched off:	Подписка не выключена:
+scripts/wizard/vpn-bot-wizard-subscription:281	sub_nothing_on	Мастер настройки: подписка	The subscription is on already and its service works	Подписка уже включена, её служба работает
+scripts/wizard/vpn-bot-wizard-subscription:282	sub_nothing_off	Мастер настройки: подписка	The subscription is off already	Подписка уже выключена
+scripts/wizard/vpn-bot-wizard-subscription:295	no_plan_run_plan_first_2	Мастер настройки: подписка	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-subscription:335	sub_systemctl	Мастер настройки: подписка	systemd did not take the change ({command}): {out}	systemd не принял изменение ({command}): {out}
+scripts/wizard/vpn-bot-wizard-subscription:355,494	repair_ufw_not_applied	Мастер настройки: подписка	the firewall did not take everything: {out}	файрвол принял не всё: {out}
+scripts/wizard/vpn-bot-wizard-subscription:377	sub_cert_not_laid_out	Мастер настройки: подписка	the certificate could not be handed to the service: {why}	не удалось передать сертификат службе: {why}
+scripts/wizard/vpn-bot-wizard-subscription:386	sub_not_started	Мастер настройки: подписка	{why}. The service says: {said}	{why}. Служба пишет: {said}
+scripts/wizard/vpn-bot-wizard-subscription:409	settings_env_changed_plan	Мастер настройки: подписка	the file .env changed since the plan: nothing was changed — start again	файл .env изменился после плана. Ничего не менялось, начните заново
+scripts/wizard/vpn-bot-wizard-subscription:435	repair_applied	Мастер настройки: подписка	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-subscription:449	sub_not_checked	Мастер настройки: подписка	the answer of the service could not be checked: {why}	ответ службы проверить не удалось: {why}
+scripts/wizard/vpn-bot-wizard-subscription:456	sub_still_listens	Мастер настройки: подписка	the port {port} is still in use by {who}	порт {port} всё ещё занят: {who}
+scripts/wizard/vpn-bot-wizard-subscription:471	verify_passed_but_dead_man_could	Мастер настройки: подписка	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-subscription:474	sub_done_on	Мастер настройки: подписка	The subscription works at https://{host}:{port}. Users now see «All-in-One» when they create a key	Подписка работает по адресу https://{host}:{port}. Теперь при создании ключа есть All-in-One
+scripts/wizard/vpn-bot-wizard-subscription:475	sub_done_off	Мастер настройки: подписка	The subscription is off. Its address is kept: switched on again, the subscriptions given out work as before	Подписка выключена. Адрес сохранён: после включения выданные подписки снова заработают
+scripts/wizard/vpn-bot-wizard-subscription:500	nothing_roll_back_host	Мастер настройки: подписка	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-subscription:500	already_rolled_back	Мастер настройки: подписка	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-subscription:508	settings_env_not_restored	Мастер настройки: подписка	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
+scripts/wizard/vpn-bot-wizard-subscription:521	sub_rollback_failed	Мастер настройки: подписка	not everything could be put back: {why}	вернулось не всё: {why}
+scripts/wizard/vpn-bot-wizard-subscription:523	drift_rolled_back	Мастер настройки: подписка	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—

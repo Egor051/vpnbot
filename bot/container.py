@@ -47,6 +47,7 @@ from services.servers import ServerService
 from services.settings_params import SettingsParamsService
 from services.drift import DriftService
 from services.repair import RepairService
+from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
@@ -206,6 +207,8 @@ class Services:
     drift: DriftService | None = None
     # «🔧 Починить» (services/repair.py): the buttons under a self-check's report.
     repair: RepairService | None = None
+    # «🔗 All-in-One» on and off (services/subscription_switch.py): the endpoint's switch.
+    subscription_switch: SubscriptionSwitchService | None = None
     # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»
     # runs and the migration counter. None in test doubles.
     domain_change: DomainChangeService | None = None
