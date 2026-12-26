@@ -145,7 +145,7 @@ def _failure(server: Server) -> str:
     if server.why in NOT_CONFIRMED:
         if server.why == "branch":
             return t("fleet_fail_branch", name=_name(server))
-        return t("fleet_fail_tag" if server.why == "tag" else "fleet_fail_release", name=_name(server), tag=h(server.then))
+        return t({"tag": "fleet_fail_tag", "newtag": "fleet_fail_newtag"}.get(server.why, "fleet_fail_release"), name=_name(server), tag=h(server.then))
     if server.why == "other":
         return t("fleet_fail_other", name=_name(server), now=h(server.now), tag=h(server.then))
     text = t({"traffic": "fleet_fail_traffic", "busy": "fleet_fail_busy", "gone": "fleet_fail_gone"}.get(server.why, "fleet_fail_main" if server.main else "fleet_fail_relay"),
