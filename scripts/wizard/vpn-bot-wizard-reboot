@@ -360,6 +360,9 @@ def read_state() -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
+STAGES = ("reboot_gate", "reboot_timer")
+
+
 def step_plan(ctx: Any) -> int:
     gates = gate(ctx, own_units(ctx.run_id))
     ok = emit_gate(ctx, gates)
@@ -370,11 +373,15 @@ def step_plan(ctx: Any) -> int:
                             delay=delay))
     else:
         lines.append(phrase("blocked_red_item_above_must_fixed", "BLOCKED: the red item(s) above must be fixed first — nothing to confirm"))
+    if ok:
+        lib.Stages(ctx, STAGES).emit()
     ctx.event("plan", text="\n".join(lines), blocked=not ok)
     return 0 if ok else 1
 
 
 def step_apply(ctx: Any) -> int:
+    stages = lib.Stages(ctx, STAGES)
+    stages.start("reboot_gate")
     gates = gate(ctx, own_units(ctx.run_id))
     if not emit_gate(ctx, gates):
         reds = "; ".join(f"{g.key}: {g.text}" for g in gates if g.level == "red")
@@ -382,6 +389,7 @@ def step_apply(ctx: Any) -> int:
         lib.write_private(lib.artifact_path(ctx.run_id, BLOCKED), reds.encode())
         print(phrase("blocked", "blocked: {reds}", reds=reds), file=sys.stderr)
         return 1
+    stages.start("reboot_timer")
     delay = int(ctx.params.get("delay", "60"))
     target, _ = grub_kernel()
     unit = timer_unit(ctx.run_id)

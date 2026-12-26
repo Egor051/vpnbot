@@ -72,7 +72,7 @@ async def backend_check(callback: CallbackQuery, services: Services) -> None:
         view = ProgressMessage(message, t("backend_check_title"), steps_of([("check", t("backend_check_step", names=names))]),
                                edit=_progress_edit)
         view.start("check")
-        await view.push(force=True)
+        await view.open()
         await _show(message, services, outcome_lines(await view.run(recovery.check_now())))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -101,7 +101,7 @@ async def _remove(message: Message, actor: int, backend: BackendType, entry: Unk
                            steps_of([("remove", t("backend_unknown_step", name=name)), ("check", t("backend_unknown_step_check"))]),
                            edit=_progress_edit)
     view.start("remove")
-    await view.push(force=True)
+    await view.open()
     remove = services.xray.remove_unknown_client if backend == REMOVABLE["xray"] else services.awg.remove_unknown_peer
     try:
         await view.run(remove(actor, entry.tag))
@@ -115,7 +115,7 @@ async def _remove(message: Message, actor: int, backend: BackendType, entry: Unk
     head = [t("backend_unknown_done", name=code(name))]
     if services.backend_recovery is not None:
         view.start("check")
-        await view.push(force=True)
+        await view.open()
         head += outcome_lines({backend: await view.run(services.backend_recovery.entry_removed(backend, name))})
     await _show(message, services, head)
 

@@ -44,6 +44,7 @@ from bot.handlers.admin_bundles import (
     ProgressReporter,
     drop_run,
     lost_members_block,
+    planning,
     reconcile_issue_blocks,
     reconcile_plan_steps_text,
     reconcile_report_text,
@@ -934,9 +935,10 @@ async def _plan(callback: CallbackQuery, svc: KeyTemplateService, template_id: i
         await safe_callback_answer(callback, t("aio_already_running"), show_alert=True)
         return
     title = await _run_title(svc, callback.from_user.id, template_id, target_id, delete=delete)
-    await safe_callback_answer(callback, t("aio_planning"))
+    await safe_callback_answer(callback)
     try:
-        summary = await svc.plan_apply(callback.from_user.id, template_id, target_id=target_id)
+        async with planning(callback.message, h(title)) as on_progress:
+            summary = await svc.plan_apply(callback.from_user.id, template_id, target_id=target_id, on_progress=on_progress)
     except Exception as exc:
         logger.warning("Template apply dry run failed", exc_info=True)
         await safe_edit_message_text(callback.message, t("aio_failed", title=h(title), error=h(service_error_text(exc))),

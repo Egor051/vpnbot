@@ -637,6 +637,7 @@ def test_garbage_reboot_facts_read_safely(raw: Any) -> None:
 
 
 from relay_fakes import pair  # noqa: E402
+from stage_log import StageLog
 from services.relay_ssh import AgentReply  # noqa: E402
 from services.relays import AGENT_REBOOT_OFFSET, RelayAgentError  # noqa: E402
 from test_relay import ADMIN  # noqa: E402
@@ -817,7 +818,9 @@ async def test_auto_puts_every_relay_in_order_and_skips_what_is_there(world: Any
     b = await _paired(world, "ru3")
     await world.service.set_reboot_offset(ADMIN, a.id, 200)
     world.sent.clear()
-    pushes = await world.service.auto_reboot_offsets(ADMIN)
+    stages = StageLog()
+    pushes = await world.service.auto_reboot_offsets(ADMIN, on_stage=stages)
+    assert stages == [("relays", 0, 2), ("relays", 1, 2)]
     assert [(p.relay.id, p.minutes, p.unchanged, p.outcome is not None) for p in pushes] == [
         (a.id, 30, False, True), (b.id, 60, True, False)]
     assert world.sent == ["reboot-offset-set minutes=30"]

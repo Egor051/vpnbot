@@ -353,7 +353,7 @@ async def test_of_all_relays_the_one_that_carries_the_others_goes_last(tmp_path:
     assert [c.split()[1] for c in world.relays.calls if c.startswith("upgrade")] == ["3", "5", "2"]
 
 
-async def test_a_refusal_after_the_screen_said_starting_takes_its_place(tmp_path: Path) -> None:
+async def test_a_refused_start_takes_the_screens_place(tmp_path: Path) -> None:
     """2026-12-23: «запускается — отчёт появится здесь» stayed for ever; the start had been refused."""
     world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
 
@@ -364,7 +364,7 @@ async def test_a_refusal_after_the_screen_said_starting_takes_its_place(tmp_path
     for data, handler in (("pkg:ok:3:all", admin_packages.packages_go), ("pkg:allok:all", admin_packages.packages_all_relays)):
         cb = Callback(data)
         await handler(cb, fsm(), services)  # type: ignore[arg-type]
-        assert len(cb.message.edits) == 2 and cb.message.edits[-1] == "❌ " + t("relay_agent_unavailable")
+        assert cb.message.edits == ["❌ " + t("relay_agent_unavailable")]
 
 
 async def test_while_a_relay_upgrades_another_one_is_offered_the_queue(tmp_path: Path) -> None:
@@ -373,7 +373,7 @@ async def test_while_a_relay_upgrades_another_one_is_offered_the_queue(tmp_path:
                                       message_id=99, data={"scope": "all", "name": "ru3", "actor": UID, "queue": []}))
     cb = Callback("pkg:ok:5:all")
     await admin_packages.packages_go(cb, fsm(), services)  # type: ignore[arg-type]
-    assert len(cb.message.edits) == 1, "never «запускается»"
+    assert len(cb.message.edits) == 1, "nothing of its own started"
     assert "ru3" in cb.message.edits[0] and t("packages_busy_offer") in cb.message.edits[0]
     cb = Callback("pkg:q:5:all")
     await admin_packages.packages_queue(cb, fsm(), services)  # type: ignore[arg-type]

@@ -40,7 +40,7 @@ from bot.handlers.common import answer_callback_error, answer_message_error, ser
 from bot.keyboards import geo as kb
 from bot.messages import cap_telegram_html, safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import ProgressMessage, Step
+from bot.progress import ProgressMessage, Step, working
 from bot.routing import problems_lines
 from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
@@ -216,7 +216,8 @@ async def run_update(services: Services, op: TrackedOp, screen: StoredMessage) -
     switch_on = op.data.get("on") is True
     if geo.busy:  # before its place among the stored ones is taken
         raise InvalidOperation("an update is running", key="geo_err_busy")
-    view = ProgressMessage(None, t("geo_run_title"), [Step(step, t(f"geo_step_{step}")) for step in STEPS], edit=screen.edit)
+    view = ProgressMessage(None, t("geo_run_title"), [Step(step, t(f"geo_step_{step}")) for step in STEPS],
+                           edit=screen.edit, frame=screen.frame)
 
     async def store() -> None:
         if ops is not None:
@@ -224,13 +225,13 @@ async def run_update(services: Services, op: TrackedOp, screen: StoredMessage) -
                                     chat_id=screen.chat_id, message_id=screen.message_id, data=op.data))
 
     async def on_progress(step: str, step_state: str, percent: int | None) -> None:
-        view.set(step, step_state, note=f"{percent}%" if percent is not None else "")
+        view.set(step, step_state, share=percent)
         await view.push()
 
     screen.on_move = store
     await store()
     try:
-        await view.push(force=True)
+        await view.open()
         report = await view.run(geo.update(op.initiator, switch_on=switch_on, on_progress=on_progress))
         await screen.edit(None, _report_text(report, switch_on=switch_on), reply_markup=kb.back_keyboard())
     except Exception:
@@ -465,9 +466,10 @@ async def geo_check(callback: CallbackQuery, state: FSMContext, services: Servic
             return
         await _end_typing(state)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("geo_checking"))
         try:
-            checks = await geo.check(callback.from_user.id)
+            async with working(callback.message, t("geo_check_title"), [("fetch", t("geo_step_fetch"))],
+                               handled=(Exception,)) as view:
+                checks = await geo.check(callback.from_user.id, on_stage=view.stage)
             await safe_edit_message_text(callback.message, check_text(checks), reply_markup=kb.back_keyboard())
         except Exception as exc:
             await show_callback_error(callback, exc, kb.back_keyboard())
@@ -494,12 +496,13 @@ async def geo_look(message: Message, state: FSMContext, services: Services) -> N
         geo = await _enter_message(message, services)
         if geo is None or message.from_user is None:
             return
-        try:
-            profile, verdict = await geo.lookup(message.from_user.id, message.text or "")
-        except InvalidOperation as exc:
-            await message.answer(h(service_error_text(exc)), reply_markup=kb.back_keyboard())
-            return
+        async with working(message, t("geo_look_title"), t("geo_step_look"), reply=True) as view:
+            try:
+                profile, verdict = await geo.lookup(message.from_user.id, message.text or "")
+            except InvalidOperation as exc:
+                await view.result(h(service_error_text(exc)), kb.back_keyboard())
+                return
         input_prompt.accepted(answer_stays=True)
-        await message.answer(verdict_text(profile.name, verdict), reply_markup=kb.back_keyboard())
+        await view.result(verdict_text(profile.name, verdict), kb.back_keyboard())
     except Exception as exc:
         await answer_message_error(message, exc)

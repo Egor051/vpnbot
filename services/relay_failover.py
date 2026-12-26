@@ -68,6 +68,7 @@ from services.relays import (
 )
 from services.service_text import service_text
 from services.users import UserService
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -644,7 +645,7 @@ class RelayFailoverService:
         await self._update(actor_user_id, "relay_failover_disabled", enabled=False, dns=False)
         return await self.apply_all(actor_user_id, on_progress=on_progress)
 
-    async def set_backup(self, actor_user_id: int, on: bool) -> tuple[RelayOutcome, ...]:
+    async def set_backup(self, actor_user_id: int, on: bool, *, on_progress: Progress = _no_progress) -> tuple[RelayOutcome, ...]:
         """The subscription's second update URL (docs/subscription.md)."""
         await self.users.require_superadmin(actor_user_id)
         if on and self.settings.subscription_public_port <= 0:
@@ -652,7 +653,7 @@ class RelayFailoverService:
         if on and self.backup_candidate(await self.relays_repo.list_all()) is None:
             raise InvalidOperation("нет внутреннего relay с DNS-именем", key="rf_err_no_named_internal")
         await self._update(actor_user_id, "relay_failover_backup_url", backup=on)
-        outcomes = await self.apply_all(actor_user_id) if on else ()
+        outcomes = await self.apply_all(actor_user_id, on_progress=on_progress) if on else ()
         await self.refresh()
         return outcomes
 
@@ -773,10 +774,10 @@ class RelayFailoverService:
                                    params={"name": relay.name, "ip": live or "—", "main": want.main or "—"})
         await self.relays.failover_pin(actor_user_id, relay.id, upstream_id(spare, relays))
 
-    async def set_origin(self, actor_user_id: int, name: str) -> Origin:
+    async def set_origin(self, actor_user_id: int, name: str, *, on_stage: OnStage = nobody) -> Origin:
         """The origin (:meth:`services.fallback.FallbackService.prepare_origin`), then the relays
         that forward to it, in the background."""
-        origin = await self.fallback.prepare_origin(actor_user_id, name)
+        origin = await self.fallback.prepare_origin(actor_user_id, name, on_stage=on_stage)
         self._failed.clear()
         self.sync_in_background()
         return origin

@@ -6,8 +6,8 @@ is a run of the wizard's ``packages`` mode — its plan (a fresh check), then «
 starts on the relay behind TOTP ``packages_relay``, and its report lands in this message
 (services/packages.py follows it, across the bot's restart). main goes last: while relays wait
 for their 🔴 packages, main's say so first. While another relay is upgraded
-the screen says which one and offers the queue button; a start that is refused after the screen
-said «запускается» puts the reason in its place. The setting is TOTP
+the screen says which one and offers the queue button; a start that is refused after its progress
+began puts the reason in its place. The setting is TOTP
 ``packages_settings``: ``auto_security`` installs without asking; so are the admin's own labels:
 they decide what «всё, кроме 🔴» and «только 🟢» install. Who installs the security updates, and
 which of them without asking — TOTP ``packages_security``: main's part is a wizard run whose
@@ -58,6 +58,7 @@ from bot.packages_views import (
     relays_keyboard,
 )
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working, reading
 from bot.totp_gate import require_totp
 from bot.wizard_views import mode_title, run_view
 from i18n import t
@@ -150,7 +151,8 @@ async def packages_host(callback: CallbackQuery, services: Services) -> None:
         service = _service(services)
         await _host(service, target)  # still there: a refusal after the answer below would not be seen
         await safe_callback_answer(callback)
-        host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
+        async with reading(callback.message, t("packages_title")):
+            host, name = await _listed(service, callback.from_user.id, target, kept=len(parts) > 3)
         trouble = (await service.troubles()).get(host.key) if host is not None else None
         await safe_edit_message_text(callback.message, host_text(host, name, page=page, trouble=trouble),
                                      reply_markup=host_keyboard(host, target, page))
@@ -169,9 +171,9 @@ async def packages_check_relay(callback: CallbackQuery, services: Services) -> N
         service = _service(services)
         host, name = await _host(service, target)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("packages_refreshing", name=h(name)))
         try:
-            host = await service.refresh_relay(callback.from_user.id, int(target), name) or host
+            async with working(callback.message, f"📦 <b>{h(name)}</b>", t("packages_step_check"), handled=(Exception,)):
+                host = await service.refresh_relay(callback.from_user.id, int(target), name) or host
             notice = t("packages_refreshed")
         except Exception as exc:
             if not isinstance(exc, ServiceError):
@@ -230,16 +232,16 @@ async def _offer_queue(callback: CallbackQuery, service: PackagesService, runnin
 
 
 async def _start_relays(callback: CallbackQuery, service: PackagesService, target: str, relay_ids: list[int], scope: str, *,
-                        starting: str, repair: bool = False) -> None:
-    """The upgrade on *relay_ids*. A refusal is seen: before «запускается» as the queue's
-    offer, after it — in that text's place (never a message that hangs)."""
+                        repair: bool = False) -> None:
+    """The upgrade on *relay_ids*; its progress moves in this message from the first moment
+    (bot/packages_report.py). A refusal is seen: before it as the queue's offer, after it — in
+    its place (never a message that hangs)."""
     assert callback.from_user is not None and callback.message is not None
     running = await service.running_chain()
     if running is not None:
         await _offer_queue(callback, service, running, target, relay_ids, scope, repair=repair)
         return
     await safe_callback_answer(callback)
-    await safe_edit_message_text(callback.message, starting)
     try:
         await service.start_relays(callback.from_user.id, relay_ids, scope, chat_id=callback.message.chat.id,
                                    message_id=callback.message.message_id, repair=repair)
@@ -294,9 +296,9 @@ async def packages_plan(callback: CallbackQuery, services: Services) -> None:
         service = _service(services)
         _host_now, name = await _host(service, target)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("packages_planning", name=h(name)))
         try:
-            plan = await service.plan_relay(callback.from_user.id, int(target), scope)
+            async with working(callback.message, f"📦 <b>{h(name)}</b>", t("packages_step_plan"), handled=(Exception,)):
+                plan = await service.plan_relay(callback.from_user.id, int(target), scope)
         except Exception as exc:
             await show_callback_error(callback, exc, back_keyboard())
             return
@@ -322,10 +324,8 @@ async def packages_go(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         if not await require_totp(callback, state, services, action="packages_relay"):
             return
-        _host_now, name = await _host(service, target)
-        text = "packages_relay_repairing" if repair else "packages_relay_started"
-        await _start_relays(callback, service, target, [int(target)], scope, repair=repair,
-                            starting=t(text, name=h(name), scope=t(f"packages_scope_{scope}")))
+        await _host(service, target)  # still ours
+        await _start_relays(callback, service, target, [int(target)], scope, repair=repair)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -380,8 +380,7 @@ async def packages_all_relays(callback: CallbackQuery, state: FSMContext, servic
             return
         if not await require_totp(callback, state, services, action="packages_relay"):
             return
-        await _start_relays(callback, service, "all", ids, scope,
-                            starting=t("packages_relays_started", n=len(ids), scope=t(f"packages_scope_{scope}")))
+        await _start_relays(callback, service, "all", ids, scope)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -404,8 +403,7 @@ async def packages_queue(callback: CallbackQuery, state: FSMContext, services: S
         if not await require_totp(callback, state, services, action="packages_relay"):
             return
         if await service.running_chain() is None:
-            await _start_relays(callback, service, target, ids, scope, repair=repair,
-                                starting=t("packages_relays_started", n=len(ids), scope=t(f"packages_scope_{scope}")))
+            await _start_relays(callback, service, target, ids, scope, repair=repair)
             return
         queued = await service.enqueue(callback.from_user.id, ids, scope, chat_id=callback.message.chat.id,
                                        message_id=callback.message.message_id, repair=repair)

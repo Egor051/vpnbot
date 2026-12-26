@@ -93,7 +93,7 @@ async def _run(message: Message, actor: int, relay: Relay, path: str, services: 
     view = ProgressMessage(message, t("relay_sshd_override_title", name=h(relay.name)),
                            steps_of([("move", t("relay_sshd_override_step", path=path))]), edit=_progress_edit)
     view.start("move")
-    await view.push(force=True)
+    await view.open()
     try:
         result = await view.run(services.relays.remove_sshd_override(actor, relay.id, path))
     except ServiceError as exc:
@@ -143,7 +143,7 @@ async def relay_sshd_override(callback: CallbackQuery, state: FSMContext, servic
                     [nav.button(t("btn_relay_update_cancel"), f"admin:relay:{relay.id}")],
                 ]))
             return
-        await safe_callback_answer(callback, t("relay_sshd_override_working"))
+        await safe_callback_answer(callback)
         await _run(cast(Message, callback.message), actor, relay, path, services)
     except Exception as exc:
         await answer_callback_error(callback, exc)

@@ -42,6 +42,7 @@ from services.protocol_modules import ProtocolModulesService
 from services.relay import MAIN_TITLE, RelayCatalog, RelaySnapshot, relay_available, server_protocol, server_title
 from services.users import UserService
 from services.xray import XrayService
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -640,6 +641,7 @@ class KeyBundleService:
         fingerprint: str | None = None,
         kind: KeyBundleKind = KeyBundleKind.EXTENDED,
         template_id: int | None = None,
+        on_stage: OnStage = nobody,
     ) -> KeyBundleCreateResult:
         """Provision one child key per available protocol under a single bundle.
 
@@ -658,7 +660,7 @@ class KeyBundleService:
         four children silently taking the global ``XRAY_FINGERPRINT`` default.
         ``None`` keeps exactly that old behaviour. The value is validated by the
         caller against ``VALID_FINGERPRINTS``, the same contract the single-key
-        create path uses.
+        create path uses. *on_stage*: ``create``, the keys counted.
         """
         self._require_enabled()
         template = await self._template(template_id)
@@ -691,6 +693,7 @@ class KeyBundleService:
             created: list[VpnKey] = []
             try:
                 for member in included:
+                    on_stage("create", len(created), len(included))
                     key = await self._provision_child(
                         actor_user_id,
                         owner,
@@ -735,14 +738,14 @@ class KeyBundleService:
 
     # ── revocation ────────────────────────────────────────────────────
 
-    async def revoke_bundle(self, actor_user_id: int, bundle_id: int) -> KeyBundle:
+    async def revoke_bundle(self, actor_user_id: int, bundle_id: int, *, on_stage: OnStage = nobody) -> KeyBundle:
         """Revoke every child through its normal path, then retire the bundle.
 
         The subscription token is rotated as well. That is defence in depth: even
         if a later subscription-endpoint change mis-reads the bundle status, the
         sub-URL the user already holds is dead because its token no longer
         resolves. The rotation happens even when a child revoke failed — the URL
-        must die regardless.
+        must die regardless. *on_stage*: ``revoke``, the keys counted.
         """
         self._require_enabled()
         async with self._lock:
@@ -762,7 +765,9 @@ class KeyBundleService:
 
             revoked_ids: list[int] = []
             errors: list[tuple[int, Exception]] = []
-            for key in await self.bundles.list_keys_of_bundle(bundle_id):
+            children = await self.bundles.list_keys_of_bundle(bundle_id)
+            for number, key in enumerate(children):
+                on_stage("revoke", number, len(children))
                 try:
                     await self._revoke_child(actor_user_id, key)
                     revoked_ids.append(key.id)
@@ -875,14 +880,14 @@ class KeyBundleService:
 
     # ── deletion ──────────────────────────────────────────────────────
 
-    async def delete_bundle(self, actor_user_id: int, bundle_id: int) -> None:
+    async def delete_bundle(self, actor_user_id: int, bundle_id: int, *, on_stage: OnStage = nobody) -> None:
         """Remove every child (backend, then DB row) and only then the bundle row.
 
         ``vpn_keys.bundle_id`` is ON DELETE RESTRICT, so this order is not a
         convention that can be forgotten — the database refuses the other one. The
         RESTRICT is a backstop, never a routine path: it should never actually
         fire here, and if it does the bundle is left DELETE_FAILED with a clear
-        error rather than half-removed.
+        error rather than half-removed. *on_stage*: ``delete``, the keys counted.
         """
         self._require_enabled()
         async with self._lock:
@@ -897,7 +902,9 @@ class KeyBundleService:
             )
 
             deleted_ids: list[int] = []
-            for key in await self.bundles.list_keys_of_bundle(bundle_id):
+            children = await self.bundles.list_keys_of_bundle(bundle_id)
+            for number, key in enumerate(children):
+                on_stage("delete", number, len(children))
                 try:
                     await self._delete_child(actor_user_id, key)
                 except Exception as exc:

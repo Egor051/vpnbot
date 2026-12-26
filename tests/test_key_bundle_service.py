@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from stage_log import StageLog
 
 from adapters.clock import ClockProvider
 from config.settings import Settings
@@ -349,8 +350,10 @@ def test_create_bundle_provisions_every_enabled_protocol(tmp_path: Path) -> None
     async def run() -> None:
         h = await _build(tmp_path)
         try:
-            result = await h.service.create_bundle(ADMIN, h.owner, "note", expires_at=EXPIRES_AT)
+            stages = StageLog()
+            result = await h.service.create_bundle(ADMIN, h.owner, "note", expires_at=EXPIRES_AT, on_stage=stages)
 
+            assert stages == [("create", number, 5) for number in range(5)]
             assert len(result.keys) == 5
             assert result.skipped == ()
             assert result.bundle.status is KeyBundleStatus.ACTIVE
@@ -766,8 +769,10 @@ def test_revoke_bundle_revokes_children_rotates_token_and_sets_status(tmp_path: 
             created = await h.service.create_bundle(ADMIN, h.owner, None)
             old_token = created.bundle.token
 
-            bundle = await h.service.revoke_bundle(ADMIN, created.bundle.id)
+            stages = StageLog()
+            bundle = await h.service.revoke_bundle(ADMIN, created.bundle.id, on_stage=stages)
 
+            assert stages == [("revoke", number, 5) for number in range(5)]
             assert bundle.status is KeyBundleStatus.REVOKED
             assert bundle.revoked_at
             children = await h.bundles.list_keys_of_bundle(created.bundle.id)
@@ -831,8 +836,10 @@ def test_delete_bundle_removes_children_first_and_never_trips_restrict(tmp_path:
         try:
             created = await h.service.create_bundle(ADMIN, h.owner, None)
 
-            await h.service.delete_bundle(ADMIN, created.bundle.id)
+            stages = StageLog()
+            await h.service.delete_bundle(ADMIN, created.bundle.id, on_stage=stages)
 
+            assert stages == [("delete", number, 5) for number in range(5)]
             # The bundle row was deleted only once no child pointed at it.
             assert h.bundles.children_at_delete == []
             assert await h.count("key_bundles") == 0
