@@ -212,6 +212,8 @@ def test_launch_starts_the_phase_only_through_systemd_run(host: Host) -> None:
     assert events[0]["event"] == "launched" and events[0]["phase"] == "execute"
     assert (host.file("/var/lib/vpn-bot-wizard").stat().st_mode & 0o777) == 0o755
     assert (host.file("/var/log/vpn-bot-wizard").stat().st_mode & 0o777) == 0o750
+    # A self-check quotes the journal of a failed service: not for every account of the server.
+    assert (host.file("/var/lib/vpn-bot-wizard/17.status").stat().st_mode & 0o777) == 0o640
 
 
 def test_launch_fills_in_parameter_defaults(host: Host) -> None:
