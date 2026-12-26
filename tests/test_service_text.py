@@ -92,8 +92,9 @@ def test_a_phrase_nested_too_deep_becomes_its_text() -> None:
 # ── the examples of the task ──
 @pytest.mark.parametrize(("english", "russian_text"), [
     pytest.param("already at or past v3.6.0", "уже стоит последняя версия (v3.6.0)", id="noop"),
+    # Written into the database by a bot that still named the command: it is in the details now.
     pytest.param("the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay",
-                 "итог неизвестен, причина — в журнале на relay: journalctl -u vpn-pkg-update", id="unit"),
+                 "итог она записать не успела — подробности ниже" + marked("journalctl -u vpn-pkg-update on the relay"), id="unit"),
 ])
 def test_a_text_without_a_code_is_recognised(english: str, russian_text: str) -> None:
     assert say(english) == russian_text
@@ -118,7 +119,7 @@ def test_several_phrases_in_one_text_are_said_each() -> None:
 
 # ── what the bot does not know ──
 def test_a_line_is_cut_after_it_is_said() -> None:
-    stored = "the upgrade's unit ended without a verdict — journalctl -u vpn-pkg-update on the relay"
+    stored = "the upgrade's unit ended without a verdict"
     assert say_short(stored, 12) == say(stored)[:12]
     unknown = "a trouble nobody has translated " * 9
     assert say_short(unknown, 10) == say(unknown)[:10] + marked(unknown.strip())

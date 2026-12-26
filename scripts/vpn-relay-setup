@@ -1,0 +1,706 @@
+#!/usr/bin/python3 -I
+"""vpn-relay-setup — the bot's hands on a server that becomes a relay (docs/relay.md «The bot installs a relay»).
+
+The bot logs in as root ONCE, by the hoster's password or by its own key the hoster added, and
+runs this file over that session (it comes on ssh's stdin, nothing is downloaded before the
+answer). It is never installed on a host:
+
+    preflight   what stands in the way of an installation, everything at once; changes nothing
+    prepare     this file and what to install go to /var/lib/vpn-relay-setup (root only; a reboot
+                in the middle does not lock the bot out), and root's authorized_keys gets ONE line
+                for the bot's key:
+                    restrict,command="/usr/bin/python3 -I /var/lib/vpn-relay-setup/runner" ssh-ed25519 <key>
+                every other line of that key goes (the hoster's one is a root shell). ufw with
+                standard rules is switched off here, when the admin agreed to it
+
+From there on the bot needs no password: its key runs the forced command above, and that one
+knows four requests and nothing else:
+
+    setup-status   where the installation is
+    setup-start    installs, in the transient unit vpn-relay-setup.service: a dropped ssh session
+                   does not touch it. The pairing code is one line on stdin; WHAT is installed
+                   was written down by `prepare` and cannot be chosen here
+    setup-log      the end of its log
+    setup-clean    takes the line and the directory away, puts back what `prepare` removed: the
+                   lines, ufw
+
+The unit waits for apt (cloud-init and unattended-upgrades hold it on a new server), finishes an
+interrupted dpkg, fetches scripts/install.sh of the main server's own commit, compares its sha256
+and runs `install.sh --relay` with the code on stdin — the command the bot shows for the console.
+The installer replaces the line above with the agent's (`relay_authorize_key`), and the agent
+answers `setup-status` in its turn; its rollback puts the line back. The agent takes the directory
+away with its first `hello`.
+
+Answers are one JSON object per call, exit 0 done, 2 refused, 4 failed. A pairing code is never
+written to a log, and its file in /run is gone before the installer starts.
+
+TEST SEAM: VPN_RELAY_SETUP_SELFTEST=1 (never in an ssh session) re-roots the paths under
+VPN_RELAY_SETUP_ROOT, takes the tools from VPN_RELAY_SETUP_BIN and reaches no address.
+
+Stdlib only, the system python.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import fnmatch
+import json
+import os
+import platform
+import pwd
+import re
+import shutil
+import socket
+import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+
+VERSION = 1
+E_OK, E_REFUSED, E_FAILED = 0, 2, 4
+SELFTEST = os.environ.get("VPN_RELAY_SETUP_SELFTEST") == "1" and "SSH_CONNECTION" not in os.environ
+_ROOT = os.environ.get("VPN_RELAY_SETUP_ROOT", "") if SELFTEST else ""
+_BIN = os.environ.get("VPN_RELAY_SETUP_BIN", "") if SELFTEST else ""
+
+
+def P(path: str) -> Path:
+    """A host path, re-rooted under the test seam."""
+    return Path(_ROOT + path) if _ROOT else Path(path)
+
+
+WORK = P("/var/lib/vpn-relay-setup")
+RUNNER = WORK / "runner"
+CONFIG = WORK / "config.json"
+STATE = WORK / "state.json"
+# The pairing code, never on a disk.
+CODE = P("/run/vpn-relay-setup.code")
+# What install.sh tells about itself (INSTALL_STATE_FILE there): key=value lines.
+STAGES = WORK / "installer.state"
+INSTALLER = WORK / "install.sh"
+LOG = P("/var/log/vpn-relay-setup.log")
+APP_DIR = P("/opt/vpn-service")
+UNIT = "vpn-relay-setup"
+MAIN_UNIT = "vpn-bot.service"
+# The literal line of authorized_keys, whatever the seam.
+FORCED = "/usr/bin/python3 -I /var/lib/vpn-relay-setup/runner"
+AGENT = "/usr/local/sbin/vpn-relay-agent"
+SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# scripts/install.sh, relay mode: the same limits (tests/test_relay_setup_script.py).
+MIN_FREE_MB = 300
+TOOLS = ("sha256sum", "flock", "install", "mktemp", "tac", "cmp", "sed", "ip", "ss", "getent", "sshd", "sysctl", "systemd-run")
+MAX_STDIN = 64 << 10
+MAX_FILE = 1 << 20
+LOG_TAIL = 96 << 10
+APT_WAIT = 600.0
+APT_POLL = 5.0
+RUN_LIMIT = 3600
+NET_TIMEOUT = 5.0
+NET_NAMES = ("github.com", "raw.githubusercontent.com")
+# Three networks that share nothing (scripts/vpn-relay-netcheck).
+NET_TARGETS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+APT_LOCKS = ("/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/lib/apt/lists/lock")
+_BLOB = re.compile(r"[A-Za-z0-9+/]{68}")
+_CODE = re.compile(rb"[A-Za-z0-9_-]{40,4096}")
+_URL = re.compile(r"(?:https|file)://[A-Za-z0-9._~/@:+-]{1,300}")
+_HOST = re.compile(r"[A-Za-z0-9.-]{1,253}")
+
+
+class Refused(Exception):
+    """Nothing was done."""
+
+
+class Failed(Exception):
+    """*code*: the bot's word for it (i18n: rsetup_<code>)."""
+
+    def __init__(self, code: str, text: str, **args: object) -> None:
+        super().__init__(text)
+        self.code = code
+        self.args_said = {name: str(value)[:300] for name, value in args.items()}
+
+
+# --------------------------------------------------------------------------- #
+# Small host helpers
+# --------------------------------------------------------------------------- #
+def tool(name: str) -> str:
+    return str(Path(_BIN) / Path(name).name) if _BIN else name
+
+
+def environment(**extra: str) -> dict[str, str]:
+    env = {"PATH": f"{_BIN}:{SAFE_PATH}" if _BIN else SAFE_PATH, "LC_ALL": "C.UTF-8", "HOME": "/root", **extra}
+    if SELFTEST:
+        env.update(VPN_RELAY_SETUP_SELFTEST="1", VPN_RELAY_SETUP_ROOT=_ROOT, VPN_RELAY_SETUP_BIN=_BIN)
+    return env
+
+
+def run(args: Sequence[str], *, timeout: float = 30, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    argv = [tool(args[0]), *args[1:]]
+    try:
+        return subprocess.run(  # noqa: S603 — argv only, fixed programs, never a shell
+            argv, capture_output=True, text=True, errors="replace", timeout=timeout, env=environment(), check=False,
+            **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}),
+        )
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(argv, 127, "", f"{args[0]}: not found")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"{args[0]}: no answer in {timeout:g} s")
+
+
+def read_text(path: Path, limit: int = MAX_FILE) -> str:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(read_text(path) or "null")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write(path: Path, text: str, *, mode: int = 0o600, like: os.stat_result | None = None) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode if like is None else like.st_mode & 0o7777)
+        if like is not None and not SELFTEST:
+            os.chown(tmp, like.st_uid, like.st_gid)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def unit_active() -> bool:
+    return run(["systemctl", "is-active", "--quiet", f"{UNIT}.service"], timeout=10).returncode == 0
+
+
+def installing() -> bool:
+    """The unit writes its verdict a moment before it is gone."""
+    for _ in range(20):
+        if not unit_active():
+            return False
+        if read_json(STATE).get("state") == "running":
+            return True
+        time.sleep(0.25)
+    return True
+
+
+def stdin_json() -> dict[str, Any]:
+    raw = sys.stdin.buffer.read(MAX_STDIN + 1)
+    try:
+        data = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_STDIN else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Refused("no request on stdin")
+    return data
+
+
+def wanted(data: dict[str, Any]) -> dict[str, Any]:
+    """What the bot asks for, every value checked: it goes into files and argvs."""
+    ports = {name: [int(p) for p in data.get(name) or [] if type(p) is int and 1 <= p <= 65535][:8] for name in ("tcp", "udp")}
+    blob, target = str(data.get("blob") or ""), str(data.get("target") or "")
+    if not _BLOB.fullmatch(blob) or not _HOST.fullmatch(target) or not ports["tcp"] or not ports["udp"]:
+        raise Refused("a malformed request")
+    return {"blob": blob, "target": target, **ports}
+
+
+# --------------------------------------------------------------------------- #
+# preflight: everything that stands in the way, at once
+# --------------------------------------------------------------------------- #
+def problem(code: str, **args: object) -> dict[str, Any]:
+    """*code*: i18n rsetup_<code>. The names of *args* are those of its text."""
+    return {"code": code, "args": {name: str(value)[:300] for name, value in args.items()}}
+
+
+def os_release() -> dict[str, str]:
+    found = {}
+    for line in read_text(P("/etc/os-release"), 16 << 10).splitlines():
+        key, eq, value = line.partition("=")
+        if eq:
+            found[key] = value.strip().strip("\"'")
+    return found
+
+
+def ufw_state() -> tuple[bool, bool, list[str]]:
+    """(on, only the usual ssh rules in it, the rules)."""
+    if not re.search(r"^\s*ENABLED\s*=\s*yes", read_text(P("/etc/ufw/ufw.conf")), re.M):
+        return False, True, []
+    shown = run(["ufw", "show", "added"], timeout=20)
+    rules = [line.strip()[:120] for line in shown.stdout.splitlines() if line.startswith("ufw ")][:20]
+    usual = re.compile(r"ufw (?:allow|limit) (?:in )?(?:OpenSSH|ssh|" + "|".join(map(str, ssh_ports() or [22])) + r")(?:/tcp)?(?: comment .*)?")
+    return True, shown.returncode == 0 and all(usual.fullmatch(rule) for rule in rules), rules
+
+
+def ssh_ports() -> list[int]:
+    """Where sshd (or systemd for it) listens."""
+    found = {int(m[1]) for m in re.finditer(r"^\S+\s+\S+\s+\S+\s+\S*:(\d+)\s.*\"sshd", run(["ss", "-Hltnp"]).stdout, re.M)}
+    found |= {int(m[1]) for m in re.finditer(r":(\d{1,5}) \(Stream\)", run(["systemctl", "show", "-p", "Listen", "ssh.socket"]).stdout)}
+    return sorted(found)
+
+
+def listeners(proto: str, ports: Iterable[int]) -> list[tuple[int, str]]:
+    """(port, program) of *ports* that somebody holds already."""
+    out = run(["ss", "-Hltnp" if proto == "tcp" else "-Hlunp"]).stdout
+    held = []
+    for line in out.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        port = fields[3].rpartition(":")[2]
+        if port.isdigit() and int(port) in set(ports) and (int(port), "") not in held:
+            name = re.search(r'\(\("([^"]{1,64})"', line)
+            held.append((int(port), name[1] if name else "?"))
+    return sorted(set(held))
+
+
+def in_time(work: Callable[[str], bool], what: str) -> Callable[[], bool]:
+    """*work* in a thread of its own: getaddrinfo has no time limit. → its answer, waited for at most
+    NET_TIMEOUT."""
+    done: list[bool] = []
+
+    def body() -> None:
+        with contextlib.suppress(OSError):
+            done.append(work(what))
+
+    thread = threading.Thread(target=body, daemon=True)
+    thread.start()
+
+    def answer() -> bool:
+        thread.join(NET_TIMEOUT + 1)
+        return bool(done and done[0])
+
+    return answer
+
+
+def resolves(name: str) -> bool:
+    if SELFTEST:
+        return run(["getent", "ahostsv4", name]).returncode == 0
+    return bool(socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM))
+
+
+def connects(host: str) -> bool:
+    if SELFTEST:
+        return run(["connect", host]).returncode == 0
+    with socket.create_connection((host, 443), timeout=NET_TIMEOUT):
+        return True
+
+
+def network(target: str) -> list[dict[str, Any]]:
+    """No route, no DNS, GitHub alone out of reach, or the main server's name unknown here: the
+    first of them that holds, the next ones follow from it."""
+    routes = [in_time(connects, ip) for ip in NET_TARGETS]
+    names = [in_time(resolves, name) for name in NET_NAMES]
+    hosts = [(name, in_time(connects, name)) for name in NET_NAMES]
+    mine = in_time(resolves, target)
+    if sum(answer() for answer in routes) * 2 < len(routes):
+        return [problem("no_route")]
+    if not all(answer() for answer in names):
+        return [problem("no_dns")]
+    out = [problem("no_github", host=", ".join(lost))] if (lost := [name for name, answer in hosts if not answer()]) else []
+    return [*out, *([] if mine() else [problem("target_dns", host=target)])]
+
+
+def key_login(target: str) -> tuple[Path | None, dict[str, Any] | None]:
+    """(root's authorized_keys, None), or (None, why sshd would not let the bot's key in): the rule of
+    install.sh's ssh_login_verdict (tests/test_relay_setup_script.py runs both)."""
+    if not SELFTEST:
+        os.makedirs("/run/sshd", mode=0o755, exist_ok=True)   # `sshd -T` wants it, ssh.socket leaves it out
+    out = run(["sshd", "-T", "-C", f"user=root,host={target},addr=192.0.2.1"])
+    if out.returncode != 0:
+        return None, problem("sshd_broken", error=(out.stderr or out.stdout).strip()[-200:])
+    conf: dict[str, list[str]] = {}
+    for line in out.stdout.splitlines():
+        key, _, value = line.strip().partition(" ")
+        conf.setdefault(key.lower(), []).append(value)
+
+    def first(key: str) -> str:
+        return (conf.get(key) or [""])[0]
+
+    def words(key: str) -> list[str]:
+        return " ".join(conf.get(key, [])).split()
+
+    groups = run(["id", "-Gn", "root"]).stdout.split() or ["root"]
+
+    def user_in(patterns: list[str]) -> bool:
+        return any(fnmatch.fnmatchcase("root", p.split("@", 1)[0]) for p in patterns)
+
+    def group_in(patterns: list[str]) -> bool:
+        return any(fnmatch.fnmatchcase(g, p) for g in groups for p in patterns)
+
+    why = (
+        "PubkeyAuthentication" if first("pubkeyauthentication") != "yes" else
+        "PermitRootLogin" if first("permitrootlogin") not in ("yes", "prohibit-password", "without-password", "forced-commands-only") else
+        "DenyUsers" if user_in(words("denyusers")) else
+        "AllowUsers" if words("allowusers") and not user_in(words("allowusers")) else
+        "DenyGroups" if group_in(words("denygroups")) else
+        "AllowGroups" if words("allowgroups") and not group_in(words("allowgroups")) else "")
+    files = words("authorizedkeysfile")
+    path = ""
+    if files and files[0] != "none":
+        names = {"%": "%", "h": "/root", "u": "root", "U": "0"}
+        path = re.sub(r"%(.)", lambda m: names.get(m[1], "\x00"), files[0])
+        path = path if path.startswith("/") else f"/root/{path}"
+    if not why and (not re.fullmatch(r"/[A-Za-z0-9._/-]+", path) or ".." in path):
+        why = "AuthorizedKeysFile"
+    return (None, problem("sshd_key_login", option=why)) if why else (P(path), None)
+
+
+def key_blob(line: str) -> str:
+    found = re.search(r"(?:^|\s)ssh-ed25519\s+([A-Za-z0-9+/]{68})(?:\s|$)", line)
+    return found[1] if found else ""
+
+
+def env_value(key: str) -> str:
+    found = re.findall(rf"^\s*(?:export\s+)?{key}\s*=\s*([^\s#]*)", read_text(APP_DIR / ".env"), re.M)
+    return found[-1].strip("\"'") if found else ""
+
+
+def preflight(data: dict[str, Any]) -> dict[str, Any]:
+    want = wanted(data)
+    if os.geteuid() != 0 and not SELFTEST:
+        return {"problems": [problem("not_root", user=pwd.getpwuid(os.geteuid()).pw_name)], "facts": {}}
+    release, found = os_release(), []
+    if (release.get("ID"), release.get("VERSION_ID")) != ("ubuntu", "24.04"):
+        found.append(problem("os", found=release.get("PRETTY_NAME") or release.get("ID") or "?"))
+    if platform.machine() not in ("x86_64", "aarch64"):
+        found.append(problem("arch", found=platform.machine()))
+    if not P("/run/systemd/system").is_dir():
+        found.append(problem("systemd"))
+    free = shutil.disk_usage(P("/opt") if P("/opt").is_dir() else P("/")).free >> 20
+    if free < MIN_FREE_MB:
+        found.append(problem("space", free=free, need=MIN_FREE_MB))
+    missing = [name for name in TOOLS if shutil.which(name, path=environment()["PATH"]) is None]
+    if missing:
+        found.append(problem("tools", names=", ".join(missing)))
+    keys, refused = key_login(want["target"])
+    if refused is not None:
+        found.append(refused)
+    main = P(f"/etc/systemd/system/{MAIN_UNIT}").exists() or run(["systemctl", "cat", MAIN_UNIT]).returncode == 0
+    relay = (APP_DIR / ".git").is_dir() and env_value("NODE_ROLE") == "relay"
+    others = [line for line in read_text(keys).splitlines() if f'command="{AGENT}"' in line and key_blob(line) != want["blob"]] if keys else []
+    if main:
+        found.append(problem("main_server"))
+    elif APP_DIR.exists() and not relay:
+        found.append(problem("foreign", path="/opt/vpn-service"))
+    elif others:
+        found.append(problem("foreign_relay"))
+    for proto in ("tcp", "udp"):
+        found += [problem("port_busy", port=f"{port}/{proto}", program=name) for port, name in listeners(proto, want[proto])]
+    on, usual, rules = ufw_state()
+    if on:
+        found.append(problem("ufw" if usual else "ufw_rules", rules="\n".join(rules) or "—"))
+    found += network(want["target"])
+    return {"problems": found, "facts": {
+        "os": release.get("PRETTY_NAME", ""), "free_mb": free, "relay": relay, "ssh_ports": ssh_ports(), "now": int(time.time())}}
+
+
+def ufw_off() -> bool:
+    """True: it was on, with nothing but standard rules, and is off now."""
+    on, usual, _ = ufw_state()
+    if not on:
+        return False
+    if not usual:
+        raise Refused("ufw has rules of its own")
+    for args in (["ufw", "--force", "disable"], ["systemctl", "mask", "ufw.service"]):
+        done = run(args, timeout=60)
+        if done.returncode != 0:
+            ufw_back()
+            raise Failed("ufw_off", f"{' '.join(args)}: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}")
+    return True
+
+
+def ufw_back() -> bool:
+    run(["systemctl", "unmask", "ufw.service"], timeout=60)
+    return run(["ufw", "--force", "enable"], timeout=60).returncode == 0
+
+
+# --------------------------------------------------------------------------- #
+# prepare, and the requests of the bot's key
+# --------------------------------------------------------------------------- #
+def prepare(data: dict[str, Any]) -> dict[str, Any]:
+    want = wanted(data)
+    for name, shape in (("commit", r"[0-9a-f]{40}"), ("sha256", r"[0-9a-f]{64}")):
+        want[name] = str(data.get(name) or "")
+        if not re.fullmatch(shape, want[name]):
+            raise Refused(f"a malformed {name}")
+    for name in ("installer_url", "repo_url"):
+        want[name] = str(data.get(name) or "")
+        if not _URL.fullmatch(want[name]):
+            raise Refused(f"a malformed {name}")
+    if installing():
+        raise Refused("an installation is running")
+    keys, refused = key_login(want["target"])
+    if keys is None or refused is not None:
+        raise Refused("sshd does not let the key in")
+    WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(WORK, 0o700)
+    text = read_text(keys, MAX_FILE + 1)
+    if len(text) > MAX_FILE:
+        raise Refused("authorized_keys is too large")
+    mine = f'restrict,command="{FORCED}" ssh-ed25519 {want["blob"]} vpn-relay-setup'
+    kept: list[str] = []
+    removed: list[str] = []
+    for line in text.splitlines():
+        (removed if key_blob(line) == want["blob"] or FORCED in line else kept).append(line)
+    # A second run: what the first one took away is still to be put back.
+    before = read_json(CONFIG).get("removed")
+    want["removed"] = [*(before if isinstance(before, list) else []), *(line for line in removed if FORCED not in line)][:20]
+    want["authorized_keys"] = str(keys)
+    want["ufw"] = read_json(CONFIG).get("ufw") is True or (data.get("ufw_off") is True and ufw_off())
+    write(RUNNER, SOURCE)
+    write(CONFIG, json.dumps(want))
+    for old in (STATE, STAGES, CODE):
+        old.unlink(missing_ok=True)
+    keys.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write(keys, "".join(f"{line}\n" for line in [*kept, mine]), like=keys.stat() if keys.exists() else None)
+    return {}
+
+
+def stages() -> dict[str, Any]:
+    """What install.sh told: its last step, its code and words, whether its rollback ended."""
+    found: dict[str, Any] = {"args": {}}
+    for line in read_text(STAGES, 64 << 10).splitlines():
+        key, eq, value = line.partition("=")
+        if not eq:
+            continue
+        if key.startswith("arg."):
+            found["args"][key[4:]] = value[:300]
+        elif key in ("step", "code", "text", "log", "rolled_back"):
+            found[key] = value[:600]
+    return found
+
+
+def cmd_status() -> dict[str, Any]:
+    state = read_json(STATE)
+    if not state:
+        return {"state": "none"}
+    if state.get("state") == "running":
+        if not unit_active():
+            # Between the two reads it may have ended.
+            state = read_json(STATE)
+            if state.get("state") == "running":
+                state = {**state, "state": "gone"}
+        elif state.get("step") == "install" and (step := stages().get("step")):
+            state = {**state, "step": step}
+    return state
+
+
+def cmd_start() -> dict[str, Any]:
+    raw = sys.stdin.buffer.readline(4098)
+    code = raw.strip()
+    if not _CODE.fullmatch(code):
+        raise Refused("no pairing code on stdin")
+    if not read_json(CONFIG).get("commit"):
+        raise Refused("nothing to install: prepare first")
+    if installing():
+        raise Refused("an installation is running")
+    run(["systemctl", "reset-failed", f"{UNIT}.service"])
+    STAGES.unlink(missing_ok=True)
+    write(CODE, code.decode("ascii") + "\n")
+    tell("running", "apt", started=int(time.time()))
+    done = run(["systemd-run", f"--unit={UNIT}", "--collect", "--quiet", "--property=Type=exec", f"--property=RuntimeMaxSec={RUN_LIMIT}",
+                *(f"--setenv={key}={value}" for key, value in environment().items()), "/usr/bin/python3", "-I", str(RUNNER), "run"], timeout=60)
+    if done.returncode != 0:
+        CODE.unlink(missing_ok=True)
+        STATE.unlink(missing_ok=True)
+        raise Failed("unit", f"systemd-run: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}")
+    return {"state": "running", "step": "apt"}
+
+
+def log_end(path: Path, limit: int) -> str:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, fh.seek(0, os.SEEK_END) - limit))
+            return fh.read(limit).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def cmd_log() -> dict[str, Any]:
+    text = log_end(LOG, LOG_TAIL // 3)
+    own = str(stages().get("log") or "")
+    if re.fullmatch(r"/var/log/vpn-bot-install\.[0-9TZ]{8,20}\.log", own):
+        text += f"\n===== {own}\n" + log_end(P(own), LOG_TAIL * 2 // 3)
+    return {"log": text}
+
+
+def cmd_clean() -> dict[str, Any]:
+    if installing():
+        raise Refused("an installation is running")
+    config = read_json(CONFIG)
+    keys = Path(str(config.get("authorized_keys") or ""))
+    if keys.is_absolute() and keys.is_file():
+        lines = [line for line in read_text(keys).splitlines() if FORCED not in line]
+        back = [line for line in config.get("removed") or [] if isinstance(line, str) and line not in lines]
+        write(keys, "".join(f"{line}\n" for line in [*lines, *back]), like=keys.stat())
+    if config.get("ufw") is True:
+        ufw_back()
+    CODE.unlink(missing_ok=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    return {}
+
+
+# --------------------------------------------------------------------------- #
+# run: the unit
+# --------------------------------------------------------------------------- #
+def tell(state: str, step: str, **more: object) -> None:
+    write(STATE, json.dumps({**read_json(STATE), "state": state, "step": step, **more}))
+
+
+def note(text: str) -> None:
+    with open(LOG, "a", encoding="utf-8") as fh:
+        fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {text}\n")
+
+
+def apt_holder() -> str:
+    """Who holds apt's locks ("" — nobody)."""
+    for name in APT_LOCKS:
+        try:
+            fd = os.open(P(name), os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            who = run(["fuser", str(P(name))]).stdout.split()
+            return read_text(P(f"/proc/{who[0]}/comm"), 64).strip() if who and who[0].isdigit() else "apt"
+        finally:
+            os.close(fd)
+    return ""
+
+
+def wait_for_apt() -> None:
+    until = time.monotonic() + APT_WAIT
+    while holder := apt_holder():
+        if time.monotonic() >= until:
+            raise Failed("apt_busy", f"apt is held by {holder}", program=holder, minutes=int(APT_WAIT // 60))
+        time.sleep(APT_POLL)
+
+
+def logged(args: Sequence[str], *, timeout: float, stdin: Path | None = None, **extra: str) -> int:
+    """A long command, its output in the log only."""
+    note(f"+ {' '.join(args)}")
+    with open(LOG, "ab") as out, open(stdin or os.devnull, "rb") as given:
+        if stdin is not None:
+            stdin.unlink()   # open already: the code is on no disk from here on
+        try:
+            return subprocess.run([tool(args[0]), *args[1:]], stdin=given, stdout=out, stderr=subprocess.STDOUT,  # noqa: S603
+                                  env=environment(DEBIAN_FRONTEND="noninteractive", **extra), timeout=timeout, check=False).returncode
+        except subprocess.TimeoutExpired:
+            return 124
+        except FileNotFoundError:
+            return 127
+
+
+def install(config: dict[str, Any]) -> None:
+    """Every stop is a Failed with the bot's code."""
+    wait_for_apt()
+    if run(["dpkg", "--audit"], timeout=60).stdout.strip():
+        note("dpkg was interrupted: dpkg --configure -a")
+        if logged(["dpkg", "--force-confold", "--configure", "-a"], timeout=1200) != 0:
+            raise Failed("apt_broken", "dpkg --configure -a failed")
+    if shutil.which("curl", path=environment()["PATH"]) is None and (
+            logged(["apt-get", "-o", "DPkg::Lock::Timeout=300", "update", "-qq"], timeout=900) != 0
+            or logged(["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "-qq", "--no-install-recommends", "curl", "ca-certificates"], timeout=900) != 0):
+        raise Failed("apt_failed", "curl was not installed")
+    tell("running", "download")
+    if logged(["curl", "-fsSL", "--max-time", "60", "--retry", "3", "--max-filesize", str(MAX_FILE), "-o", str(INSTALLER), "--",
+               str(config["installer_url"])], timeout=300) != 0:
+        raise Failed("download", "the installer was not downloaded")
+    if run(["sha256sum", str(INSTALLER)]).stdout.split()[:1] != [config["sha256"]]:
+        raise Failed("checksum", "the installer is not the main server's one")
+    tell("running", "install")
+    rc = logged(["bash", str(INSTALLER), "--relay"], timeout=RUN_LIMIT, stdin=CODE, INSTALL_REF=str(config["commit"]),
+                INSTALL_REPO=str(config["repo_url"]), INSTALL_STATE_FILE=str(STAGES), INSTALL_BY_BOT="1")
+    if rc != 0:
+        told = stages()
+        failed = Failed(str(told.get("code") or "installer"), str(told.get("text") or f"install.sh: exit {rc}"))
+        failed.args_said = {"step": str(told.get("step") or ""), "rolled_back": str(told.get("rolled_back") or ""), **told["args"]}
+        raise failed
+
+
+def cmd_run() -> int:
+    LOG.unlink(missing_ok=True)
+    os.close(os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    try:
+        install(read_json(CONFIG))
+    except Failed as exc:
+        note(f"FAILED {exc.code}: {exc}")
+        step = exc.args_said.pop("step", "") or str(read_json(STATE).get("step") or "")
+        # Nothing was changed before the installer began, and it says itself when its rollback ended.
+        back = exc.args_said.pop("rolled_back", None)
+        tell("failed", step, code=exc.code, text=str(exc)[:600], args=exc.args_said, finished=int(time.time()),
+             rolled_back="nothing" if back is None or (back == "" and not stages().get("log")) else "yes" if back == "1" else "no")
+        return 1
+    except Exception as exc:
+        note(f"FAILED {type(exc).__name__}: {exc}")
+        tell("failed", str(read_json(STATE).get("step") or ""), code="internal", text=f"{type(exc).__name__}: {exc}"[:600], args={},
+             rolled_back="no", finished=int(time.time()))
+        return 1
+    finally:
+        CODE.unlink(missing_ok=True)
+        INSTALLER.unlink(missing_ok=True)
+    tell("ok", "", finished=int(time.time()))
+    CONFIG.unlink(missing_ok=True)   # nothing is left to start or to clean: the agent's line is there
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Entry
+# --------------------------------------------------------------------------- #
+ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {"preflight": preflight, "prepare": prepare}
+REQUESTS: dict[str, Callable[[], dict[str, Any]]] = {
+    "setup-status": cmd_status, "setup-start": cmd_start, "setup-log": cmd_log, "setup-clean": cmd_clean}
+SOURCE: str = globals().get("SOURCE", "")   # set by the loader that reads this file from ssh's stdin
+
+
+def emit(payload: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv: Sequence[str]) -> int:
+    name = argv[0] if argv else ""
+    if name == "run" and "SSH_CONNECTION" not in os.environ:
+        return cmd_run()
+    try:
+        if name in ACTIONS and SOURCE:
+            payload = ACTIONS[name](stdin_json())
+        elif name == "status" and "SSH_ORIGINAL_COMMAND" not in os.environ:
+            payload = cmd_status()   # the agent asks (`setup-status`)
+        elif not name and (asked := os.environ.get("SSH_ORIGINAL_COMMAND", "")) in REQUESTS:
+            name = asked
+            payload = REQUESTS[asked]()
+        else:
+            raise Refused("this key only installs a relay")
+    except Refused as exc:
+        emit({"ok": False, "cmd": name, "setup": VERSION, "code": "refused", "error": str(exc)})
+        return E_REFUSED
+    except Failed as exc:
+        emit({"ok": False, "cmd": name, "setup": VERSION, "code": exc.code, "args": exc.args_said, "error": str(exc)[:600]})
+        return E_FAILED
+    except Exception as exc:   # the bot gets a reason, never a traceback
+        emit({"ok": False, "cmd": name, "setup": VERSION, "code": "internal", "error": f"{type(exc).__name__}: {exc}"[:600]})
+        return E_FAILED
+    emit({**payload, "ok": True, "cmd": name, "setup": VERSION})
+    return E_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

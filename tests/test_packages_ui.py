@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from aiogram.types import InlineKeyboardMarkup
 from test_admin_wizard_handlers import Callback, FakeTotp, FakeWizard, Users, fsm, wizard_run
 from test_packages_service import ADMIN, CHECK, World, managed, run_status, summary
 
@@ -28,6 +29,7 @@ from bot import packages_plan_views as ppv
 from bot import packages_views as pv
 from bot.fsm.states import TotpStates
 from bot.handlers import admin_packages, common
+from bot.wizard_views import repair_rows
 from i18n import t, use_locale
 from services.errors import ServiceError
 from services.packages import (
@@ -40,6 +42,7 @@ from services.packages import (
 from services.packages_notices import PackagesNotice, RelayRunReport
 from services.service_text import DETAILS_OPEN, ServiceText, say
 from services.tracked_ops import TrackedOp
+from services.wizard import Item, StatusSnapshot
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -422,6 +425,43 @@ async def test_repair_goes_to_the_agent_and_to_the_wizard(tmp_path: Path) -> Non
     assert f"upgrade 3 security {UID} repair" in world.relays.calls
     await admin_packages.packages_go(Callback("pkg:fix:main:all"), fsm(), services)  # type: ignore[arg-type]
     assert services.wizard.raw == [{"scope": "all", "risk": "-", "repair": "1"}]
+
+
+LISTED = "0123456789abcdef"
+ASKED = {"state": "failed", "reason": "fix_remove", "failed_step": "repair", "message": "to put …", "fix_remove_id": LISTED, "fix_remove": [
+    {"name": "thirdparty", "from": "1.0", "risk": "green", "why": ["plain"], "used": []},
+    {"name": "nodejs", "from": "18.1", "risk": "yellow", "why": ["used"], "used": ["my-site"]}]}
+
+
+def datas(markup: Any) -> list[str]:
+    return [b.callback_data for row in markup.inline_keyboard for b in row]
+
+
+def test_packages_to_remove_are_listed_with_a_button_for_that_list() -> None:
+    report = RelayRunReport(relay_id=3, relay="ru3", scope="all", kind="done", chat_id=1, message_id=2, run=ASKED)
+    text = pv.report_text(report)
+    assert "🟢 <b>thirdparty</b> 1.0" in text and "🟡 <b>nodejs</b> 18.1" in text and "my-site" in text and t("packages_remove_ask") in text
+    assert datas(pv.report_keyboard(report))[0] == f"pkg:rm:3:all:{LISTED}"
+    for other in ({**ASKED, "fix_remove_id": "x; id"}, {**ASKED, "fix_remove_id": None}):
+        assert not [d for d in datas(pv.report_keyboard(replace(report, run=other))) if d.startswith("pkg:rm")]
+
+
+def test_mains_plan_asks_with_the_same_button() -> None:
+    run = wizard_run(mode="packages", state="failed", phase="plan", params={"scope": "all", "repair": "1"})
+    asked = Item("red", f"fix_remove:{LISTED}", "to put …")
+    assert datas(InlineKeyboardMarkup(inline_keyboard=repair_rows(run, StatusSnapshot(items=[asked])))) == [
+        f"pkg:rm:main:all:{LISTED}", "pkg:fix:main:all"]
+    assert datas(InlineKeyboardMarkup(inline_keyboard=repair_rows(run, StatusSnapshot(items=[replace(asked, key="fix_never")])))) == ["pkg:fix:main:all"]
+
+
+async def test_the_removal_of_a_list_goes_with_its_id(tmp_path: Path) -> None:
+    world, services = env(tmp_path, relays=[managed(3, "ru3", summary())])
+    world.relays.statuses[3] = [run_status("ok")]
+    await admin_packages.packages_go(Callback(f"pkg:rm:3:security:{LISTED}"), fsm(), services)  # type: ignore[arg-type]
+    await world.settle()
+    assert f"upgrade 3 security {UID} repair remove {LISTED}" in world.relays.calls
+    await admin_packages.packages_go(Callback(f"pkg:rm:main:all:{LISTED}"), fsm(), services)  # type: ignore[arg-type]
+    assert services.wizard.raw == [{"scope": "all", "risk": "-", "repair": "1", "remove": LISTED}]
 
 
 async def test_mains_check_only_checks(tmp_path: Path) -> None:

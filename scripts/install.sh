@@ -98,6 +98,11 @@
 #                             a local mock (tests/e2e/mock_telegram_api.py).
 #   INSTALL_SELFTEST=1        test seam, like DEPLOY_SELFTEST in deploy.sh: define
 #                             every function and return before doing anything.
+#   INSTALL_STATE_FILE=<path> relay mode: what the bot's own installation reads
+#                             (scripts/vpn-relay-setup): step=, log=, and after a
+#                             stop code=, text=, arg.<name>=, rolled_back=1.
+#   INSTALL_BY_BOT=1          relay mode: the code came over the bot's own ssh session
+#                             (its host key pinned): it does not expire on this relay.
 #   INSTALL_INJECT_FAILURE=<step>
 #                             test seam for the CI rollback check: fail at that
 #                             step (after_clone, after_venv, after_env,
@@ -211,12 +216,14 @@ RELAY_CODE_SKEW=300
 # installs it itself on a relay this installer predates (ensure_python_venv).
 APT_RELAY_PACKAGES=(git ca-certificates curl nftables python3-venv conntrack)
 
-APT_PACKAGES=(git python3-venv ca-certificates curl)
+# openssh-client: the bot reaches its relays with it.
+APT_PACKAGES=(git python3-venv ca-certificates curl openssh-client)
 APT_OPTIONAL_PACKAGES=(qrencode)
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 INSTALL_LOG=""
 MANIFEST=""
+STEP=""
 ROLLING_BACK=0
 ROLLBACK_ARMED=0
 COMMITTED=0
@@ -265,12 +272,30 @@ say() {
 
 warn() { say "ВНИМАНИЕ: $*"; }
 
-# A deliberate stop. Once mutations have begun (arm_rollback) it rolls back
+# To the bot's installation (INSTALL_STATE_FILE above): key=value, one line each.
+tell() {
+  [[ -n "${INSTALL_STATE_FILE:-}" ]] || return 0
+  printf '%s\n' "${*//$'\n'/ }" | redact >>"$INSTALL_STATE_FILE"
+}
+
+# A relay install's step, for the bot's progress.
+step() { STEP="$1"; tell "step=$1"; }
+
+# A deliberate stop. A first argument @<code> names it for the bot (i18n rsetup_<code>),
+# @<code>:<name>=<value> with one argument of its text; the text is for the console.
+# Once mutations have begun (arm_rollback) it rolls back
 # first: `exit` does not fire the ERR trap, so without this a refusal half-way
 # (a release without claim support, a file missing from the checkout) would leave
 # /opt/vpn-service behind and every later run would stop at "conflict".
 die() {
+  local code=""
+  if [[ "${1-}" == @* ]]; then code="${1#@}"; shift; fi
   say "ОШИБКА: $*"
+  if [[ -n "$code" ]]; then
+    tell "code=${code%%:*}"
+    if [[ "$code" == *:* ]]; then tell "arg.${code#*:}"; fi
+  fi
+  tell "text=$*"
   if [[ "$ROLLBACK_ARMED" == 1 && "$COMMITTED" == 0 ]]; then
     rollback
   fi
@@ -296,6 +321,7 @@ open_log() {
   umask "$old_umask"
   printf '# vpn-bot install manifest %s — rolled back in reverse order on failure\n' "$TS" >>"$MANIFEST"
   log "vpn-bot installer started (log ${INSTALL_LOG}, manifest ${MANIFEST})"
+  tell "log=${INSTALL_LOG}"
 }
 
 # --------------------------------------------------------------------------- #
@@ -319,7 +345,7 @@ open_log() {
 #   sysctl   <key> <value>      a runtime sysctl before -> sysctl -w back
 #   gitref   <dir> <sha>        a checkout we moved -> checked out back
 manifest_add() {
-  [[ -n "$MANIFEST" ]] || die "internal: manifest is not open"
+  [[ -n "$MANIFEST" ]] || die @internal "internal: manifest is not open"
   local IFS=$'\t'
   printf '%s\n' "$*" >>"$MANIFEST"
 }
@@ -423,6 +449,7 @@ rollback() {
     systemctl restart "$unit" >>"$INSTALL_LOG" 2>&1
   done
   printf '# rolled back %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$MANIFEST"
+  tell "rolled_back=1"
   say "Откат завершён. Подробности: ${INSTALL_LOG}"
 }
 
@@ -431,6 +458,8 @@ on_error() {
   trap - ERR
   [[ "$COMMITTED" == 1 ]] && exit "$rc"
   say "Шаг завершился ошибкой (код ${rc}, строка ${line})."
+  tell "code=step_${STEP:-check}"
+  tell "text=Шаг завершился ошибкой (код ${rc}, строка ${line})."
   rollback
   exit 1
 }
@@ -438,6 +467,7 @@ on_error() {
 on_signal() {
   trap - ERR INT TERM HUP
   say "Прервано."
+  tell "code=interrupted"
   [[ "$COMMITTED" == 1 ]] || rollback
   exit 130
 }
@@ -528,7 +558,7 @@ print(username)
 # one is left alone; a new one is recorded as `file`.
 install_file() {
   local src="$1" dst="$2" mode="$3" backup tmp
-  [[ -f "$src" ]] || die "в checkout нет ${src#"$APP_DIR"/}"
+  [[ -f "$src" ]] || die @checkout "в checkout нет ${src#"$APP_DIR"/}"
   if [[ -e "$dst" ]]; then
     if cmp -s -- "$src" "$dst"; then
       chmod "$mode" -- "$dst"
@@ -554,7 +584,7 @@ install_file() {
 check_reachable() {
   local url="$1" code
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 --retry 2 --retry-connrefused -- "$url" 2>/dev/null || true)"
-  [[ -n "$code" && "$code" != 000 ]] || die "нет доступа к ${url} — проверьте сеть/DNS/прокси"
+  [[ -n "$code" && "$code" != 000 ]] || die "@no_github:host=${url#https://}" "нет доступа к ${url} — проверьте сеть/DNS/прокси"
 }
 
 # The same rule as the bot's TELEGRAM_API_BASE (config/settings.py): the token
@@ -655,7 +685,7 @@ require_no_deploy_running() {
 
 acquire_lock() {
   exec 9>"$LOCK_FILE"
-  flock -n 9 || die "установщик уже запущен (${LOCK_FILE})"
+  flock -n 9 || die @busy "установщик уже запущен (${LOCK_FILE})"
 }
 
 # Whether the bot already has a superadmin: ADMIN_IDS in .env, a claimed one, or
@@ -711,9 +741,9 @@ resolve_ref() {
   if [[ -z "$ref" ]]; then
     ref="$(curl -fsSL --max-time 20 --retry 2 -H 'Accept: application/vnd.github+json' -- "$RELEASES_LATEST_URL" \
       | python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')" \
-      || die "не удалось узнать последний релиз (задайте INSTALL_REF=<tag>)"
+      || die @no_github:host=api.github.com "не удалось узнать последний релиз (задайте INSTALL_REF=<tag>)"
   fi
-  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die "недопустимый ref: ${ref}"
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die @checkout "недопустимый ref: ${ref}"
   INSTALL_REF_RESOLVED="$ref"
 }
 
@@ -727,8 +757,8 @@ make_app_dir() {
   mkdir -m 0755 -- "$APP_DIR"
   if [[ "$(ls -ld -- "$APP_DIR")" == ??????????+* ]]; then
     command -v setfacl >/dev/null 2>&1 \
-      || die "${APP_DIR} унаследовал ACL от $(dirname "$APP_DIR") (default ACL), а setfacl нет — поставьте пакет acl или уберите default ACL"
-    setfacl -b -k -- "$APP_DIR" || die "не удалось снять унаследованные ACL с ${APP_DIR}"
+      || die @checkout_perms "${APP_DIR} унаследовал ACL от $(dirname "$APP_DIR") (default ACL), а setfacl нет — поставьте пакет acl или уберите default ACL"
+    setfacl -b -k -- "$APP_DIR" || die @checkout_perms "не удалось снять унаследованные ACL с ${APP_DIR}"
     log "${APP_DIR}: dropped the ACL inherited from $(dirname "$APP_DIR")"
   fi
   chmod 0755 -- "$APP_DIR"
@@ -737,7 +767,7 @@ make_app_dir() {
 check_checkout_perms() {
   local bad
   bad="$(find "$APP_DIR" -xdev ! -type l -perm /022 -print -quit 2>/dev/null)"
-  [[ -z "$bad" ]] || die "checkout доступен на запись группе/всем: ${bad} — так root-код ставить нельзя"
+  [[ -z "$bad" ]] || die @checkout_perms "checkout доступен на запись группе/всем: ${bad} — так root-код ставить нельзя"
 }
 
 clone_repo() {
@@ -1060,23 +1090,23 @@ reclaim() {
 # Relay mode (docs/relay.md#installing-a-relay-with-one-command)
 # --------------------------------------------------------------------------- #
 preflight_relay() {
-  [[ "${EUID}" -eq 0 ]] || die "запустите от root: sudo bash install.sh --relay"
-  [[ -r /etc/os-release ]] || die "нет /etc/os-release"
+  [[ "${EUID}" -eq 0 ]] || die @not_root "запустите от root: sudo bash install.sh --relay"
+  [[ -r /etc/os-release ]] || die @os:found=? "нет /etc/os-release"
   local id version arch free_mb tool
   id="$(. /etc/os-release && printf '%s' "${ID:-}")"
   version="$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")"
   [[ "$id" == ubuntu && "$version" == 24.04 ]] \
-    || die "поддерживается только Ubuntu 24.04 (найдено: ${id:-?} ${version:-?})"
+    || die "@os:found=${id:-?} ${version:-?}" "поддерживается только Ubuntu 24.04 (найдено: ${id:-?} ${version:-?})"
   arch="$(uname -m)"
-  [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || die "архитектура ${arch} не поддерживается (нужна x86_64 или aarch64)"
+  [[ "$arch" == x86_64 || "$arch" == aarch64 ]] || die "@arch:found=${arch}" "архитектура ${arch} не поддерживается (нужна x86_64 или aarch64)"
   if [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null; then
-    die "нужен systemd как init (контейнеры без systemd не поддерживаются)"
+    die @systemd "нужен systemd как init (контейнеры без systemd не поддерживаются)"
   fi
   for tool in curl python3 sha256sum flock install mktemp tac cmp sed ip ss getent sshd sysctl; do
-    command -v "$tool" >/dev/null || die "нет команды ${tool}"
+    command -v "$tool" >/dev/null || die "@tools:names=${tool}" "нет команды ${tool}"
   done
   free_mb="$(df -Pm -- /opt 2>/dev/null | awk 'NR == 2 {print $4}')"
-  [[ "${free_mb:-0}" -ge "$RELAY_MIN_FREE_MB" ]] || die "мало места: ${free_mb:-?} МБ, нужно ≥ ${RELAY_MIN_FREE_MB} МБ"
+  [[ "${free_mb:-0}" -ge "$RELAY_MIN_FREE_MB" ]] || die "@space:free=${free_mb:-?}" "мало места: ${free_mb:-?} МБ, нужно ≥ ${RELAY_MIN_FREE_MB} МБ"
   # No Telegram here: the installer of a relay needs no Bot API. Only the repository.
   case "${INSTALL_REPO:-$DEFAULT_REPO_URL}" in
     file://*) ;;
@@ -1092,7 +1122,7 @@ read_pairing_code() {
   for attempt in 1 2 3; do
     if [[ -t 0 ]]; then
       printf 'Pairing-код из бота (Мастер настройки → Relay → Добавить; ввод скрыт): ' >&2
-      IFS= read -rs code || { printf '\n' >&2; die "pairing-код не введён"; }
+      IFS= read -rs code || { printf '\n' >&2; die @code_refused "pairing-код не введён"; }
       printf '\n' >&2
     else
       IFS= read -r code || true
@@ -1107,7 +1137,7 @@ read_pairing_code() {
     [[ -t 0 ]] || break
   done
   code=""
-  die "pairing-код не принят — выпустите новый в боте (Мастер настройки → Relay → Добавить)"
+  die @code_refused "pairing-код не принят — выпустите новый в боте (Мастер настройки → Relay → Добавить)"
 }
 
 # stdin: the code. stdout: PAIR_*=<value> lines, every value matched against a
@@ -1194,12 +1224,12 @@ relay_check_ssh() {
     if [[ "$out" == *"privilege separation directory"* ]]; then
       install -d -m 0755 /run/sshd   # what ssh.service's RuntimeDirectory= creates
       out="$(sshd -T -C "user=root,host=${PAIR_TARGET},addr=${target_ip}" 2>&1)" \
-        || die "sshd -T не отработал: ${out}"
+        || die @sshd_broken "sshd -T не отработал: ${out}"
     else
-      die "sshd -T не отработал: ${out}"
+      die @sshd_broken "sshd -T не отработал: ${out}"
     fi
   fi
-  verdict="$(printf '%s\n' "$out" | ssh_login_verdict "$(id -Gn root 2>/dev/null || echo root)")" || die "$verdict"
+  verdict="$(printf '%s\n' "$out" | ssh_login_verdict "$(id -Gn root 2>/dev/null || echo root)")" || die @sshd_key_login "$verdict"
   AUTH_KEYS="$verdict"
 }
 
@@ -1251,17 +1281,17 @@ print(path)
 relay_preconditions() {
   local target_ip clash p
   target_ip="$(resolve_target "$PAIR_TARGET")"
-  [[ -n "$target_ip" ]] || die "${PAIR_TARGET} не резолвится в IPv4 на этом хосте — проверьте DNS"
+  [[ -n "$target_ip" ]] || die "@target_dns:host=${PAIR_TARGET}" "${PAIR_TARGET} не резолвится в IPv4 на этом хосте — проверьте DNS"
   relay_check_ssh "$target_ip"
   if [[ -r /etc/ufw/ufw.conf ]] && grep -qE '^[[:space:]]*ENABLED[[:space:]]*=[[:space:]]*yes' /etc/ufw/ufw.conf; then
-    die "ufw включён: его forward-политика DROP отбросит пересылаемый трафик. Выключите: ufw disable && systemctl mask ufw.service (docs/relay.md)"
+    die @ufw "ufw включён: его forward-политика DROP отбросит пересылаемый трафик. Выключите: ufw disable && systemctl mask ufw.service (docs/relay.md)"
   fi
   clash=""
   for p in ${PAIR_TCP//,/ }; do
     if grep -qx -- "$p" <<< "$(sshd_ports)"; then clash+=" ${p}"; fi
   done
-  [[ -z "$clash" ]] || die "sshd слушает TCP${clash} — этот порт нельзя пересылать (бот потерял бы доступ)"
-  [[ -n "$(sshd_ports)" ]] || die "не найден порт sshd — бот не сможет подключиться"
+  [[ -z "$clash" ]] || die "@port_busy:port=${clash# }/tcp" "sshd слушает TCP${clash} — этот порт нельзя пересылать (бот потерял бы доступ)"
+  [[ -n "$(sshd_ports)" ]] || die @sshd_broken "не найден порт sshd — бот не сможет подключиться"
   if systemctl is-enabled --quiet nftables.service 2>/dev/null && grep -qs 'dnat to' /etc/nftables.conf; then
     warn "/etc/nftables.conf (nftables.service включён) содержит DNAT: при загрузке он добавит свой — проверьте, что там нет 443"
   fi
@@ -1270,13 +1300,13 @@ relay_preconditions() {
 relay_detect_state() {
   RELAY_EXISTING_CHECKOUT=0
   if [[ -e "$UNIT_PATH" ]] || systemctl cat "$UNIT_NAME" >/dev/null 2>&1; then
-    die "это основной сервер (${UNIT_NAME} есть) — relay ставится на отдельный хост"
+    die @main_server "это основной сервер (${UNIT_NAME} есть) — relay ставится на отдельный хост"
   fi
   if [[ -e "$APP_DIR" ]]; then
     if [[ -d "${APP_DIR}/.git" && "$(env_value "$ENV_FILE" NODE_ROLE)" == relay ]]; then
       RELAY_EXISTING_CHECKOUT=1
     else
-      die "${APP_DIR} есть, но это не checkout relay (NODE_ROLE=relay) — разберите вручную"
+      die "@foreign:path=${APP_DIR}" "${APP_DIR} есть, но это не checkout relay (NODE_ROLE=relay) — разберите вручную"
     fi
   fi
   if [[ -f "${RELAY_STATE_DIR}/install.json" ]] \
@@ -1326,7 +1356,7 @@ relay_unit_names() {
 relay_load_units() {
   readarray -t RELAY_UNITS < <(relay_unit_names "$APP_DIR")
   [[ " ${RELAY_UNITS[*]} " == *" ${RELAY_DATA_UNIT} "* ]] \
-    || die "в checkout нет deploy/relay/${RELAY_DATA_UNIT} (ref без relay-установщика? задайте более новый INSTALL_REF)"
+    || die @checkout "в checkout нет deploy/relay/${RELAY_DATA_UNIT} (ref без relay-установщика? задайте более новый INSTALL_REF)"
   log "relay units (deploy/relay/*.service|*.timer): ${RELAY_UNITS[*]}"
 }
 
@@ -1341,7 +1371,7 @@ relay_timers() {
 relay_require_checkout_files() {
   local f
   for f in "$RELAY_SUPPORT_MARKER" scripts/vpn-relay-apply deploy/relay/relay.env.example; do
-    [[ -f "${APP_DIR}/${f}" ]] || die "в checkout нет ${f} (ref без relay-установщика? задайте более новый INSTALL_REF)"
+    [[ -f "${APP_DIR}/${f}" ]] || die @checkout "в checkout нет ${f} (ref без relay-установщика? задайте более новый INSTALL_REF)"
   done
   relay_load_units
 }
@@ -1477,8 +1507,10 @@ relay_write_pairing() {
   [[ -e "$file" ]] || manifest_add file "$file"
   tmp="$(mktemp "${RELAY_STATE_DIR}/.pairing.json.XXXXXX")"
   manifest_add file "$tmp"
-  printf '{"v": 1, "token_sha256": "%s", "exp": %d, "paired_at": null, "main_key": "ssh-ed25519 %s", "target_host": "%s", "created_at": %d}\n' \
-    "$PAIR_TOKEN_SHA256" "$PAIR_EXP" "$PAIR_KEY_BLOB" "$PAIR_TARGET" "$(date +%s)" >"$tmp"
+  # by_bot: the code went over the bot's own ssh session to a host whose key it had pinned —
+  # no clipboard, no console to lose it from — so `hello` may come later than exp.
+  printf '{"v": 1, "token_sha256": "%s", "exp": %d, "by_bot": %s, "paired_at": null, "main_key": "ssh-ed25519 %s", "target_host": "%s", "created_at": %d}\n' \
+    "$PAIR_TOKEN_SHA256" "$PAIR_EXP" "$([[ "${INSTALL_BY_BOT:-}" == 1 ]] && echo true || echo false)" "$PAIR_KEY_BLOB" "$PAIR_TARGET" "$(date +%s)" >"$tmp"
   chown root:root "$tmp"
   chmod 0600 "$tmp"
   mv -f -- "$tmp" "$file"
@@ -1749,6 +1781,7 @@ relay_report() {
 
 relay_install() {
   MODE=relay
+  step check
   preflight_relay
   read_pairing_code
   acquire_lock
@@ -1757,9 +1790,12 @@ relay_install() {
   open_log
   say "Режим relay: ${STATE} (лог ${INSTALL_LOG})"
   arm_rollback
+  step packages
   relay_apt_install
+  step checkout
   relay_checkout
   fail_point after_relay_clone
+  step files
   relay_backup_existing
   relay_record_sysctls
   relay_write_env
@@ -1768,7 +1804,9 @@ relay_install() {
   relay_authorize_key
   relay_count_personal_keys
   fail_point after_relay_files
+  step start
   relay_start
+  step verify
   relay_verify
   fail_point after_relay_start
   relay_write_install_record

@@ -105,7 +105,7 @@ _REQUEST = re.compile(
     r"|ssh-port-resume since=[0-9]{1,12}|ssh-port-set port=[0-9]{1,5}|sshd-check|update-log"
     r"|check-sni sni=[A-Za-z0-9.-]{1,253}|authorized-key-add|main-watch-set|main-watch-off|reboot-offset-set minutes=[0-9]{1,3}"
     rf"|pkg-check(?: refresh=[01])?{_PKG_RISK}|pkg-plan scope={_PKG_SCOPES}{_PKG_RISK}"
-    rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1)?{_PKG_RISK}|pkg-status"
+    rf"|pkg-upgrade scope={_PKG_SCOPES}(?: repair=1(?: remove=[0-9a-f]{{16}})?)?{_PKG_RISK}|pkg-status"
     r"|pkg-security owner=(?:bot|ubuntu) choice=[0-9]{1,11}"
     r"|sshd-override-off path=/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
     r"|apply target=[A-Za-z0-9.-]{1,253} tcp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7} udp=[0-9]{1,5}(?:,[0-9]{1,5}){0,7}"
@@ -114,7 +114,7 @@ _REQUEST = re.compile(
     rf"(?: via={_VIA}(?:,{_VIA}){{0,3}})?|failover-off|failover-return|failover-pin to=[a-z0-9][a-z0-9-]{{0,31}}"
     r"|failover-drill to=[a-z0-9][a-z0-9-]{0,31} seconds=[0-9]{1,3}"
     rf"|probe(?: deep=1)? targets={_PROBE}(?:,{_PROBE}){{0,7}}"
-    rf"|tcp-probe targets={_TCP}(?:,{_TCP}){{0,3}}"
+    rf"|tcp-probe targets={_TCP}(?:,{_TCP}){{0,3}}|setup-status|sshd-keyonly"
     rf"|jump key={_ED25519_BLOB} open={_JUMP_OPEN}(?:,{_JUMP_OPEN}){{0,{MAX_JUMP_OPEN - 1}}}"
 )
 
@@ -574,7 +574,7 @@ def _session_cut(stderr: str) -> bool:
     return not stderr or any(mark.search(stderr) for mark in _DROPPED_MARKS)
 
 
-def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshError:
+def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str, password: bool = False) -> RelaySshError:
     """What an ssh exit 255 means, in one error (the hub's hop prints to the same stderr)."""
     last = stderr.splitlines()[-1][:300] if stderr else "—"
     if via is not None:
@@ -609,7 +609,7 @@ def _ssh_failure(stderr: str, *, via: JumpHost | None, target: str) -> RelaySshE
         # stop) — say that, not «SSH: —».
         return RelaySshError("ssh-соединение оборвалось", key="relay_ssh_dropped",
                              params={"error": last if stderr else ""})
-    if (reason := ssh_reason(255, "", stderr)) is not None:
+    if (reason := ssh_reason(255, "", stderr, password=password)) is not None:
         return ssh_reason_error(reason, target, stderr)
     return RelaySshError(
         f"ssh: {last if stderr else 'ошибка соединения'}",

@@ -42,9 +42,14 @@
         ``installed`` grows with the run. A run that breaks (an exception, SIGTERM) still writes
         its verdict: failed, `crashed` / `stopped`, the step (``failed_step``) and the cause.
         --repair: `dpkg --configure -a` first — what a broken run left half-configured —, then
-        the run as usual; without it a red dpkg_audit refuses.
+        `apt-get -f install` where dependencies do not fit, then the run as usual; without it a
+        red dpkg_audit refuses. That second step is simulated before anything is done (broken):
+        packages it would REMOVE are only listed (reason ``fix_remove``, ``fix_remove`` and
+        ``fix_remove_id`` in run.json) until a run comes with --remove <that id> — the hash of
+        exactly that list. One the server cannot do without — 🔴, python3, what a service of
+        this project uses — is never removed (``fix_never``).
         Exit 0 ok / noop, 1 failed.
-    vpn-pkg-update start --scope SCOPE [--repair]
+    vpn-pkg-update start --scope SCOPE [--repair [--remove ID]]
         the pre-checks, then `run` in the transient unit vpn-pkg-update.service (systemd-run,
         not waited for); {"started_at"} or {"refused": <key>, "message"} (exit 3). A relay's
         agent starts an upgrade this way and follows it with `status`.
@@ -261,6 +266,11 @@ _NO_RESTART_RE = re.compile(
 _OWN_RE = re.compile(r"(?P<name>[a-z0-9][a-z0-9+.-]{1,54}):(?P<risk>[ryg])")
 _UNIT_OF_RE = re.compile(r"/system\.slice/(?:[^/\n]+\.slice/)*(?P<unit>[^/\n]+\.service)")
 _INST_RE = re.compile(r"^Inst (?P<name>\S+)(?: \[(?P<cur>[^\]]+)\])? \((?P<new>\S+) (?P<archives>[^)]*)\)")
+_REMV_RE = re.compile(r"^(?:Remv|Purg) (?P<name>[a-z0-9][a-z0-9+.-]{0,127})(?::[a-z0-9-]+)?(?: \[(?P<cur>[^\]]+)\])?")
+_CONFLICT_RE = re.compile(r"[Uu]nmet dependencies|--fix-broken|held broken packages")
+_REMOVAL_RE = re.compile(r"[0-9a-f]{16}")
+# The bot, the relay's agent and this very program run on it.
+_VITAL_RE = re.compile(r"^(?:python3(?:\.\d+)?(?:-minimal)?|libpython3(?:\.\d+)?-(?:stdlib|minimal))$")
 _ARCH_TAIL_RE = re.compile(r"\s*\[[^\]]*\]\s*$")
 _KERNEL_RE = re.compile(r"^linux-(?:image|modules|headers|generic|virtual|kvm|aws|azure|gcp|oracle|lowlatency)(?:-|$)")
 _HIT_RE = re.compile(r"^(?:Hit|Get):\d+\s")
@@ -584,6 +594,18 @@ def parse_simulation(out: str, *, limit: int | None = MAX_PACKAGES) -> list[dict
         if limit is not None and len(packages) >= limit:
             break
     return packages
+
+
+def parse_removals(out: str) -> list[dict[str, Any]]:
+    """The `Remv` lines of a simulation, every one, in the shape of parse_simulation's packages."""
+    found: dict[str, dict[str, Any]] = {}
+    for line in out.splitlines():
+        m = _REMV_RE.match(line)
+        if m:
+            name = m.group("name")
+            found.setdefault(name, {"name": name, "from": (m.group("cur") or "")[:64], "to": "", "security": False,
+                                    "kernel": is_kernel(name), "archive": ""})
+    return list(found.values())
 
 
 def parse_kept_back(out: str) -> list[str]:
@@ -1330,6 +1352,8 @@ def check(host: Host, *, refresh: bool) -> dict[str, Any]:
     run = read_json(host.path(RUN_FILE))
     interrupted = broken_run(host, run)
     data["repair"] = {"audit": any(i["key"] == "dpkg_audit" and i["level"] == "red" for i in data["preflight"]),
+                      # Dependencies that do not fit: every upgrade fails until `--repair`.
+                      "conflict": rc != 0 and bool(_CONFLICT_RE.search(out)),
                       "interrupted": interrupted, "scope": str(run["scope"]) if interrupted and run.get("scope") in SCOPES else "security"}
     return data
 
@@ -1467,7 +1491,7 @@ def recheck(host: Host, progress: Progress, *, broken: str = "") -> None:
 
 
 def run_upgrade(host: Host, scope: str, *, started: int | None = None,
-                watch: Callable[[dict[str, Any]], None] | None = None, repair: bool = False) -> int:
+                watch: Callable[[dict[str, Any]], None] | None = None, repair: bool = False, remove: str = "") -> int:
     """THE upgrade (module docstring); run.json says how it went — also when it broke. *watch*
     is handed the same state every time it is saved: the wizard shows its steps and counters."""
     if scope not in SCOPES:
@@ -1479,7 +1503,7 @@ def run_upgrade(host: Host, scope: str, *, started: int | None = None,
     _CURRENT[:] = [progress]
     try:
         try:
-            verdict, reason, message = _upgrade(host, scope, state, progress, repair=repair)
+            verdict, reason, message = _upgrade(host, scope, state, progress, repair=repair, remove=remove)
         except Exception as exc:
             verdict, reason = "failed", "crashed"
             message = phrase("upgrade_crashed", "the upgrade broke off at «{step}»: {name}: {exc}",
@@ -1510,7 +1534,87 @@ def repair_packages(host: Host, state: dict[str, Any], progress: Progress) -> No
                                      env=APT_ENV, on_line=on_line)
 
 
-def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, *, repair: bool) -> tuple[str, str, str]:
+class Broken:
+    """What `apt-get -f install` would do now (simulated): *install* — set up anew or in another
+    version, *remove* — taken off, each labelled, *never* — of those the ones the server cannot
+    do without, *configure* — only finished; *error*: apt has no way out."""
+
+    def __init__(self, host: Host) -> None:
+        rc, out = simulate(host, "-f", "install")
+        self.error = tail(out) if rc != 0 else ""
+        self.install = parse_simulation(out, limit=None) if rc == 0 else []
+        self.remove = parse_removals(out) if rc == 0 else []
+        self.configure = rc == 0 and any(line.startswith("Conf ") for line in out.splitlines())
+        annotate(host, self.remove)
+        self.remove.sort(key=lambda p: (-rank(str(p["risk"])), str(p["name"])))
+        self.never = [str(p["name"]) for p in self.remove if needed(p)]
+
+    @property
+    def nothing(self) -> bool:
+        return not (self.error or self.install or self.remove or self.configure)
+
+    @property
+    def removal_id(self) -> str:
+        """The list the admin agrees to: another list is another question."""
+        return hashlib.sha256(" ".join(sorted(str(p["name"]) for p in self.remove)).encode()).hexdigest()[:16] if self.remove else ""
+
+    def refusal(self, remove: str) -> tuple[str, str] | None:
+        """(the reason, the message) why `-f install` does not run; *remove*: the list agreed to."""
+        if self.error:
+            return "fix_failed", phrase("fix_failed", "apt finds no way to put the packages in order: {out}", out=self.error)
+        if self.never:
+            return "fix_never", phrase("fix_never", "to put the packages in order apt wants to remove {names} — the server does not work without them, so nothing was removed",
+                                       names=", ".join(self.never[:20]))
+        if self.remove and remove != self.removal_id:
+            return "fix_remove", phrase("fix_remove", "to put the packages in order apt has to remove {names} — nothing is removed until you confirm this list",
+                                        names=", ".join(str(p["name"]) for p in self.remove[:40]))
+        return None
+
+
+def needed(package: Mapping[str, Any]) -> bool:
+    """A package that is never removed: 🔴 by the rules or by the admin, Python itself, or one a
+    service of this project has loaded."""
+    return ("red" in (package.get("risk"), package.get("rule")) or bool(_VITAL_RE.match(str(package["name"])))
+            or any(str(unit).startswith(_OWN_UNITS) for unit in package.get("used") or []))
+
+
+def fix_broken(host: Host, state: dict[str, Any], progress: Progress, remove: str) -> tuple[str, str, str] | None:
+    """`apt-get -f install`: what `dpkg --configure -a` alone cannot finish — a dependency that is
+    missing or has another version. None: done, or there was nothing to do; else run_upgrade's
+    verdict (class Broken: what is asked first, what is never done)."""
+    if Broken(host).nothing:
+        return None
+    progress.step("repair", phrase("apt_get_fix_broken", "apt-get -f install"))
+    # What it needs is downloaded by lists of today; without a source it is told below.
+    host.run(["apt-get", "update", "-q"], timeout=UPDATE_TIMEOUT, env=APT_ENV)
+    found = Broken(host)
+    if found.nothing:
+        return None
+    refusal = found.refusal(remove)
+    if refusal is not None:
+        if refusal[0] == "fix_remove":
+            state["fix_remove"] = [{k: p[k] for k in ("name", "from", "risk", "why", "used")} for p in found.remove[:MAX_PACKAGES]]
+            state["fix_remove_id"] = found.removal_id
+        return "failed", *refusal
+    disk = [i for i in preflight(host, kernel=any(p["kernel"] for p in found.install)) if i["level"] == "red" and i["key"].startswith("disk")]
+    if disk:
+        return "failed", disk[0]["key"], disk[0]["text"]
+
+    def on_line(line: str) -> None:
+        with contextlib.suppress(OSError):
+            progress.note(line)
+            progress.save()
+
+    # Without a list agreed to, apt itself refuses to remove anything.
+    rc = host.stream(["apt-get", *APT_OPTS, *([] if found.remove else ["--no-remove"]), "-f", "install"], env=APT_ENV, on_line=on_line)
+    if rc != 0:
+        return "failed", "apt_failed", phrase("apt_get_exited", "apt-get exited {rc}: {apt_tail}", rc=rc, apt_tail=" | ".join(list(progress.tail)[-3:]))
+    state["fixed"] = [str(p["name"]) for p in found.install[:MAX_PACKAGES]]
+    state["removed"] = [str(p["name"]) for p in found.remove[:MAX_PACKAGES]]
+    return None
+
+
+def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, *, repair: bool, remove: str = "") -> tuple[str, str, str]:
     """run_upgrade's work: (the verdict, the reason, the message). ``changed`` in *state*: the
     packages may differ from the last check — it is made again."""
     state["failed_before"] = failed_units(host)
@@ -1519,6 +1623,9 @@ def _upgrade(host: Host, scope: str, state: dict[str, Any], progress: Progress, 
     if repair and not any(i["level"] == "red" and i["key"] != "dpkg_audit" for i in items):
         state["changed"] = True
         repair_packages(host, state, progress)
+        stopped = fix_broken(host, state, progress, remove)
+        if stopped is not None:
+            return stopped
         progress.step("preflight", phrase("pre_checks", "pre-checks ({scope})", scope=scope))
         items = preflight(host, kernel=False)
     state["preflight"] = items
@@ -1612,7 +1719,7 @@ def unit_active(host: Host) -> str:
     return said[-1] if said else "unknown"
 
 
-def start(host: Host, scope: str, *, repair: bool = False) -> tuple[int, dict[str, Any]]:
+def start(host: Host, scope: str, *, repair: bool = False, remove: str = "") -> tuple[int, dict[str, Any]]:
     if scope not in SCOPES:
         return 2, {"refused": "scope", "message": phrase("scope_one", "scope {scope}: one of {scopes}",
                                                          scope=repr(scope), scopes=', '.join(SCOPES))}
@@ -1633,7 +1740,7 @@ def start(host: Host, scope: str, *, repair: bool = False) -> tuple[int, dict[st
     rc, out = host.run(["systemd-run", f"--unit={UNIT}", "--collect", "--quiet", "-p", "OOMPolicy=continue",
                         "-p", "Nice=5", f"--description=vpn-pkg-update: the OS packages ({scope})",
                         self_path, "run", "--scope", scope, "--started", str(started),
-                        *(["--repair"] if repair else [])], timeout=60)
+                        *(["--repair"] if repair else []), *(["--remove", remove] if repair and remove else [])], timeout=60)
     if rc != 0:
         write_json(host.path(RUN_FILE), {"v": VERSION, "scope": scope, "started_at": started, "state": "failed",
                                          "reason": "unit", "message": phrase("systemd_run_failed", "systemd-run failed: {out}",
@@ -1781,6 +1888,8 @@ def main(argv: Sequence[str]) -> int:
     s = sub.add_parser("start")
     s.add_argument("--scope", required=True)
     s.add_argument("--repair", action="store_true")
+    for parser_ in (r, s):
+        parser_.add_argument("--remove", default="")
     for parser_ in (c, p, s):
         parser_.add_argument("--risk", default="")
     sub.add_parser("status")
@@ -1790,6 +1899,9 @@ def main(argv: Sequence[str]) -> int:
         print("vpn-pkg-update: run as root", file=sys.stderr)
         return 3
     host = cli_host()
+    if getattr(args, "remove", "") and not _REMOVAL_RE.fullmatch(args.remove):
+        print("vpn-pkg-update: --remove: 16 hex digits", file=sys.stderr)
+        return 2
     if getattr(args, "risk", ""):
         try:
             keep_own(host, args.risk)
@@ -1815,11 +1927,11 @@ def main(argv: Sequence[str]) -> int:
         return 0 if data else 1
     if args.cmd == "run":
         stop_on_sigterm()
-        rc = run_upgrade(host, args.scope, started=args.started or None, repair=args.repair)
+        rc = run_upgrade(host, args.scope, started=args.started or None, repair=args.repair, remove=args.remove)
         print(json.dumps(read_json(host.path(RUN_FILE)), sort_keys=True))
         return rc
     if args.cmd == "start":
-        rc, payload = start(host, args.scope, repair=args.repair)
+        rc, payload = start(host, args.scope, repair=args.repair, remove=args.remove)
         print(json.dumps(coded(payload), sort_keys=True))
         return rc
     if args.cmd == "reboot-guard":

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -199,7 +201,7 @@ def test_the_plan_shows_every_point_that_depends_on_the_address(host: IpHost) ->
         f"main: via {OLD_GW} dev eth0 → via {NEW_GW} dev eth0",
         f"table {TABLE}: via {OLD_GW} dev eth0 → via {NEW_GW} dev eth0",
         "a dead-man rolls the host back",
-        f"UFW: 2 rule line(s) carry {OLD} — not changed",
+        f"UFW: 2 rule line(s) carry {OLD} — not the bot's",
         f"/etc/danted.conf:2: external: {OLD}",
         f"origin.example.net {OLD} → {NEW}",
         f"switched names: vpn.example.net {OLD} → {NEW}",
@@ -226,7 +228,7 @@ def test_execute_changes_the_host_verifies_from_outside_and_restarts(host: IpHos
     assert "DEFAULT_PROXY_HOST=192.0.2.80" in env and "MTPROTO_HOST=proxy.example.net" in env
     assert (host.env_path.stat().st_mode & 0o777) == 0o640
     assert host.routes() == (f"{ENDPOINT} via {NEW_GW} dev eth0",) * 2
-    assert _steps(host, 2) == {"ipc_env": "ok", "ipc_warp": "ok", "ipc_dns": "ok", "ipc_check": "ok",
+    assert _steps(host, 2) == {"ipc_env": "ok", "ipc_netplan": "skip", "ipc_warp": "ok", "ipc_dns": "ok", "ipc_check": "ok",
                                "ipc_external": "ok", "ipc_restart": "ok"}
     deadman = [e["state"] for e in host.events(2) if e["event"] == "deadman"]
     assert deadman == ["armed", "disarmed"]
@@ -311,7 +313,7 @@ def test_the_new_address_must_be_on_the_wan(host: IpHost) -> None:
         host.phase(7, "plan")
     assert finished(host.events(7))["outcome"] == "failed"
     text = _plan(host, 7)["text"]
-    assert f"⛔ {NEW} is not on eth0 ({OLD})" in text and "static netplan" in text
+    assert f"⛔ {NEW} is not on eth0 ({OLD})" in text and "in the hoster's panel" in text
     assert f"{OLD} is still on eth0" in text
 
 
@@ -332,7 +334,7 @@ def test_a_host_without_warp_and_an_env_on_names_changes_only_the_bots_part(host
         assert "WARP: not up here" in text and f".env: no key holds {OLD}" in text
         assert host.phase(9, "execute").returncode == 0
     assert host.events(9)[-1]["outcome"] == "succeeded"
-    assert _steps(host, 9) == {"ipc_env": "skip", "ipc_warp": "skip", "ipc_dns": "ok", "ipc_check": "ok",
+    assert _steps(host, 9) == {"ipc_env": "skip", "ipc_netplan": "skip", "ipc_warp": "skip", "ipc_dns": "ok", "ipc_check": "ok",
                                "ipc_external": "ok", "ipc_restart": "skip"}
     assert not host.calls_of("systemd-run"), "nothing on the host changes: no dead-man"
     assert not any("try-restart" in c for c in host.calls_of("systemctl")), ".env unchanged: no restart"
@@ -344,7 +346,7 @@ def test_nothing_to_do_is_a_noop_plan(host: IpHost) -> None:
     with FakeBot(host, 10, {"plan": {**BOT_PLAN, "changes": 0, "lines": []}}):
         assert host.phase(10, "plan").returncode == 0
     plan = _plan(host, 10)
-    assert plan["noop"] is True and "Nothing to do" in plan["text"]
+    assert plan["noop"] is True and "Nothing to change" in plan["text"]
 
 
 def test_the_bots_answer_is_read_only_as_the_bots_plain_file(host: IpHost, tmp_path: Path) -> None:
@@ -441,12 +443,211 @@ def test_the_selfcheck_says_how_the_wan_gets_its_address(host: IpHost, body: str
     netplan = host.file("/etc/netplan/50-cloud-init.yaml")
     netplan.parent.mkdir(parents=True)
     netplan.write_text(body, encoding="utf-8")
+    (host.net / "addrs").write_text(OLD, encoding="utf-8")   # what netplan says is what the server has
     item = _netplan_item(host, 20)
     assert (item["level"], item["msg"]) == (level, msg)
     if msg == "netplan_static":
-        assert item["args"]["addresses"] == f"{OLD}/24" and "the bot cannot see or fix that" in item["text"]
+        assert item["args"]["addresses"] == f"{OLD}/24" and "only the hoster's panel helps then" in item["text"]
 
 
 def test_the_selfcheck_without_netplan_is_green(host: IpHost) -> None:
     item = _netplan_item(host, 21)
     assert (item["level"], item["msg"]) == ("green", "netplan_absent")
+
+
+def test_the_selfcheck_sees_the_address_the_next_reboot_would_bring_back(host: IpHost) -> None:
+    netplan = host.file("/etc/netplan/50-cloud-init.yaml")
+    netplan.parent.mkdir(parents=True)
+    netplan.write_text(NETPLAN_STATIC, encoding="utf-8")   # the server works with NEW
+    item = _netplan_item(host, 22)
+    assert (item["level"], item["msg"], item["fix"]) == ("red", "netplan_stale", ["netplan"])
+    assert (item["args"]["old"], item["args"]["new"]) == (OLD, NEW)
+
+
+# ── netplan: the address for the next boot ────────────────────────────────────
+
+ONE_STATIC = f"""network:
+  version: 2
+  ethernets:
+    eth0:
+      match:
+        macaddress: "52:54:00:12:34:56"
+      addresses:
+      - "{OLD}/24"
+      - "2001:db8::10/64"
+      nameservers:
+        addresses:
+        - 192.0.2.53
+      set-name: "eth0"
+      routes:
+      - metric: 100
+        to: "default"
+        via: "{OLD_GW}"
+      - to: "::/0"
+        via: "2001:db8::1"
+"""
+GATEWAY4 = f"""network:
+  version: 2
+  ethernets:
+    eth0:
+      addresses:
+      - "{OLD}/24"
+      gateway4: {OLD_GW}
+"""
+# What netplan 1.1 of Ubuntu 24.04 does (tried): a list is added to, null takes a key away, a definition kept
+# in two files ends in the last of them and a file left empty goes, a warning about gateway4 comes on stderr.
+NETPLAN_STUB = r'''#!%(python)s -I
+import importlib.machinery, importlib.util, json, os, sys
+from pathlib import Path
+base = Path(%(base)r)
+with open(base / "calls", "a") as fh:
+    fh.write("netplan " + " ".join(sys.argv[1:]) + "\n")
+os.environ["VPN_BOT_WIZARD_SELFTEST"] = "1"
+loader = importlib.machinery.SourceFileLoader("ipchange", %(helper)r)
+helper = importlib.util.module_from_spec(importlib.util.spec_from_loader("ipchange", loader))
+loader.exec_module(helper)
+verb, _, root, *rest = sys.argv[1:]
+if (base / ("fail_" + verb)).exists():
+    sys.exit("netplan: " + verb + " says no")
+if verb == "generate":
+    sys.exit(0)
+files = sorted((Path(root) / "etc/netplan").glob("*.yaml"))
+merged = {}
+for path in files:
+    for name, body in ((helper.tree(path.read_text()) or {}).get("network", {}).get("ethernets") or {}).items():
+        merged.setdefault(name, {}).update(body)
+def dump(value, pad=""):
+    if isinstance(value, dict):
+        return "".join(f"{pad}{k}: {json.dumps(v)}\n" if not isinstance(v, (dict, list)) else f"{pad}{k}:\n" + dump(v, pad + "  " * isinstance(v, dict))
+                       for k, v in value.items())
+    return "".join(f"{pad}- {json.dumps(v)}\n" if not isinstance(v, dict) else pad + "- " + dump(v, pad + "  ")[len(pad) + 2:] for v in value)
+if verb == "get":
+    print(dump(merged.get(rest[0], merged) if rest[0] != "ethernets" else merged), end="")
+    if any("gateway4" in body for body in merged.values()):
+        print("\n** (process:1): WARNING **: 11:10:24.048: `gateway4` has been deprecated, use default routes instead.", file=sys.stderr)
+    sys.exit(0)
+key, _, raw = rest[0].partition("=")
+_, name, field = key.split(".")
+value = None if raw == "null" else json.loads(raw) if raw[0] in "[{" else raw
+if value is None:
+    merged[name].pop(field, None)
+elif isinstance(value, list):
+    merged[name][field] = [*merged[name].get(field, []), *(v for v in value if v not in merged[name].get(field, []))]
+else:
+    merged[name][field] = value
+files[-1].write_text("network:\n  version: 2\n  ethernets:\n" + dump(merged, "    "))
+for path in files[:-1]:
+    path.unlink()
+'''
+REAL = shutil.which("netplan")
+
+
+@pytest.fixture(params=["as-tried", pytest.param("real", marks=pytest.mark.skipif(REAL is None, reason="no netplan here"))])
+def netplan(request: pytest.FixtureRequest, host: IpHost) -> IpHost:
+    """netplan on the fake root: as it was tried, and the real one where there is one (its `generate`
+    reloads udev and systemd of the host it runs on: never here)."""
+    base = host.bin.parent / "netplan"
+    base.mkdir()
+    tool = host.bin / "netplan"
+    if request.param == "as-tried":
+        tool.write_text(NETPLAN_STUB % {"python": sys.executable, "base": str(base), "helper": str(WIZ / "vpn-bot-wizard-ipchange")}, encoding="utf-8")
+    else:
+        tool.write_text(f'#!/bin/bash\necho "netplan $*" >> "{base}/calls"\n[[ -e "{base}/fail_$1" ]] && {{ echo "says no" >&2; exit 1; }}\n'
+                        f'[[ "$1" == generate ]] && exit 0\nexec "{REAL}" "$@"\n', encoding="utf-8")
+    tool.chmod(0o755)
+    host.file("/etc/netplan/50-cloud-init.yaml").parent.mkdir(parents=True)
+    return host
+
+
+def _config(host: IpHost, body: str, name: str = "50-cloud-init.yaml") -> Path:
+    path = host.file(f"/etc/netplan/{name}")
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def _calls(host: IpHost, verb: str) -> list[str]:
+    log = host.bin.parent / "netplan" / "calls"
+    return [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith(f"netplan {verb}")] if log.exists() else []
+
+
+def _whole(host: IpHost, run_id: int, *, verify: dict[str, Any] = BOT_VERIFY_OK) -> None:
+    nothing = {"ok": True, "changes": 0, "digest": "", "lines": [], "warnings": [], "blocking": []}
+    with FakeBot(host, run_id, {"plan": nothing, "apply": BOT_OK, "verify": verify}):
+        assert host.phase(run_id, "plan").returncode == 0
+        host.phase(run_id, "execute")
+
+
+@pytest.mark.parametrize("body", [ONE_STATIC, GATEWAY4], ids=["routes", "gateway4"])
+def test_the_old_static_address_is_replaced_for_the_next_boot(netplan: IpHost, body: str) -> None:
+    path = _config(netplan, body)
+    _whole(netplan, 30)
+    assert netplan.events(30)[-1]["outcome"] == "succeeded", netplan.events(30)[-3:]
+    text = path.read_text(encoding="utf-8")
+    assert OLD not in text and OLD_GW not in text and f"{NEW}/24" in text and NEW_GW in text
+    if body is ONE_STATIC:
+        for kept in ("52:54:00:12:34:56", "2001:db8::10/64", "2001:db8::1", "192.0.2.53", "metric: 100"):
+            assert kept in text, kept
+        assert text.count(NEW_GW) == 1
+    assert _steps(netplan, 30)["ipc_netplan"] == "ok"
+    assert f"netplan (backed up first), eth0: {OLD}/24 → {NEW}/24, gateway {NEW_GW}" in _plan(netplan, 30)["text"]
+    assert len(_calls(netplan, "generate")) == 1 and not _calls(netplan, "apply") and not _calls(netplan, "try")
+    # Nothing is left to do.
+    _whole(netplan, 31)
+    assert "ipc_netplan" not in {k for k, v in _steps(netplan, 31).items() if v == "ok"}
+
+
+def test_a_gateway_outside_the_new_network_is_on_link(netplan: IpHost) -> None:
+    (netplan.net / "gw").write_text("192.0.2.1", encoding="utf-8")
+    path = _config(netplan, ONE_STATIC)
+    _whole(netplan, 32)
+    assert netplan.events(32)[-1]["outcome"] == "succeeded"
+    assert "on-link: true" in path.read_text(encoding="utf-8") and "192.0.2.1" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("fail", ["generate", "set", "outside"])
+def test_a_failure_puts_every_file_back(netplan: IpHost, fail: str) -> None:
+    first = _config(netplan, "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp6: false\n")
+    second = _config(netplan, ONE_STATIC, "90-hoster.yaml")
+    before = {p.name: p.read_bytes() for p in (first, second)}
+    if fail != "outside":
+        (netplan.bin.parent / "netplan" / f"fail_{fail}").write_text("")
+    _whole(netplan, 33, verify=BOT_VERIFY_FAIL if fail == "outside" else BOT_VERIFY_OK)
+    outcome = netplan.events(33)[-1]["outcome"]
+    # `generate` that refuses refuses after the way back too: said, the files are back all the same.
+    assert outcome == ("failed" if fail == "generate" else "rolled_back"), outcome
+    assert {p.name: p.read_bytes() for p in first.parent.glob("*.yaml")} == before
+    assert netplan.env_text() == ENV
+
+
+UNUSUAL = {
+    "two-addresses": (ONE_STATIC.replace('      - "2001:db8::10/64"\n', '      - "192.0.2.77/24"\n'), "several IPv4 addresses"),
+    "dhcp-too": (ONE_STATIC.replace("      nameservers:", "      dhcp4: true\n      nameservers:"), "by DHCP next to the static one"),
+    "own-route": (ONE_STATIC.replace('      - to: "::/0"\n        via: "2001:db8::1"\n', f'      - to: "192.0.2.0/24"\n        via: "{OLD_GW}"\n'),
+                  "routes of its own"),
+    "no-gateway": (GATEWAY4.replace(f"      gateway4: {OLD_GW}\n", ""), "routes of its own"),
+    "another-card": (ONE_STATIC.replace("    eth0:", "    lan0:").replace('"eth0"', '"lan0"'), "does not describe eth0"),
+    "broken": ("network: [\n" + f"# {OLD}\n", ""),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNUSUAL))
+def test_an_unusual_network_is_shown_and_left_alone(netplan: IpHost, case: str) -> None:
+    body, why = UNUSUAL[case]
+    path = _config(netplan, body)
+    with FakeBot(netplan, 34, {"plan": BOT_PLAN}):
+        assert netplan.phase(34, "plan").returncode == 0
+    text = _plan(netplan, 34)["text"]
+    assert f"netplan holds {OLD}" in text and why in text and "/etc/netplan/50-cloud-init.yaml:" in text
+    assert path.read_text(encoding="utf-8") == body and not _calls(netplan, "set") and not _calls(netplan, "generate")
+    assert netplan.events(34)[-1]["outcome"] == "planned", "the rest of the change goes on"
+
+
+def test_an_address_the_server_does_not_have_is_the_hosters_to_give(netplan: IpHost) -> None:
+    (netplan.net / "addrs").write_text(OLD, encoding="utf-8")
+    path = _config(netplan, ONE_STATIC)
+    with FakeBot(netplan, 35, {"plan": BOT_PLAN}):
+        netplan.phase(35, "plan")
+    text = _plan(netplan, 35)["text"]
+    assert "the hoster has not given it to the server yet" in text and "netplan holds" not in text
+    assert netplan.events(35)[-1]["outcome"] == "failed" and path.read_text(encoding="utf-8") == ONE_STATIC

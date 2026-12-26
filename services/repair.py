@@ -24,9 +24,10 @@ from config.settings import LEGACY_RELAY_ENV_VARS
 from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
 from services.settings_param import encode
+from services.service_text import ServiceText
 from services.wizard import Ask, FailedUnit, Item, StatusSnapshot, WizardService
 from services.wizard_asks import AskResponder
-from services.wizard_modes import REPAIR_ACTIONS
+from services.wizard_modes import REPAIR_ACTIONS, ipv4_ok
 from warp.split_manager import SplitStatus
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ SETTINGS_MODE = "settings"
 # What an item may name besides an action: a screen of the bot, and the lines of .env.
 SCREENS = ("cert", "reboot", "core")
 LEGACY_ENV = "legacy_env"
+# The old address that netplan would bring back: a run of «🌐 Смена IP» (docs/ip-change.md).
+NETPLAN = "netplan"
+IP_CHANGE_MODE = "ipchange"
 OPTIMIZE_ENV = "PYTHONOPTIMIZE"
 _BY_ITEM = tuple(action for action in REPAIR_ACTIONS if not action.startswith("unit_") and action != "safe")
 _SAFE = ("perms", "helpers")
@@ -66,7 +70,7 @@ class _Split(Protocol):
 @dataclass(frozen=True, slots=True)
 class Offer:
     """One button under a report: an action of the repair mode, a screen (SCREENS), the lines of
-    .env (LEGACY_ENV) or a failed unit (``unit``, its number in the report ``index``)."""
+    .env (LEGACY_ENV), netplan (NETPLAN) or a failed unit (``unit``, its number in the report ``index``)."""
 
     what: str
     unit: FailedUnit | None = None
@@ -88,7 +92,7 @@ def offers(items: Sequence[Item]) -> list[Offer]:
     if all(name in names for name in _SAFE):
         names = ["safe" if name == _SAFE[0] else name for name in names if name != _SAFE[1]]
     out += [Offer("unit", unit, i) for i, unit in enumerate(units) if unit.cls != "warp"]
-    out += [Offer(name) for name in dict.fromkeys(names) if name in (*_BY_ITEM, "safe", *SCREENS, LEGACY_ENV)]
+    out += [Offer(name) for name in dict.fromkeys(names) if name in (*_BY_ITEM, "safe", *SCREENS, LEGACY_ENV, NETPLAN)]
     return out
 
 
@@ -149,6 +153,17 @@ class RepairService:
         await self.users.require_superadmin(actor)
         return await self._wizard().start(actor, SETTINGS_MODE, {"changes": encode(dict.fromkeys(names))},
                                           chat_id=chat_id, message_id=message_id)
+
+    async def fix_netplan(self, actor: int, run_id: int, *, chat_id: int, message_id: int) -> WizardRun:
+        """The address netplan holds → the one the server works with, both as the report said them."""
+        await self.users.require_superadmin(actor)
+        _, snap = await self.report(run_id)
+        for item in snap.report:
+            if NETPLAN in item.fix and isinstance(item.text, ServiceText):
+                old, new = (str(item.text.args.get(name) or "") for name in ("old", "new"))
+                if ipv4_ok(old) and ipv4_ok(new) and old != new:
+                    return await self._wizard().start(actor, IP_CHANGE_MODE, {"old": old, "new": new}, chat_id=chat_id, message_id=message_id)
+        raise RepairError("отчёт этого не предлагает", key="repair_gone")
 
     async def remove_legacy_env(self, actor: int, *, chat_id: int, message_id: int) -> WizardRun:
         return await self.remove_env(actor, LEGACY_RELAY_ENV_VARS, chat_id=chat_id, message_id=message_id)

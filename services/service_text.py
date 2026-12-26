@@ -112,6 +112,7 @@ _SAID_PARAMS = frozenset({"error", "detail", "reason", "rollback", "summary", "w
 
 # Packages dpkg left half-done, as dpkg itself and vpn-pkg-update say it: «🩹 Доделать» finishes them.
 _UNFINISHED = r"dpkg was interrupted|dpkg reports packages not installed or configured"
+_CONFLICT = r"unmet dependencies|held broken packages"
 
 # Errors of other programs met often enough to name the cause and the first thing to do:
 # what the text has → say_hint_<name>. The first match wins.
@@ -119,7 +120,7 @@ _HINTS: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(pattern, re.
     (r"no space left on device|disk quota exceeded|enough free space", "disk_full"),
     (r"could not get lock|dpkg frontend lock|is another process using it", "apt_lock"),
     (_UNFINISHED, "dpkg_interrupted"),
-    (r"unmet dependencies|held broken packages", "apt_conflict"),
+    (_CONFLICT, "apt_conflict"),
     (r"could not resolve|temporary failure (?:in name resolution|resolving)|name or service not known"
      r"|no address associated with hostname", "no_dns"),
     (r"too many (?:certificates|requests)|rate ?limit", "acme_limit"),
@@ -368,9 +369,9 @@ def _hint(text: str) -> str:
 
 
 def packages_unfinished(*answers: object) -> bool:
-    """Whether one of *answers* — what a helper said — is about packages dpkg left half-done: the
-    text says «🩹 Доделать», so the message has to have that button (pkg:fix:…)."""
-    return any(re.search(_UNFINISHED, str(answer), re.IGNORECASE) for answer in answers if answer)
+    """Whether one of *answers* — what a helper said — is about packages dpkg left half-done or whose
+    dependencies do not fit: the text says «🩹 Доделать», so the message has to have that button (pkg:fix:…)."""
+    return any(re.search(f"{_UNFINISHED}|{_CONFLICT}", str(answer), re.IGNORECASE) for answer in answers if answer)
 
 
 class _Sources(list[str]):

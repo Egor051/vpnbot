@@ -11,8 +11,13 @@ names the old address is found, shown, changed step by step and checked — or p
     WARP          the anti-loop route `<endpoint>/32 via <WAN gateway> dev <WAN>` that
                   vpn-bot-warp-routes pins in the main table AND in the tunnel's table T: a
                   new address usually comes with a new gateway
+    netplan       the WAN's ONE static IPv4 when it is still the old address: replaced by the
+                  address and the gateway the server works with now (`netplan set`), checked with
+                  `netplan generate`. Written for the NEXT boot: `netplan apply` is never run, the
+                  network works already. Several addresses, DHCP next to a static one, routes of its
+                  own, a WAN netplan does not describe — nothing is guessed: shown, not changed
     read only     UFW's rule files and a fixed list of host files (danted, xray, hysteria,
-                  nginx, netplan, the AWG server config, /etc/hosts) are searched for the old
+                  nginx, the AWG server config, /etc/hosts) are searched for the old
                   address and every hit is SHOWN — never edited here: UFW is computed by
                   vpn-bot-ufw-apply, the rest is hand-made or the bot's
   the bot (asked with the lib's ask_bot: its database, its Cloudflare token, its relays)
@@ -26,17 +31,18 @@ names the old address is found, shown, changed step by step and checked — or p
                   address and its own check reaches it on XRAY_PUBLIC_PORT
 
   plan      the facts above, a plan with the diff (recorded with its sha256 for apply);
-            refused when the new address is not on the WAN interface (a host whose static
-            netplan still holds the old one — docs/ip-change.md), or old = new
+            refused when the new address is not on the WAN interface (only the hoster's panel
+            helps there — docs/ip-change.md), or old = new
   apply     the plan recomputed (the host must be as the plan saw it); a dead-man is armed
-            first (any change: .env, a route) — a run whose unit dies is rolled back by it;
-            .env backed up and rewritten; the WARP route replaced in both tables; then the
+            first (any change: .env, netplan, a route) — a run whose unit dies is rolled back by it;
+            .env backed up and rewritten; /etc/netplan backed up, set, read again and generated;
+            the WARP route replaced in both tables; then the
             bot's step. Each step is a `steps` event (bot/progress.py)
-  verify    the new address on the WAN, .env and the routes as planned, something listening
+  verify    the new address on the WAN, .env, netplan and the routes as planned, something listening
             on XRAY_PUBLIC_PORT/tcp; then the bot's outside check. Green: the dead-man is
             disarmed, vpn-bot-subscription and the bot restart to read .env (`--no-block`)
   rollback  the journal backwards: the routes as they were (or deleted when there was
-            none), .env from its backup, the dead-man disarmed (unless it IS the dead-man).
+            none), netplan's files and .env from their backups, the dead-man disarmed (unless it IS the dead-man).
             The bot's DNS writes are put back by the bot once it sees the run end.
 
 The SSH port and UFW's SSH rule are never touched. Stdlib only, every command an argv list.
@@ -94,13 +100,16 @@ SCAN_FILES = (
     "/etc/danted.conf", "/usr/local/etc/xray/config.json", "/etc/hysteria/config.yaml", "/etc/hosts",
 )
 SCAN_DIRS = (
-    ("/etc/nginx/conf.d", ".conf"), ("/etc/nginx/sites-enabled", ""), ("/etc/netplan", ".yaml"),
+    ("/etc/nginx/conf.d", ".conf"), ("/etc/nginx/sites-enabled", ""),
     ("/etc/amnezia/amneziawg", ".conf"), ("/etc/mtproxy", ".conf"),
 )
+NETPLAN_DIR = "/etc/netplan"
+# What a default route of netplan may carry besides these is not ours to understand.
+NETPLAN_ROUTE_KEYS = frozenset({"to", "via", "on-link", "metric"})
 PLAN_ARTIFACT = "ipchange-plan.json"
 JOURNAL_ARTIFACT = "ipchange-journal.json"
 # The steps of apply and verify, in order (i18n install_step_<key>, bot/progress.py).
-STEPS = ("ipc_env", "ipc_warp", "ipc_dns", "ipc_check", "ipc_external", "ipc_restart")
+STEPS = ("ipc_env", "ipc_netplan", "ipc_warp", "ipc_dns", "ipc_check", "ipc_external", "ipc_restart")
 PROGRESS_STATES = {"wait", "run", "ok", "fail", "skip"}
 # How long the bot may take: its plan and its writes (Cloudflare, DoH), and the outside
 # check (a relay re-resolves its upstream every 5 min: vpn-relay-resolve.timer) — each
@@ -156,17 +165,18 @@ def default_route(ctx: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
-def wan_addresses(ctx: Any, dev: str | None) -> list[str] | None:
+def wan_networks(ctx: Any, dev: str | None) -> dict[str, int] | None:
+    """{address: its prefix length} of the WAN interface."""
     if not dev:
         return None
     rc, out = ctx.run(["ip", "-4", "-o", "addr", "show", "dev", dev, "scope", "global"])
     if rc != 0:
         return None
-    found: list[str] = []
-    for m in re.finditer(r"\binet\s+([0-9.]+)/", out):
+    found: dict[str, int] = {}
+    for m in re.finditer(r"\binet\s+([0-9.]+)/([0-9]{1,2})\b", out):
         with contextlib.suppress(ValueError):
-            found.append(str(ipaddress.IPv4Address(m.group(1))))
-    return sorted(set(found))
+            found[str(ipaddress.IPv4Interface(m.group(0).split()[1]).ip)] = int(m.group(2))
+    return found
 
 
 def warp_table(ctx: Any, iface: str) -> int | None:
@@ -225,6 +235,158 @@ def warp_facts(ctx: Any, env: dict[str, str], dev: str | None, gw: str | None) -
     return {"iface": iface, "table": table, "endpoint": endpoint, "routes": routes}
 
 
+# --------------------------------------------------------------------------- #
+# netplan: the WAN's static address, for the next boot
+# --------------------------------------------------------------------------- #
+class Unusual(Exception):
+    """A netplan that is not one static address with one gateway: why, for the plan."""
+
+
+def netplan(ctx: Any, verb: str, *args: str) -> tuple[int, str]:
+    root = ["--root-dir", str(lib.host_path("/"))] if lib.SELFTEST else []
+    rc, out = ctx.run(["netplan", verb, *root, *args])
+    # Its warnings (a deprecated key, a file's mode) come after the answer.
+    return rc, re.split(r"^\s*\*\* \(", str(out), maxsplit=1, flags=re.M)[0] if rc == 0 else str(out)
+
+
+_PLAIN_KEY = re.compile(r'^(?:"([^"]*)"|([^\s:"][^:"]*)):(?: +(\S.*))?$')
+
+
+def tree(text: str) -> Any:
+    """What `netplan get` prints: block mappings and sequences of scalars, nothing else. ValueError
+    for anything it does not print."""
+    lines = [(len(line) - len(line.lstrip(" ")), line.strip()) for line in text.splitlines() if line.strip()]
+
+    def scalar(raw: str) -> str:
+        if raw.startswith('"'):
+            if len(raw) < 2 or not raw.endswith('"') or '"' in raw[1:-1]:
+                raise ValueError(raw)
+            return raw[1:-1]
+        if raw[0] in "[{&*!|>'%@`#":
+            raise ValueError(raw)
+        return raw
+
+    def block(at: int, indent: int) -> tuple[Any, int]:
+        if lines[at][1].startswith("- "):
+            items = []
+            while at < len(lines) and lines[at][0] == indent and lines[at][1].startswith("- "):
+                rest = lines[at][1][2:].strip()
+                if _PLAIN_KEY.match(rest) and not rest.startswith('"'):
+                    lines[at] = (indent + 2, rest)
+                    value, at = block(at, indent + 2)
+                else:
+                    value, at = scalar(rest), at + 1
+                items.append(value)
+            return items, at
+        found: dict[str, Any] = {}
+        while at < len(lines) and lines[at][0] == indent and not lines[at][1].startswith("- "):
+            m = _PLAIN_KEY.match(lines[at][1])
+            if m is None:
+                raise ValueError(lines[at][1])
+            key, raw, at = m[1] if m[1] is not None else m[2], m[3], at + 1
+            if raw is not None:
+                found[key] = scalar(raw)
+            elif at < len(lines) and (lines[at][0] > indent or (lines[at][0] == indent and lines[at][1].startswith("- "))):
+                found[key], at = block(at, lines[at][0])
+            else:
+                found[key] = None
+        return found, at
+
+    if not lines or [line for _, line in lines] == ["null"]:
+        return None
+    value, end = block(0, lines[0][0])
+    if end != len(lines):
+        raise ValueError(lines[end][1])
+    return value
+
+
+def _json_scalar(value: object) -> Any:
+    if not isinstance(value, str):
+        raise Unusual(phrase("netplan_own_routes", "it has routes of its own"))
+    return {"true": True, "false": False}.get(value, int(value) if value.isdigit() else value)
+
+
+def netplan_definition(ctx: Any, dev: str) -> tuple[str, dict[str, Any]]:
+    """The one definition of *dev* under `ethernets`, every file of /etc/netplan merged."""
+    rc, out = netplan(ctx, "get", "ethernets")
+    if rc != 0:
+        raise Unusual(phrase("netplan_not_read", "netplan does not read its files: {out}", out=out.strip()[-160:]))
+    try:
+        found = tree(out)
+    except (ValueError, IndexError):
+        found = None
+    mine = [(name, body) for name, body in found.items() if isinstance(body, dict) and dev in (
+        body.get("set-name") or name, (body.get("match") or {}).get("name") if isinstance(body.get("match"), dict) else None)
+            ] if isinstance(found, dict) else []
+    if len(mine) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", mine[0][0]):
+        raise Unusual(phrase("netplan_no_definition", "it does not describe {dev} as one ordinary network card", dev=dev))
+    return mine[0]
+
+
+def netplan_now(ctx: Any, dev: str) -> dict[str, Any]:
+    """The WAN's one static IPv4 and its one gateway: {id, address, gateway, addresses, routes}; Unusual
+    for everything else."""
+    name, body = netplan_definition(ctx, dev)
+    if str(body.get("dhcp4")).lower() in ("true", "yes"):
+        raise Unusual(phrase("netplan_dhcp_and_static", "it takes an address by DHCP next to the static one"))
+    addresses = body.get("addresses") or []
+    if not isinstance(addresses, list) or not all(isinstance(a, str) for a in addresses):
+        raise Unusual(phrase("netplan_address_options", "its addresses have options of their own"))
+    v4 = [a for a in addresses if ":" not in a]
+    if len(v4) != 1:
+        raise Unusual(phrase("netplan_several_addresses", "it holds several IPv4 addresses: {addresses}", addresses=", ".join(v4) or "—"))
+    routes = body.get("routes") or []
+    if not isinstance(routes, list) or not all(isinstance(r, dict) for r in routes) or body.get("routing-policy"):
+        raise Unusual(phrase("netplan_own_routes", "it has routes of its own"))
+    ours = [r for r in routes if ":" not in str(r.get("via") or r.get("to"))]
+    old_style = body.get("gateway4")
+    if (len(ours) != (0 if old_style else 1)
+            or any(r.get("to") not in ("default", "0.0.0.0/0") or not r.get("via") or set(r) - NETPLAN_ROUTE_KEYS for r in ours)):
+        raise Unusual(phrase("netplan_own_routes", "it has routes of its own"))
+    return {"id": name, "address": v4[0], "addresses": addresses, "gateway": old_style or ours[0]["via"], "old_style": bool(old_style),
+            "routes": routes}
+
+
+def netplan_facts(ctx: Any, dev: str | None, gw: str | None, networks: dict[str, int] | None, old: str, new: str) -> dict[str, Any]:
+    """{} — nothing in /etc/netplan names the old address; {"why"} — it does, and is left alone; else
+    what is there, what takes its place and the `netplan set` lines for it."""
+    hits = scan(netplan_files(), word(old))
+    if not hits:
+        return {}
+    try:
+        if not dev or not gw or new not in (networks or {}):
+            raise Unusual(phrase("netplan_wan_unknown", "the server's own address and gateway are not known for sure"))
+        now = netplan_now(ctx, dev)
+        if now["address"].partition("/")[0] != old:
+            raise Unusual(phrase("netplan_not_the_address", "{old} is not the address of {dev} there", old=old, dev=dev))
+        after = f"{new}/{(networks or {})[new]}"
+        key = f"ethernets.{now['id']}"
+        addresses = [after if a == now["address"] else a for a in now["addresses"]]
+        # A list is ADDED to by `netplan set`: taken away first.
+        sets = [f"{key}.addresses=null", f"{key}.addresses={json.dumps(addresses)}"]
+        far = ipaddress.IPv4Address(gw) not in ipaddress.IPv4Interface(after).network
+        if now["old_style"]:
+            if far:
+                raise Unusual(phrase("netplan_own_routes", "it has routes of its own"))
+            sets += [f"{key}.gateway4={gw}"] if now["gateway"] != gw else []
+        else:
+            routes = [{k: _json_scalar(v) for k, v in r.items()} for r in now["routes"]]
+            for route in routes:
+                if route.get("via") == now["gateway"]:
+                    route.update({"via": gw}, **({"on-link": True} if far else {}))
+            if routes != [{k: _json_scalar(v) for k, v in r.items()} for r in now["routes"]]:
+                sets += [f"{key}.routes=null", f"{key}.routes={json.dumps(routes)}"]
+        return {"hits": hits, "id": now["id"], "dev": dev, "before": [now["address"], now["gateway"]], "after": [after, gw], "set": sets}
+    except Unusual as exc:
+        return {"hits": hits, "why": str(exc)}
+
+
+def netplan_files() -> list[Path]:
+    with contextlib.suppress(OSError):
+        return sorted(p for p in lib.host_path(NETPLAN_DIR).iterdir() if p.is_file() and p.suffix == ".yaml")
+    return []
+
+
 def scan(paths: list[Path], pattern: re.Pattern[str]) -> list[str]:
     hits: list[str] = []
     for path in paths:
@@ -271,7 +433,8 @@ def facts(ctx: Any) -> dict[str, Any]:
     old, new = ctx.params["old"], ctx.params["new"]
     env = app_env()
     dev, gw = default_route(ctx)
-    addresses = wan_addresses(ctx, dev)
+    networks = wan_networks(ctx, dev)
+    addresses = sorted(networks) if networks is not None else None
     env_changes = [{"key": k, "before": env[k], "after": new} for k in ENV_KEYS if env.get(k) == old]
     env_names = [k for k in ENV_KEYS if env.get(k) and env.get(k) not in (old, new) and not lib.ipv4_ok(env[k])]
     warp = warp_facts(ctx, env, dev, gw)
@@ -281,6 +444,7 @@ def facts(ctx: Any) -> dict[str, Any]:
     return {
         "old": old, "new": new, "wan": {"dev": dev, "gw": gw, "addresses": addresses},
         "env": env_changes, "env_names": env_names, "warp": warp, "ufw": ufw, "files": files,
+        "netplan": netplan_facts(ctx, dev, gw, networks, old, new) if old and new and old != new else {},
         "xray_port": int(env.get("XRAY_PUBLIC_PORT") or env.get("XRAY_SERVER_PORT") or 443),
     }
 
@@ -291,8 +455,8 @@ def route_changes(f: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def host_digest(f: dict[str, Any]) -> str:
-    """What apply must find again: the .env changes and the route changes."""
-    body = json.dumps({"env": f["env"], "routes": route_changes(f), "endpoint": (f.get("warp") or {}).get("endpoint")},
+    """What apply must find again: the .env changes, netplan's and the route changes."""
+    body = json.dumps({"env": f["env"], "netplan": f["netplan"].get("set"), "routes": route_changes(f), "endpoint": (f.get("warp") or {}).get("endpoint")},
                       sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -300,6 +464,10 @@ def host_digest(f: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 # The plan's text (English, like every mode's plan)
 # --------------------------------------------------------------------------- #
+def host_changes(f: dict[str, Any]) -> bool:
+    return bool(f["env"] or f["netplan"].get("set") or route_changes(f))
+
+
 def table_name(t: object) -> str:
     return "main" if t is None else phrase("table", "table {t}", t=t)
 
@@ -322,6 +490,10 @@ def plan_text(f: dict[str, Any], bot: dict[str, Any] | None, blocking: list[str]
     if f["env_names"]:
         lines.append(phrase("env_not_touched_dns_names_their", "  .env, not touched (DNS names — their A records are the bot's): {env_names}",
                             env_names=", ".join(f["env_names"])))
+    if f["netplan"].get("set"):
+        (before, _), (after, gw) = f["netplan"]["before"], f["netplan"]["after"]
+        lines.append(phrase("netplan_line", "  netplan (backed up first), {dev}: {before} → {after}, gateway {gw} — for the next boot, the network is not touched now",
+                            dev=f["netplan"]["dev"], before=before, after=after, gw=gw))
     warp = f.get("warp") or {}
     if not warp:
         lines.append(phrase("warp_not_up_here_no_anti", "  WARP: not up here — no anti-loop route to move"))
@@ -335,17 +507,17 @@ def plan_text(f: dict[str, Any], bot: dict[str, Any] | None, blocking: list[str]
         else:
             lines.append(head + ":")
             lines += [f"    {table_name(r['table'])}: {r['before'] or 'missing'} → {r['after']}" for r in changes]
-    if f["env"] or route_changes(f):
+    if host_changes(f):
         lines.append(phrase("dead_man_rolls_host_back_min", "  a dead-man rolls the host back in {deadman_seconds} min if the run is lost",
                             deadman_seconds=DEADMAN_SECONDS // 60))
     if f["ufw"]:
-        lines.append(phrase("ufw_rule_line_carry_not_changed", "  UFW: {count} rule line(s) carry {old} — not changed (UFW is computed by vpn-bot-ufw-apply: deploy/host/ufw/extra.list, or a rule by hand):",
+        lines.append(phrase("ufw_rule_line_carry_not_changed", "  UFW: {count} rule line(s) carry {old} — not the bot's, so not changed; with the new address they have no effect:",
                             count=len(f['ufw']), old=f['old']))
         lines += [f"    {hit}" for hit in f["ufw"][:MAX_HITS]]
     else:
         lines.append(phrase("ufw_no_rule_carries", "  UFW: no rule carries {old}", old=f['old']))
     if f["files"]:
-        lines.append(phrase("host_files_still_name_not_changed", "  host files that still name {old} — not changed here, fix them by hand:",
+        lines.append(phrase("host_files_still_name_not_changed", "  host files that still name {old} — the bot does not know what it is for there, so they are not changed:",
                             old=f['old']))
         lines += [f"    {hit}" for hit in f["files"][:MAX_HITS]]
         if len(f["files"]) > MAX_HITS:
@@ -378,7 +550,7 @@ def judge(f: dict[str, Any], bot: dict[str, Any] | None) -> tuple[list[str], lis
     if addrs is None:
         warnings.append(phrase("wan_addresses_could_not_read", "the WAN's addresses could not be read"))
     elif public and new not in addrs:
-        blocking.append(phrase("not_host_has_not_brought_new", "{new} is not on {dev} ({addrs}): the host has not brought the new address up (a static netplan still holds the old one?) — fix the network first",
+        blocking.append(phrase("not_host_has_not_brought_new", "{new} is not on {dev} ({addrs}): the hoster has not given it to the server yet. This is done in the hoster's panel; after it, make the plan again",
                                new=new, dev=f['wan'].get('dev'), addrs=', '.join(addrs)))
     elif not public:
         warnings.append(phrase("has_no_public_address_nat_cannot", "{dev} has no public address (NAT?): {new} cannot be checked on the host",
@@ -386,10 +558,9 @@ def judge(f: dict[str, Any], bot: dict[str, Any] | None) -> tuple[list[str], lis
     if addrs and old in addrs:
         warnings.append(phrase("still_hoster_has_not_taken_away", "{old} is still on {dev}: the hoster has not taken it away yet",
                                old=old, dev=f['wan'].get('dev')))
-    netplan = [hit for hit in f["files"] if hit.startswith("/etc/netplan/")]
-    if netplan:
-        warnings.append(phrase("netplan_holds_as_static_address_next", "netplan holds {old} as a static address: the next reboot brings the OLD address back — change it (or switch to dhcp4) by hand",
-                               old=old))
+    if f["netplan"].get("why") and not blocking:
+        warnings.append(phrase("netplan_holds_as_static_address_next", "netplan holds {old}, and the next reboot brings the OLD address back, but the bot does not change it by itself: {why}. What it holds: {found}. Such a network is put right only by whoever set it up, in the hoster's console, before the next reboot",
+                               old=old, why=f["netplan"]["why"], found="; ".join(f["netplan"]["hits"][:MAX_HITS])))
     if bot is None:
         blocking.append(phrase("bot_did_not_answer_part_plan_3", "the bot did not answer: its part of the plan (DNS, database) is unknown"))
     else:
@@ -438,16 +609,18 @@ def step_plan(ctx: Any) -> int:
     if ctx.params["old"] and ctx.params["new"] and ctx.params["old"] != ctx.params["new"]:
         bot = lib.ask_bot(ctx, "plan", timeout=ASK_PLAN_TIMEOUT, old=ctx.params["old"], new=ctx.params["new"])
     blocking, warnings = judge(f, bot)
-    host_changes = bool(f["env"] or route_changes(f))
     bot_changes = int((bot or {}).get("changes") or 0)
-    noop = not blocking and not host_changes and not bot_changes
+    noop = not blocking and not host_changes(f) and not bot_changes
     text = plan_text(f, bot, blocking, warnings)
     if noop:
-        text += phrase("nothing_do_nothing_host_bot_names", "\n\nNothing to do: nothing on this host or in the bot names {old} any more.",
+        if f["netplan"] or f["files"] or f["ufw"]:
+            text += phrase("nothing_change_named_above", "\n\nNothing to change: what still names {old} is shown above.", old=f['old'])
+        else:
+            text += phrase("nothing_do_nothing_host_bot_names", "\n\nNothing to do: nothing on this host or in the bot names {old} any more.",
                        old=f['old'])
     digest = host_digest(f)
     save_json(ctx, PLAN_ARTIFACT, {
-        "old": f["old"], "new": f["new"], "host": digest, "env": f["env"], "routes": route_changes(f),
+        "old": f["old"], "new": f["new"], "host": digest, "env": f["env"], "routes": route_changes(f), "netplan": f["netplan"],
         "warp": f.get("warp") or {}, "bot": bot_changes, "bot_digest": (bot or {}).get("digest") or "",
     })
     steps_event(ctx, dict.fromkeys(STEPS, "wait"))
@@ -502,6 +675,43 @@ def rewrite_env(ctx: Any, changes: list[dict[str, Any]]) -> None:
         raise
 
 
+def write_netplan(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    """The plan's `netplan set` lines, read again and generated; WizardError when any of it fails."""
+    files = [unroot(p) for p in netplan_files()]
+    # Every file: a definition kept in two of them is merged into one, and the other goes.
+    journal["netplan"] = {"backup": str(lib.backup_paths(ctx.run_id, files, log=ctx.log)), "files": files}
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    for change in plan["set"]:
+        rc, out = netplan(ctx, "set", change)
+        if rc != 0:
+            raise lib.WizardError(phrase("netplan_set_failed", "netplan refused the record: {out}", out=out.strip()[-200:]))
+    if not netplan_holds(ctx, plan):
+        raise lib.WizardError(phrase("netplan_reads_otherwise", "netplan reads something else than was written"))
+    rc, out = netplan(ctx, "generate")
+    if rc != 0:
+        raise lib.WizardError(phrase("netplan_generate_failed", "netplan could not build the settings: {out}", out=out.strip()[-200:]))
+
+
+def netplan_holds(ctx: Any, plan: dict[str, Any]) -> bool:
+    try:
+        now = netplan_now(ctx, plan["dev"])
+    except Unusual as exc:
+        ctx.log.write(f"netplan: {exc}")
+        return False
+    return bool([now["address"], now["gateway"]] == plan["after"])
+
+
+def restore_netplan(ctx: Any, kept: dict[str, Any]) -> None:
+    for path in netplan_files():
+        if unroot(path) not in kept["files"]:
+            lib.fence(path)
+            path.unlink()   # `netplan set` made it
+    lib.restore_backup(Path(kept["backup"]), log=ctx.log)
+    rc, out = netplan(ctx, "generate")
+    if rc != 0:
+        raise lib.WizardError(phrase("netplan_generate_failed", "netplan could not build the settings: {out}", out=out.strip()[-200:]))
+
+
 def replace_route(ctx: Any, endpoint: str, spec: str, table: int | None) -> tuple[int, str]:
     argv = ["ip", "-4", "route", "replace", f"{endpoint}/32", *spec.split()]
     if table is not None:
@@ -522,12 +732,12 @@ def step_apply(ctx: Any) -> int:
     states = dict.fromkeys(STEPS, "wait")
     steps_event(ctx, states)
     if host_digest(f) != plan["host"]:
-        ctx.event("result", text=phrase("host_changed_since_plan_env_warp", "the host changed since the plan (.env or the WARP route): nothing was changed — start again"), verdict="failed")
+        ctx.event("result", text=phrase("host_changed_since_plan_env_warp", "the host changed since the plan (.env, netplan or the WARP route): nothing was changed — start again"), verdict="failed")
         return 1
-    journal: dict[str, Any] = {"run": ctx.run_id, "env_backup": None, "routes": [], "deadman": False}
+    journal: dict[str, Any] = {"run": ctx.run_id, "env_backup": None, "netplan": None, "routes": [], "deadman": False}
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     routes = route_changes(f)
-    if plan["env"] or routes:
+    if host_changes(f):
         lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
         journal["deadman"] = True
         save_json(ctx, JOURNAL_ARTIFACT, journal)
@@ -549,6 +759,22 @@ def step_apply(ctx: Any) -> int:
         ctx.say(phrase("env_2", ".env: {env} → {new}", env=', '.join(c['key'] for c in plan['env']), new=ctx.params['new']))
     else:
         states["ipc_env"] = "skip"
+    steps_event(ctx, states)
+    # netplan, for the next boot
+    if f["netplan"].get("set"):
+        states["ipc_netplan"] = "run"
+        steps_event(ctx, states)
+        try:
+            write_netplan(ctx, f["netplan"], journal)
+        except (OSError, lib.WizardError) as exc:
+            states["ipc_netplan"] = "fail"
+            steps_event(ctx, states)
+            ctx.event("result", text=str(exc), verdict="failed")
+            return 1
+        states["ipc_netplan"] = "ok"
+        ctx.say(phrase("netplan_written", "netplan: {after} is what the next boot brings up", after=f["netplan"]["after"][0]))
+    else:
+        states["ipc_netplan"] = "skip"
     steps_event(ctx, states)
     # WARP anti-loop
     if routes:
@@ -592,7 +818,7 @@ def step_apply(ctx: Any) -> int:
         states["ipc_dns"] = "skip"
     steps_event(ctx, states)
     ctx.event("result", text=phrase("applied_3", "applied: {value}",
-                                    value="; ".join(part for part in (phrase("env_key", ".env {count} key(s)", count=len(plan['env'])) if plan["env"] else "", phrase("warp_route", "WARP {count} route(s)", count=len(routes)) if routes else "", phrase("bot_change", "the bot {bot} change(s)", bot=plan.get('bot')) if plan.get("bot") else "") if part) or phrase("nothing", "nothing")), verdict="ok")
+                                    value="; ".join(part for part in (phrase("env_key", ".env {count} key(s)", count=len(plan['env'])) if plan["env"] else "", "netplan" if f["netplan"].get("set") else "", phrase("warp_route", "WARP {count} route(s)", count=len(routes)) if routes else "", phrase("bot_change", "the bot {bot} change(s)", bot=plan.get('bot')) if plan.get("bot") else "") if part) or phrase("nothing", "nothing")), verdict="ok")
     return 0
 
 
@@ -617,6 +843,11 @@ def verify_host(ctx: Any, plan: dict[str, Any]) -> bool:
     elif plan["env"]:
         item(ctx, "green", "env", phrase("env_3", ".env: {env} = {new}",
                                          env=', '.join(c['key'] for c in plan['env']), new=ctx.params['new']))
+    if (plan.get("netplan") or {}).get("set"):
+        after, holds = plan["netplan"]["after"][0], netplan_holds(ctx, plan["netplan"])
+        item(ctx, "green" if holds else "red", "netplan", phrase("netplan_written", "netplan: {after} is what the next boot brings up", after=after)
+             if holds else phrase("netplan_reads_otherwise", "netplan reads something else than was written"))
+        good = good and holds
     warp = plan.get("warp") or {}
     for route in plan.get("routes") or []:
         have = route_spec(ctx, warp.get("endpoint", ""), route["table"])
@@ -644,6 +875,7 @@ def step_verify(ctx: Any) -> int:
     journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
     states = dict.fromkeys(STEPS, "wait")
     states["ipc_env"] = "ok" if plan["env"] else "skip"
+    states["ipc_netplan"] = "ok" if (plan.get("netplan") or {}).get("set") else "skip"
     states["ipc_warp"] = "ok" if plan.get("routes") else "skip"
     states["ipc_dns"] = "ok" if plan.get("bot") else "skip"
     states["ipc_check"] = "run"
@@ -702,6 +934,12 @@ def step_rollback(ctx: Any) -> int:
         else:
             done.append(phrase("warp", "WARP {table}: {before}",
                                table=table_name(table), before=before or phrase("removed_2", "removed")))
+    if journal.get("netplan"):
+        try:
+            restore_netplan(ctx, journal["netplan"])
+            done.append("netplan")
+        except (OSError, lib.WizardError, ValueError) as exc:
+            errors.append(str(exc))
     archive = journal.get("env_backup")
     if archive:
         try:

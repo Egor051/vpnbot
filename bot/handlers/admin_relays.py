@@ -71,6 +71,7 @@ from bot.messages import cap_telegram_html, safe_callback_answer, safe_edit_mess
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.progress import STATES, ProgressMessage, running_step, steps_of, working
 from bot.schedule_views import conflict_line
+from bot.relay_setup_views import open_row, where_screen
 from bot.relay_access_views import access_text, pairing_access_keyboard, relay_access_keyboard, way_text
 from bot.stored_message import StoredMessage
 from bot.resilience import relays_list_line
@@ -196,6 +197,10 @@ def _reason(services: Services) -> Any:
 async def _list_screen(services: Services, actor_user_id: int, notice: str | None = None) -> tuple[str, Any]:
     overviews = await services.relays.list_overview(actor_user_id)
     pending = await services.relays.pending(actor_user_id)
+    service = getattr(services, "relay_setup", None)
+    setup = await service.current() if service is not None else None
+    if setup is not None:
+        pending = [pairing for pairing in pending if pairing.id != setup.pairing]   # its code is the bot's own
     probes = {overview.relay.id: services.relay_health.last_probe(overview.relay.id) for overview in overviews}
     failover, resilience = getattr(services, "relay_failover", None), None
     if failover is not None and overviews:
@@ -210,7 +215,8 @@ async def _list_screen(services: Services, actor_user_id: int, notice: str | Non
     if notice:
         text = f"{notice}\n\n{text}"
     return text, relays_list_keyboard(
-        overviews, probes, pending, servers=getattr(services, "servers", None) is not None, resilience=resilience is not None
+        overviews, probes, pending, servers=getattr(services, "servers", None) is not None, resilience=resilience is not None,
+        setup=open_row(setup) if setup is not None else None,
     )
 
 
@@ -856,10 +862,26 @@ async def _show_pairing(message: Message, issued: IssuedPairing, relay: Relay | 
 
 
 async def _issue_new(message: Message, state: FSMContext, services: Services, actor: int, target: str, *, edit: bool) -> None:
+    """The main server's name is known: where the relay stands and how the bot gets in are asked
+    next (bot/handlers/admin_relay_setup.py)."""
     if not await still_elevated(services, actor):
         await _reauth(message, state)
         return
     draft = await _draft(state)
+    if getattr(services, "relay_setup", None) is not None:
+        try:
+            draft["target"] = services.relays.target(target)
+        except InvalidOperation as exc:
+            await _retry(message, exc, "admin:relays")
+            return
+        await state.update_data(relay_draft=draft)
+        await state.set_state(AdminRelayStates.add_location)
+        text, markup = where_screen(draft.get("name", ""))
+        if edit:
+            await safe_edit_message_text(message, text, reply_markup=markup)
+        else:
+            await message.answer(text, reply_markup=markup)
+        return
     try:
         issued = await services.relays.issue_new(
             actor, name=draft.get("name", ""), host=draft.get("host", ""), target_host=target
@@ -2558,6 +2580,8 @@ async def relay_host_key_confirm(callback: CallbackQuery, state: FSMContext, ser
         except Exception as exc:
             await show_callback_error(callback, exc, pairing_retry_keyboard(pairing_id))
             return
+        if (setup := getattr(services, "relay_setup", None)) is not None:
+            await setup.place(callback.from_user.id, pairing_id, outcome.relay)
         await _edit(callback, outcome_text(outcome), relay_back_keyboard(outcome.relay.id))
     except Exception as exc:
         await answer_callback_error(callback, exc)

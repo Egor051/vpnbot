@@ -130,6 +130,12 @@ SAME_REQUESTS = [
     ("ssh-port-resume since=1763460000", True),
     ("ssh-port-set port=60022", True),
     ("update-status", True),
+    # Agent 24: the bot's own installation of a relay (services/relay_setup.py).
+    ("setup-status", True),
+    ("setup-status x=1", False),
+    ("setup-start", False),
+    ("sshd-keyonly", True),
+    ("sshd-keyonly on", False),
     # The relay's input filter (docs/relay.md «Входной фильтр relay»), agent 4.
     ("input-filter on", True),
     ("input-filter off", True),
@@ -164,6 +170,10 @@ SAME_REQUESTS = [
     ("pkg-check risk=curl:r;id", False),
     ("pkg-upgrade scope=nored risk=curl:r", True),
     ("pkg-upgrade scope=green repair=1 risk=-", True),
+    ("pkg-upgrade scope=green repair=1 remove=0123456789abcdef risk=-", True),
+    ("pkg-upgrade scope=green remove=0123456789abcdef", False),
+    ("pkg-upgrade scope=green repair=1 remove=openssh-server", False),
+    ("pkg-upgrade scope=green repair=1 remove=", False),
     ("pkg-upgrade scope=dist-upgrade risk=-", False),
     ("pkg-upgrade risk=-", False),
     ("input-filter", False),
@@ -789,9 +799,9 @@ class FakeClient:
         self.replies[word] = list(replies)
 
     async def call(self, host: str, port: int, request: str, *, alias: str, host_key: str | None,
-                   timeout: float = 60.0, sensitive: Any = (), via: JumpHost | None = None) -> AgentReply:
+                   timeout: float = 60.0, sensitive: Any = (), via: JumpHost | None = None, stdin: str | None = None) -> AgentReply:
         self.calls.append({"host": host, "port": port, "request": request, "alias": alias,
-                           "host_key": host_key, "via": via})
+                           "host_key": host_key, "via": via, **({} if stdin is None else {"stdin": stdin})})
         if self.errors:
             raise self.errors.pop(0)
         word = request.split()[0]

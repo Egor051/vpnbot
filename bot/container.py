@@ -28,6 +28,7 @@ from services.protocol_install import ProtocolInstallService
 from services.protocol_uninstall import ProtocolUninstallService
 from services.proxy import ProxyService
 from services.relay_access import RelayAccess
+from services.relay_setup import RelaySetup
 from services.relay_drill import RelayDrillService
 from services.relay_failover import RelayFailoverService
 from services.relay_failover_monitor import RuChecks
@@ -186,6 +187,8 @@ class Services:
     ru_checks: RuChecks | None = None
     # «🧪 Учебная проверка» (services/relay_drill.py). None in test doubles.
     relay_drill: RelayDrillService | None = None
+    # The bot installs a relay itself (services/relay_setup.py). None in test doubles.
+    relay_setup: RelaySetup | None = None
     # «🔎 Проверить доступ» (services/relay_access.py). None in test doubles.
     relay_access: RelayAccess | None = None
     # The bot's ONE Cloudflare token and the DNS records it owns (services/dns.py). None

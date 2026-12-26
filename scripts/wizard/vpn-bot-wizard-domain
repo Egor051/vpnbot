@@ -446,8 +446,8 @@ def _unquote(tok: str) -> str:
 
 
 def nginx_facts(ctx: Any) -> dict[str, Any]:
-    """The site's vhost on 127.0.0.1:8443 — which one, vpn-bot-site says — and its single
-    server_name directive."""
+    """The site's vhost on 127.0.0.1:8443 — which one, vpn-bot-site says — and its names (nginx
+    takes several server_name directives of a server as one list)."""
     rc, report, rest = helper_json(ctx, ["vpn-bot-site" if lib.SELFTEST else SITE_HELPER, "vhost", "--json"], SITE_TIMEOUT)
     vhosts, site = report.get("vhosts"), report.get("site")
     if not isinstance(vhosts, list):
@@ -465,11 +465,11 @@ def nginx_facts(ctx: Any) -> dict[str, Any]:
         directives = server_names_of(target.read_text(encoding="utf-8", errors="replace"), block)
     except (OSError, lib.WizardError) as exc:
         return {**facts, "errors": [exc.args[0] if isinstance(exc, lib.WizardError) else f"{path}: {exc.strerror}"]}
-    if len(directives) != 1:
-        return {**facts, "errors": [
-            phrase("server_name_directives_vhost_edit_hand", "{path}: {count} server_name directives in the {selfsteal} vhost — edit it by hand",
-                   path=path, count=len(directives), selfsteal=SELFSTEAL)]}
-    return {**facts, "path": unroot(target), "names": [n.lower() for n in directives[0]["args"]]}
+    return {**facts, "path": unroot(target), "names": listed_names(directives)}
+
+
+def listed_names(directives: list[dict[str, Any]]) -> list[str]:
+    return list(dict.fromkeys(n.lower() for d in directives for n in d["args"]))
 
 
 def real_vhost(path: str) -> Path:
@@ -507,22 +507,23 @@ def nginx_after(ng: dict[str, Any], old: str, new: str, stage: str) -> tuple[lis
             return None, [phrase("nginx_server_name_have_no_new", "nginx server_name {orphans} have no new counterpart — «Добавить новый домен» first",
                                  orphans=', '.join(orphans))]
         after = [n for n in before if not under(n, old)]
-        if not after:
+        if before and not after:
             return None, [phrase("nginx_no_server_name_would_left", "nginx: no server_name would be left")]
     return (after if after != before else None), []
 
 
 def write_server_name(path: Path, block: int, before: list[str], after: list[str]) -> None:
-    """The server_name directive of the file's *block* := *after* (it must hold *before* now)."""
+    """The names of the file's *block* := *after*, in its first server_name directive, any other
+    one goes (together they must hold *before* now)."""
     lib.fence(path)
     st = os.stat(path, follow_symlinks=False)
     text = path.read_text(encoding="utf-8")
     hits = server_names_of(text, block)
-    if len(hits) != 1 or [n.lower() for n in hits[0]["args"]] != before:
+    if not hits or listed_names(hits) != before:
         raise lib.WizardError(phrase("server_name_not_any_more_changed", "{path}: server_name is not {before} any more — changed since the plan",
                                      path=unroot(path), before=' '.join(before)))
-    d = hits[0]
-    text = text[: d["start"]] + "server_name " + " ".join(after) + ";" + text[d["end"]:]
+    for d in reversed(hits):
+        text = text[: d["start"]] + ("server_name " + " ".join(after) + ";" if d is hits[0] else "") + text[d["end"]:]
     atomic_replace(path, text.encode("utf-8"), st)
 
 
@@ -728,7 +729,7 @@ def facts(ctx: Any) -> dict[str, Any]:
     for other in ng.get("others") or []:
         left = [n for n in other.get("names") or [] if under(str(n), old)]
         if left:
-            warnings.append(phrase("other_vhost_keeps_old_names", "{path}: another vhost on {selfsteal} is named {names} — not the site's, it is left as it is; change it by hand",
+            warnings.append(phrase("other_vhost_keeps_old_names", "{path}: another vhost on {selfsteal} is named {names} — it is not the site's, so it is left as it is",
                                    path=other["file"], selfsteal=SELFSTEAL, names=" ".join(left)))
     return {
         "stage": stage, "old": old, "new": new, "zone": zone, "old_zone": p.get("old_zone", ""), "zones": zones,

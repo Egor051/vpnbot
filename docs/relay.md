@@ -15,8 +15,9 @@ bot: **🛡 Админ-панель → 🧩 Протоколы и маршру�
   `.env` among them). It works exactly as before; its page offers **«🔗 Подключить агент (ключи не
   меняются)»**, which connects an agent without changing the relay's name, host, label or keys.
 
-A new relay is added with [one command from the bot](#installing-a-relay-with-one-command) —
-**«➕ Добавить relay»** is the only way to create one.
+A new relay is added with **«➕ Добавить relay»**, the only way to create one:
+[the bot installs it itself](#the-bot-installs-a-relay), or gives
+[one command for the hoster's console](#installing-a-relay-with-one-command).
 
 **Where it stands.** An internal relay (in Russia) can probe its upstreams and leave a dead one by
 itself, and carry SOCKS5 and the subscription's backup address: [failover.md](failover.md). All of
@@ -815,10 +816,76 @@ Not done in this release; what it would take:
     `scripts/vpn-bot-ufw-apply`) already admits the relay (it is not source-restricted), and
     the health monitor would still only probe `XRAY_PUBLIC_PORT`.
 
+## The bot installs a relay
+
+**«➕ Добавить relay»** asks the name, the host for links and the main server's name
+([below](#installing-a-relay-with-one-command)), then where the server stands (Russia / abroad) and how the bot gets in:
+
+| Way | What it takes |
+|---|---|
+| **🔐 IP и пароль root** | the password from the hoster's mail. The bot logs in with it once, installs the relay and closes the login by password |
+| **🔑 Ключ бота** | the bot's public key, pasted into the hoster's «SSH key» field when the server is created. No password at all |
+| **⌨️ Строка для консоли** | [the command for the relay](#the-command-for-the-relay), pasted in the hoster's console, then the pairing: as it was |
+
+It takes a clean Ubuntu 24.04 (x86_64 or arm64). What comes next is the same for the first two ways:
+
+1. **The address**, the port is 22 unless given. The bot looks from where it answers
+   ([which server reaches a relay](#which-server-reaches-a-relay)); when only a relay abroad gets there, everything below
+   goes through that one, and its permission for this address is closed at the end, whatever the end is.
+2. **Your own SSH key**, when the bot has none yet: the login by password will be closed, and without a key of a person
+   nobody but the bot would get in.
+3. **The server's key**, taken without logging in. Its fingerprint can be compared in the hoster's console. After
+   «✅ Продолжить» the bot connects only to a server with this key.
+4. **The password**, asked only now. The message is deleted at once.
+5. **The plan**, then «✅ Установить» (TOTP).
+
+### The steps of the installation
+
+One message shows them. It outlives the bot's restart, and a step that is done is not done again.
+
+| Step | What happens |
+|---|---|
+| Login and check | the system, the architecture, systemd, the space, the port 443, ufw, DNS and the internet, the clock, that it is neither the main server nor somebody's installation. **Everything in the way is one list**, and nothing is changed until it is empty |
+| A restricted access | the bot's key gets one line in root's `authorized_keys` that runs four fixed requests and nothing else. Every other line of this key goes, the hoster's one is a full root shell. From here on the password is not needed and is wiped |
+| Installation | the same `install.sh --relay` of the main server's own commit with the sha256 compared, in a unit of the relay's own (`vpn-relay-setup.service`): a dropped SSH session does not stop it. It waits for a busy apt for up to 10 minutes and finishes an interrupted dpkg |
+| Pairing | with the key of step 3, no second question about a fingerprint; TCP and UDP are checked, your key is added, and the bot looks whether its own key still opens a shell |
+| Key-only login | `00-vpnrelay-keyonly.conf` at once, not with the first update (`sshd-keyonly`): `sshd -t`, a reload, `sshd -T` compared, taken back on a failure. Refused without a personal key |
+| The norm | the same as [«🛡 Довести до нормы»](#bringing-a-relay-to-the-defaults): the input filter and the SSH port 54321 |
+
+A failure of the last two does not undo the relay: the report names it with its own button. The report also says whether
+the A record of the host for links points at the relay, with «🌐 Исправить A-запись» when the bot manages the zone, and
+offers «➕ Добавить в подписки»: a relay never gets there by itself.
+
+**A stop** says why, what the server is like now («nothing changed», «the installer rolled its changes back», «installed, not
+paired»), and gives «🔁 Повторить», which goes on from the same step; «📄 Лог» is the installer's log as a file. «⏹ Закончить»
+takes the bot's restricted line and its files off the server.
+
+### The password
+
+- It is in the memory of the bot's process for 15 minutes at most and is wiped as soon as the bot's own key works on the
+  server. It is never in the database, the audit log, the logs or a command line. A restart of the bot before that asks
+  for it again.
+- `ssh` gets it from a `0600` file in a closed directory in memory (tmpfs), which is deleted right after the login and
+  swept at the bot's start. When the way leads through another relay, that one never sees it.
+- One refusal is a stop and a question: a hoster may ban an address that tries again and again. «Wrong password» and «root
+  may not log in by password» look the same from outside, so the message names both.
+- An expired password: the bot sets a new random one and shows it once.
+- The password has been in Telegram. It opens nothing over SSH afterwards, but it still works in the hoster's console:
+  better change it.
+
+### What stays on the server
+
+Until the pairing, the setup's files are in `/var/lib/vpn-relay-setup` (root only, no secret in it). They are not in `/run`, so
+that a reboot in the middle does not lock the bot out. The agent deletes them with its first `hello`. The pairing code is
+handed over on stdin and is never in a log.
+
+When the way leads through another relay, UDP cannot be checked from the main server; the report says so.
+
 ## Installing a relay with one command
 
 **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🛰 Relay → ➕ Добавить relay** (or the wizard's
-«🛰 Relay», the same screen) asks three things and shows **one line** to paste on the relay:
+«🛰 Relay», the same screen) asks three things and, for the way «⌨️ Строка для консоли», shows **one line** to paste on
+the relay ([the bot can do all of it itself](#the-bot-installs-a-relay)):
 
 1. the relay's **name** — written into every key of it, never changes (a free `relayN` is offered);
 2. the **public host for links** — what every key's link points at. A DNS name (recommended: a new
@@ -869,7 +936,8 @@ installer decodes it with the same rules):
 - `one_time_token` — 32 random bytes; the relay keeps only its sha256. The bot keeps the token
   while the pairing is pending (table `relay_pairings`) and clears it the moment the pairing is
   completed, cancelled or expired.
-- `exp` — 30 minutes. The installer accepts a code up to 5 minutes past it (clock skew); the bot
+- `exp` — 30 minutes. A code [the bot brings itself](#the-bot-installs-a-relay) does not expire on the relay: it comes over
+  the bot's own session to a server whose key is pinned. The installer accepts a code up to 5 minutes past it (clock skew); the bot
   completes a pairing, and the relay's agent accepts its first `hello`, up to 15 minutes past it.
 
 Issuing a code is a [dangerous action](wizard.md#where-it-is-asked) (TOTP).
@@ -1108,11 +1176,13 @@ The rest goes into «Технические подробности» at the end 
 | `reboot-offset-set minutes=<0..360>` | Agent 11. `RELAY_REBOOT_OFFSET_MIN` in `.env`, then — where a deploy installed `even-day-reboot.timer` — its drop-in rendered by the installed `vpn-relay-reboot`, `daemon-reload`, `try-restart` of the timer; `.env` and the drop-in put back on a failure — [Scheduled reboot](#scheduled-reboot). `status` carries `reboot` and lists the host's timers (`even-day-reboot.timer`, `vpn-bot-host-check.timer`) among the units — shown, never part of the set `uninstall` removes. |
 | `pkg-check [refresh=0\|1] [risk=…]` | Agent 14 (`risk=<package>:<r\|y\|g>,…` — agent 19: the admin's own [labels](packages.md#the-labels), `-` for none; kept on the relay, and without `refresh=1` the kept list is only labelled anew). The daily OS packages check as it is (`/var/lib/vpn-pkg-update/check.json`, read-only), or with `refresh=1` a fresh one under the agent's lock (`vpn-pkg-update check --refresh`: apt-get update and a SIMULATED upgrade, never an install) — [packages.md](packages.md). |
 | `pkg-plan scope=… [risk=…]` | Agent 19. What `pkg-upgrade` with the same scope would install: `plan` with the packages and their labels, what comes along (`pulled`), what is left out and because of what (`left`, `because`), the pre-checks. A SIMULATED upgrade over the lists as they are, installs nothing. |
-| `pkg-upgrade scope=security\|all\|nored\|green [repair=1] [risk=…]` | Agent 14 (`repair=1` — agent 16: `dpkg --configure -a` first, [a run that broke off](packages.md#a-run-that-broke-off); `nored`, `green` and `risk=` — agent 19; `security-nored` and `security-green`, the security updates up to a label for the bot's automatic runs, — agent 20). The [network check](#when-the-relays-network-is-broken) first: `dns` / `egress` refuse it (`refused`) before anything changes, as for `update`; an update of the relay running refuses it (`busy`); then `vpn-pkg-update start`, whose own pre-checks (the dpkg lock, `dpkg --audit`, free space) may refuse it too — the upgrade runs in `vpn-pkg-update.service` (`systemd-run`), noninteractive, the changed conffiles kept. Answers `started` (`started_at`, `scope`). |
+| `pkg-upgrade scope=security\|all\|nored\|green [repair=1 [remove=<id>]] [risk=…]` | Agent 14 (`repair=1` — agent 16: `dpkg --configure -a` first, [a run that broke off](packages.md#a-run-that-broke-off); `remove=` — agent 24: the removal of exactly the packages whose list has this id; `nored`, `green` and `risk=` — agent 19; `security-nored` and `security-green`, the security updates up to a label for the bot's automatic runs, — agent 20). The [network check](#when-the-relays-network-is-broken) first: `dns` / `egress` refuse it (`refused`) before anything changes, as for `update`; an update of the relay running refuses it (`busy`); then `vpn-pkg-update start`, whose own pre-checks (the dpkg lock, `dpkg --audit`, free space) may refuse it too — the upgrade runs in `vpn-pkg-update.service` (`systemd-run`), noninteractive, the changed conffiles kept. Answers `started` (`started_at`, `scope`). |
 | `pkg-security owner=ubuntu\|bot choice=N` | Agent 20. [Who installs the security updates](packages.md#who-installs-the-security-updates) of this relay: `vpn-pkg-security set` under the agent's lock — one file of our own in `/etc/apt/apt.conf.d`, there or not. `choice` — when the admin chose (unix seconds): an older one changes nothing. Answers `packages` with the new `security`. `uninstall` gives the updates back to Ubuntu. |
 | `pkg-status` | Agent 14. The upgrade's `run.json` (state, step, progress, the report) and `unit` (`systemctl is-active vpn-pkg-update.service`), lock-free, read-only — the bot follows it across a lost connection and its own restart. From agent 16 also `alive` (the upgrade's process lives) and `end` (why its unit ended without a verdict). |
 | `main-watch-set` | Agent 22, a relay abroad. The config of [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off) as JSON on stdin (at most 32 KB), the rescue bot's token in it — never in the request; `vpn-relay-watch set` checks and keeps it, `0600`. `failed` says why it was not: `start` (the admin has not opened the bot), `token`, `net`. |
 | `main-watch-off` | Agent 22. The config, the token in it and the counters are deleted. |
+| `setup-status` | Agent 24. Where [the bot's own installation](#the-bot-installs-a-relay) of this relay is, before the first `hello` too: the installer puts the agent's line in place of the setup's while it still runs. Read-only. |
+| `sshd-keyonly` | Agent 24. Key-only login now, not with the first update: `00-vpnrelay-keyonly.conf` from the checkout, `sshd -t`, a reload, `sshd -T` compared; the old file is put back on a failure. Refused [without a personal key](#no-personal-key-no-key-only). |
 | `tcp-probe targets=<ipv4>:<port>[,…]` | Agent 23. Up to four addresses: whether the TCP connection opened (6 s), whether an SSH server answered `SSH-2.0-` (5 s), how many ms, the word of the error. Public IPv4 only; sends nothing, read-only, no lock — [Which server reaches a relay](#which-server-reaches-a-relay). |
 
 **The units** are not a list in the agent. They are read from the checkout by the same rule deploy.sh,

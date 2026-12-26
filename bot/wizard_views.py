@@ -14,6 +14,7 @@ from bot.param_views import run_changes, run_end
 from bot.drift_views import drift_end, drift_end_rows, ssh_rows, stopped_rows, stopped_text
 from bot.deploy_views import deploy_failure_text, deploy_report, deploy_warnings_text
 from bot.details import split_details
+from bot.packages_views import remove_row
 from bot.progress import STATES, Step, render_steps, steps_of
 from i18n import t
 from models.dto import WizardRun
@@ -475,12 +476,14 @@ def repair_rows(run: WizardRun, snap: StatusSnapshot | None) -> list[list[Inline
     that stopped on what dpkg had not finished before it — its text names the button."""
     if run.state not in ("failed", "rolled_back"):
         return []
-    upgrade = run.mode == "packages" and run.phase == "execute" and run.params.get("owner", "none") == "none"
+    upgrade = run.mode == "packages" and (run.phase == "execute" or run.params.get("repair") == "1") and run.params.get("owner", "none") == "none"
     said = (run.summary, snap.result_text, *(i.text for i in snap.items if i.level == "red")) if snap is not None else (run.summary,)
     if not upgrade and not packages_unfinished(*said):
         return []
-    scope = run.params.get("scope") if run.mode == "packages" else None
-    return [_row(t("btn_packages_repair"), f"pkg:fix:main:{scope if scope in ALL_SCOPES else 'security'}")]
+    asked = run.params.get("scope") if run.mode == "packages" else None
+    scope = asked if asked in ALL_SCOPES else "security"
+    listed = next((i.key.partition(":")[2] for i in snap.items if i.key.startswith("fix_remove:")), "") if snap is not None else ""
+    return [*remove_row("main", scope, listed), _row(t("btn_packages_repair"), f"pkg:fix:main:{scope}")]
 
 
 def final_keyboard(run: WizardRun, *, artifact: bool = False, backups: list[BackupChoice] | None = None,

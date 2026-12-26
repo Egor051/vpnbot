@@ -49,6 +49,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -218,7 +219,7 @@ class RelayPackages(Protocol):
     async def record_packages(self, relay_id: int, summary: Mapping[str, Any]) -> bool: ...
 
     async def packages_upgrade(self, actor_user_id: int | None, relay_id: int, scope: str, *,
-                               repair: bool = False, risk: str = "") -> dict[str, Any]: ...
+                               repair: bool = False, remove: str = "", risk: str = "") -> dict[str, Any]: ...
 
     async def packages_status(self, relay_id: int) -> dict[str, Any] | None: ...
 
@@ -338,10 +339,11 @@ class QueueEntry:
     chat_id: int | None = None
     message_id: int | None = None
     repair: bool = False
+    remove: str = ""  # the id of the packages that repair may remove (scripts/vpn-pkg-update)
 
     def as_json(self) -> dict[str, Any]:
         return {"id": self.relay_id, "scope": self.scope, "actor": self.actor, "chat_id": self.chat_id,
-                "message_id": self.message_id, "repair": self.repair}
+                "message_id": self.message_id, "repair": self.repair, "remove": self.remove}
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +375,16 @@ class Queued:
     changed: tuple[str, ...] = ()
 
 
+def removal_id(value: object) -> str:
+    """The id of a list of packages «🩹 Доделать» may remove, or ""."""
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{16}", value) else ""
+
+
+def _unfinished(repair: Mapping[str, Any]) -> bool:
+    """The check found packages dpkg left half-done, or dependencies that do not fit."""
+    return repair.get("audit") is True or repair.get("conflict") is True
+
+
 def covers(scope: str, other: str) -> bool:
     """Whether an upgrade of *scope* installs all that *other* would."""
     return other == scope or other in WIDER.get(scope, ())
@@ -393,7 +405,8 @@ def _queue_of(op: TrackedOp) -> list[QueueEntry]:
             out.append(QueueEntry(plain, _scope(scope), number(actor), op.chat_id, op.message_id))
         elif isinstance(item, Mapping) and (relay_id := number(item.get("id"))) is not None:
             out.append(QueueEntry(relay_id, _scope(item.get("scope")), number(item.get("actor")),
-                                  number(item.get("chat_id")), number(item.get("message_id")), item.get("repair") is True))
+                                  number(item.get("chat_id")), number(item.get("message_id")), item.get("repair") is True,
+                                  removal_id(item.get("remove"))))
     return out
 
 
@@ -481,7 +494,7 @@ def check_packages(data: Mapping[str, Any], *, host: str, relay_id: int | None,
         reboot_required=reboot.get("required") is True, reboot_reasons=_texts(reboot.get("reasons"), 5, 16),
         reboot_blocked=kernel.get("reboot_blocked") is True, reboot_why=_redacted(service_text(kernel, "why")),
         error=_redacted(service_text(data, "error")),
-        repair=repair.get("audit") is True or bool(repair.get("interrupted")),
+        repair=_unfinished(repair) or bool(repair.get("interrupted")),
         repair_scope=_scope(repair.get("scope")),
         packages=packages, labelled=labelled, risks=risks, selected=selected, held=held, security_risks=security_risks,
         kept_back=_texts(data.get("kept_back"), MAX_NAMES, 64), os_name=str(data.get("os") or "")[:64],
@@ -637,7 +650,7 @@ def _entry_of(op: TrackedOp) -> QueueEntry:
     actor = op.data.get("actor")
     return QueueEntry(int(op.target), _scope(op.data.get("scope")),
                       actor if isinstance(actor, int) and not isinstance(actor, bool) else None,
-                      op.chat_id, op.message_id, op.data.get("repair") is True)
+                      op.chat_id, op.message_id, op.data.get("repair") is True, removal_id(op.data.get("remove")))
 
 
 def _changes_owner(run: WizardRun) -> bool:
@@ -943,13 +956,13 @@ class PackagesService:
         required, pkgs = await asyncio.to_thread(self._read_reboot)
         if host is None:
             return None
-        audit = _mapping(data.get("repair")).get("audit") is True
+        unfinished = _unfinished(_mapping(data.get("repair")))
         guard = await self.main_security()
         # Of the check, or of a change made after it.
         unattended = guard.enabled if guard is not None and guard.at >= (host.checked_at or 0) else host.unattended
         return replace(host, reboot_required=required, guard=guard, unattended=unattended,
                        reboot_reasons=(reboot_reasons(pkgs) or host.reboot_reasons) if required else (),
-                       repair=audit or bool(broke), repair_scope=broke or "security",
+                       repair=unfinished or bool(broke), repair_scope=broke or "security",
                        **_skipped(skip, [_mapping(r).get("key") for r in _list_of(skip.get("reasons"))]))
 
     async def relays_overview(self) -> list[tuple[Relay, HostPackages | None]]:
@@ -1091,9 +1104,10 @@ class PackagesService:
         return labels_word(await self.labels())
 
     async def start_main(self, actor_user_id: int, scope: str, *, chat_id: int | None = None,
-                         message_id: int | None = None, repair: bool = False) -> WizardRun:
+                         message_id: int | None = None, repair: bool = False, remove: str = "") -> WizardRun:
         """The wizard's ``packages`` run (TOTP is the handler's): plan first, then «Применить».
-        *repair*: `dpkg --configure -a` before the upgrade."""
+        *repair*: the packages are put in order before the upgrade; *remove*: with the removal of
+        the packages of this list."""
         await self.users.require_superadmin(actor_user_id)
         if scope not in ALL_SCOPES:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
@@ -1101,7 +1115,8 @@ class PackagesService:
             raise ServiceError("мастер не подключён", key="wizard_not_installed")
         await self._refuse_held()
         return await self.wizard.start(
-            actor_user_id, WIZARD_MODE, {"scope": scope, "risk": await self._word(), **({"repair": "1"} if repair else {})},
+            actor_user_id, WIZARD_MODE, {"scope": scope, "risk": await self._word(), **({"repair": "1"} if repair else {}),
+                                        **({"remove": remove} if repair and remove else {})},
             chat_id=chat_id, message_id=message_id)
 
     async def _after_main_run(self, run: WizardRun) -> str | None:
@@ -1194,11 +1209,12 @@ class PackagesService:
 
     # ── relays: one at a time, followed ──────────────────────────────────────
     async def start_relays(self, actor_user_id: int | None, relay_ids: Sequence[int], scope: str, *,
-                           chat_id: int | None = None, message_id: int | None = None, repair: bool = False) -> None:
+                           chat_id: int | None = None, message_id: int | None = None, repair: bool = False,
+                           remove: str = "") -> None:
         """The upgrade on *relay_ids*, one after the other, in the order of :meth:`_in_order`; each
         reported as it ends. While another relay is upgraded: refused (``packages_relay_busy``, with its name)
         — :meth:`enqueue` puts them after it."""
-        entries = await self._entries(actor_user_id, relay_ids, scope, chat_id, message_id, repair)
+        entries = await self._entries(actor_user_id, relay_ids, scope, chat_id, message_id, repair, remove)
         async with self._one_chain() as admitted:
             if not admitted:
                 running = await self.running_chain()
@@ -1208,7 +1224,7 @@ class PackagesService:
                 await self._next(None, entries)
 
     async def _entries(self, actor: int | None, relay_ids: Sequence[int], scope: str, chat_id: int | None,
-                       message_id: int | None, repair: bool) -> list[QueueEntry]:
+                       message_id: int | None, repair: bool, remove: str = "") -> list[QueueEntry]:
         """The checked request: a superadmin's, a known scope, each relay once, in the order they go."""
         if actor is not None:
             await self.users.require_superadmin(actor)
@@ -1218,7 +1234,7 @@ class PackagesService:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
         await self._refuse_held()
         ids = list(dict.fromkeys(int(i) for i in relay_ids))[:QUEUE_MAX]
-        return await self._ordered([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
+        return await self._ordered([QueueEntry(i, scope, actor, chat_id, message_id, repair, removal_id(remove)) for i in ids])
 
     async def _in_order(self, relay_ids: Sequence[int]) -> list[int]:
         assert self.relays is not None
@@ -1318,7 +1334,7 @@ class PackagesService:
                         kind=TRACK_KIND, target=str(first.relay_id), started_at=int(self.clock()), initiator=first.actor or 0,
                         chat_id=first.chat_id, message_id=first.message_id,
                         data={"scope": first.scope, "name": await self._relay_name(first.relay_id), "actor": first.actor,
-                              "repair": first.repair, "pending": True, "queue": [e.as_json() for e in entries[1:]]})
+                              "repair": first.repair, "remove": first.remove, "pending": True, "queue": [e.as_json() for e in entries[1:]]})
                 if done is not None:
                     await self.tracked.swap(done, op)
                 elif op is not None:
@@ -1365,7 +1381,7 @@ class PackagesService:
         answered = True
         try:
             started = await self.relays.packages_upgrade(entry.actor, relay_id, entry.scope, risk=await self._word(),
-                                                         **({"repair": True} if entry.repair else {}))
+                                                         repair=entry.repair, remove=entry.remove if entry.repair else "")
         except RelayDeployDetached as exc:
             # The answer was lost, not refused: the run may go on on the relay. Follow
             # pkg-status from the bot's start time; a run that never shows up within

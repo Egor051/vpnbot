@@ -1368,9 +1368,14 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
         if env.get("XRAY_MANAGE_SHORT_IDS") and env_bool(env["XRAY_MANAGE_SHORT_IDS"]):
             plan.warnings.append(phrase("xray_manage_short_ids_true_bot", "XRAY_MANAGE_SHORT_IDS=true: the bot adds a shortId per key; the generated one stays"))
     else:
-        missing = [k for k in ("XRAY_PUBLIC_HOST", "XRAY_SNI", "XRAY_REALITY_PUBLIC_KEY") if not env.get(k)]
+        # The live config stays, so what .env lacks to make a link is taken from it.
+        known = live_xray_values(ctx, domain) if present[XRAY_CONFIG] else {}
+        for key in [k for k in known if not env.get(k)]:
+            plan.env_updates[key], plan.env_current[key] = known[key], ""
+            plan.add("env", "env", key, "set", f"(unset) → {known[key]}")
+        missing = [k for k in ("XRAY_PUBLIC_HOST", "XRAY_SNI", "XRAY_REALITY_PUBLIC_KEY") if not env.get(k) and k not in known]
         if missing and present[XRAY_CONFIG]:
-            plan.warnings.append(phrase("config_json_kept_but_env_has", "config.json is kept, but .env has no {missing}: set them by hand",
+            plan.warnings.append(phrase("config_json_kept_but_env_has", "config.json is kept, but neither it nor .env says {missing}: the links will not work. Remove Xray from the server in the bot and install it anew",
                                         missing=', '.join(missing)))
     # xray_start
     if present[f"{UNIT_DIR}/{XRAY_UNIT}"] and unit_active(ctx, XRAY_UNIT):
@@ -1380,6 +1385,25 @@ def plan_xray(ctx: Ctx, plan: Plan, domain: str) -> None:
     # marker
     if ctx.host(f"{MARKER_DIR}/xray").is_file():
         plan.add("marker", "marker", f"{MARKER_DIR}/xray", "remove", phrase("reinstall_protocol_back_host", "a reinstall: the protocol is back on the host"))
+
+
+def live_xray_values(ctx: Ctx, domain: str) -> dict[str, str]:
+    """What a link needs, as the REALITY inbound of the kept config has it (nothing of what it lacks)."""
+    try:
+        config = json.loads(ctx.host(XRAY_CONFIG).read_text(encoding="utf-8"))
+        vless = next(i for i in config["inbounds"] if i.get("tag") == XRAY_INBOUND_TAG)
+        reality = vless["streamSettings"]["realitySettings"]
+        names = [n for n in reality.get("serverNames") or [] if isinstance(n, str) and _DNS_NAME_RE.fullmatch(n)]
+        sids = [s for s in reality.get("shortIds") or [] if isinstance(s, str) and re.fullmatch(r"(?:[0-9a-f]{2}){1,8}", s)]
+        public = x25519_public(str(reality.get("privateKey") or ""))
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration):
+        return {}
+    known = {"XRAY_PUBLIC_HOST": domain, "XRAY_REALITY_PUBLIC_KEY": public}
+    if names:
+        known["XRAY_SNI"] = domain if domain in names else names[0]
+    if sids:
+        known["XRAY_SHORT_ID"] = sids[0]
+    return known
 
 
 def warp_deployed(ctx: Ctx) -> bool:
