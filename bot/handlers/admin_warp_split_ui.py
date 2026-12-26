@@ -21,7 +21,7 @@ import logging
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.fsm.states import WarpSplitStates
@@ -42,6 +42,7 @@ from bot.keyboards.warp_split_keyboard import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation
@@ -96,14 +97,11 @@ async def _render_panel(callback: CallbackQuery, services: Services, page: int, 
     )
 
 
-async def _answer_panel(message: Message, services: Services, *, prefix: str = "") -> None:
-    """Send the panel as a new message (used after FSM text input)."""
+async def _panel_screen(services: Services, *, prefix: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """The panel for a new message (used after FSM text input)."""
     entries = services.warp_split.read_list()
     origins = await _page_origins(services, entries, 0)
-    await message.answer(
-        _with_prefix(_panel_text(entries), prefix),
-        reply_markup=warp_split_panel_keyboard(entries, 0, origins),
-    )
+    return _with_prefix(_panel_text(entries), prefix), warp_split_panel_keyboard(entries, 0, origins)
 
 
 def _page_from_data(data: str | None) -> int:
@@ -185,19 +183,19 @@ async def warp_split_add_receive(message: Message, state: FSMContext, services: 
         # recorded as origin='manual' in the database, or the next merge — which
         # builds the list from stored origins — would drop it again. The service
         # validates via the same manager and applies under the same lock.
-        results, outcome = await services.warp_split_feeds.add_manual(
-            tokens, actor_user_id=message.from_user.id
-        )
-        changed = outcome is not None and outcome.changed
-
+        async with working(message, t("warp_split_run_title"), t("warp_split_step_apply"), reply=True) as view:
+            try:
+                results, outcome = await services.warp_split_feeds.add_manual(
+                    tokens, actor_user_id=message.from_user.id
+                )
+                report = _format_add_report(
+                    results, changed=outcome is not None and outcome.changed,
+                    max_lines=PANEL_REPORT_MAX_LINES, max_chars=PANEL_REPORT_MAX_CHARS,
+                )
+            except InvalidOperation as exc:
+                report = t("warp_split_reject", error=h(service_error_text(exc)))
         await state.clear()
-        report = _format_add_report(
-            results, changed=changed, max_lines=PANEL_REPORT_MAX_LINES, max_chars=PANEL_REPORT_MAX_CHARS
-        )
-        await _answer_panel(message, services, prefix=report)
-    except InvalidOperation as exc:
-        await state.clear()
-        await _answer_panel(message, services, prefix=t("warp_split_reject", error=h(service_error_text(exc))))
+        await view.result(*await _panel_screen(services, prefix=report))
     except Exception as exc:
         await state.clear()
         await answer_message_error(message, exc)
@@ -217,7 +215,7 @@ async def warp_split_del_execute(callback: CallbackQuery, services: Services, st
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
+        await safe_callback_answer(callback)
         cidr = _cidr_from_data(callback.data)
         mgr = services.warp_split
         # process_del_tokens raises (del-to-empty) before returning — surfaced below.
@@ -230,9 +228,11 @@ async def warp_split_del_execute(callback: CallbackQuery, services: Services, st
             # never reach this handler — the panel routes them to 🚫 (exclude).
             # The report follows what the apply did: a prefix a feed still
             # supplies stays routed, and "applied" would be a false report.
-            outcome = await services.warp_split_feeds.remove_manual(
-                cidr, actor_user_id=callback.from_user.id
-            )
+            async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                               handled=(InvalidOperation,)):
+                outcome = await services.warp_split_feeds.remove_manual(
+                    cidr, actor_user_id=callback.from_user.id
+                )
             changed = outcome.changed
         await _render_panel(callback, services, 0, prefix=_format_del_report(results, changed=changed))
     except InvalidOperation as exc:
@@ -276,7 +276,7 @@ async def warp_split_apply(callback: CallbackQuery, services: Services, state: F
         await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="warp_split"):
             return
-        await safe_callback_answer(callback, t("warp_processing"))
+        await safe_callback_answer(callback)
         mgr = services.warp_split
         current = mgr.read_list()
         if not current:
@@ -286,7 +286,9 @@ async def warp_split_apply(callback: CallbackQuery, services: Services, state: F
         # button exists precisely to re-run it after a manual edit or a restart
         # and let it reconcile table T, so the byte-identity short-circuit that
         # protects the automatic paths must not apply here.
-        outcome = await mgr.reapply()
+        async with working(callback.message, t("warp_split_run_title"), t("warp_split_step_apply"),
+                           handled=(InvalidOperation,)):
+            outcome = await mgr.reapply()
         note = t("warp_split_applied", count=outcome.count)
         if outcome.filtered:
             note += "\n" + filtered_note(outcome.filtered)

@@ -574,9 +574,10 @@ class KeyTemplateService:
 
     # ── apply to existing / move ─────────────────────────────────────────────
 
-    async def plan_apply(self, actor_user_id: int, template_id: int, *, target_id: int | None = None) -> ReconcileSummary:
+    async def plan_apply(self, actor_user_id: int, template_id: int, *, target_id: int | None = None,
+                         on_progress: Callable[[int, int], Awaitable[None]] | None = None) -> ReconcileSummary:
         """The dry run of :meth:`apply` (nothing written): what each subscription would get."""
-        return await self._each(actor_user_id, template_id, target_id, dry_run=True)
+        return await self._each(actor_user_id, template_id, target_id, dry_run=True, on_progress=on_progress)
 
     async def apply(
         self, actor_user_id: int, template_id: int, *, target_id: int | None = None,

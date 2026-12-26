@@ -38,6 +38,7 @@ What it holds, so that no mode re-invents it:
   spawn / reap   a process NEXT to the step (a probe client on loopback), stopped with its group
   github_release the latest (or a tagged) release of Xray / Hysteria2; fetch_url — https only,
                  size-capped; core_pins — the versions the bot pinned (schema_meta, mode=ro)
+  Stages         a mode's own list of steps in the bot's message (`steps` events)
   contract_main  the CLI of a mode helper: plan | apply | verify | rollback
 
 TEST SEAM: VPN_BOT_WIZARD_SELFTEST=1 re-roots every host path under
@@ -1704,6 +1705,40 @@ class Ctx:
 
     def run(self, argv: Sequence[str], **kw: Any) -> tuple[int, str]:
         return run_cmd(argv, log=self.log, **kw)
+
+
+class Stages:
+    """A mode's own list of steps in the bot's message (``steps`` events, docs/wizard.md): *keys* in
+    order, each labelled install_step_<key> there. Every contract step is a process of its own:
+    the list goes on from where the one before left it. A helper another mode runs for itself
+    (the restore's self-check) leaves that mode's list alone: steps that are not its own are there."""
+
+    def __init__(self, ctx: Ctx, keys: Sequence[str]) -> None:
+        self.ctx = ctx
+        last = next((e for e in reversed(read_events(ctx.run_id)) if e.get("event") == "steps"), {}).get("steps")
+        kept = last if isinstance(last, dict) else {}
+        self.mine = kept.keys() <= set(keys)
+        self.states = {key: str(kept.get(key, "wait")) for key in keys}
+        self.counts: dict[str, list[int]] = {}
+
+    def emit(self) -> None:
+        if not self.mine:
+            return
+        self.ctx.event("steps", steps=dict(self.states), order=list(self.states),
+                       **({"counts": dict(self.counts)} if self.counts else {}))
+
+    def start(self, key: str, done: int | None = None, total: int | None = None) -> None:
+        """*key* runs (*done* of *total* when it can be counted); what ran before it is done."""
+        self.end(emit=False)
+        self.states[key] = "run"
+        if done is not None and total:
+            self.counts[key] = [done, total]
+        self.emit()
+
+    def end(self, *, emit: bool = True) -> None:
+        self.states = {key: "ok" if state == "run" else state for key, state in self.states.items()}
+        if emit:
+            self.emit()
 
 
 Handler = Callable[[Ctx], int]

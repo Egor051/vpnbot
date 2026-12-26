@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from reality_fakes import shown_steps
 from test_wizard_helpers import WIZ, Host
 
 pytestmark = pytest.mark.timeout(120)
@@ -135,6 +136,7 @@ def test_a_green_gate_plans_the_reboot(host: RebootHost) -> None:
     plan = [e for e in events if e["event"] == "plan"][-1]
     assert plan["blocked"] is False and "the reboot in 60 s" in plan["text"]
     assert host.calls_of("systemd-run") == [], "the plan arms nothing"
+    assert shown_steps(events) == ["reboot_gate wait", "reboot_timer wait"]
 
 
 def test_the_gate_blocks_when_dkms_has_no_module_for_the_kernel_grub_boots(host: RebootHost) -> None:
@@ -261,6 +263,7 @@ def test_apply_arms_a_transient_timer_whose_job_is_fire(host: RebootHost) -> Non
     result = [e for e in events if e["event"] == "result"][-1]
     assert result["verdict"] == "reboot_armed" and "the report comes after the boot" in result["text"]
     assert host.calls_of("systemctl").count("systemctl reboot") == 0, "the reboot is the timer's, never apply's"
+    assert shown_steps(events) == ["reboot_gate run", "reboot_timer wait", "reboot_gate ok", "reboot_timer run"]
 
 
 def test_apply_checks_the_gate_again(host: RebootHost) -> None:
@@ -448,6 +451,12 @@ def test_another_kernel_than_the_gate_expected_is_yellow(host: RebootHost) -> No
     host.write("/var/lib/vpn-bot-wizard/reboot.json", json.dumps({"run": 9, "state": "fired", "kernel": NEW}))
     item = _postboot(host, 44)["boot"]
     assert item["level"] == "yellow" and f"expected {NEW}" in item["text"]
+
+
+def test_the_checks_after_the_boot_are_counted(host: RebootHost) -> None:
+    _healthy(host)
+    _postboot(host, 46)
+    assert shown_steps(host.events(46)) == [*(f"checks run {i}/8" for i in range(9)), "checks ok 8/8"]
 
 
 def test_the_report_changes_nothing(host: RebootHost) -> None:

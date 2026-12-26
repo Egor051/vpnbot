@@ -116,6 +116,10 @@ class Wizard(FakeWizard):
         self.after: dict[str, Any] = {}
         self.listeners: list[Any] = []
         self.raw: list[Any] = []
+        self.attached: list[tuple[int, int]] = []
+
+    async def attach_message(self, run_id: int, chat_id: int, message_id: int) -> None:
+        self.attached.append((chat_id, message_id))
 
     def register_after_success(self, mode: str, hook: Any) -> None:
         self.after[mode] = hook
@@ -433,8 +437,8 @@ async def test_upload_then_a_document_stages_it_and_starts_the_deploy(tmp_path: 
     assert wizard.raw == [{"action": "deploy", "digest": hashlib.sha256(data).hexdigest()[:16]}]
     assert site.upload_path.read_bytes() == data
     holder = msg.children[0]
-    assert "site.zip" in msg.answers[0][0] and holder.edits, "the run is rendered on a message of its own"
-    assert wizard.started[0][1]["message_id"] == holder.message_id
+    assert len(msg.answers) == 1 and t("wizard_mode_site") in msg.answers[0][0], "the run is rendered on a message of its own"
+    assert wizard.attached == [(ADMIN, holder.message_id)], "and lives there"
 
 
 async def test_a_document_that_is_not_an_archive_or_too_big_is_refused(tmp_path: Path) -> None:

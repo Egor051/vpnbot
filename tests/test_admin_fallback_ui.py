@@ -84,8 +84,8 @@ def _fsm() -> FSMContext:
 class _Failover(RelayFailoverService):
     """The relays' half with nothing pushed to them (that: tests/test_relay_failover_service.py)."""
 
-    async def set_origin(self, actor: int, name: str) -> Any:
-        return await self.fallback.prepare_origin(actor, name)
+    async def set_origin(self, actor: int, name: str, **stages: Any) -> Any:
+        return await self.fallback.prepare_origin(actor, name, **stages)
 
 
 def _failover(world: Fallback) -> _Failover:
@@ -287,7 +287,7 @@ async def test_settings_steps(world: Fallback) -> None:
     text, markup = direct.message.edits[-1]
     assert ZONE in text and f"ipc:lk:{ipc_tag(ZONE)}" in _callbacks(markup)
     go = FakeCallback(f"ipc:lkgo:{ipc_tag(ZONE)}")
-    await admin_ipchange.ipchange_links_go(go, _fsm(), services, bot=None)  # type: ignore[arg-type]
+    await admin_ipchange.ipchange_links_go(go, _fsm(), services)  # type: ignore[arg-type]
     assert world.catalog.snapshot.direct_host == ZONE
     assert "links_to_name" in world.audit.actions()
     header = FakeCallback("admin:ft:subfb")

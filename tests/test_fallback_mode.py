@@ -11,6 +11,7 @@ from pathlib import Path
 
 import aiosqlite
 import pytest
+from stage_log import StageLog
 
 from config import validators
 from db.database import CURRENT_SCHEMA_VERSION, Database
@@ -395,7 +396,9 @@ async def fb(tmp_path: Path) -> Any:
 
 
 async def test_the_origin_is_created_checked_and_never_duplicated(fb: Fallback) -> None:
-    origin = await fb.service.prepare_origin(ADMIN, ORIGIN)
+    stages = StageLog()
+    origin = await fb.service.prepare_origin(ADMIN, ORIGIN, on_stage=stages)
+    assert stages.keys == ["dns", "verify"]
     assert (origin.name, origin.main_ipv4, origin.created_record) == (ORIGIN, MAIN, True)
     [record] = fb.cf.a(ORIGIN)
     assert (record["content"], record["proxied"], record["ttl"]) == (MAIN, False, 60)

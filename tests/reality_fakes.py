@@ -336,6 +336,23 @@ def items(events: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
     return [(e["level"], e["key"], e["text"]) for e in events if e["event"] == "item"]
 
 
+def shown_steps(events: list[dict[str, Any]]) -> list[str]:
+    """What the bot's list went through (the ``steps`` events): «key state» of every step that
+    changed, in turn, with the counter of a counted one. Each event names every step in order."""
+    seen: list[str] = []
+    before: dict[str, str] = {}
+    for event in events:
+        if event["event"] != "steps":
+            continue
+        assert event["order"] and set(event["order"]) == set(event["steps"]), event
+        counts = event.get("counts") or {}
+        now = {key: f"{key} {event['steps'][key]}" + (f" {counts[key][0]}/{counts[key][1]}" if key in counts else "")
+               for key in event["order"]}
+        seen += [text for key, text in now.items() if before.get(key) != text]
+        before = now
+    return seen
+
+
 def outcome(events: list[dict[str, Any]]) -> str:
     """The outcome of the LAST phase that finished (a status file holds the plan's and the execute's)."""
     done = [e for e in events if e["event"] == "finished"]

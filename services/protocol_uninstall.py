@@ -54,6 +54,7 @@ from repositories.protocol_modules import PROTOCOL_NAMES, ProtocolModulesReposit
 from services.backend_health import BackendHealth, BackendType
 from services.errors import InvalidOperation
 from services.ufw import UfwApplier
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -464,13 +465,15 @@ class ProtocolUninstallService:
         return pending.sha256
 
     # ── apply ───────────────────────────────────────────────────────────────
-    async def apply(self, name: str, sha256: str, actor_id: int) -> UninstallReport:
+    async def apply(self, name: str, sha256: str, actor_id: int, *, on_stage: OnStage = nobody) -> UninstallReport:
+        """The confirmed removal. *on_stage*: ``check``, ``purge`` (counted), ``remove``."""
         await self._require_superadmin(actor_id)
         _check_name(name)
         if self._lock.locked():
             raise UninstallError("Удаление протокола уже выполняется.", key="module_uninstall_busy")
         async with self._lock:
             # 1. The host must still be the one the admin confirmed.
+            on_stage("check")
             fresh = await self._run_plan(name)
             if fresh.nothing_to_do:
                 self._registry.refresh()
@@ -485,7 +488,7 @@ class ProtocolUninstallService:
                 )
             # 2. Revoke every client first (the existing disable path). Anything it
             #    could not revoke may still be live on the backend: stop here.
-            deleted, failed = await self._modules.disable_protocol(name, actor_id)
+            deleted, failed = await self._modules.disable_protocol(name, actor_id, on_stage=on_stage)
             if failed > 0:
                 await self._write_audit(
                     actor_id,
@@ -494,6 +497,7 @@ class ProtocolUninstallService:
                 )
                 raise PurgeFailedError(failed)
             # 3-10. The helper: backup, removal, rollback on error.
+            on_stage("remove")
             rc, data = await self._helper(["apply", name, sha256], timeout=APPLY_TIMEOUT_SECONDS)
             if rc == EXIT_PLAN_CHANGED:
                 # The purge itself changed something the plan covers.

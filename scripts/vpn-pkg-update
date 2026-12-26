@@ -1354,10 +1354,10 @@ def relabel(host: Host) -> dict[str, Any]:
 class Progress:
     """run.json while the upgrade runs: saved at most every SAVE_EVERY seconds."""
 
-    def __init__(self, host: Host, state: dict[str, Any], say: Callable[[str], None] | None) -> None:
+    def __init__(self, host: Host, state: dict[str, Any], watch: Callable[[dict[str, Any]], None] | None) -> None:
         self.host = host
         self.state = state
-        self.say = say
+        self.watch = watch
         self.saved = 0.0
         self.tail: deque[str] = deque(maxlen=TAIL_LINES)
         self.log_bytes = 0
@@ -1373,13 +1373,13 @@ class Progress:
             self.state["tail"] = list(self.tail)
             write_json(self.host.path(RUN_FILE), self.state)
             self.saved = now
+            if self.watch is not None:
+                self.watch(self.state)
 
     def step(self, name: str, line: str = "") -> None:
         self.state["step"] = name
         if line:
             self.note(line)
-            if self.say is not None:
-                self.say(line)
         self.save(force=True)
 
     def note(self, line: str) -> None:
@@ -1466,15 +1466,16 @@ def recheck(host: Host, progress: Progress, *, broken: str = "") -> None:
         progress.note(f"the check after the upgrade failed: {type(exc).__name__}: {exc}")
 
 
-def run_upgrade(host: Host, scope: str, *, started: int | None = None, say: Callable[[str], None] | None = None,
-                repair: bool = False) -> int:
-    """THE upgrade (module docstring); run.json says how it went — also when it broke."""
+def run_upgrade(host: Host, scope: str, *, started: int | None = None,
+                watch: Callable[[dict[str, Any]], None] | None = None, repair: bool = False) -> int:
+    """THE upgrade (module docstring); run.json says how it went — also when it broke. *watch*
+    is handed the same state every time it is saved: the wizard shows its steps and counters."""
     if scope not in SCOPES:
         raise ValueError(f"scope {scope!r}")
     state: dict[str, Any] = {"v": VERSION, "scope": scope, "started_at": started or int(time.time()), "state": "running",
                              "step": "preflight", "pid": os.getpid(), "planned": 0, "done": 0, "installed": [],
                              **({"repair": True} if repair else {})}
-    progress = Progress(host, state, say)
+    progress = Progress(host, state, watch)
     _CURRENT[:] = [progress]
     try:
         try:
