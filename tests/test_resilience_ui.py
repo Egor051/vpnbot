@@ -28,6 +28,7 @@ from i18n import t
 from i18n.en import STRINGS as EN
 from i18n.ru import STRINGS as RU
 from models.enums import KeyBundleKind
+from services.failover_start import FailoverStart
 from services.relay_failover_monitor import RuReport
 
 pytestmark = pytest.mark.timeout(60)
@@ -46,6 +47,7 @@ async def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _services(world: Roles, **more: Any) -> Any:
+    more.setdefault("failover_start", FailoverStart(world.failover))
     return SimpleNamespace(relay_failover=world.failover, fallback=world.service, users=world.failover.users, totp=None,
                            settings=world.settings, relay_drill=drills(world), **more)
 
@@ -82,10 +84,11 @@ async def test_without_a_relay_there_is_nothing_to_switch(world: Roles) -> None:
 async def test_only_relays_abroad(world: Roles) -> None:
     await world.add("he2", HE2, "external")
     text, buttons = _last(await _press(world, ui.resilience_panel, "admin:ft"))
-    assert t("ft_state_off") in text and t("ft_if_main") in text and t("ft_if_relay", name="he2") in text
-    # The names can go to a spare and come back without a relay in Russia; the check from Russia
-    # and the drill need one.
-    assert buttons == ["admin:ft:on", "admin:ft:more", "admin:ft", "admin:relays"]
+    assert t("ft_state_waiting") in text and t("ft_if_main") in text and t("ft_if_relay", name="he2") in text
+    # Nothing to press: what the bot waits for, and the setting it is in. The check from Russia and
+    # the drill need a relay there.
+    assert f"{t('ft_when')}\n• {t('ft_need_internal')}" in text
+    assert buttons == ["admin:ft:setup", "admin:ft:off", "admin:ft:more", "admin:ft", "admin:relays"]
 
 
 async def test_the_screen_says_where_everything_goes_now_and_what_happens_next(world: Roles) -> None:
@@ -119,6 +122,7 @@ async def test_half_of_it_is_never_called_on(world: Roles) -> None:
     await world.failover.enable(ADMIN)
     text, buttons = _last(await _press(world, ui.resilience_panel, "admin:ft"))
     assert t("ft_state_no_dns") in text and buttons[:2] == ["admin:ft:setup", "admin:ft:off"]
+    assert f"{t('ft_when')}\n• {t('ft_need_origin')}" in text
     overview, dns = await world.failover.overview(ADMIN), await world.service.overview(ADMIN)
     assert relays_list_line(overview, dns) == t("ft_line_half")
 
@@ -152,7 +156,8 @@ async def test_a_relay_without_a_role_is_asked_about_first(world: Roles) -> None
     assert t("rf_unknown_ask") in text and "RU" in text, "the country of its address is a hint, not an answer"
     assert buttons[:2] == [f"admin:ft:loc:{ru1.id}:i", f"admin:ft:loc:{ru1.id}:e"]
     text, buttons = _last(await _press(world, ui.place_set, f"admin:ft:loc:{ru1.id}:i"))
-    assert (await world.get(ru1.id)).internal and "admin:ft:on" in buttons and "🏠 ru1" in text
+    assert (await world.get(ru1.id)).internal and "🏠 ru1" in text and t("ft_need_external") in text
+    assert buttons[:2] == ["admin:relay:add", "admin:ft:off"]
     assert t("rf_role_internal") in relay_card_text(await world.get(ru1.id), active_keys=0, probe=None)
 
 
@@ -174,6 +179,49 @@ async def test_nothing_changes_before_the_confirmation(world: Roles) -> None:
     assert buttons == ["admin:ft:off:ok", "admin:ft"] and world.failover.config.enabled
     await _press(world, ui.failover_switch, "admin:ft:off:ok")
     assert not world.failover.config.enabled and world.sim.requests(RU1, "failover-off")
+
+
+async def test_the_button_is_there_only_after_the_admin_switched_it_off(world: Roles) -> None:
+    """Off, waiting, half on, on: «▶️ Включить» is for the first one only."""
+    async def seen() -> tuple[str, list[str], str]:
+        text, buttons = _last(await _press(world, ui.resilience_panel, "admin:ft"))
+        line = relays_list_line(await world.failover.overview(ADMIN), await world.service.overview(ADMIN))
+        return text, buttons, line
+
+    await world.add("he2", HE2, "external")
+    await world.add("ru1", RU1, "internal")
+    text, buttons, line = await seen()
+    assert t("ft_state_waiting") in text and t("ft_soon") in text and "admin:ft:on" not in buttons and line == t("ft_line_waiting")
+    await _press(world, ui.failover_switch, "admin:ft:off:ok")
+    text, buttons, line = await seen()
+    assert t("ft_state_off") in text and t("ft_when") not in text and t("ft_soon") not in text
+    assert buttons[0] == "admin:ft:on" and "admin:ft:off" not in buttons and line == t("ft_line_off")
+    await _press(world, ui.failover_switch, "admin:ft:on:ok")
+    await _origin(world, ZONE)
+    text, buttons, line = await seen()
+    assert t("ft_state_half_relays") in text and t("ft_soon") in text and buttons[0] == "admin:ft:off" and line == t("ft_line_half")
+    await world.failover.enable(None)
+    text, buttons, line = await seen()
+    assert t("ft_state_on") in text and t("ft_soon") not in text and buttons[0] == "admin:ft:off" and line == t("ft_line_on")
+
+
+async def test_on_with_nothing_to_switch_on_yet_hands_it_back_to_the_bot(world: Roles) -> None:
+    """After «⏹ Выключить» the button is never a dead end: the bot may do it by itself again."""
+    await world.add("ru1", RU1, "internal")
+    await _press(world, ui.failover_switch, "admin:ft:off:ok")
+    text, buttons = _last(await _press(world, ui.failover_plan, "admin:ft:on"))
+    assert t("rf_err_no_external") in text and t("rf_plan_later") in text and buttons == ["admin:ft:on:ok", "admin:ft"]
+    text, buttons = _last(await _press(world, ui.failover_switch, "admin:ft:on:ok"))
+    assert text.startswith(t("rf_auto_allowed")) and t("ft_need_external") in text and buttons[0] == "admin:relay:add"
+    assert world.failover.config.off is False and not world.failover.config.enabled
+    assert world.audit.actions()[-1] == "relay_failover_auto_allowed"
+
+
+async def test_a_relay_to_update_is_one_tap_away(world: Roles) -> None:
+    await world.add("he2", HE2, "external")
+    ru1 = await world.add("ru1", RU1, "internal", agent="13")
+    text, buttons = _last(await _press(world, ui.resilience_panel, "admin:ft"))
+    assert "13" in text and buttons[:2] == [f"admin:relay:{ru1.id}", "admin:ft:off"]
 
 
 async def test_the_return_button_is_there_only_on_a_backup_upstream(world: Roles) -> None:
