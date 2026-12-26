@@ -17,6 +17,14 @@ class SystemCtlAdapter:
         """Reload the given systemd service."""
         return await self.shell.run(["systemctl", "reload", service_name], timeout=20)
 
+    async def start(self, service_name: str) -> ShellResult:
+        """Start the given systemd service; one that runs is left alone."""
+        return await self.shell.run(["systemctl", "start", service_name], timeout=60)
+
+    async def reset_failed(self, service_name: str) -> ShellResult:
+        """Forget the unit's failures: past the start limit systemd refuses to start it."""
+        return await self.shell.run(["systemctl", "reset-failed", service_name], timeout=20)
+
     async def is_active(self, service_name: str) -> ShellResult:
         """Query whether the given systemd service is active."""
         return await self.shell.run(["systemctl", "is-active", service_name], timeout=10)

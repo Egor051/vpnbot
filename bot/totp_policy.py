@@ -40,6 +40,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin.admin_stats": "view: the traffic statistics",
     "admin.admin_proxy_combined": "view: the proxy overview",
     "admin.admin_backend_diagnostics": "view: the backends' health, read-only probes",
+    "backend_buttons.backend_check": "safe: the reconcile every start of the bot does, asked for now; a unit that is down is started",
     "callbacks.cancel_callback": "safe: «Отмена» ends whatever dialog is open; nothing is applied",
     # ── announcements: the dialog is a draft; sending / scheduling is gated (broadcast) ─
     "admin.admin_announcement_start": "step: the announcement dialog starts (audience roles)",

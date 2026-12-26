@@ -21,6 +21,7 @@ import dataclasses
 import asyncio
 import re
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from ipaddress import IPv4Network
 from pathlib import Path
 
@@ -71,6 +72,7 @@ from bot.handlers import (
     admin_servers,
     admin_rotation,
     admin_site,
+    backend_buttons,
     callbacks,
     common,
     first_setup,
@@ -101,11 +103,13 @@ from bot.keyboards import routing as kb_rt
 from bot.keyboards import warp_keyboard as kb_warp
 from bot.keyboards import warp_split_keyboard as kb_split
 from bot.keyboards import warp_split_sources_keyboard as kb_src
+from bot import backend_health_views as bhv
 from bot import cert_views as cv
 from bot import site_views as sv
 from bot import packages_notice_views as nv
 from bot import packages_views as pv
 from bot import nav, totp_gate, wizard_views as wv
+from services.backend_health import DegradedMark, UnknownEntry
 from services.cert import CertStatus
 from services.key_templates import MEMBERS, BundleTemplate, Placeholder, TemplateMember
 from services.key_templates_admin import SingleType, TemplateRow
@@ -143,7 +147,7 @@ REPO = Path(__file__).resolve().parent.parent
 ROUTERS = [
     start, security, admin_miniapp, common, settings_handler, admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
     admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
-    ssh_port, relay_hardening, relay_sshd, ufw,
+    ssh_port, relay_hardening, relay_sshd, backend_buttons, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, first_setup,
     admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, routing_rules, keys,
@@ -227,6 +231,11 @@ def _pairing(kind: str = "new") -> RelayPairing:
         9, "r2", "t" * 43, "vpn.example.com", (443,), (443,), "pending", 2_000_000_000, 1, NOW,
         7 if kind == "attach" else None, None, kind, "relay2.example.net" if kind == "new" else None,
     )
+
+
+def _backend_fault(unknown: UnknownEntry | None) -> InlineKeyboardMarkup:
+    at = datetime(2026, 12, 25, tzinfo=UTC)
+    return bhv.fault_message(VpnKeyType.XRAY, DegradedMark("x", 1, at, unknown), "xray", "running", at)[1]
 
 
 def _batch(status: str, bid: int) -> AnnouncementBatch:
@@ -322,6 +331,11 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("user_action_confirm", lambda: kb.user_action_confirm_keyboard("admin:setmoderator:123:ok", 123), None),
     ("block_confirm", lambda: kb.block_user_confirm_keyboard(_user(UserRole.APPROVED_USER)), None),
     ("unblock_confirm", lambda: kb.unblock_user_confirm_keyboard(_user(UserRole.APPROVED_USER)), None),
+    ("unblock_confirm_rest", lambda: kb.unblock_user_confirm_keyboard(_user(UserRole.APPROVED_USER, blocked=True), finish_block=True), None),
+    *[
+        (f"backend_fault:{unknown is not None}", lambda unknown=unknown: _backend_fault(unknown), None)
+        for unknown in (None, UnknownEntry("0123456789ab", "bob"))
+    ],
     ("user_keys", lambda: kb_keys.keys_list_keyboard([_key()], page=1, has_next=True, owner_user_id=123, total_pages=3, back_data="admin:user:123"), None),
     ("user_key_card", lambda: kb_keys.key_actions_keyboard(_key(), owner_user_id=123, page=1), None),
     ("user_key_confirm", lambda: kb_keys.confirm_keyboard("revoke", 42, owner_user_id=123, page=1), None),

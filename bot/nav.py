@@ -112,7 +112,7 @@ BACKUP = Section(("bkp:",), {WIZARD: "wiz:menu", OPS: "admin:grp:ops"}, default=
 # The queues of requests: from «👥 Люди и доступ», the panel's shortcut row and the dashboard.
 QUEUES = Section(("admin:reqs", "admin:req:", "admin:approve:", "admin:reject:", "admin:trial"),
                  {ROUTING: "admin:grp:people", PANEL: "admin:panel", DASHBOARD: "admin:dashboard"})
-MONITORING = Section(("admin:diagnostics", "admin:audit"), {ROUTING: "admin:grp:mon", DASHBOARD: "admin:dashboard"})
+MONITORING = Section(("admin:diagnostics", "admin:audit", "bh:"), {ROUTING: "admin:grp:mon", DASHBOARD: "admin:dashboard"})
 TOKEN = Section(("cert:token", "cert:tok:"), {ROUTING: "cert:menu", DNS: "dns:zones"})
 RUN = Section(("wiz:run:",), {WIZARD: "wiz:menu", HISTORY: "wiz:hist:0"}, default=WIZARD)
 SECTIONS = (RELAY, SERVERS, SCHEDULE, BACKUP, QUEUES, MONITORING, TOKEN, RUN)

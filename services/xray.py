@@ -30,6 +30,9 @@ from services.backend_health import (
     DRIFT_FAILED,
     UNKNOWN_XRAY_CLIENT,
     BackendHealth,
+    UnknownEntry,
+    entry_tag,
+    unknown_entry,
 )
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import XHTTP_DEFAULT_PROFILE as XHTTP_DEFAULT_PROFILE
@@ -540,6 +543,7 @@ class XrayService:
         *,
         actor_user_id: int | None = None,
         action: str = "xray_key_expired",
+        owed: bool = False,
     ) -> VpnKey:
         """Revoke without an interactive role check — for trusted callers.
 
@@ -547,11 +551,23 @@ class XrayService:
         of which authorise the operation themselves. When *actor_user_id* is given
         it is recorded as the revoker and used for audit attribution; otherwise
         the key's creator is recorded (system-initiated expiry).
+
+        *owed* (the owner is blocked): a key that cannot be taken off now is
+        PENDING_REVOKE from here on, and the backend's next reconcile takes it off
+        instead of bringing it back as an ACTIVE one.
         """
-        self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+        if not owed:
+            self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
         async with self._lock:
             # Re-check under the lock (degraded may have been set while we waited).
-            self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+            try:
+                self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+            except InvalidOperation:
+                if owed:
+                    late = await self._get_key(key_id)
+                    if late.key_type == VpnKeyType.XRAY and late.status in {VpnKeyStatus.ACTIVE, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED}:
+                        await self.vpn_keys.set_status(key_id, VpnKeyStatus.PENDING_REVOKE, self.clock.now())
+                raise
             key = await self._get_key(key_id)
             if key.key_type != VpnKeyType.XRAY:
                 raise InvalidOperation("Это не Xray-ключ", key="err_not_xray_key")
@@ -564,7 +580,8 @@ class XrayService:
             try:
                 await self._remove_xray_access(key)
             except Exception:
-                await self.vpn_keys.set_status(key_id, previous_status, self.clock.now())
+                if not owed:
+                    await self.vpn_keys.set_status(key_id, previous_status, self.clock.now())
                 raise
             revoked_by = actor_user_id if actor_user_id is not None else key.created_by
             await self.vpn_keys.mark_revoked(key_id, revoked_by, self.clock.now())
@@ -1246,6 +1263,7 @@ class XrayService:
                     "uuid_fingerprint": self._fingerprint(uuid_value),
                     "email_present": bool(email_label),
                 },
+                unknown=unknown_entry(email_label, uuid_value, email_label),
             )
             return {"recovered": recovered, "failed": 1}
         return {"recovered": recovered, "failed": 0}
@@ -1291,9 +1309,40 @@ class XrayService:
             return None
         return key
 
-    async def _mark_xray_degraded(self, reason: str, *, details: dict[str, object]) -> None:
-        self.backend_health.mark_degraded(VpnKeyType.XRAY, reason)
+    async def remove_unknown_client(self, actor_user_id: int, tag: str) -> str:
+        """Take the client of *tag* that no key owns out of the config, through the adapter's usual
+        path (backup, ``xray run -test``, apply). Its name. The config is read again under the lock:
+        a client a key owns by now is refused, one that is gone is NotFound."""
+        async with self._lock:
+            for transport, adapter in self._iter_adapters():
+                for client in adapter.list_clients():
+                    uuid_value = str(client.get("id") or "").strip()
+                    email_label = str(client.get("email") or "").strip()
+                    if not tag or entry_tag(uuid_value, email_label) != tag:
+                        continue
+                    if XRAY_MANAGED_LABEL_RE.fullmatch(email_label) or (
+                        await self._find_xray_historical_owner(uuid_value, email_label) is not None
+                    ):
+                        raise InvalidOperation("Xray client belongs to a key of the bot", key="err_backend_unknown_owned")
+                    await adapter.remove_client(
+                        uuid_value=uuid_value or None, email_label=email_label or None, short_id=None, remove_short_id=False,
+                    )
+                    await self._write_audit_best_effort(
+                        actor_user_id=actor_user_id,
+                        action="xray_unknown_client_removed",
+                        entity_type=AuditEntityType.SYSTEM,
+                        entity_id=None,
+                        details={"transport": transport, "label": email_label[:64], "uuid_fingerprint": tag},
+                    )
+                    return unknown_entry(email_label, tag).name
+        raise NotFound("no such client in the Xray config", key="err_backend_unknown_gone")
+
+    async def _mark_xray_degraded(self, reason: str, *, details: dict[str, object], unknown: UnknownEntry | None = None) -> None:
+        before = self.backend_health.mark_of(VpnKeyType.XRAY)
+        self.backend_health.mark_degraded(VpnKeyType.XRAY, reason, unknown=unknown)
         logger.critical("Xray backend degraded during reconciliation: %s", reason)
+        if before is not None and (before.reason, before.unknown) == (reason, unknown):
+            return  # the background check found the same again: one audit record per fault
         await self._write_audit_best_effort(
             actor_user_id=None,
             action="xray_startup_drift_degraded",
@@ -1372,6 +1421,8 @@ class XrayService:
         return False
 
     async def _write_startup_reconcile_failure_audit(self, key: VpnKey, error: Exception) -> None:
+        if self.backend_health.mark_of(VpnKeyType.XRAY) is not None:
+            return  # a repeated check of a known fault; the log has every one
         await self._write_audit_best_effort(
             actor_user_id=None,
             action="xray_startup_reconcile_failed",

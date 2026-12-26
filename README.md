@@ -382,7 +382,8 @@ The bot marks a backend DEGRADED when reconciliation cannot prove that SQLite an
 runtime are safe to mutate automatically. DEGRADED is backend-specific — e.g. Xray DEGRADED
 blocks only Xray create/revoke/delete; other backends keep working unless they are also
 DEGRADED. The admin panel's `Диагностика серверов` shows `OK`/`DEGRADED` per backend with a
-non-secret reason. Recovery procedures for each backend are in
+non-secret reason. Xray, AWG and SOCKS5 are reconciled again in the background until they pass, with
+one message about the fault and one about its end; the details for each backend are in
 [docs/operations.md](docs/operations.md#degraded-recovery).
 
 ## Development

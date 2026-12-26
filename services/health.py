@@ -265,7 +265,8 @@ async def run_bot_health(
                 status="warning",
                 severity="warning",
                 message=f"Skipped revocations since last restart: {skipped}",
-                details="Auto-revoke or expiry-revoke was skipped because a backend was degraded. Check logs for key_id details.",
+                details="Some automatic revocations were skipped while a backend was in trouble. Expired keys are revoked "
+                "at the next expiry check; keys named in anomaly alerts are revoked from their card.",
             )
         )
     sqlite_result, *service_results = await asyncio.gather(

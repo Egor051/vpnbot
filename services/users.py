@@ -227,17 +227,7 @@ class UserService:
         """Block a user and optionally revoke their active keys and proxy accesses."""
         actor = await self.require_moderator_or_admin(actor_user_id)
         async with self.user_locks.lock(target_user_id):
-            if target_user_id in self.settings.admin_ids:
-                raise InvalidOperation("Нельзя заблокировать superadmin из ADMIN_IDS", key="err_superadmin_block_env")
-            target = await self.get_user(target_user_id)
-            if target.role == UserRole.SUPERADMIN:
-                raise InvalidOperation("Нельзя заблокировать superadmin", key="err_superadmin_block")
-            if actor.role == UserRole.MODERATOR and target.role == UserRole.MODERATOR:
-                raise AccessDenied("Модератор не может заблокировать другого модератора", key="err_moderator_blocks_moderator")
-
-            revoked_key_ids: list[int] = []
-            revoked_proxy_ids: list[int] = []
-            errors: list[KeyOperationError] = []
+            await self._require_may_block(actor, target_user_id)
             now = self.clock.now()
             await self.users.set_role(target_user_id, UserRole.BLOCKED_USER, now, blocked_at=now)
             await self._write_audit_best_effort(
@@ -252,47 +242,73 @@ class UserService:
                 },
             )
             await self.clear_user_state(target_user_id)
-            proxy_wired = self._proxy_accesses is not None and bool(self._proxy_revokers)
-            if revoke_active_keys:
-                if self._vpn_keys is None or not self._key_revokers:
-                    errors.append(KeyOperationError(0, VpnKeyType.XRAY, "Сервисы отзыва ключей не подключены"))
-                else:
-                    await self._revoke_all_access_keys(actor_user_id, target_user_id, revoked_key_ids, errors)
-                if proxy_wired:
-                    await self._revoke_all_proxy_accesses(actor_user_id, target_user_id, revoked_proxy_ids, errors)
+            return await self._revoke_access_of(actor_user_id, target_user_id, revoke_active_keys)
 
-            # Report VPN and proxy completeness independently, keyed off the error's
-            # backend family, so a proxy-only failure does not flag VPN as incomplete
-            # and vice versa. Proxy revocation counts as complete only when it was
-            # actually wired/attempted — otherwise residual proxy access may remain.
-            proxy_error_types = {ProxyAccessType.SOCKS5, ProxyAccessType.MTPROTO}
-            proxy_errors = [item for item in errors if item.key_type in proxy_error_types]
-            vpn_errors = [item for item in errors if item.key_type not in proxy_error_types]
-            proxy_attempted = revoke_active_keys and proxy_wired
+    async def finish_block(self, actor_user_id: int, target_user_id: int) -> BlockUserResult:
+        """«🔁 Снять оставшийся доступ»: revoke what a block could not (its backend was in trouble).
+        The rights of a block; refused for a user who is not blocked."""
+        actor = await self.require_moderator_or_admin(actor_user_id)
+        async with self.user_locks.lock(target_user_id):
+            if not is_blocked_user(await self._require_may_block(actor, target_user_id)):
+                raise InvalidOperation("the user is not blocked", key="err_finish_block_not_blocked")
+            return await self._revoke_access_of(actor_user_id, target_user_id, True)
 
-            await self._write_audit_best_effort(
-                actor_user_id=actor_user_id,
-                action="user_blocked_with_revoke_errors" if errors else "user_blocked",
-                entity_type=AuditEntityType.USER,
-                entity_id=target_user_id,
-                details={
-                    "revoke_active_keys": revoke_active_keys,
-                    "revoked_key_ids": revoked_key_ids,
-                    "revoked_proxy_ids": revoked_proxy_ids,
-                    "error_count": len(errors),
-                    "errors": [{"key_id": item.key_id, "key_type": item.key_type.value, "error": item.error} for item in errors],
-                    "bot_access_blocked": True,
-                    "vpn_revoke_complete": not vpn_errors,
-                    "proxy_revoke_complete": proxy_attempted and not proxy_errors,
-                },
-            )
-            user = await self.get_user(target_user_id)
-            return BlockUserResult(
-                user=user,
-                revoked_key_ids=tuple(revoked_key_ids),
-                errors=tuple(errors),
-                revoked_proxy_ids=tuple(revoked_proxy_ids),
-            )
+    async def _require_may_block(self, actor: User, target_user_id: int) -> User:
+        if target_user_id in self.settings.admin_ids:
+            raise InvalidOperation("Нельзя заблокировать superadmin из ADMIN_IDS", key="err_superadmin_block_env")
+        target = await self.get_user(target_user_id)
+        if target.role == UserRole.SUPERADMIN:
+            raise InvalidOperation("Нельзя заблокировать superadmin", key="err_superadmin_block")
+        if actor.role == UserRole.MODERATOR and target.role == UserRole.MODERATOR:
+            raise AccessDenied("Модератор не может заблокировать другого модератора", key="err_moderator_blocks_moderator")
+        return target
+
+    async def _revoke_access_of(self, actor_user_id: int, target_user_id: int, revoke_active_keys: bool) -> BlockUserResult:
+        """Revoke every key and proxy access of a user who is blocked by now, and record how it went."""
+        revoked_key_ids: list[int] = []
+        revoked_proxy_ids: list[int] = []
+        errors: list[KeyOperationError] = []
+        proxy_wired = self._proxy_accesses is not None and bool(self._proxy_revokers)
+        if revoke_active_keys:
+            if self._vpn_keys is None or not self._key_revokers:
+                errors.append(KeyOperationError(0, VpnKeyType.XRAY, "Сервисы отзыва ключей не подключены"))
+            else:
+                await self._revoke_all_access_keys(actor_user_id, target_user_id, revoked_key_ids, errors)
+            if proxy_wired:
+                await self._revoke_all_proxy_accesses(actor_user_id, target_user_id, revoked_proxy_ids, errors)
+
+        # Report VPN and proxy completeness independently, keyed off the error's
+        # backend family, so a proxy-only failure does not flag VPN as incomplete
+        # and vice versa. Proxy revocation counts as complete only when it was
+        # actually wired/attempted — otherwise residual proxy access may remain.
+        proxy_error_types = {ProxyAccessType.SOCKS5, ProxyAccessType.MTPROTO}
+        proxy_errors = [item for item in errors if item.key_type in proxy_error_types]
+        vpn_errors = [item for item in errors if item.key_type not in proxy_error_types]
+        proxy_attempted = revoke_active_keys and proxy_wired
+
+        await self._write_audit_best_effort(
+            actor_user_id=actor_user_id,
+            action="user_blocked_with_revoke_errors" if errors else "user_blocked",
+            entity_type=AuditEntityType.USER,
+            entity_id=target_user_id,
+            details={
+                "revoke_active_keys": revoke_active_keys,
+                "revoked_key_ids": revoked_key_ids,
+                "revoked_proxy_ids": revoked_proxy_ids,
+                "error_count": len(errors),
+                "errors": [{"key_id": item.key_id, "key_type": item.key_type.value, "error": item.error} for item in errors],
+                "bot_access_blocked": True,
+                "vpn_revoke_complete": not vpn_errors,
+                "proxy_revoke_complete": proxy_attempted and not proxy_errors,
+            },
+        )
+        user = await self.get_user(target_user_id)
+        return BlockUserResult(
+            user=user,
+            revoked_key_ids=tuple(revoked_key_ids),
+            errors=tuple(errors),
+            revoked_proxy_ids=tuple(revoked_proxy_ids),
+        )
 
     async def _revoke_all_access_keys(
         self,
@@ -471,6 +487,7 @@ class UserService:
             previous_revoke_error_count=previous_revoke_error_count,
             last_block_error_at=last_block_error_at,
             reasons=tuple(reasons),
+            can_finish_block=previous_revoke_error_count > 0 or active_or_problem_key_count > inactive_static_mtproto_count,
         )
 
     async def count_users(self, actor_user_id: int) -> int:
@@ -514,6 +531,8 @@ class UserService:
             error_count = self._positive_int(details_dict.get("error_count"))
             if action in BLOCK_REVOKE_ERROR_ACTIONS or error_count > 0:
                 return max(error_count, 1), str(item.get("created_at") or "") or None
+            if "error_count" in details_dict:
+                break  # a block, or the rest of one, that went through since: the older errors are over
         return 0, None
 
     def _positive_int(self, value: object) -> int:
