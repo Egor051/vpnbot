@@ -1061,7 +1061,8 @@ waits for the first words of SSH (`SSH-2.0-`), and an SSH server speaks first.
 
 The main server looks first. When it gets there, the new relay is connected at once. When it does not, the bot
 asks the other relays with agent 23 or later (`tcp-probe`): six at most, the ones abroad first, and always those
-in Russia. The button on a relay's page asks them all at once. The screen shows what each server says, and what it
+in Russia. The button on a relay's page asks them all at once. A name with several A records is looked at on all of
+them, up to four: one that answers is enough. The screen shows what each server says, and what it
 means:
 
 | Who gets there | What it means | What next |
@@ -1081,8 +1082,11 @@ so the bot says «it looks». How the own servers are comes from what is known a
 monitor](#health-monitor), what the relays in Russia report of their upstreams, and the [check from
 Russia](failover.md#the-screen) for the main server.
 
+«Проверка из РФ» counts for 35 minutes, the reports of the upstreams as long as the failover trusts them.
+
 The jump line opens the new address for one step (the host key, then `hello`) and is closed after it, whatever
-the outcome.
+the outcome. The bot remembers which relay abroad it got through and begins with that one. One call tries two of
+them; when neither gets there, the next call begins with those not tried yet.
 
 **The errors of SSH.** When the bot did not get into a relay it says what happened: no answer, an open port with
 SSH silent, a refusal, no route, a name that does not resolve, the bot's key not taken, the relay in between not

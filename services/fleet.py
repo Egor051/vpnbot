@@ -500,6 +500,9 @@ class FleetService:
 
     async def _relay(self, run: FleetRun, server: Server) -> None:
         if server.state == WAIT:
+            if await self._newer(run.target):
+                await self._failed(server, "release")
+                return
             # Tried again: what passed before its first update is still owed.
             server.passed = server.passed or await self._traffic(server.id)
             await self._begin(server)
@@ -535,6 +538,14 @@ class FleetService:
                 raise asyncio.CancelledError
         server.detail = ""
         await self._failed(server, "traffic")
+
+    async def _newer(self, target: str) -> bool:
+        """A run takes hours, and a relay takes the newest tag there is when its turn comes: only
+        *target* was confirmed. GitHub that does not answer stops nothing: the relay asks it itself."""
+        try:
+            return (await self.latest(fresh=True)).tag != target
+        except FleetError:
+            return False
 
     async def _traffic(self, relay_id: int) -> bool | None:
         try:

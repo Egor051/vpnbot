@@ -5305,6 +5305,7 @@ STRINGS: dict[str, str] = {
     "fleet_fail_relay": "❌ <b>{name}</b> was not updated.",
     "fleet_fail_traffic": "❌ <b>{name}</b> was updated, but no traffic passes through it, and it did before. «↩️ Roll the version back» on the relay's page takes the update back.",
     "fleet_fail_busy": "❌ <b>{name}</b> is busy with something else, so the update did not start. Nothing changed on the server.",
+    "fleet_fail_release": "⏸ <b>{name}</b> and the servers after it are untouched: a new release came out during the run, and you confirmed {tag}. Press «✖️ Finish» and start the update again: the plan shows the new version.",
     "fleet_fail_gone": "❌ <b>{name}</b>: the update did not start, the bot could not reach the server. Nothing changed on it. Look at its page: «🛰 Relays».",
     "fleet_fail_main": "❌ <b>{name}</b> was not updated. The reason and the buttons are in the wizard's own message below. If you update it from there, this run finishes by itself.",
     "fleet_notice_title": "🆕 <b>Release {tag} is out</b>",

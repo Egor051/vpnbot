@@ -141,6 +141,8 @@ def _step(run: FleetRun, server: Server) -> Step:
 
 
 def _failure(server: Server) -> str:
+    if server.why == "release":
+        return t("fleet_fail_release", name=_name(server), tag=h(server.then))
     text = t({"traffic": "fleet_fail_traffic", "busy": "fleet_fail_busy", "gone": "fleet_fail_gone"}.get(server.why, "fleet_fail_main" if server.main else "fleet_fail_relay"),
              name=_name(server))
     return text + (f"\n\n{server.detail}" if server.detail else "")
@@ -159,7 +161,7 @@ def _warnings(run: FleetRun) -> str:
 def _footer(run: FleetRun) -> str:
     server = run.current
     if run.state == STOPPED and server is not None:
-        return f"{_failure(server)}\n\n{t('fleet_run_choose')}"
+        return _failure(server) if server.why == "release" else f"{_failure(server)}\n\n{t('fleet_run_choose')}"
     if run.state == PAUSED:
         return t("fleet_run_paused", count=run.left)
     if run.state == ENDED:
@@ -190,6 +192,8 @@ def run_keyboard(run: FleetRun) -> InlineKeyboardMarkup:
         if server is not None and server.main and server.wizard_run is not None:
             rows.append(_row(t("btn_wizard_log"), f"wiz:log:{server.wizard_run}"))
         return InlineKeyboardMarkup(inline_keyboard=rows)
+    if run.state == STOPPED and server is not None and server.why == "release":
+        return InlineKeyboardMarkup(inline_keyboard=[_row(t("btn_fleet_end"), f"flt:end:{run.id}")])
     if run.state == STOPPED:
         rows = [_row(t("btn_fleet_retry"), f"flt:rty:{run.id}")]
         if run.left:

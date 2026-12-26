@@ -981,6 +981,57 @@ async def test_an_external_relay_that_lets_nothing_pass_gives_way_to_the_next(wo
     assert world.client.requests() == [(RU_IP, "status", HUB2_IP)]
 
 
+async def test_a_relay_only_the_third_external_one_reaches_is_not_lost(world: World) -> None:
+    """Two external relays are tried in one call: the next one begins with those not tried yet,
+    and the one that reached it stays the first to go to."""
+    await world.second()
+    third = await world._relay("he3", "203.0.113.63", host_key=HUB_KEY)
+    await world.repo.set_location(third.id, "external", now=NOW, updated_by=None)
+    await world.mode(True)
+    await world.service.sync_jumps()
+
+    def closed() -> list[ServiceError]:
+        return [RelaySshError("no route", key="relay_ssh_jump_connect"), RelaySshError("no route", key="relay_ssh_jump_connect"),
+                RelaySshError("direct", key="relay_ssh_failed")]
+
+    world.client.calls.clear()
+    world.client.errors = closed()
+    with pytest.raises(RelaySshError):
+        await world.service.agent_status(ADMIN, world.ru1.id)
+    assert world.client.requests() == [(RU_IP, "status", HUB_IP), (RU_IP, "status", HUB2_IP), (RU_IP, "status", None)]
+    for _ in range(2):
+        world.client.calls.clear()
+        assert (await world.service.agent_status(ADMIN, world.ru1.id)).ok
+        assert world.client.requests() == [(RU_IP, "status", "203.0.113.63")]
+    # The others keep the admin's order.
+    world.client.calls.clear()
+    await world.service.agent_status(ADMIN, world.ru2.id)
+    assert world.client.requests() == [(RU2_IP, "status", HUB_IP)]
+    # It is gone as well: round again, from the first.
+    world.client.errors = [RelaySshError("no route", key="relay_ssh_jump_connect")]
+    world.client.calls.clear()
+    assert (await world.service.agent_status(ADMIN, world.ru1.id)).ok
+    assert world.client.requests() == [(RU_IP, "status", "203.0.113.63"), (RU_IP, "status", HUB_IP)]
+
+
+async def test_a_relay_paired_through_the_third_external_one_is_called_through_it(world: World) -> None:
+    await world.second()
+    third = await world._relay("he3", "203.0.113.63", host_key=HUB_KEY)
+    await world.repo.set_location(third.id, "external", now=NOW, updated_by=None)
+    issued = await world.service.issue_new(ADMIN, name="ru3", host="ru3.example.net", target_host="vpn.example.com")
+    world.client.answer("hello", AgentReply(0, {
+        "ok": True, "protocol": 1, "agent": "1", "target_host": "vpn.example.com", "tcp": [443], "udp": [443],
+        "egress": {"src": "203.0.113.70", "dev": "eth0"},
+    }, learned_host_key=RELAY_KEY))
+    world.client.answer("status", AgentReply(0, {"ok": True, "check": {"rc": 0, "lines": ["ok: TCP connect"]}}))
+    probe = await world.service.probe_host_key(ADMIN, issued.pairing.id, "203.0.113.70", through=third.id)
+    outcome = await world.service.complete(ADMIN, issued.pairing.id, confirmed=probe.tag)
+    assert outcome.relay.via_hub
+    world.client.calls.clear()
+    await world.service.agent_status(ADMIN, outcome.relay.id)
+    assert world.client.requests() == [("203.0.113.70", "status", "203.0.113.63")]
+
+
 async def test_with_every_external_relay_dead_main_tries_itself(world: World) -> None:
     await world.second()
     await world.mode(True)

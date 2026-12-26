@@ -35,7 +35,7 @@ from models.dto import Relay
 from services.errors import ServiceError
 from services.fallback_auto import REPORT_SECONDS, relay_cut
 from services.relay_failover import MAIN, failover_report, failover_state, upstream_id
-from services.relay_failover_monitor import RuReport
+from services.relay_failover_monitor import CHECK_SECONDS, RuReport
 from services.relay_health import LEVEL_OK, ProbeResult
 from services.relays import DEFAULT_SSH_PORT, RelayService, resolve_ipv4, routable
 from services.users import UserService
@@ -47,6 +47,10 @@ logger = logging.getLogger(__name__)
 MAIN_ID = 0
 # How many relays are asked, how many at once: each question is an ssh session of this host.
 MAX_ASKED = 6
+# The addresses of one name that are looked at: what an agent takes in one `tcp-probe`.
+MAX_ADDRESSES = 4
+# «Проверка из РФ» is made every CHECK_SECONDS; one older than that is no evidence of now.
+RU_REPORT_SECONDS = CHECK_SECONDS + 300
 ASK_AT_ONCE = 3
 
 # What a server said of the address…
@@ -79,6 +83,8 @@ class Look:
     # Whether Russia reaches it, by the last word of the relays there (None: nobody looked).
     from_ru: bool | None = None
     state: str = UNKNOWN
+    # The address of the name it says it of.
+    ip: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +113,11 @@ def answer_of(found: TcpAnswer) -> str:
     if found.open:
         return {tcp.TIMEOUT: MUTE, tcp.RESET: CUT}.get(found.error, OTHER_PROGRAM)
     return {tcp.TIMEOUT: TIMEOUT, tcp.REFUSED: REFUSED, tcp.NO_ROUTE: NO_ROUTE, tcp.RESET: CUT}.get(found.error, FAILED)
+
+
+def best(answers: Sequence[tuple[str, int]]) -> int:
+    """Which of a name's addresses to go by: the one where SSH answers, then one that says anything."""
+    return min(range(len(answers)), key=lambda i: 0 if answers[i][0] == OK else 2 if answers[i][0] in (TIMEOUT, *UNSAID) else 1)
 
 
 def answer_of_agent(row: object) -> tuple[str, int]:
@@ -166,7 +177,7 @@ def seen_from_russia(server: Relay | None, relays: Sequence[Relay], report: RuRe
         alive = state.alive(name)
         if alive is not None:
             seen.append(alive)
-    if server is None and report is not None:
+    if server is None and report is not None and 0 <= now - report.at <= RU_REPORT_SECONDS:
         seen += [check.ok for check in report.checks if check.key == "direct"]
     return any(seen) if seen else None
 
@@ -215,19 +226,22 @@ class RelayAccess:
         found = await self._resolve(host)
         if not found:
             return AccessReport(host, port, DNS)
-        ip = found[0]
-        main = await self._probe(ip, port)
+        addresses = found[:MAX_ADDRESSES]
+        seen = [(answer_of(one), one.ms) for one in await asyncio.gather(*(self._probe(ip, port) for ip in addresses))]
         relays = [r for r in await self.relays.managed_relays() if r.id != relay_id]
-        looks = [Look(MAIN_ID, "main", answer_of(main), main.ms, from_ru=seen_from_russia(None, relays, self.ru_report(), now=self._clock()))]
-        if (everybody or looks[0].answer != OK) and routable(ip):
+        looks = [Look(MAIN_ID, "main", *seen[best(seen)], ip=addresses[best(seen)],
+                      from_ru=seen_from_russia(None, relays, self.ru_report(), now=self._clock()))]
+        if (everybody or looks[0].answer != OK) and (public := [ip for ip in addresses if routable(ip)]):
             on_stage("relays")
-            looks += await self._ask_all(relays, relay_id, f"{ip}:{port}")
+            looks += await self._ask_all(relays, relay_id, public, port)
         kind, hop = verdict(looks)
-        country = self._country(ip)
+        ip = next((look.ip for look in looks if look.answer == OK and look.ip), looks[0].ip)
+        # The base of the addresses is read anew when it has changed: seconds of work.
+        country = await asyncio.to_thread(self._country, ip)
         return AccessReport(host, port, kind, ip, tuple(looks), hop, None if country is None else country.upper() == "RU",
-                            await self._other_port(looks, ip, port) if kind == WRONG_PORT else 0)
+                            await self._other_port(looks, port) if kind == WRONG_PORT else 0)
 
-    async def _ask_all(self, relays: Sequence[Relay], relay_id: int | None, target: str) -> list[Look]:
+    async def _ask_all(self, relays: Sequence[Relay], relay_id: int | None, addresses: Sequence[str], port: int) -> list[Look]:
         """Abroad first, in the order the bot goes through them, then those in Russia: each side
         gets its half of :data:`MAX_ASKED` while the other one needs its own."""
         hops = [r for r in await self.relays.jump_hosts() if r.id != relay_id]
@@ -241,12 +255,12 @@ class RelayAccess:
 
         async def ask(relay: Relay) -> Look:
             async with gate:
-                answers = await self._ask(relay.id, [target])
-            answer, ms = answers[0]
+                answers = await self._ask(relay.id, [f"{ip}:{port}" for ip in addresses])
+            answer, ms = answers[best(answers)]
             return Look(
                 relay.id, relay.name, answer, ms, abroad=True if relay.external else False if relay.internal else None, hop=relay.id in ids,
                 from_ru=None if relay.internal else seen_from_russia(relay, relays, None, now=self._clock()),
-                state=state_of(self.health.last_probe(relay.id)),
+                state=state_of(self.health.last_probe(relay.id)), ip=addresses[best(answers)],
             )
 
         return list(await asyncio.gather(*(ask(relay) for relay in chosen)))
@@ -262,11 +276,11 @@ class RelayAccess:
             return [(BUSY, 0)] * len(targets)
         return [answer_of_agent(found.get(target)) for target in targets]
 
-    async def _other_port(self, looks: Sequence[Look], ip: str, port: int) -> int:
+    async def _other_port(self, looks: Sequence[Look], port: int) -> int:
         """The port SSH answers on instead of the one that refuses: 22 and the own servers' one
         are tried, from a server that saw the refusal."""
         ports = [other for other in dict.fromkeys((DEFAULT_SSH_PORT, self.ssh_port)) if other != port]
-        asked = next(look.server for look in looks if look.answer in (REFUSED, OTHER_PROGRAM))
+        asked, ip = next((look.server, look.ip) for look in looks if look.answer in (REFUSED, OTHER_PROGRAM))
         if asked == MAIN_ID:
             answers = [answer_of(await self._probe(ip, other)) for other in ports]
         else:
