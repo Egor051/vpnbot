@@ -117,10 +117,12 @@ def links_since(chat: int, after: int) -> list[str]:
 
 # --------------------------------------------------------------------------- #
 def _anchor(user: int) -> int:
-    """A fresh message of the bot to press a button on (the answer to /start)."""
+    """The answer to /start, a message to press a button on: the one with the main menu, not the last
+    one. The bot writes by itself too (after a restore the wizard's «🌐 Смена IP» starts within
+    seconds), and a run goes on editing its message over whatever a press showed there."""
     mark = last_id(user)
     say(user, "/start", "/start")
-    return int(wait_for("a message to press on", lambda: last_id(user) > mark and last_id(user), 60))
+    return int(wait_for("the main menu", lambda: find_button(user, "keys:list", mark), 60)[0])
 
 
 def _issue_one(user: int, kind: str, link_prefix: str) -> tuple[int, str]:
@@ -177,10 +179,7 @@ def links(user: int, ids: list[int]) -> dict[int, str]:
 
 def backup(user: int, out_file: str) -> None:
     before = len(call("documents"))
-    say(user, "/start", "/start")
-    time.sleep(3)
-    mid = last_id(user)
-    press(user, mid, "bkp:download")
+    press(user, _anchor(user), "bkp:download")
 
     def sent() -> Any:
         docs = call("documents")[before:]
@@ -200,9 +199,7 @@ def backup(user: int, out_file: str) -> None:
 def restore(user: int, path: str, key: str) -> None:
     with open(path, "rb") as fh:
         data = fh.read()
-    say(user, "/start", "/start")
-    time.sleep(3)
-    press(user, last_id(user), "bkp:restore")
+    press(user, _anchor(user), "bkp:restore")
     wait_for("the upload prompt", lambda: any("vpnbot_full_" in str(m.get("text", "")) for _, m in messages(user)), 60)
     file_id = call("upload?name=vpnbot_full_e2e.tar.gz.enc", raw=data)["file_id"]
     mark = last_id(user)
