@@ -436,35 +436,59 @@ def host_leaves_via(ctx: Any) -> str:
     return m.group(1) if m else ""
 
 
+def warp_conf() -> str:
+    conf: str = selfcheck.app_env().get("WARP_CONFIG_PATH", "").strip() or selfcheck.WARP_CONF
+    return conf
+
+
+def warp_owner(ctx: Any) -> str:
+    return "systemd" if unit_facts(ctx, WARP_ROUTES).get("LoadState") == "loaded" else "bot"
+
+
+def free_the_host(ctx: Any) -> str:
+    """"" while the server's own traffic goes past the tunnel. Else the tunnel is stopped, and the
+    text says what came of it: SSH and every backend's replies are in there."""
+    iface = warp_iface()
+    if host_leaves_via(ctx) != iface:
+        return ""
+    if warp_owner(ctx) == "systemd":
+        systemctl(ctx, "stop", WARP_ROUTES, f"awg-quick@{iface}.service", timeout=120)
+    else:
+        asked(ctx, "warp_off")
+    if host_leaves_via(ctx) == iface:   # the bot is silent, or its manager holds no tunnel
+        ctx.run(["awg-quick", "down", str(hp(warp_conf()))], timeout=60)
+    if host_leaves_via(ctx) == iface:
+        held: str = phrase("repair_warp_host_held", "WARP took the server's own traffic and could not be stopped: switch it off in «📡 WARP tunnel»")
+        return held
+    freed: str = phrase("repair_warp_host", "WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off")
+    return freed
+
+
 def warp_wanted(ctx: Any) -> None:
     if selfcheck.warp_settings_enabled(selfcheck.app_env()) is False:
         raise Refused(phrase("repair_warp_off", "WARP is switched off in the bot: it is switched on in «📡 WARP tunnel», not here"))
-    if not selfcheck.warp_deployed(ctx):
+    if not selfcheck.warp_deployed(ctx, warp_conf()):
         raise Refused(phrase("repair_warp_absent", "WARP is not set up on this server"))
 
 
 def plan_warp_routes(ctx: Any) -> dict[str, Any]:
     warp_wanted(ctx)
-    owner = "systemd" if unit_facts(ctx, WARP_ROUTES).get("LoadState") == "loaded" else "bot"
     return plan_of([
         phrase("repair_warp_routes", "The tunnel, its rules and its address translation are set up again"),
         phrase("repair_warp_break", "What goes through WARP breaks for a few seconds. The server's own traffic and SSH do not go through it"),
-    ], owner=owner)
+    ], owner=warp_owner(ctx))
 
 
 def do_warp_routes(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
     if plan["owner"] == "bot":
-        return asked(ctx, "warp_restart")
-    iface = warp_iface()
-    tunnel = f"awg-quick@{iface}.service"
+        why = asked(ctx, "warp_restart")
+        return free_the_host(ctx) or why
+    tunnel = f"awg-quick@{warp_iface()}.service"
     for unit in (*selfcheck.WARP_UNITS, tunnel):
         systemctl(ctx, "reset-failed", unit)
     # Its Requires= brings the tunnel up, its ExecStart takes the host's own traffic out of it.
     why = start_unit(ctx, WARP_ROUTES, "restart")
-    if host_leaves_via(ctx) == iface:
-        systemctl(ctx, "stop", WARP_ROUTES, tunnel, timeout=120)
-        broken: str = phrase("repair_warp_host", "WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off")
-        return broken
+    why = free_the_host(ctx) or why
     if why:
         return why
     split = "vpn-bot-warp-split.service"
@@ -651,9 +675,8 @@ def helpers_left(ctx: Any) -> str:
 
 
 def warp_left(ctx: Any) -> str:
-    """The check itself says it (its red items); here only the state it exists for."""
-    left: str = phrase("repair_warp_host", "WARP took the server's own traffic, so it was stopped again: the server stays reachable, WARP is off") if host_leaves_via(ctx) == warp_iface() else ""
-    return left
+    """The check itself says it (its red items); here only the state it exists for, never left standing."""
+    return free_the_host(ctx)
 
 
 def nothing_left(ctx: Any) -> str:

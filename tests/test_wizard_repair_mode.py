@@ -13,6 +13,7 @@ import stat
 import tarfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ case "$*" in
   "start --no-block "*) : ;;
   "start "*|"restart "*) up "$last" ;;
   "is-enabled "*) cat "$SD/enabled-$2" 2>/dev/null || { echo disabled; exit 1; } ;;
+  "stop warp-routes.service "*) [ -f "$SD/held" ] || rm -f "$SD/egress" ;;
   "list-units"*|"is-active "*|"stop "*) : ;;
   *) echo "unexpected: $*"; exit 1 ;;
 esac
@@ -90,6 +92,9 @@ class RepairHost(Host):
 
     def last(self, run: int = 5) -> str:
         return next((str(e.get("text")) for e in reversed(self.events(run)) if e["event"] == "result"), "")
+
+    def said(self, run: int = 5) -> str:
+        return "\n".join(str(e.get("text")) for e in self.events(run) if e["event"] == "result")
 
     def outcome(self, run: int = 5) -> str:
         return next(str(e.get("outcome")) for e in reversed(self.events(run)) if e["event"] == "finished")
@@ -303,13 +308,17 @@ def test_a_firewall_that_did_not_take_everything_is_a_failure(host: RepairHost) 
 # --------------------------------------------------------------------------- #
 # WARP
 # --------------------------------------------------------------------------- #
-def answer(host: RepairHost, reply: dict[str, Any], run: int = 5) -> threading.Thread:
-    """The bot: answers the helper's first ask."""
+def answer(host: RepairHost, reply: dict[str, Any], run: int = 5, asks: int = 1,
+           doing: Callable[[str], None] = lambda what: None) -> threading.Thread:
+    """The bot: answers the helper's first *asks* asks, *doing* what each asks for."""
     def work() -> None:
         deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            ask = next((e for e in host.events(run) if e["event"] == "ask"), None)
-            if ask is not None:
+        done = 0
+        while time.monotonic() < deadline and done < asks:
+            found = [e for e in host.events(run) if e["event"] == "ask"]
+            if len(found) > done:
+                ask = found[done]
+                doing(str(ask["what"]))
                 directory = host.file("/run/vpn-bot/wizard")
                 directory.mkdir(parents=True, exist_ok=True)
                 directory.chmod(0o700)
@@ -318,7 +327,7 @@ def answer(host: RepairHost, reply: dict[str, Any], run: int = 5) -> threading.T
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump({**reply, "run": run, "nonce": ask["nonce"], "what": ask["what"]}, fh)
                 path.with_suffix(".tmp").rename(path)
-                return
+                done += 1
             time.sleep(0.02)
 
     thread = threading.Thread(target=work, daemon=True)
@@ -344,6 +353,48 @@ def test_a_tunnel_that_takes_the_hosts_own_traffic_is_stopped_again(host: Repair
     assert host.repair("warp_routes").returncode != 0
     assert host.changed_units()[-1] == "systemctl stop warp-routes.service awg-quick@out-warp.service"
     assert any("the server stays reachable" in str(e.get("text")) for e in host.events(5) if e["event"] == "result")
+
+
+def test_a_tunnel_that_cannot_be_stopped_is_not_called_stopped(host: RepairHost) -> None:
+    host.warp()
+    host.fail("warp-routes.service")
+    host.say("egress", "out-warp")
+    host.say("held", "")
+    host.stub("awg-quick", ":\n")
+    assert host.repair("warp_routes").returncode != 0
+    assert "could not be stopped" in host.said() and "the server stays reachable" not in host.said()
+
+
+@pytest.mark.parametrize("obeys", [pytest.param(True, id="the_bot_stops_it"), pytest.param(False, id="the_helper_stops_it")])
+def test_the_bots_own_tunnel_does_not_keep_the_hosts_traffic(host: RepairHost, obeys: bool) -> None:
+    """The same guard for a tunnel without warp-routes.service."""
+    host.warp()
+    host.say("load-warp-routes.service", "not-found")
+    host.stub("awg-quick", '[ "$1" = down ] && rm -f "$SD/egress"\n')
+
+    def bot(what: str) -> None:
+        if what == "warp_restart":
+            host.say("egress", "out-warp")
+        elif obeys:
+            (host.sd / "egress").unlink()
+
+    assert host.start(5, "plan", "warp_routes").returncode == 0, host.last()
+    thread = answer(host, {"ok": True}, asks=2, doing=bot)
+    assert host.start(5, "execute", "warp_routes").returncode != 0
+    thread.join(timeout=20)
+    assert [e["what"] for e in host.events(5) if e["event"] == "ask"] == ["warp_restart", "warp_off"]
+    assert len(host.calls_of("awg-quick")) == (0 if obeys else 1) and not (host.sd / "egress").exists()
+    assert "the server stays reachable" in host.said()
+
+
+def test_a_configuration_at_a_path_of_its_own_is_warp_too(host: RepairHost) -> None:
+    host.warp()
+    host.file("/etc/amnezia/out-warp.conf").rename(host.file("/etc/amnezia/mine.conf"))
+    host.say("load-warp-routes.service", "not-found")
+    assert host.start(5, "plan", "warp_routes").returncode != 0 and "not set up" in host.last()
+    with (host.app / ".env").open("a", encoding="utf-8") as fh:
+        fh.write("\nWARP_CONFIG_PATH=/etc/amnezia/mine.conf\n")
+    assert host.start(6, "plan", "warp_routes").returncode == 0, host.last(6)
 
 
 def test_warp_switched_off_in_the_bot_stays_off(host: RepairHost) -> None:

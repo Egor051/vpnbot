@@ -1299,29 +1299,6 @@ def read_env_file(path: Path) -> bytes:
     return data
 
 
-def env_file_values(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of a .env (quotes, `export`, inline comments; last one wins). A file
-    that cannot be read, or is larger than any .env, has none."""
-    values: dict[str, str] = {}
-    try:
-        text = read_env_file(path).decode("utf-8", errors="replace")
-    except (OSError, WizardError):
-        return values
-    for line in text.splitlines():
-        m = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$", line)
-        if not m:
-            continue
-        value = m.group(2).strip()
-        if value[:1] in ("'", '"'):
-            q = value[0]
-            end = value.find(q, 1)
-            value = value[1:end] if end > 0 else value[1:]
-        else:
-            value = re.sub(r"\s+#.*$", "", value).strip()
-        values[m.group(1)] = value
-    return values
-
-
 _ENV_ENTRY_RE = re.compile(r"(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)\Z", re.DOTALL)
 
 
@@ -1352,6 +1329,38 @@ def env_blocks(lines: Sequence[str]) -> list[tuple[str, int, int]]:
             i += 1
         out.append((m.group(2), first, i))
     return out
+
+
+# What python-dotenv decodes inside quotes: more in double ones than in single ones.
+_ENV_ESCAPES = {'"': re.compile(r"""\\[\\'"abfnrtv]"""), "'": re.compile(r"""\\[\\']""")}
+_ENV_ESCAPED = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def env_file_values(path: Path) -> dict[str, str]:
+    """KEY=VALUE of a .env as python-dotenv reads them (quotes, over several lines too, `export`,
+    inline comments; the last one wins). A file that cannot be read, or is larger than any .env,
+    has none."""
+    values: dict[str, str] = {}
+    try:
+        text = read_env_file(path).decode("utf-8", errors="replace")
+    except (OSError, WizardError):
+        return values
+    lines = re.findall(r"[^\n]*\n|[^\n]+\Z", text)
+    for key, first, end in env_blocks(lines):
+        m = _ENV_ENTRY_RE.match("".join(lines[first:end]))
+        if m is None or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            continue
+        value = m.group(3).strip()
+        quoted = _ENV_QUOTED_RE.match(m.group(3))
+        if quoted:
+            text_in = quoted.group().strip()
+            value = _ENV_ESCAPES[text_in[0]].sub(lambda e: _ENV_ESCAPED.get(e.group()[1], e.group()[1]), text_in[1:-1])
+        elif value[:1] in ("'", '"'):
+            value = value[1:]
+        else:
+            value = re.sub(r"\s+#.*$", "", value).strip()
+        values[key] = value
+    return values
 
 
 def edit_env(text: str, changes: Mapping[str, str | None]) -> str:

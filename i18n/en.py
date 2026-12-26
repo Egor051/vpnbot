@@ -1107,6 +1107,7 @@ STRINGS: dict[str, str] = {
     "repair_end_failed": "The repair did not work. The cause is above and in the log («📄 Log»), the present state is in the report below. The button can be pressed again.",
     "repair_report_left": "<b>Left in the report:</b> 🔴 {red} · 🟡 {yellow}",
     "repair_report_clean": "<b>The report has no findings left.</b>",
+    "repair_report_part": "<b>The first report of the self-check is gone.</b> What else it had cannot be seen from here: run «🩺 Self-check» again.",
     "deploy_warn_flaky_tests": "FLAKY TESTS: failed in Phase 1 and passed when only they were run again — the deploy went on, the tests need fixing",
     "deploy_warn_upstream_preexisting": "upstream unreachable before and after the deploy (not caused by it: main does not answer from this relay)",
     "deploy_warn_conntrack_missing": "The <code>conntrack</code> package could not be installed on the relay: after a switch to another upstream clients reconnect after their own timeouts, not at once. The next relay update tries again",

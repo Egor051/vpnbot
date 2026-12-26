@@ -78,6 +78,8 @@ MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 # «🔧 Починить» after «🔧 Починить» under one report: how many are followed back.
 MAX_REPAIR_CHAIN = 30
+# The status file of a report is tens of kilobytes; a larger one is not read for the chain.
+MAX_REPORT_BYTES = 1024 * 1024
 _ALIVE = frozenset({"active", "activating", "deactivating", "reloading", "refreshing"})
 _RESULT_RE = re.compile(r"Failed with result '([a-z-]{1,32})'")
 
@@ -274,6 +276,8 @@ class StatusSnapshot:
     # report with the items this run checked again. Any other run: its own items.
     origin: int = 0
     report: list[Item] = field(default_factory=list)
+    # False: the chain of repairs does not reach the self-check any more, `report` is a part of it.
+    report_whole: bool = True
 
     @property
     def finished(self) -> bool:
@@ -302,6 +306,21 @@ def _count(value: object) -> int:
     if isinstance(value, str) and value.isdigit() and len(value) <= 9:
         return int(value)
     return 0
+
+
+def _report_of(path: Path) -> tuple[list[Item], int] | None:
+    """(the items, the run it was started from) of an earlier report; None when it is gone or is
+    larger than any report. In a thread: reading and parsing both."""
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(MAX_REPORT_BYTES + 1)
+    except OSError:
+        return None
+    if len(data) > MAX_REPORT_BYTES:
+        logger.warning("%s is larger than %d bytes: not read as a report", path.name, MAX_REPORT_BYTES)
+        return None
+    snap = parse_status(data.decode("utf-8", errors="replace"))
+    return snap.items, snap.origin
 
 
 def parse_status(text: str) -> StatusSnapshot:
@@ -537,28 +556,27 @@ class WizardService:
             logger.warning("wizard run %d: status file unreadable: %s", run_id, exc)
             return StatusSnapshot()
         snap = parse_status(text)
-        snap.report = await self._merged(run_id, snap)
+        snap.report, snap.report_whole = await self._merged(run_id, snap)
         if snap.deploy_failure is not None and snap.deploy_failure.stops:
             snap.kept = kept_from(await self.store.get_meta(KEPT_KEY))
         return snap
 
-    async def _merged(self, run_id: int, snap: StatusSnapshot) -> list[Item]:
+    async def _merged(self, run_id: int, snap: StatusSnapshot) -> tuple[list[Item], bool]:
         """The items of *snap*; for a repair, the report it was started from with these in their
-        places. Repairs follow one another: each names an earlier run."""
+        places. Repairs follow one another: each names an earlier run. False with it: the first
+        report was not reached (pruned, or too many repairs), so what it found besides is not here."""
         chain = [snap.items]
         at, origin = run_id, snap.origin
         while 0 < origin < at and len(chain) <= MAX_REPAIR_CHAIN:
-            try:
-                text = await asyncio.to_thread(self.status_path(origin).read_text, encoding="utf-8", errors="replace")
-            except OSError:
+            earlier = await asyncio.to_thread(_report_of, self.status_path(origin))
+            if earlier is None:
                 break
-            earlier = parse_status(text)
-            chain.append(earlier.items)
-            at, origin = origin, earlier.origin
+            chain.append(earlier[0])
+            at, origin = origin, earlier[1]
         report = chain.pop()
         while chain:
             report = replaced(report, chain.pop())
-        return report
+        return report, origin == 0
 
     async def unit_alive(self, run_id: int) -> bool | None:
         """Whether vpn-bot-wizard-<id>.service still runs; None when systemctl did not answer."""

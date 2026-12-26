@@ -7,7 +7,7 @@ mode — a plan first, one confirmation, then the item's own check — and its m
 again with that item replaced (services/wizard.py ``report``).
 
 Two parts of a repair are the bot's own managers' (the helper asks for them, nothing is written
-twice): ``warp_restart`` — a tunnel the bot runs itself — and ``warp_split``.
+twice): ``warp_restart``/``warp_off`` — a tunnel the bot runs itself — and ``warp_split``.
 
 Lines of .env the bot no longer reads go through the ``settings`` mode, as every change of .env.
 """
@@ -51,6 +51,8 @@ class _Users(Protocol):
 
 class _Warp(Protocol):
     async def restart(self) -> None: ...
+
+    async def disable(self) -> None: ...
 
 
 class _Split(Protocol):
@@ -98,6 +100,7 @@ class RepairService:
         self.split = split
         self.asks = AskResponder(MODE, wizard, answer_dir)
         self.asks.on("warp_restart", self._warp_restart)
+        self.asks.on("warp_off", self._warp_off)
         self.asks.on("warp_split", self._warp_split)
 
     def _wizard(self) -> WizardService:
@@ -156,6 +159,14 @@ class RepairService:
             return {"ok": False, "text": "WARP is not wired in this bot"}
         await self.warp.restart()
         logger.info("repair run %d: WARP restarted", run.id)
+        return {"ok": True}
+
+    async def _warp_off(self, run: WizardRun, ask: Ask) -> dict[str, Any]:
+        """The tunnel took the server's own traffic: off, and off after a restart too."""
+        if self.warp is None:
+            return {"ok": False, "text": "WARP is not wired in this bot"}
+        await self.warp.disable()
+        logger.warning("repair run %d: WARP switched off, it took the server's own traffic", run.id)
         return {"ok": True}
 
     async def _warp_split(self, run: WizardRun, ask: Ask) -> dict[str, Any]:
