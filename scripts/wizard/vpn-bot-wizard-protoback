@@ -10,8 +10,9 @@ leaves the name in `<proto>.pending` beside the archives. This mode puts that ar
             server, which packages, accounts and services return. Nothing changes
   apply     the files, but of .env only the protocol's own switch: the rest of the file has moved
             on since; the accounts with their old ids; the packages; the services as they were
-  verify    every service that ran before the removal runs again. Then the marker goes, and the
-            bot and the subscription endpoint restart to see the protocol
+  verify    every service that ran before the removal runs again. Then the marker goes, Hysteria2
+            gets the certificate of today (its own copy was not renewed meanwhile), and the bot and
+            the subscription endpoint restart to see the protocol
   rollback  what apply brought goes again: the protocol stays removed, the archive stays
 
 The keys and accesses of the users were revoked before the removal: they do not come back.
@@ -31,6 +32,7 @@ import stat
 import sys
 import tarfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -62,6 +64,11 @@ META = "vpn-bot-uninstall-meta"
 ENV_FILE = f"{lib.APP_DIR}/.env"
 # The switch of a protocol in .env (the manifest of vpn-bot-protocol-uninstall).
 SWITCHES = {"socks5": "SOCKS5_ENABLED", "mtproto": "MTPROTO_ENABLED", "hysteria2": "HYSTERIA2_ENABLED"}
+CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
+HY2_CERT, HY2_UNIT = "/etc/hysteria/cert.pem", "hysteria-server.service"
+# == scripts/vpn-bot-protocol-install apt_install
+POLICY_RC_D = "/usr/sbin/policy-rc.d"
+POLICY_RC_D_BODY = b"#!/bin/sh\n# vpn-bot-wizard-protoback: no service starts while a package is installed\nexit 101\n"
 MAX_META = 1 << 20
 MAX_MEMBERS = 20_000
 MAX_SHOWN = 12
@@ -220,7 +227,9 @@ def make_plan(ctx: Any) -> dict[str, Any]:
         raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup)) from None
     if not isinstance(told, dict) or told.get("protocol") != proto:
         raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
-    units = [row for row in rows(told, "units") if _UNIT_RE.fullmatch(row.get("unit", "")) and row.get("actions")]
+    # One that was off had nothing done to it, but its package may switch it on.
+    units = [row for row in rows(told, "units")
+             if _UNIT_RE.fullmatch(row.get("unit", "")) and (row.get("actions") or row.get("load") == "loaded")]
     accounts = []
     for line in notes.get("getent-passwd.txt", "").splitlines():
         parts = line.split(":")
@@ -235,7 +244,7 @@ def make_plan(ctx: Any) -> dict[str, Any]:
         "accounts": [name for name in accounts if not account(ctx, "passwd", name)],
         "packages": [row for row in packages if not package_there(ctx, row[0])],
         "units": [{"unit": row["unit"], "active": row.get("active") == "active", "enabled": row.get("file_state", "").startswith("enabled"),
-                   "masked": " mask " in f" {row['actions']} "} for row in units],
+                   "masked": " mask " in f" {row.get('actions', '')} "} for row in units],
         "key": key, "value": switch_then(env_then, key) if key else None,
     }
 
@@ -332,7 +341,35 @@ def put_accounts(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> Non
                 raise Refused(what)
 
 
+@contextlib.contextmanager
+def nothing_starts(ctx: Any, journal: dict[str, Any]) -> Iterator[None]:
+    """While a package is installed: which of its services run is what the backup says (put_units)."""
+    policy = hp(POLICY_RC_D)
+    if os.path.lexists(policy) or not policy.parent.is_dir():
+        yield
+        return
+    journal["policy"] = True
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    lib.write_private(policy, POLICY_RC_D_BODY, 0o755)
+    try:
+        yield
+    finally:
+        drop_policy()
+
+
+def drop_policy() -> None:
+    with contextlib.suppress(OSError):
+        if hp(POLICY_RC_D).read_bytes() == POLICY_RC_D_BODY:
+            hp(POLICY_RC_D).unlink()
+
+
 def put_packages(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    if plan["packages"]:
+        with nothing_starts(ctx, journal):
+            install_packages(ctx, plan, journal)
+
+
+def install_packages(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
     for name, version in plan["packages"]:
         if package_there(ctx, name):
             continue
@@ -358,8 +395,12 @@ def put_units(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
             journal.setdefault("enabled", []).append(unit)
             save(ctx, JOURNAL_ARTIFACT, journal)
             must(systemctl(ctx, "enable", "--", unit), what)
+        elif journal.get("packages") and not row["enabled"] and show(ctx, unit, "UnitFileState").startswith("enabled"):
+            must(systemctl(ctx, "disable", "--", unit), phrase("back_unit_off", "{unit} did not go off, as it was", unit=unit))
     for row in plan["units"]:
         unit = row["unit"]
+        if journal.get("packages") and not row["active"] and show(ctx, unit, "ActiveState") == "active":
+            must(systemctl(ctx, "stop", "--", unit), phrase("back_unit_off", "{unit} did not go off, as it was", unit=unit))
         if row["active"] and show(ctx, unit, "ActiveState") != "active":
             journal.setdefault("started", []).append(unit)
             save(ctx, JOURNAL_ARTIFACT, journal)
@@ -435,6 +476,23 @@ def step_apply(ctx: Any) -> int:
     return 0
 
 
+def certificate_of_today(ctx: Any, plan: dict[str, Any]) -> bool:
+    """Hysteria2 reads a copy of its own, and nobody renewed it while the protocol was away: the
+    certificate's helper leaves a removed reader out, so this comes after the marker. False: what it
+    serves now is no good to a client, whatever the reason."""
+    if plan["proto"] != "hysteria2" or not hp(HY2_CERT).is_file():
+        return True
+    # It lays the bot's own certificate out where it differs, and restarts the service then.
+    ctx.run(["vpn-bot-cert" if lib.SELFTEST else CERT_HELPER, "deploy", "--json"], timeout=600)
+    rc, _ = ctx.run(["openssl", "x509", "-noout", "-checkend", "0", "-in", str(hp(HY2_CERT))], timeout=30)
+    valid = int(rc) == 0
+    if any(row["unit"] == HY2_UNIT and row["active"] for row in plan["units"]):
+        return valid and show(ctx, HY2_UNIT, "ActiveState") == "active"
+    if show(ctx, HY2_UNIT, "ActiveState") == "active":
+        systemctl(ctx, "stop", "--", HY2_UNIT)   # it was off, and its restart has started it
+    return valid
+
+
 def step_verify(ctx: Any) -> int:
     plan = planned(ctx)
     states: dict[str, str] = {**dict.fromkeys(STEPS, "ok"), "back_check": "run"}
@@ -450,12 +508,16 @@ def step_verify(ctx: Any) -> int:
         return 1
     for path in (f"{MARKER_DIR}/{plan['proto']}", f"{BACKUP_DIR}/{plan['proto']}.pending"):
         hp(path).unlink(missing_ok=True)
+    fresh = certificate_of_today(ctx, plan)
     states["back_check"] = "ok"
     ctx.event("steps", steps=dict(states), order=list(STEPS))
     # The running bot still holds the protocol for removed: the new process looks anew. It reports
     # this run, switches the protocol on and lets the firewall follow (services/protocol_install.py).
     subscription, bot = lib.restart_env_readers(ctx)
     text = phrase("back_done", "The protocol is back and its services run. Issue the users their keys again")
+    if not fresh:
+        text += "\n" + phrase("back_cert_expired", "Hysteria2 has no valid certificate, clients do not connect to it: "
+                              "«🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why")
     if not subscription:
         text += "\n" + phrase("restart_vpn_bot_subscription_read_env",
                               "vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why")
@@ -476,6 +538,8 @@ def step_rollback(ctx: Any) -> int:
                   else phrase("already_rolled_back", "already rolled back"), verdict="ok")
         return 0
     left: list[str] = []
+    if journal.get("policy"):   # a run that was killed in the middle of apt
+        drop_policy()
 
     def tried(result: tuple[int, str], text: Any) -> None:
         if result[0] != 0:

@@ -2925,6 +2925,8 @@ PHRASES: dict[str, str] = {
     "svc_back_plan_restart": "В конце бот перезапустится, примерно на минуту.",
     "svc_back_step_failed": "{what}: {why}",
     "svc_back_what_files": "файлы не вернулись",
+    "svc_back_unit_off": "{unit} не удалось выключить, а до удаления он был выключен",
+    "svc_back_cert_expired": "у Hysteria2 нет действующего сертификата, клиенты к нему не подключатся: «🔐 Сертификат и DNS» → «📦 Разложить заново» поможет или покажет причину",
     "svc_back_what_account": "учётная запись {name} не вернулась",
     "svc_back_uid_taken": "её номер занят: {name}",
     "svc_back_what_package": "пакет {name} не установился",

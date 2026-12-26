@@ -34,8 +34,25 @@ IFS=: read -r name hash
 [[ -n "$name" && -n "$hash" ]] || exit 2
 sed -i "s|^$name:[^:]*:|$name:$hash:|" "$ST/shadow"
 """
-        for name, body in {**STUBS, "tar": tar, "chpasswd": chpasswd}.items():
+        # The certificate's helper as it is: a removed reader gets nothing, a changed pair restarts the service.
+        cert = """echo "vpn-bot-cert $*" >> "$CALLS"
+[[ -f "$ST/new_cert" && ! -e "$ROOTFS/etc/vpn-bot/uninstalled/hysteria2" ]] || exit 0
+[[ -f "$ST/fail_cert" ]] && exit 1
+cat "$ST/new_cert" > "$ROOTFS/etc/hysteria/cert.pem"; systemctl restart -- hysteria-server.service; systemctl start -- hysteria-server.service
+"""
+        openssl = """[[ "$*" == "x509 -noout -checkend 0 -in "* ]] || exit 2
+! grep -q expired "${@: -1}"
+"""
+        for name, body in {**STUBS, "tar": tar, "chpasswd": chpasswd, "vpn-bot-cert": cert, "openssl": openssl}.items():
             _stub(self.bin / name, known + body)
+        # A package that starts its service and switches it on, unless policy-rc.d says no to the start.
+        self.stub_package = f"""
+if [[ " $* " == *" install "* && "$*" != *" -s "* ]]; then
+  "{self.bin}/systemctl" enable -- danted.service
+  rc=0; [[ -x "$ROOTFS/usr/sbin/policy-rc.d" ]] && {{ "$ROOTFS/usr/sbin/policy-rc.d" danted start || rc=$?; }}
+  [[ $rc == 101 ]] || "{self.bin}/systemctl" start -- danted.service
+fi
+"""
 
     def wizard(self, run: int, phase: str, proto: str) -> subprocess.CompletedProcess[str]:
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp), "LANG": "C.UTF-8", "VPN_BOT_WIZARD_SELFTEST": "1",
@@ -97,6 +114,53 @@ def test_a_removed_protocol_comes_back_as_it_was(host: BackHost, proto: str) -> 
     assert after["tree"] == before["tree"]
     assert not host.p(f"{MARKERS}/{proto}").exists() and list(host.p(BACKUPS).glob("*.tar.gz")), "the backup is kept"
     assert any(call.startswith("systemctl try-restart --no-block vpn-bot.service") for call in host.calls_of("systemctl"))
+
+
+@pytest.mark.parametrize(("fresh", "words"), [("new cert\n", ""), (None, "no valid certificate"), ("expired\n", "no valid certificate")],
+                         ids=["renewed_meanwhile", "nothing_newer", "expired_too"])
+def test_hysteria2_comes_back_with_the_certificate_of_today(host: BackHost, fresh: str | None, words: str) -> None:
+    BUILDERS["hysteria2"](host)
+    host.put("etc/hysteria/cert.pem", "expired since\n")
+    host.remove("hysteria2")
+    if fresh is not None:
+        host.flag("new_cert", fresh)
+    assert host.back("hysteria2") == "succeeded", host.said(1)
+    assert host.p("etc/hysteria/cert.pem").read_text(encoding="utf-8") == (fresh or "expired since\n")
+    assert words in host.said(1) and ("certificate" in host.said(1)) == bool(words)
+    assert host.unit_state("hysteria-server.service")["active"] == "active"
+
+
+def test_a_stopped_hysteria2_gets_its_certificate_and_stays_stopped(host: BackHost) -> None:
+    BUILDERS["hysteria2"](host)
+    host.unit("hysteria-server.service", active="inactive", filestate="disabled", wants=False)
+    host.p("etc/systemd/system/multi-user.target.wants/hysteria-server.service").unlink(missing_ok=True)
+    host.remove("hysteria2")
+    host.flag("new_cert", "new cert\n")
+    assert host.back("hysteria2") == "succeeded", host.said(1)
+    assert host.p("etc/hysteria/cert.pem").read_text(encoding="utf-8") == "new cert\n"
+    assert host.unit_state("hysteria-server.service")["active"] == "inactive"
+
+
+@pytest.mark.parametrize("policy", [None, "#!/bin/sh\nexit 0\n"], ids=["none_there", "its_own_there"])
+@pytest.mark.parametrize(("active", "filestate"), [("inactive", "disabled"), ("active", "disabled"), ("active", "enabled")])
+def test_a_package_does_not_decide_what_runs(host: BackHost, active: str, filestate: str, policy: str | None) -> None:
+    BUILDERS["socks5"](host)
+    fragment = "/usr/lib/systemd/system/danted.service"
+    host.p("etc/systemd/system/multi-user.target.wants/danted.service").unlink()
+    host.unit("danted.service", active=active, filestate=filestate, fragment=fragment)
+    if policy is not None:
+        host.put("usr/sbin/policy-rc.d", policy, 0o755)
+    host.remove("socks5")
+    apt = host.bin / "apt-get"
+    apt.write_text(apt.read_text(encoding="utf-8").replace("  exit 0 ;;\nesac", host.stub_package + "  exit 0 ;;\nesac"), encoding="utf-8")
+    assert "policy-rc.d" in apt.read_text(encoding="utf-8")
+    assert host.back("socks5") == "succeeded", host.said(1)
+    state = host.unit_state("danted.service")
+    assert (state["active"], state["filestate"]) == (active, filestate)
+    if active == "inactive":   # it did not even run in between, or was stopped again
+        assert ("systemctl stop -- danted.service" in host.calls_of("systemctl")) == (policy is not None)
+    there = host.p("usr/sbin/policy-rc.d")
+    assert (there.read_text(encoding="utf-8") if there.exists() else None) == policy
 
 
 def test_only_its_own_line_of_env_goes_back(host: BackHost) -> None:

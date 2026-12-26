@@ -143,7 +143,11 @@ the check → on a failure all of it goes again.
 - **The archive** is the one the removal itself named, and only when its sha256 matches. A replaced, foreign or missing
   archive is refused, and nothing changes.
 - **What returns**: the files, the package in the same version (the current one when Ubuntu's archive no longer has
-  it), the accounts with their old ids and passwords, the mask, the autostart and the running services, as before.
+  it), the accounts with their old ids and passwords, the mask, the autostart and the running services, as before. A
+  service that was off stays off, although its package would start it and switch it on.
+- **Hysteria2's certificate** is the one of today: the copy in the archive was not renewed while the protocol was away.
+  `vpn-bot-cert deploy` lays the bot's certificate out once the protocol is back. When what Hysteria2 has is expired all
+  the same, the result says so and names the button.
 - **`.env`**: only this protocol's switch. The rest of the file may have changed since and is left alone.
 - **Logs** in `/var/log` that are on the server already stay as they are: only the missing ones come from the archive.
 - **The check**: every service that ran before the removal runs again. Then the marker goes, the bot restarts,
