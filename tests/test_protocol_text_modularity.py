@@ -1136,7 +1136,7 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
         "wizard_mode_core",
         "core_title",
         "dangerous_wizard_core",
-        # «➕ Добавить relay» (superadmin): what a relay that lets only TCP or only UDP pass is good for.
+        # «Добавить relay» (superadmin): what a relay that lets only TCP or only UDP pass is good for.
         "rsetup_done_partial_tcp",
         "rsetup_done_partial_udp",
         # The new-version notice of an installed core: sent to the superadmins only.
