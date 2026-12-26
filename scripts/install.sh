@@ -157,7 +157,7 @@ INSTALL_HELPERS=(
   scripts/vpn-bot-protocol-install
   scripts/vpn-bot-site
   scripts/vpn-bot-totp-reset
-  # «🛟 Бот-спасатель» (docs/rescue-bot.md) is switched on from the bot; its unit comes with the first deploy.
+  # «🛟 Бот-спасатель» (docs/rescue-bot.md) is switched on from the bot; its unit is INSTALL_RESCUE_UNIT.
   scripts/vpn-bot-rescue
   # The first setup from the bot (docs/first-setup.md) converges the firewall and the
   # self-check reads the host checks: every `required` main helper is on a fresh host.
@@ -168,6 +168,9 @@ INSTALL_HELPERS=(
   scripts/vpn-pkg-update
   scripts/vpn-pkg-security
 )
+# The rescue bot's unit, never enabled here: the bot offers to connect one on the first day, before
+# any deploy. The same file as deploy.sh's MANAGED_HOST_FILES.
+INSTALL_RESCUE_UNIT="deploy/host/systemd/vpn-bot-rescue.service"
 CLAIM_DIR="/etc/vpn-bot"
 CLAIM_FILE="${CLAIM_DIR}/claim.json"
 LOCK_FILE="/run/vpn-bot-install.lock"
@@ -327,7 +330,7 @@ manifest_add() {
 # Rollback removes only paths it could have created. Anything else in a manifest
 # (an edited file, a bug) is refused rather than deleted.
 path_is_ours() {
-  local p="${1-}" src dst
+  local p="${1-}" src dst rescue="${UNIT_PATH%/*}/${INSTALL_RESCUE_UNIT##*/}"
   [[ -n "$p" && "$p" == /* && "$p" != *..* && "$p" != */ ]] || return 1
   for src in "${INSTALL_HELPERS[@]}"; do
     dst="${SBIN_DIR}/${src##*/}"
@@ -335,7 +338,7 @@ path_is_ours() {
   done
   case "$p" in
     "$APP_DIR" | "$APP_DIR"/* | "$CLAIM_DIR" | "$CLAIM_DIR"/* | "$UNIT_PATH" | "$UNIT_PATH".* | \
-      "$DB_PERMS_HELPER" | "$DB_PERMS_HELPER".*) return 0 ;;
+      "$rescue" | "$rescue".* | "$DB_PERMS_HELPER" | "$DB_PERMS_HELPER".*) return 0 ;;
   esac
   [[ "$MODE" == relay ]] || return 1
   local unit
@@ -836,6 +839,9 @@ install_unit() {
     fi
     install_file "${APP_DIR}/${src}" "${SBIN_DIR}/${src##*/}" 0755
   done
+  if [[ -f "${APP_DIR}/${INSTALL_RESCUE_UNIT}" ]]; then
+    install_file "${APP_DIR}/${INSTALL_RESCUE_UNIT}" "${UNIT_PATH%/*}/${INSTALL_RESCUE_UNIT##*/}" 0644
+  fi
   install_file "${APP_DIR}/deploy/vpn-bot.service" "$UNIT_PATH" 0644
   run systemctl daemon-reload
   if ! systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
