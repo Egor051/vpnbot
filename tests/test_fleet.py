@@ -26,7 +26,7 @@ from bot.wizard_notifier import TelegramWizardNotifier
 from i18n import t
 from services import fleet as fleet_module
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
-from services.fleet import FAIL, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of
+from services.fleet import FAIL, GONE, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of
 from services.packages import PackagesService
 from services.tracked_ops import TrackedOp, TrackedOps
 from services.wizard import StatusSnapshot
@@ -178,6 +178,8 @@ class World:
             return Reply(200, self.github, {})
         if url.endswith("/git/ref/heads/main"):
             return Reply(200, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.head}}, {}) if self.head else Reply(502, None, {})
+        if "/git/ref/tags/" in url and self.tag == GONE:
+            return Reply(404, None, {})
         if "/git/ref/tags/" in url:
             return Reply(200, {"object": {"type": "tag", "sha": self.tag}}, {}) if self.tag else Reply(502, None, {})
         base = url.rsplit("/", 1)[1].partition("...")[0]
@@ -315,6 +317,39 @@ async def test_code_that_changed_while_the_plan_was_read_is_not_confirmed(world:
     with pytest.raises(FleetError) as caught:
         await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
     assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
+
+
+@pytest.mark.parametrize("what", ["head", "tag"])
+async def test_a_commit_of_the_plan_that_github_does_not_confirm_starts_nothing(world: World, what: str) -> None:
+    """The run would keep nothing to compare with, and a tag moved an hour later would go unseen."""
+    code = (await world.fleet.plan(ADMIN)).code
+    setattr(world, what, None)
+    with pytest.raises(FleetError) as caught:
+        await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
+    assert caught.value.key == "fleet_err_unsure" and META_RUN not in world.store.meta and world.updated == []
+
+
+async def test_a_tag_that_is_gone_is_not_the_one_that_was_confirmed(world: World) -> None:
+    code = (await world.fleet.plan(ADMIN)).code
+    world.tag = GONE
+    for shown in (code, (await world.fleet.plan(ADMIN)).code):
+        with pytest.raises(FleetError) as caught:
+            await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=shown)
+        assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
+
+
+async def test_a_tag_deleted_during_the_run_stops_it_even_when_the_releases_are_silent(world: World) -> None:
+    update = world.fleet.update_relay
+    assert update is not None
+
+    async def and_no_tag(actor: int, relay_id: int, tell: Any) -> RelayEnd:
+        world.tag, world.github = GONE, []
+        return await update(actor, relay_id, tell)
+
+    world.fleet.update_relay = and_no_tag
+    await world.start((HE2, RU1))
+    assert world.updated == [HE2] and world.states() == {"he2": "ok", "ru1": "fail"}
+    assert t("fleet_fail_tag", name="ru1", tag="v3.7.0") in world.shown[-1]
 
 
 @pytest.mark.parametrize("what, words", [("head", "fleet_fail_branch"), ("tag", "fleet_fail_tag")], ids=["main", "the_tag"])
