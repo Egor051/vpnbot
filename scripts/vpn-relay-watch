@@ -290,6 +290,12 @@ def look(config: Mapping[str, Any]) -> str:
     return "down" if own_network() else "net"
 
 
+def silent_since(state: Mapping[str, Any], now: int) -> int:
+    """What was told: the whole server (SSH too) is silent since then, or its VPN port. The port may
+    have been silent for long before the server."""
+    return int(state.get("down" if state.get("told") == "down" else "fell") or now)
+
+
 def step(state: Mapping[str, Any], seen: str, now: int) -> tuple[dict[str, Any], str]:
     """(the new counters, what there is to say: down | port | back_* | still_* | ""). No I/O."""
     new = dict(state)
@@ -312,7 +318,7 @@ def step(state: Mapping[str, Any], seen: str, now: int) -> tuple[dict[str, Any],
         if new["good"] < GOOD_LOOKS:
             return new, ""
         # Up since the first of the good looks.
-        new.update(told="", good=0, reminded=False, lasted=max(0, new["since"] - int(state.get("fell") or now)))
+        new.update(told="", good=0, reminded=False, lasted=max(0, new["since"] - silent_since(state, now)))
         return new, f"back_{told}"
     new["good"] = 0
     new["bad_since"] = new.get("bad_since") or now
@@ -321,11 +327,14 @@ def step(state: Mapping[str, Any], seen: str, now: int) -> tuple[dict[str, Any],
     begun = new["since"] if seen == "down" or told else new["bad_since"]
     if seen != told and now - begun >= BAD_SECONDS:
         if not told:
-            new["fell"] = begun
-        new.update(told=seen, told_at=now, reminded=False, lasted=now - int(new["fell"]))
+            new["fell"] = new["bad_since"]
+        if seen == "down":
+            new["down"] = begun
+        new.update(told=seen, told_at=now, reminded=False)
+        new["lasted"] = now - silent_since(new, now)
         return new, seen
     if told and not state.get("reminded") and now - int(state.get("told_at") or now) >= REMIND_SECONDS:
-        new.update(reminded=True, lasted=now - int(state.get("fell") or now))
+        new.update(reminded=True, lasted=now - silent_since(state, now))
         return new, f"still_{told}"
     return new, ""
 

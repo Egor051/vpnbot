@@ -1246,6 +1246,9 @@ class RelayService:
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
         self.status_listeners: list[Callable[[Relay, Mapping[str, Any]], Awaitable[None]]] = []
+        # While a relay's agent is forgotten nobody brings its watch over the main server in line
+        # (services/main_watch.py ``leaving``).
+        self.leaving: Callable[[int], contextlib.AbstractAsyncContextManager[None]] = lambda _relay_id: contextlib.nullcontext()
         # Called after the snapshot is replaced: what others derive from the relays (the
         # subscription's backup host, services/relay_failover.py). Set by the bot's wiring.
         self.catalog_listeners: list[Callable[[], Awaitable[None]]] = []
@@ -2595,13 +2598,14 @@ class RelayService:
             if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
                 raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
             reply = await self._call(relay, request, timeout=90.0, stdin=stdin)
+            raw = reply.payload.get("main_watch")
+            report: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            if reply.ok:   # before anybody else may delete the relay: what it has is known by then
+                await self.relays.patch_agent_status(relay.id, "main_watch", report)
         finally:
             self._busy.discard(relay.id)
-        raw = reply.payload.get("main_watch")
-        report: dict[str, Any] = raw if isinstance(raw, dict) else {}
         failed = str(report.get("failed") or "")
         if reply.ok:
-            await self.relays.patch_agent_status(relay.id, "main_watch", report)
             await self.refresh_catalog()
         await self._audit(actor_user_id, "relay_main_watch_on" if stdin is not None else "relay_main_watch_off", relay.id,
                           {"name": relay.name, "ok": reply.ok, **({} if reply.ok else {"error": failed or reply.error[:300]})})
@@ -2732,16 +2736,21 @@ class RelayService:
             on_stage("uninstall")
             await self._uninstall(actor_user_id, relay)
             uninstalled = True
-        watch_left = False
         if not uninstalled:
             await self._give_security_back(relay)
-            watch_left = not await self._stop_main_watch(relay)
-        on_stage("record")
+        async with self.leaving(relay_id):
+            watch_left = not uninstalled and not await self._stop_main_watch(relay)
+            on_stage("record")
+            after = await self._forget_agent(actor_user_id, relay_id, uninstalled)
+        await self.sync_jumps_quietly()
+        return DetachReport(relay=after, uninstalled=uninstalled, watch_left=watch_left)
+
+    async def _forget_agent(self, actor_user_id: int, relay_id: int, uninstalled: bool) -> Relay:
         async with self._lock:
             current = await self._require(relay_id)
             self._ensure_idle(current)
             if current.agent is None:
-                return DetachReport(relay=current, uninstalled=uninstalled)
+                return current
             await self.relays.clear_agent(relay_id, now=self.clock.now(), updated_by=actor_user_id)
             after = await self._require(relay_id)
             await self._audit(
@@ -2752,8 +2761,7 @@ class RelayService:
                  "uninstalled": uninstalled},
             )
             await self.refresh_catalog()
-        await self.sync_jumps_quietly()
-        return DetachReport(relay=after, uninstalled=uninstalled, watch_left=watch_left)
+        return after
 
     # ── «Довести»: the input filter on, then SSH off 22 (module docstring) ────
 
