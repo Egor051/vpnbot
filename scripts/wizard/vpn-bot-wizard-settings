@@ -1,0 +1,434 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-settings — the «⚙️ Параметры» mode of the setup wizard (docs/parameters.md).
+
+The owner changes parameters of .env from the bot. Which ones and to what values is the fixed
+table SETTINGS of vpn-bot-wizard-lib: nothing else of .env can be named here (no secret, path,
+unit, host or port), and the value is checked before anything is read.
+
+  plan      the candidate .env (exactly the asked lines changed, comments and order kept) goes
+            through the real load_settings of the checkout in a process of its own
+            (config/settings_check.py, the venv's python): what the bot would refuse at its
+            start never reaches the disk. `base` = the .env the bot showed: another one now →
+            refused. Recorded with .env's sha256 for apply.
+  apply     .env is still the planned one (else: refused, nothing changed); a dead-man; a
+            backup; .env replaced atomically with its own mode and owner; the services' own
+            environment files cut from it again (deploy/service-env.py, as the deploy does);
+            the services that read a changed parameter restart, the bot last.
+  verify    the bot is REALLY up — aiogram's «Run polling» line in bot.log after the offset
+            remembered before the restart, not a pause —, the restarted neighbours listen.
+  rollback  .env and the services' files from the backup, the same restarts and the same check.
+
+Stdlib only, every command an argv list. TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under
+VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
+MODE = "settings"
+HELPER = "vpn-bot-wizard-settings"
+ENV_FILE = f"{lib.APP_DIR}/.env"
+BOT_UNIT = "vpn-bot.service"
+PLAN_ARTIFACT = "settings-plan.json"
+JOURNAL_ARTIFACT = "settings-journal.json"
+# The steps of apply and verify, in order (i18n install_step_<key>, bot/progress.py).
+STEPS = ("set_env", "set_files", "set_restart", "set_ready", "set_check")
+POLLING_MARK = "Run polling for bot @"
+FAST = bool(lib.SELFTEST)
+# The bot's start on the 1-vCPU server takes up to a minute and a half; the subscription
+# endpoint binds its ports some 20 s after its start.
+READY_TIMEOUT = 6.0 if FAST else 240.0
+LISTEN_TIMEOUT = 3.0 if FAST else 90.0
+POLL = 0.05 if FAST else 1.0
+# Longer than apply + verify of the lib's MODES: the runner, not the timer, rolls back a run
+# that is merely slow.
+DEADMAN_SECONDS = 1000
+MAX_LOG_TAIL = 256 * 1024
+
+
+# --------------------------------------------------------------------------- #
+# .env, the candidate, the check
+# --------------------------------------------------------------------------- #
+def env_path() -> Path:
+    path: Path = lib.host_path(ENV_FILE)
+    return path
+
+
+def read_env() -> bytes:
+    try:
+        data: bytes = lib.read_env_file(env_path())
+        return data
+    except OSError as exc:
+        raise lib.WizardError(phrase("env_unreadable", ".env cannot be read: {exc}", exc=exc.strerror)) from None
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def candidate(data: bytes, changes: dict[str, str | None]) -> bytes:
+    text: str = lib.edit_env(data.decode("utf-8", errors="surrogateescape"), changes)
+    return text.encode("utf-8", errors="surrogateescape")
+
+
+def load_check(ctx: Any, data: bytes, keys: list[str]) -> dict[str, Any]:
+    """The candidate through the checkout's own load_settings: {"ok", "values"} or {"ok",
+    "error", "protocol"}. The copy carries every secret of .env: a private directory, 0600,
+    gone right after."""
+    work = Path(tempfile.mkdtemp(prefix=".settings-check.", dir=str(lib.host_path(lib.STATE_DIR))))
+    try:
+        path = work / "env"
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+            fh.write(data)
+        argv = (["vpn-bot-settings-check"] if lib.SELFTEST else
+                [f"{lib.APP_DIR}/.venv/bin/python", "-I", f"{lib.APP_DIR}/config/settings_check.py"])
+        rc, out = ctx.run([*argv, str(path), *keys], timeout=90)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for line in reversed(out.splitlines()):
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(answer, dict) and isinstance(answer.get("ok"), bool):
+            return answer
+    raise lib.WizardError(phrase("settings_check_failed", "the check of the new .env did not run (exit {rc}): {out}",
+                                 rc=rc, out=out.strip()[-300:]))
+
+
+def services_of(keys: list[str]) -> list[str]:
+    """The neighbours that read one of *keys* (SERVICE_ENVS names), in a fixed order."""
+    wanted = {name for key in keys for name in lib.SETTINGS[key].services}
+    return [name for name in lib.SERVICE_ENVS if name in wanted]
+
+
+# --------------------------------------------------------------------------- #
+# Artifacts and events
+# --------------------------------------------------------------------------- #
+def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_json(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode(), mode=0o600)
+
+
+def steps_event(ctx: Any, states: dict[str, str]) -> None:
+    ctx.event("steps", steps=dict(states), order=list(states))
+
+
+def fail(ctx: Any, states: dict[str, str], step: str, text: str) -> int:
+    states[step] = "fail"
+    steps_event(ctx, states)
+    ctx.event("result", text=text, verdict="failed")
+    return 1
+
+
+def settings_event(ctx: Any, plan: dict[str, Any], **extra: Any) -> None:
+    """What changes, for the bot: it names the parameters in the reader's language."""
+    ctx.event("settings", changes=plan["changes"], restart=plan["restart"], **extra)
+
+
+# --------------------------------------------------------------------------- #
+# plan
+# --------------------------------------------------------------------------- #
+def plan_text(plan: dict[str, Any]) -> str:
+    lines = [phrase("settings_plan_head", "Parameters of .env to change: {count}", count=len(plan["changes"]))]
+    for change in plan["changes"]:
+        lines.append(f"  {change['key']}: {'—' if change['before'] is None else change['before']} → "
+                     f"{'—' if change['after'] is None else change['after']} ({change['value']})")
+    lines += ["", phrase("settings_plan_restart", "Then: a backup of .env, the restart of {units}, the wait for the bot's polling. A bot that does not come up gets the previous .env back.",
+                         units=", ".join([*plan["restart"], "vpn-bot"]))]
+    return "\n".join(lines)
+
+
+def step_plan(ctx: Any) -> int:
+    changes = lib.parse_settings(ctx.params["changes"])
+    data = read_env()
+    if ctx.params["base"] and sha(data)[:16] != ctx.params["base"]:
+        ctx.event("result", text=phrase("settings_env_changed", "the file .env changed since the screen was shown: nothing was changed — open the list again"), verdict="failed")
+        return 1
+    values = lib.env_file_values(env_path())
+    # A line that already says it, a line already absent: no change.
+    changes = {key: value for key, value in changes.items() if values.get(key) != value}
+    after = candidate(data, changes)
+    if not changes or after == data:
+        ctx.event("plan", text=phrase("settings_nothing", "nothing to change: .env already says so"), noop=True)
+        return 0
+    answer = load_check(ctx, after, sorted(changes))
+    plan: dict[str, Any] = {
+        "sha": sha(data), "restart": services_of(sorted(changes)), "asked": ctx.params["changes"],
+        "changes": [{"key": key, "before": values.get(key), "after": value,
+                     "value": str((answer.get("values") or {}).get(key, ""))} for key, value in changes.items()],
+    }
+    if not answer["ok"]:
+        settings_event(ctx, plan, protocol=str(answer.get("protocol") or ""))
+        ctx.event("result", text=phrase("settings_env_refused", "the bot would not start with these values: {error}", error=str(answer.get("error") or "?")), verdict="failed")
+        return 1
+    save_json(ctx, PLAN_ARTIFACT, plan)
+    settings_event(ctx, plan)
+    steps_event(ctx, dict.fromkeys(STEPS, "wait"))
+    ctx.event("plan", text=plan_text(plan), noop=False)
+    return 0
+
+
+def load_plan(ctx: Any) -> dict[str, Any]:
+    plan = load_json(ctx, PLAN_ARTIFACT)
+    if plan is None or plan.get("asked") != ctx.params["changes"]:
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
+    return plan
+
+
+# --------------------------------------------------------------------------- #
+# The restarts and the proof that they worked
+# --------------------------------------------------------------------------- #
+def bot_log() -> Path:
+    path: Path = lib.bot_log_path(lib.env_file_values(env_path()))
+    return path
+
+
+def size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def log_since(path: Path, offset: int) -> str:
+    """bot.log after *offset* (from its start when it was rotated meanwhile), its last part."""
+    try:
+        with path.open("rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            fh.seek(max(offset if size >= offset else 0, size - MAX_LOG_TAIL))
+            return fh.read(MAX_LOG_TAIL).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def unit_facts(ctx: Any, unit: str) -> dict[str, str]:
+    _, out = lib.run_cmd(["systemctl", "show", "-p", "ActiveState", "-p", "NRestarts", unit])
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def restarts_of(facts: dict[str, str]) -> int:
+    value = facts.get("NRestarts", "")
+    return int(value) if value.isdigit() else 0
+
+
+def running(ctx: Any, names: list[str]) -> list[str]:
+    """Those of the neighbours *names* that work now: a stopped one is never started."""
+    return [name for name in names if unit_facts(ctx, lib.SERVICE_ENVS[name]).get("ActiveState") == "active"]
+
+
+def restart_all(ctx: Any, names: list[str], *, back: bool = False) -> tuple[dict[str, Any], str]:
+    """Restart the neighbours *names* and then the bot: ({"offset", "restarts", "listen"}, why
+    it failed or ""). *back*: a rollback — they may have fallen since, so the units' failures
+    are forgotten first (systemd refuses a unit that fell too often)."""
+    seen: dict[str, Any] = {"offset": 0, "restarts": 0, "listen": []}
+    if back:
+        ctx.run(["systemctl", "reset-failed", *(lib.SERVICE_ENVS[name] for name in names), BOT_UNIT], timeout=30)
+    for name in names:
+        unit = lib.SERVICE_ENVS[name]
+        rc, out = ctx.run(["systemctl", "restart", unit], timeout=120)
+        if rc != 0:
+            return seen, phrase("settings_unit_restart_failed", "{unit} did not restart: {out}", unit=unit, out=out.strip()[-200:])
+        seen["listen"].append(name)
+    seen["offset"] = size_of(bot_log())
+    rc, out = ctx.run(["systemctl", "restart", BOT_UNIT], timeout=150)
+    if rc != 0:
+        return seen, phrase("settings_unit_restart_failed", "{unit} did not restart: {out}", unit=BOT_UNIT, out=out.strip()[-200:])
+    seen["restarts"] = restarts_of(unit_facts(ctx, BOT_UNIT))
+    return seen, ""
+
+
+def why_not_up(ctx: Any, text: str) -> str:
+    """The line that says why the bot did not come up: its log, else the unit's journal (an
+    error before the file log starts is only there)."""
+    _, journal = ctx.run(["journalctl", "-u", BOT_UNIT, "-n", "40", "--no-pager", "-o", "cat"], timeout=30)
+    lines = [line.strip() for line in [*journal.splitlines(), *text.splitlines()]]
+    errors = [line for line in lines if re.search(r"Error\b|\bERROR\b|\bCRITICAL\b|Exception\b", line)]
+    return errors[-1][:300] if errors else ""
+
+
+def wait_bot(ctx: Any, seen: dict[str, Any]) -> str:
+    """"" once the bot polls Telegram, else why it does not."""
+    log = bot_log()
+    deadline = time.monotonic() + READY_TIMEOUT
+    while True:
+        text = log_since(log, int(seen["offset"]))
+        if POLLING_MARK in text:
+            return ""
+        facts = unit_facts(ctx, BOT_UNIT)
+        if facts.get("ActiveState") == "failed" or restarts_of(facts) > int(seen["restarts"]):
+            why = why_not_up(ctx, text)
+            fell: str = (phrase("settings_bot_fell", "the bot fell at its start: {why}", why=why) if why
+                         else phrase("settings_bot_fell_silent", "the bot fell at its start"))
+            return fell
+        if time.monotonic() >= deadline:
+            late: str = phrase("settings_bot_not_ready", "the bot did not start polling Telegram within {seconds} s", seconds=int(READY_TIMEOUT))
+            return late
+        time.sleep(POLL)
+
+
+def listener_ports(name: str) -> list[int]:
+    if name != "subscription":
+        return []
+    env = lib.env_file_values(env_path())
+    ports = [env.get("SUBSCRIPTION_BIND_PORT") or "8445"]
+    # Switched off, the endpoint keeps only its loopback port (subscription_server/__main__.py).
+    if env.get("SUBSCRIPTION_ENABLED", "").strip().lower() in ("1", "true", "yes", "y", "on"):
+        ports.append(env.get("SUBSCRIPTION_PUBLIC_PORT") or "0")
+    return [int(port) for port in ports if port.isdigit() and int(port)]
+
+
+def wait_listeners(ctx: Any, names: list[str]) -> str:
+    """"" once every restarted neighbour listens again, else what is missing."""
+    wanted = {port: name for name in names for port in listener_ports(name)}
+    deadline = time.monotonic() + LISTEN_TIMEOUT
+    while wanted:
+        rc, out = lib.run_cmd(["ss", "-Hltn"])
+        have = {line.split()[3].rsplit(":", 1)[-1] for line in out.splitlines() if len(line.split()) >= 4} if rc == 0 else set()
+        wanted = {port: name for port, name in wanted.items() if str(port) not in have}
+        if wanted and time.monotonic() >= deadline:
+            port, name = next(iter(wanted.items()))
+            silent: str = phrase("settings_not_listening", "{unit} does not listen on {port}/tcp", unit=lib.SERVICE_ENVS[name], port=port)
+            return silent
+        if wanted:
+            time.sleep(POLL)
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# apply / verify / rollback
+# --------------------------------------------------------------------------- #
+def step_apply(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    states = dict.fromkeys(STEPS, "wait")
+    steps_event(ctx, states)
+    data = read_env()
+    if sha(data) != plan["sha"]:
+        ctx.event("result", text=phrase("settings_env_changed_plan", "the file .env changed since the plan: nothing was changed — start again"), verdict="failed")
+        return 1
+    journal: dict[str, Any] = {"run": ctx.run_id, "backup": None, "deadman": True, "restarted": False, "restart": []}
+    lib.deadman_arm(ctx.run_id, DEADMAN_SECONDS, HELPER, ctx.params, log=ctx.log)
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    states["set_env"] = "run"
+    steps_event(ctx, states)
+    files = [lib.service_env_path(name) for name in lib.SERVICE_ENVS]
+    journal["backup"] = str(lib.backup_paths(ctx.run_id, [ENV_FILE, *files], log=ctx.log))
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    new = candidate(data, {change["key"]: change["after"] for change in plan["changes"]})
+    try:
+        lib.replace_file(env_path(), new)
+    except (OSError, lib.WizardError) as exc:
+        return fail(ctx, states, "set_env", phrase("settings_env_not_written", ".env could not be written: {exc}", exc=exc))
+    states.update(set_env="ok", set_files="run")
+    steps_event(ctx, states)
+    try:
+        lib.refresh_service_envs(ctx)
+    except (OSError, lib.WizardError) as exc:
+        return fail(ctx, states, "set_files", str(exc))
+    states.update(set_files="ok", set_restart="run")
+    steps_event(ctx, states)
+    # Which neighbours worked before: the rollback starts exactly them, also a fallen one.
+    journal.update(restarted=True, restart=running(ctx, plan["restart"]))
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    seen, why = restart_all(ctx, journal["restart"])
+    journal["seen"] = seen
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if why:
+        return fail(ctx, states, "set_restart", why)
+    states["set_restart"] = "ok"
+    steps_event(ctx, states)
+    ctx.event("result", text=phrase("settings_applied", "parameters written: {count}", count=len(plan["changes"])), verdict="ok")
+    return 0
+
+
+def step_verify(ctx: Any) -> int:
+    plan = load_plan(ctx)
+    journal = load_json(ctx, JOURNAL_ARTIFACT) or {}
+    seen = journal.get("seen") or {"offset": 0, "restarts": 0, "listen": []}
+    states = {**dict.fromkeys(STEPS, "ok"), "set_ready": "run", "set_check": "wait"}
+    steps_event(ctx, states)
+    why = wait_bot(ctx, seen)
+    if why:
+        return fail(ctx, states, "set_ready", why)
+    states.update(set_ready="ok", set_check="run")
+    steps_event(ctx, states)
+    why = wait_listeners(ctx, list(seen["listen"]))
+    if why:
+        return fail(ctx, states, "set_check", why)
+    if not lib.deadman_disarm(ctx.run_id, log=ctx.log):
+        ctx.event("result", text=phrase("verify_passed_but_dead_man_could", "verify passed, but the dead-man could not be disarmed — rolling back"), verdict="failed")
+        return 1
+    states["set_check"] = "ok"
+    steps_event(ctx, states)
+    settings_event(ctx, plan)
+    ctx.event("result", text=phrase("settings_done", "the bot works with the new values ({count})", count=len(plan["changes"])), verdict="ok")
+    return 0
+
+
+def step_rollback(ctx: Any) -> int:
+    journal = load_json(ctx, JOURNAL_ARTIFACT)
+    if journal is None or journal.get("rolled_back"):
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None else phrase("already_rolled_back", "already rolled back"),
+                  verdict="ok")
+        return 0
+    why = ""
+    if journal.get("backup"):
+        try:
+            lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+        except (OSError, lib.WizardError, ValueError) as exc:
+            why = phrase("settings_env_not_restored", "the previous .env could not be put back: {exc}", exc=exc)
+    if not why and journal.get("restarted"):
+        seen, why = restart_all(ctx, list(journal.get("restart") or []), back=True)
+        why = why or wait_bot(ctx, seen) or wait_listeners(ctx, list(seen["listen"]))
+    if journal.get("deadman") and not ctx.deadman:
+        lib.deadman_disarm(ctx.run_id, log=ctx.log)
+    journal["rolled_back"] = not why
+    save_json(ctx, JOURNAL_ARTIFACT, journal)
+    if why:
+        ctx.event("result", text=phrase("settings_rollback_failed", "the previous .env is back, but not everything runs: {why}", why=why) if journal.get("restarted")
+                  else why, verdict="failed")
+        return 1
+    ctx.event("result", text=phrase("settings_rolled_back", "the previous .env is back and the bot works with it"), verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback},
+                               sys.argv[1:]))

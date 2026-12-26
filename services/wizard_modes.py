@@ -17,6 +17,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from services import settings_param
 from services.errors import InvalidOperation
 from utils.dns_names import is_dns_name
 
@@ -62,7 +63,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -143,6 +144,10 @@ class ParamSpec:
             if text and not re.fullmatch(r"[1-9][0-9]{0,10}", text):
                 raise WizardParamError(f"{name}: не время", key="wizard_param_invalid", params={"name": name})
             return text
+        if self.kind == "settings":
+            if not isinstance(value, str) or not settings_param.valid(value):
+                raise WizardParamError(f"{name}: не параметры", key="wizard_param_invalid", params={"name": name})
+            return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
 
@@ -399,6 +404,19 @@ MODES: dict[str, WizardMode] = {
         params={"scope": ParamSpec("enum", "security", choices=("security", "all", "nored", "green", "security-nored", "security-green")),
                 "repair": ParamSpec("bool", "0"), "check": ParamSpec("bool", "0"), "risk": ParamSpec("labels", ""),
                 "owner": ParamSpec("enum", "none", choices=("none", "ubuntu", "bot")), "choice": ParamSpec("stamp", "")},
+        menu=False,
+    ),
+    # «⚙️ Параметры» (docs/parameters.md): the owner's changes of config/settings_catalog.py's
+    # parameters in .env — the candidate through the real load_settings first, then the file,
+    # the services' environment files and the restarts; rollback puts the previous .env back.
+    # Started from its own screen (services/settings_params.py works out `changes` and `base`).
+    "settings": WizardMode(
+        key="settings",
+        helper="vpn-bot-wizard-settings",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"changes": ParamSpec("settings", ""), "base": ParamSpec("digest", "")},
         menu=False,
     ),
     # The report after a boot (docs/reboot.md): READ-ONLY, started by the bot once per boot id

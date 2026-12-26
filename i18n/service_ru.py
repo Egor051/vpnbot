@@ -2647,6 +2647,32 @@ PHRASES: dict[str, str] = {
     "svc_vpn_bot_site_vhost_failed": "не удалось узнать, какой сайт nginx служит приманкой: {out}",
     "svc_vhost_link_out_of_nginx": "{path} ведёт на файл вне {nginx_dir}. Измените server_name в нём вручную",
     "svc_other_vhost_keeps_old_names": "{path}: ещё один сайт nginx на {selfsteal} называется {names}. Это не приманка, бот его не меняет. При необходимости исправьте имя вручную",
+    # scripts/wizard/vpn-bot-wizard-settings
+    "svc_setting_value_not_allowed": "значение вне допустимых",
+    "svc_setting_not_offered": "{key} нельзя менять отсюда",
+    "svc_setting_refused": "{key}: {exc}",
+    "svc_service_env_failed": "не удалось пересобрать {path} из .env (код {rc})",
+    "svc_env_unreadable": "файл .env не читается: {exc}",
+    "svc_settings_check_failed": "проверка нового .env не запустилась (код {rc}): {out}",
+    "svc_settings_plan_head": "Изменений в .env: {count}",
+    "svc_settings_plan_restart": "Дальше: копия .env, перезапуск {units}, ожидание, пока бот начнёт отвечать. Если бот не заработает, прежний .env вернётся.",
+    "svc_settings_env_changed": "файл .env изменился, пока экран был открыт. Ничего не менялось, откройте список заново",
+    "svc_settings_nothing": "менять нечего: в .env уже эти значения",
+    "svc_settings_env_refused": "с такими значениями бот не запустился бы: {error}",
+    "svc_settings_unit_restart_failed": "{unit} не перезапустилась: {out}",
+    "svc_settings_bot_fell": "бот упал при запуске: {why}",
+    "svc_settings_bot_fell_silent": "бот упал при запуске",
+    "svc_settings_bot_not_ready": "за {seconds} с бот не начал отвечать в Telegram",
+    "svc_settings_not_listening": "{unit} не слушает порт {port}/tcp",
+    "svc_settings_env_changed_plan": "файл .env изменился после плана. Ничего не менялось, начните заново",
+    "svc_settings_env_not_written": "не удалось записать .env: {exc}",
+    "svc_settings_applied": "записано параметров: {count}",
+    "svc_settings_done": "бот работает с новыми значениями ({count})",
+    "svc_settings_env_not_restored": "не удалось вернуть прежний .env: {exc}",
+    "svc_settings_rollback_failed": "прежний .env вернулся, но работает не всё: {why}",
+    "svc_settings_rolled_back": "прежний .env вернулся, бот с ним работает",
+    # a .env that is no .env
+    "svc_env_too_large": "{path} больше {limit} байт: это не файл настроек",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

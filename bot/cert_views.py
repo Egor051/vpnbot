@@ -22,7 +22,7 @@ MAX_PICK = 64
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text=text, callback_data=data)]
+    return [nav.button(text, data)]
 
 
 def _shown(value: object) -> str:
@@ -126,7 +126,7 @@ def screen_keyboard(status: CertStatus | None) -> InlineKeyboardMarkup:
     rows.append(_row(t("btn_cert_token"), "cert:token"))
     rows.append(_row(t("btn_dns_records_menu"), "dns:zones"))
     rows.append(_row(t("btn_cert_refresh"), "cert:menu"))
-    rows.append(_row(t("btn_wizard_back"), "wiz:menu"))
+    rows.append(_row(t("btn_wizard_back"), nav.way_out(nav.CERT)))
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

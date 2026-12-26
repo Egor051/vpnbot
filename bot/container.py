@@ -44,6 +44,7 @@ from services.display_zone import DisplayZoneService
 from services.packages import PackagesService
 from services.reality_rotation import RealityRotationService
 from services.servers import ServerService
+from services.settings_params import SettingsParamsService
 from services.site import SiteService
 from services.dns import DnsService
 from services.fallback import FallbackService
@@ -196,6 +197,9 @@ class Services:
     # «🌐 Смена IP» (services/ip_change.py): the address drift detector, the bot's part of
     # the wizard's «ipchange» runs and «🔗 Ссылки на DNS-имя». None in test doubles.
     ip_change: IpChangeService | None = None
+    # «⚙️ Параметры» (services/settings_params.py): .env's catalogued settings, the draft and
+    # the run that applies it. None in test doubles.
+    settings_params: SettingsParamsService | None = None
     # «🌐 Смена домена» (services/domain_change.py): the bot's part of the wizard's «domain»
     # runs and the migration counter. None in test doubles.
     domain_change: DomainChangeService | None = None

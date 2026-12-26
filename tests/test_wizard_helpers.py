@@ -25,6 +25,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -140,6 +141,22 @@ esac
 
     def file(self, rel: str) -> Path:
         return self.root / rel.lstrip("/")
+
+    def subscription_env(self) -> Path:
+        """The subscription endpoint's own environment file, cut from the host's .env by the
+        real deploy/service-env.py — the only one the endpoint reads."""
+        app = self.root / "opt" / "vpn-service"
+        shutil.copytree(ROOT / "deploy" / "service-env", app / "deploy" / "service-env", dirs_exist_ok=True)
+        shutil.copy(ROOT / "deploy" / "service-env.py", app / "deploy" / "service-env.py")
+        self.stub("python3", f'exec {sys.executable} "$@"\n')
+        done = self.run([str(app / "deploy" / "service-env.py"), "render", "subscription",
+                         str(app / "deploy" / "service-env" / "subscription.keys"), str(app / ".env")])
+        assert done.returncode == 0, done.stderr
+        path = self.file("/etc/vpn-bot/env/subscription.env")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(done.stdout, encoding="utf-8")
+        path.chmod(0o640)
+        return path
 
 
 @pytest.fixture

@@ -31,6 +31,7 @@ from aiogram.types import User as TgUser
 
 from bot.fsm.states import (
     MiniAppStates,
+    ParamStates,
     SiteStates,
     AdminAnnouncementStates,
     AdminCreateKeyStates,
@@ -68,6 +69,7 @@ from bot.handlers import (
     admin_domain,
     admin_ipchange,
     admin_packages,
+    admin_params,
     admin_schedule,
     admin_servers,
     admin_rotation,
@@ -108,6 +110,7 @@ from bot import cert_views as cv
 from bot import site_views as sv
 from bot import packages_notice_views as nv
 from bot import packages_views as pv
+from bot import param_views as prv
 from bot import nav, totp_gate, wizard_views as wv
 from services.backend_health import DegradedMark, UnknownEntry
 from services.cert import CertStatus
@@ -121,6 +124,9 @@ from services.routing_admin import RoutingOverview, RoutingRow
 from services.routing_profiles import STARTER, RoutingProfile, RoutingSettings
 from services.packages import HostPackages, PackagesSettings
 from services.packages_notices import PackagesDigest, PackagesEvent, PackagesNotice
+from config.settings_catalog import CATALOG, GROUPS
+from services.settings_param import SettingsChange
+from services.settings_params import HistoryEntry, ParamState, ParamsView, spell
 from services.site import SiteStatus
 from models.dto import WizardRun
 from i18n import use_locale
@@ -149,7 +155,7 @@ ROUTERS = [
     admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, backend_buttons, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
-    admin_packages, admin_schedule, first_setup,
+    admin_packages, admin_schedule, admin_params, first_setup,
     admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
@@ -559,6 +565,14 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("site_screen_unavailable", lambda: sv.screen_keyboard(None), None),
     ("site_upload", sv.upload_keyboard, SiteStates.archive.state),
     ("site_pages", lambda: sv.pages_keyboard(SiteStatus({"pages": [f"/p{i}.html" for i in range(90)]}), 1), None),
+    ("params_menu", lambda: prv.menu_keyboard(_params(drafted=True)), None),
+    *[(f"params_group:{group}", lambda group=group: prv.group_keyboard(_params(drafted=True), group), None) for group in GROUPS],
+    *[(f"params_card:{param.name}", lambda param=param: prv.card_keyboard(_params(drafted=True), _params(drafted=True).states[param.name]), None)
+      for param in CATALOG],
+    ("params_ask", lambda: prv.ask_keyboard(CATALOG[0]), ParamStates.value.state),
+    ("params_draft", lambda: prv.draft_keyboard(_params(drafted=True)), None),
+    ("params_history", lambda: prv.history_screen(_params())[1], None),
+    ("modules_env_on", lambda: kb_mod.module_env_on_keyboard("socks5"), None),
     ("wizard_progress", lambda: wv.progress_keyboard(_wrun()), None),
     ("wizard_plan", lambda: wv.plan_keyboard(_wrun()), None),
     ("wizard_final", lambda: wv.final_keyboard(_wrun(), artifact=True), None),
@@ -579,6 +593,16 @@ def _pkg_host(*, reboot: bool = False, relay_id: int | None = None) -> HostPacka
     return HostPackages(host="main" if relay_id is None else "ru1", relay_id=relay_id, checked_at=1766000000, ok=True,
                         security=2, kernel=1, other=3, kernel_security=1, digest="a" * 16, reboot_required=reboot,
                         reboot_reasons=("glibc",) if reboot else ())
+
+
+def _params(*, drafted: bool = False) -> ParamsView:
+    """Everything .env names and, with *drafted*, a change of everything."""
+    states = {}
+    for param in CATALOG:
+        value = spell(param.default)
+        states[param.name] = ParamState(param, raw=value, value=value, factory=value, drafted=drafted, draft=value)
+    entry = HistoryEntry(7, NOW, 1, (SettingsChange("ANOMALY_CHECK_INTERVAL", None, "60", "60"),))
+    return ParamsView(states, "0123456789abcdef", history=(entry,))
 
 
 def _wrun() -> WizardRun:
@@ -717,7 +741,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule,
+                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 

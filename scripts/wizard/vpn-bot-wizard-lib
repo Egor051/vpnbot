@@ -31,6 +31,9 @@ What it holds, so that no mode re-invents it:
                  (the bot's RuntimeDirectory; O_NOFOLLOW, a regular file of the bot's
                  user, 64 KiB at most, the run and the nonce must match). The answer
                  is data — a verdict and lines to show —, never a command
+  edit_env       a .env with exactly the given keys changed (the entry in force, comments and
+                 order kept); refresh_service_envs — the services' own environment files cut
+                 from .env again (deploy/service-env.py), before a unit restarts to read it
   backup_paths   a tar.gz of the given paths (+ manifest) before a change; restore
   spawn / reap   a process NEXT to the step (a probe client on loopback), stopped with its group
   github_release the latest (or a tagged) release of Xray / Hysteria2; fetch_url — https only,
@@ -70,6 +73,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -213,6 +217,122 @@ MAX_ANSWER_BYTES = 64 * 1024
 _NONCE_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
+# --------------------------------------------------------------------------- #
+# «⚙️ Параметры» (docs/parameters.md): what the «settings» mode may change in .env, and to
+# what. This copy is the host's own check — a key or a value outside it never reaches a run,
+# whatever the bot says. tests/test_settings_catalog.py fails when it and
+# config/settings_catalog.py disagree.
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Setting:
+    kind: str                    # "int" | "bool" | "choice" | "days" | "text" | "flag" (only true)
+    minimum: int = 0
+    maximum: int = 0
+    floor: int = 0               # the smallest value besides 0
+    choices: tuple[str, ...] = ()
+    services: tuple[str, ...] = ()   # what restarts besides the bot (SERVICE_ENVS)
+
+    def decode(self, raw: str) -> str:
+        """The value as .env takes it, or a refusal."""
+        if self.kind == "int" and re.fullmatch(r"[0-9]{1,9}", raw):
+            number = int(raw)
+            if self.minimum <= number <= self.maximum and (number == 0 or number >= self.floor):
+                return str(number)
+        elif self.kind == "bool" and raw in ("true", "false"):
+            return raw
+        elif self.kind == "flag" and raw == "true":
+            return raw
+        elif self.kind == "choice" and raw in self.choices:
+            return raw
+        elif self.kind == "days" and re.fullmatch(r"(?:[0-9]{1,4}(?:,[0-9]{1,4}){0,9})?", raw):
+            if all(self.minimum <= int(day) <= self.maximum for day in raw.split(",") if day):
+                return raw
+        elif self.kind == "text" and re.fullmatch(r"x[0-9a-f]{1,6}(?:-[0-9a-f]{1,6}){0,31}", raw):
+            points = [int(point, 16) for point in raw[1:].split("-")]
+            if max(points) <= 0x10FFFF and self.minimum <= len(points) <= self.maximum:
+                text = "".join(map(chr, points))
+                if plain_text(text):
+                    return text
+        raise WizardError(phrase("setting_value_not_allowed", "a value outside the allowed range"), 2)
+
+
+def plain_text(text: str) -> bool:
+    """*text* reads the same in .env for systemd and for the bot: nothing that quotes, comments,
+    expands or ends the line, no space, no control or surrogate character."""
+    return not any(ch.isspace() or ch in "\"'`#$\\=" or unicodedata.category(ch) in ("Cc", "Cs") for ch in text)
+
+
+_SUB = ("subscription",)
+SETTINGS: dict[str, Setting] = {
+    "ANOMALY_CHECK_INTERVAL": Setting("int", 0, 86400),
+    "ANOMALY_WINDOW_SECONDS": Setting("int", 60, 86400),
+    "ANOMALY_UNIQUE_NETS": Setting("int", 1, 1000),
+    "ANOMALY_CONCURRENT_WINDOW_SECONDS": Setting("int", 0, 86400),
+    "ANOMALY_HYSTERIA2_MAX_CONN": Setting("int", 0, 10000),
+    "ANOMALY_COOLDOWN_SECONDS": Setting("int", 0, 86400),
+    "ANOMALY_AUTO_REVOKE": Setting("bool"),
+    "KEY_EXPIRY_NOTIFY_DAYS": Setting("days", 1, 3650),
+    "KEY_EXPIRY_CHECK_INTERVAL": Setting("int", 0, 86400),
+    "KEY_MAX_TRIAL_DAYS": Setting("int", 1, 3650),
+    "XRAY_STATS_INTERVAL": Setting("int", 0, 3600),
+    "HYSTERIA2_STATS_INTERVAL": Setting("int", 0, 3600),
+    "AWG_STATS_INTERVAL": Setting("int", 0, 3600),
+    "HYSTERIA2_HEALTH_INTERVAL": Setting("int", 0, 3600),
+    "RELAY_HEALTH_INTERVAL": Setting("int", 0, 86400),
+    "HOST_CHECK_INTERVAL": Setting("int", 0, 86400),
+    "IP_DRIFT_CHECK_INTERVAL": Setting("int", 0, 86400, floor=60),
+    "SCHEDULED_ANNOUNCEMENTS_INTERVAL": Setting("int", 0, 86400),
+    "OFFSITE_BACKUP_INTERVAL": Setting("int", 0, 31536000),
+    "WARP_MONITOR_FAIL_WINDOW_SECONDS": Setting("int", 1, 3600),
+    "WARP_MONITOR_RECOVER_WINDOW_SECONDS": Setting("int", 1, 3600),
+    "WARP_MONITOR_INTERVAL_SECONDS": Setting("int", 1, 3600),
+    "WARP_MONITOR_FAST_INTERVAL_SECONDS": Setting("int", 1, 3600),
+    "WARP_SPLIT_FEEDS_INTERVAL_SEC": Setting("int", 0, 604800),
+    "WARP_SPLIT_FEEDS_MODE": Setting("choice", choices=("off", "review", "auto")),
+    "WARP_SPLIT_MAX_SHRINK_PCT": Setting("int", 1, 100),
+    "WARP_SPLIT_MAX_GROWTH_PCT": Setting("int", 1, 100000),
+    "WARP_SPLIT_CONFIRM_STREAK": Setting("int", 1, 10),
+    "WARP_SPLIT_FEED_STALE_AFTER_SEC": Setting("int", 3600, 2592000),
+    "WARP_SPLIT_ALERT_COOLDOWN_SEC": Setting("int", 0, 86400),
+    "WARP_SPLIT_FEED_FAIL_STREAK": Setting("int", 1, 100),
+    "WARP_SPLIT_MAX_PREFIXES": Setting("int", 1, 100000),
+    "WARP_SPLIT_MIN_PREFIXLEN": Setting("int", 0, 32),
+    "WARP_SPLIT_FEED_TIMEOUT_SEC": Setting("int", 5, 300),
+    "WARP_SPLIT_FEED_MAX_BYTES": Setting("int", 10000, 50000000),
+    "SUBSCRIPTION_UPDATE_INTERVAL_HOURS": Setting("int", 1, 168, services=_SUB),
+    "SUBSCRIPTION_RATE_LIMIT_SECONDS": Setting("int", 0, 3600, services=_SUB),
+    "SUBSCRIPTION_RATE_LIMIT_BURST": Setting("int", 1, 100, services=_SUB),
+    "SUBSCRIPTION_HUB_MISS_PER_MINUTE": Setting("int", 0, 6000, services=_SUB),
+    "XRAY_FINGERPRINT": Setting("choice", choices=("chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized", "randomizedalpn", "randomizednoalpn"), services=_SUB),
+    "XRAY_SPIDER_X_ROTATION_HOURS": Setting("int", 0, 720, services=_SUB),
+    "SERVER_FLAG_EMOJI": Setting("text", 1, 16, services=_SUB),
+    "AUDIT_RETENTION_DAYS": Setting("int", 0, 3650),
+    "CONFIG_BACKUP_KEEP_LAST": Setting("int", 1, 500),
+    "XRAY_CONFIG_BACKUP_KEEP": Setting("int", 1, 500),
+    "MTPROTO_KEEP_LAST_BACKUPS": Setting("int", 0, 1000),
+    # The protocols' switches, only to ON («🧩 Протоколы»).
+    "HYSTERIA2_ENABLED": Setting("flag", services=_SUB),
+    "SOCKS5_ENABLED": Setting("flag", services=_SUB),
+    "MTPROTO_ENABLED": Setting("flag", services=_SUB),
+}
+SETTING_RESET = "-"   # the line goes, the factory value stands
+
+
+def parse_settings(raw: str) -> dict[str, str | None]:
+    """``KEY:value;KEY:-`` as {key: the new value, or None: back to the factory one}."""
+    out: dict[str, str | None] = {}
+    for pair in raw.split(";") if raw else []:
+        key, sep, value = pair.partition(":")
+        spec = SETTINGS.get(key)
+        if not sep or spec is None or key in out:
+            raise WizardError(phrase("setting_not_offered", "{key} is not a parameter that may be changed here", key=key[:48]), 2)
+        try:
+            out[key] = None if value == SETTING_RESET and spec.kind != "flag" else spec.decode(value)
+        except WizardError as exc:
+            raise WizardError(phrase("setting_refused", "{key}: {exc}", key=key, exc=exc), 2) from None
+    return out
+
+
 class WizardError(Exception):
     """A refusal or a failure with a one-line reason (exit code 2 = usage, 3 = cannot)."""
 
@@ -227,7 +347,7 @@ class WizardError(Exception):
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Param:
-    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp"
+    kind: str                    # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -295,6 +415,9 @@ class Param:
             # A time in seconds, or "".
             if raw and not re.fullmatch(r"[1-9][0-9]{0,10}", raw):
                 raise WizardError(phrase("must_be_a_time", "must be a time in seconds"), 2)
+            return raw
+        if self.kind == "settings":
+            parse_settings(raw)
             return raw
         raise WizardError(f"unknown parameter kind {self.kind}", 2)
 
@@ -451,6 +574,17 @@ MODES: dict[str, Mode] = {
         read_only=False,
         params={"archive": Param("backup", "")},
         timeouts={"plan": 300, "apply": 2700, "verify": 120, "rollback": 120},
+    ),
+    # «⚙️ Параметры» (docs/parameters.md): the parameters of SETTINGS in .env — `changes` =
+    # KEY:value;KEY:- (`-`: the line goes, the factory value stands), `base` = the first 16 hex
+    # of .env's sha256 as the bot showed it. plan: the candidate .env through the real
+    # load_settings of the checkout; apply: the file, the services' own environment files, the
+    # restarts; verify: the bot's polling and the neighbours' listeners.
+    "settings": Mode(
+        helper="vpn-bot-wizard-settings",
+        read_only=False,
+        params={"changes": Param("settings", ""), "base": Param("digest", "")},
+        timeouts={"plan": 180, "apply": 300, "verify": 600, "rollback": 700},
     ),
     # «🔁 Безопасный ребут» (docs/reboot.md): a gate first (the amneziawg module built for the
     # kernel GRUB boots — dkms status —, no wizard run or deploy active, no package manager
@@ -1089,26 +1223,192 @@ def core_settings(env: Mapping[str, str]) -> dict[str, Any]:
     return {"keep": keep}
 
 
-def env_file_values(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of a .env (quotes, `export`, inline comments; last one wins)."""
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return values
-    for line in text.splitlines():
-        m = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$", line)
+MAX_ENV_BYTES = 1024 * 1024  # as deploy/service-env.py and services/settings_params.py
+
+
+def read_env_file(path: Path) -> bytes:
+    """An environment file whole, within a bound: OSError when it cannot be read, WizardError
+    when it is larger than any .env."""
+    with path.open("rb") as fh:
+        data = fh.read(MAX_ENV_BYTES + 1)
+    if len(data) > MAX_ENV_BYTES:
+        raise WizardError(phrase("env_too_large", "{path} is larger than {limit} bytes: that is not a settings file",
+                                 path=path.name, limit=MAX_ENV_BYTES))
+    return data
+
+
+_ENV_ENTRY_RE = re.compile(r"(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)\Z", re.DOTALL)
+
+
+# A quoted value as python-dotenv (the reader of .env) takes it: the quote opens it only as its
+# first character, and it may run over several lines. A quote further on is a character.
+_ENV_QUOTED_RE = re.compile(r"""[^\S\r\n]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*")""")
+
+
+def env_blocks(lines: Sequence[str]) -> list[tuple[str, int, int]]:
+    """(key, first line, the line after it) of every assignment, in file order. *lines* keep
+    their ends. A quote that nothing closes takes its own line only, as in python-dotenv."""
+    text = "".join(lines)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    out: list[tuple[str, int, int]] = []
+    i = 0
+    while i < len(lines):
+        first = i
+        i += 1
+        if not lines[first].strip() or lines[first].lstrip().startswith("#"):
+            continue
+        m = _ENV_ENTRY_RE.match(lines[first].rstrip("\r\n"))
         if not m:
             continue
-        value = m.group(2).strip()
-        if value[:1] in ("'", '"'):
-            q = value[0]
-            end = value.find(q, 1)
-            value = value[1:end] if end > 0 else value[1:]
+        quoted = _ENV_QUOTED_RE.match(text, starts[first] + m.start(3))
+        while quoted and i < len(lines) and starts[i] < quoted.end():
+            i += 1
+        out.append((m.group(2), first, i))
+    return out
+
+
+# What python-dotenv decodes inside quotes: more in double ones than in single ones.
+_ENV_ESCAPES = {'"': re.compile(r"""\\[\\'"abfnrtv]"""), "'": re.compile(r"""\\[\\']""")}
+_ENV_ESCAPED = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def bot_log_path(env: dict[str, str]) -> Path:
+    """bot.log of the bot that reads *env*: a relative LOG_DIR counts from the directory its unit
+    works in (deploy/vpn-bot.service), not from the helper's."""
+    return host_path(os.path.join(APP_DIR, env.get("LOG_DIR", "").strip() or "logs", "bot.log"))
+
+
+def env_file_values(path: Path) -> dict[str, str]:
+    """KEY=VALUE of a .env as python-dotenv reads them (quotes, over several lines too, `export`,
+    inline comments; the last one wins). A file that cannot be read, or is larger than any .env,
+    has none."""
+    values: dict[str, str] = {}
+    try:
+        text = read_env_file(path).decode("utf-8", errors="replace")
+    except (OSError, WizardError):
+        return values
+    lines = re.findall(r"[^\n]*\n|[^\n]+\Z", text)
+    for key, first, end in env_blocks(lines):
+        m = _ENV_ENTRY_RE.match("".join(lines[first:end]))
+        if m is None or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            continue
+        value = m.group(3).strip()
+        quoted = _ENV_QUOTED_RE.match(m.group(3))
+        if quoted:
+            text_in = quoted.group().strip()
+            value = _ENV_ESCAPES[text_in[0]].sub(lambda e: _ENV_ESCAPED.get(e.group()[1], e.group()[1]), text_in[1:-1])
+        elif value[:1] in ("'", '"'):
+            value = value[1:]
         else:
             value = re.sub(r"\s+#.*$", "", value).strip()
-        values[m.group(1)] = value
+        values[key] = value
     return values
+
+
+def edit_env(text: str, changes: Mapping[str, str | None]) -> str:
+    """.env with exactly *changes*: the entry in force (the LAST of a repeated key) gets the
+    new value, None drops every entry of the key, a key the file does not have goes to its end.
+    Every other line, comments and order included, stays as it is."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+\Z", text)
+    out: list[str | None] = list(lines)
+    blocks = env_blocks(lines)
+    tail: list[str] = []
+    for key, value in changes.items():
+        mine = [(first, end) for name, first, end in blocks if name == key]
+        if value is None:
+            for first, end in mine:
+                out[first:end] = [None] * (end - first)
+            continue
+        if not mine:
+            tail.append(f"{key}={value}\n")
+            continue
+        first, end = mine[-1]
+        m = _ENV_ENTRY_RE.match(lines[first].rstrip("\r\n"))
+        assert m is not None
+        last = lines[end - 1]
+        ending = last[len(last.rstrip("\r\n")):]
+        out[first:end] = [f"{m.group(1)}{key}={value}{ending}", *[None] * (end - first - 1)]
+    body = "".join(line for line in out if line is not None)
+    if tail and body and not body.endswith("\n"):
+        body += "\n"
+    return body + "".join(tail)
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """New content for an existing regular file: atomic, its own mode and owner kept."""
+    fence(path)
+    st = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(st.st_mode):
+        raise WizardError(phrase("not_regular_file_3", "{env_file} is not a regular file", env_file=path))
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            os.fchmod(fh.fileno(), stat.S_IMODE(st.st_mode))
+            if os.geteuid() == 0 and not SELFTEST:
+                os.fchown(fh.fileno(), st.st_uid, st.st_gid)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+# The services that do not read .env but their own cut of it (docs/host-state.md, «Per-service
+# environment files»): name → the unit. deploy/service-env/<name>.keys says which keys.
+SERVICE_ENV_DIR = "/etc/vpn-bot/env"
+SERVICE_ENVS = {
+    "subscription": "vpn-bot-subscription.service",
+    "hy2-auth": "vpnbot-hy2-auth.service",
+    "ip2asn": "vpn-bot-ip2asn.service",
+}
+
+
+def service_env_path(name: str) -> str:
+    return f"{SERVICE_ENV_DIR}/{name}.env"
+
+
+def refresh_service_envs(ctx: Ctx) -> list[str]:
+    """Cut the services' environment files from .env again, with the deploy's own
+    deploy/service-env.py. Only the files this host has; the names whose file changed.
+    Without this a unit restarted after a change of .env still starts with the old values."""
+    changed: list[str] = []
+    for name in SERVICE_ENVS:
+        path = host_path(service_env_path(name))
+        if not path.is_file():
+            continue
+        app = host_path(APP_DIR)
+        # No log: the output carries the file's values.
+        rc, out = run_cmd(["python3", "-I", str(app / "deploy" / "service-env.py"), "render", name,
+                           str(app / "deploy" / "service-env" / f"{name}.keys"), str(app / ".env")])
+        if rc != 0:
+            raise WizardError(phrase("service_env_failed", "{path} could not be rebuilt from .env (exit {rc})",
+                                     path=service_env_path(name), rc=rc))
+        data = out.encode("utf-8", errors="surrogateescape")
+        if data != path.read_bytes():
+            replace_file(path, data)
+            changed.append(name)
+            ctx.log.write(f"{service_env_path(name)}: rebuilt from .env")
+    return changed
+
+
+def restart_env_readers(ctx: Ctx) -> tuple[bool, bool]:
+    """After a change of .env: the services' own files cut from it again, the subscription
+    endpoint and then the bot (`--no-block`: the run may be reported by the new process)
+    restarted to read it. (the endpoint has the new values, the bot restarts)."""
+    fresh = True
+    try:
+        refresh_service_envs(ctx)
+    except (OSError, WizardError) as exc:
+        ctx.log.write(f"the services' environment files: {exc}")
+        fresh = False
+    src, _ = ctx.run(["systemctl", "try-restart", SERVICE_ENVS["subscription"]])
+    brc, _ = ctx.run(["systemctl", "try-restart", "--no-block", "vpn-bot.service"])
+    return fresh and src == 0, brc == 0
 
 
 # --------------------------------------------------------------------------- #

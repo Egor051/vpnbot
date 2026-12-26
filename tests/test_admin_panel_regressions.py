@@ -548,12 +548,24 @@ def test_a_protocol_off_in_env_can_still_be_removed_from_the_server() -> None:
     assert "admin:module:enable:socks5" not in datas
 
 
-def test_enabling_a_protocol_switched_off_in_env_is_refused(edits: list[tuple[str, Any]]) -> None:
+@pytest.mark.parametrize("data", ["admin:module:enable:mtproto", "admin:module:envoff:mtproto"])
+def test_a_protocol_switched_off_in_env_is_offered_to_be_switched_on(edits: list[tuple[str, Any]], data: str) -> None:
     services = SimpleNamespace(users=_RoleUsers(UserRole.SUPERADMIN), settings=_env_settings(mtproto=False))
-    callback = _Callback("admin:module:enable:mtproto")
-    asyncio.run(modules_mod.admin_module_enable_confirm(callback, services))  # type: ignore[arg-type]
-    assert edits == []
-    assert callback.answers[-1][1] is True and "MTPROTO_ENABLED" in callback.answers[-1][0]
+    callback = _Callback(data)
+    handler = modules_mod.admin_module_env_off if "envoff" in data else modules_mod.admin_module_enable_confirm
+    asyncio.run(handler(callback, services))  # type: ignore[arg-type]
+    text, markup = edits[-1]
+    assert "MTPROTO_ENABLED" in text
+    assert _callbacks(markup) == ["prm:on:mtproto", "admin:modules"]
+
+
+def test_hysteria2_without_an_address_is_not_a_matter_of_the_flag(edits: list[tuple[str, Any]]) -> None:
+    settings = _env_settings(hy2=True)
+    settings.is_hysteria2_ready = lambda: False
+    services = SimpleNamespace(users=_RoleUsers(UserRole.SUPERADMIN), settings=settings)
+    callback = _Callback("admin:module:envoff:hysteria2")
+    asyncio.run(modules_mod.admin_module_env_off(callback, services))  # type: ignore[arg-type]
+    assert edits == [] and callback.answers[-1][1] is True
 
 
 # ── user search ─────────────────────────────────────────────────────────────────

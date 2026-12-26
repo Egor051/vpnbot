@@ -795,6 +795,11 @@ def restart_services(ctx: Any, journal: dict[str, Any]) -> list[str]:
     if unit_active(awg_unit) and lib.run_cmd(["systemctl", "restart", awg_unit], timeout=120)[0] != 0:
         failed.append(awg_unit)
     before = journal.get("units_before") or {}
+    # The restored .env: the services beside the bot read their own cut of it.
+    try:
+        lib.refresh_service_envs(ctx)
+    except (OSError, lib.WizardError) as exc:
+        failed.append(str(exc))
     for unit in BOT_UNITS:
         if unit == BOT_UNIT or before.get(unit) or unit_enabled(unit):
             if not unit_known(unit):
@@ -1132,6 +1137,10 @@ def step_rollback(ctx: Any) -> int:
                 lib.run_cmd(["systemctl", "restart", unit], timeout=120)
         if unit_known("nginx.service") and unit_active("nginx.service"):
             lib.run_cmd(["systemctl", "reload-or-restart", "nginx.service"], timeout=120)
+        try:
+            lib.refresh_service_envs(ctx)
+        except (OSError, lib.WizardError) as exc:
+            problems.append(str(exc))
         for unit in BOT_UNITS:
             if (before.get(unit) or unit == BOT_UNIT) and unit_known(unit):
                 if lib.run_cmd(["systemctl", "start", unit], timeout=120)[0] != 0:

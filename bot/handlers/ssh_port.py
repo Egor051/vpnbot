@@ -140,8 +140,8 @@ def relay_ssh_keyboard(relay: Relay) -> InlineKeyboardMarkup:
         # SSH on 22 / no input filter: «Довести» (bot/handlers/relay_hardening.py) — also after «Позже».
         # This screen is the wizard's: «Довести» → «к карточке relay» → «Назад» leads back to it.
         rows.append([InlineKeyboardButton(text=t("btn_relay_harden"), callback_data=nav.cb(f"rhard:go:{relay.id}", nav.WIZARD))])
-    rows.append([InlineKeyboardButton(text=t("btn_relay_ssh_port_set"), callback_data=f"admin:sshp:{relay.id}:set")])
-    rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="admin:sshp")])
+    rows.append([InlineKeyboardButton(text=t("btn_relay_ssh_port_set"), callback_data=nav.cb(f"admin:sshp:{relay.id}:set"))])
+    rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data=nav.cb("admin:sshp"))])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -156,8 +156,9 @@ def _list_screen(relays: list[Relay]) -> tuple[str, InlineKeyboardMarkup]:
         lines.extend(relay_ssh_line(r) for r in relays)
     else:
         lines.append(t("relay_ssh_port_none"))
-    rows = [[InlineKeyboardButton(text=f"🔑 {r.name}", callback_data=f"admin:sshp:{r.id}")] for r in relays]
-    rows.append([InlineKeyboardButton(text=t("btn_wizard_menu"), callback_data="wiz:menu")])
+    rows = [[InlineKeyboardButton(text=f"🔑 {r.name}", callback_data=nav.cb(f"admin:sshp:{r.id}"))] for r in relays]
+    back = "btn_cert_back" if nav.opened_from(nav.SSH_PORT, nav.PARAMS) else "btn_wizard_menu"
+    rows.append([InlineKeyboardButton(text=t(back), callback_data=nav.way_out(nav.SSH_PORT))])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -246,7 +247,7 @@ async def relay_ssh_port_card(callback: CallbackQuery, state: FSMContext, servic
 
 def _set_cancel_keyboard(relay_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=t("btn_cancel"), callback_data=f"admin:sshp:{relay_id}")]])
+        InlineKeyboardButton(text=t("btn_cancel"), callback_data=nav.cb(f"admin:sshp:{relay_id}"))]])
 
 
 @router.callback_query(F.data.regexp(r"^admin:sshp:\d+:set$"))
