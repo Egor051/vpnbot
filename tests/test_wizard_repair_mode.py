@@ -248,6 +248,34 @@ def test_helpers_are_not_taken_from_changed_files(host: RepairHost) -> None:
     assert "scripts/helper-a" in host.last() and host.file("/usr/local/sbin/helper-a").read_text(encoding="utf-8") == "old\n"
 
 
+@pytest.mark.parametrize("how", ["edited", "committed"])
+def test_helpers_changed_after_the_plan_are_not_installed(host: RepairHost, how: str) -> None:
+    """Edited by hand (git says so), or another version than the one the plan was made of."""
+    old = host.file("/usr/local/sbin/helper-a")
+    old.write_text("old\n", encoding="utf-8")
+    assert host.start(5, "plan", "helpers").returncode == 0
+    (host.app / "scripts" / "helper-a").write_text("half of an edit\n", encoding="utf-8")
+    host.say("dirty", " M scripts/helper-a\n" if how == "edited" else "")
+    assert host.start(5, "execute", "helpers").returncode != 0
+    assert old.read_text(encoding="utf-8") == "old\n"
+    assert ("changed by hand" if how == "edited" else "changed since the plan was shown") in host.said()
+
+
+def test_the_permissions_are_set_by_the_helper_that_was_just_repaired(host: RepairHost) -> None:
+    """The one that sets them may be the broken one."""
+    good = f'#!/bin/bash\nchmod 700 "{host.app}/data"; chmod 600 "{host.app}/data/vpn.db"\n'
+    (host.app / "scripts" / "deploy.sh").write_text(
+        'OUT_OF_REPO_HELPERS=(\n  "scripts/vpn-bot-db-perms|/usr/local/sbin/vpn-bot-db-perms|required"\n)\n', encoding="utf-8")
+    (host.app / "scripts" / "vpn-bot-db-perms").write_text(good, encoding="utf-8")
+    installed = host.file("/usr/local/sbin/vpn-bot-db-perms")
+    installed.write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    installed.chmod(0o755)
+    host.stub("vpn-bot-db-perms", f'exec bash "{installed}"\n')
+    (host.app / "data" / "vpn.db").chmod(0o644)
+    assert host.repair("safe").returncode == 0, host.said()
+    assert installed.read_text(encoding="utf-8") == good and mode(host.app / "data" / "vpn.db") == 0o600
+
+
 def test_the_two_safe_repairs_go_in_one_run(host: RepairHost) -> None:
     (host.app / ".env").chmod(0o666)
     host.file("/usr/local/sbin/helper-a").write_text("old\n", encoding="utf-8")
@@ -344,6 +372,29 @@ def test_warp_comes_up_only_through_its_routes(host: RepairHost) -> None:
     assert host.changed_units() == ["systemctl restart warp-routes.service", "systemctl start vpn-bot-warp-split.service",
                                     "systemctl start --no-block warp-routes-reassert.service"]
     assert not [line for line in host.calls.read_text(encoding="utf-8").splitlines() if line.startswith("awg-quick")]
+
+
+@pytest.mark.parametrize(("fallen", "repaired"), [
+    pytest.param("cups.service", True, id="somebody_elses"),
+    pytest.param("warp-failsafe.service", False, id="warps_own"),
+])
+def test_only_warps_own_units_have_a_say_in_its_repair(host: RepairHost, fallen: str, repaired: bool) -> None:
+    host.warp()
+    host.say("load-vpn-bot-warp-split.service", "not-found")
+    host.stub("awg", 'echo 0xca6c\n')
+    host.stub("iptables", 'echo "-A POSTROUTING -s 10.0.0.0/24 -o out-warp -j MASQUERADE"\n')
+    host.stub("ip", """case "$*" in
+  *"route get"*) echo "192.0.2.1 dev eth0" ;;
+  *"route show"*) echo "default dev out-warp scope link" ;;
+  *"rule show"*) echo "100: from 10.0.0.0/24 lookup 51820" ;;
+esac
+""")
+    assert host.start(5, "plan", "warp_routes").returncode == 0, host.last()
+    host.stub("systemctl", SYSTEMCTL.replace('"reset-failed "*) drop "$last"', '"reset-failed "*) :'))
+    host.fail(fallen)
+    assert (host.start(5, "execute", "warp_routes").returncode == 0) is repaired, host.said()
+    assert host.items()["failed_units"]["level"] == "red", "the report still names it"
+    assert repaired or "warp-failsafe.service is marked as failed" in host.said()
 
 
 def test_a_tunnel_that_takes_the_hosts_own_traffic_is_stopped_again(host: RepairHost) -> None:
