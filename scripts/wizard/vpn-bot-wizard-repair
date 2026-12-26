@@ -379,8 +379,10 @@ def do_helpers(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
             return nowhere
         ready.append((hp(dst), data, int(mode)))
     paths = [str(row[1]) for row in plan["rows"]]
-    journal["absent"] = [dst for dst in paths if not hp(dst).exists()]
-    present = [dst for dst in paths if hp(dst).exists()]
+    journal["absent"] = [dst for dst in paths if not hp(dst).exists() and not hp(dst).is_symlink()]
+    # A link is put back as a link: the archive of the backup restores files only.
+    journal["links"] = {dst: os.readlink(hp(dst)) for dst in paths if hp(dst).is_symlink()}
+    present = [dst for dst in paths if hp(dst).exists() and dst not in journal["links"]]
     if present:
         journal["backup"] = str(lib.backup_paths(ctx.run_id, present, log=ctx.log))
     save_json(ctx, JOURNAL_ARTIFACT, journal)
@@ -413,6 +415,12 @@ def undo_helpers(ctx: Any, journal: dict[str, Any]) -> None:
     for dst in journal.get("absent") or []:
         lib.fence(hp(dst))
         hp(dst).unlink(missing_ok=True)
+    for dst, target in (journal.get("links") or {}).items():
+        lib.fence(hp(dst))
+        beside = hp(dst).with_name(f".{hp(dst).name}.link")
+        beside.unlink(missing_ok=True)
+        beside.symlink_to(target)
+        os.replace(beside, hp(dst))
 
 
 def plan_safe(ctx: Any) -> dict[str, Any]:
@@ -524,11 +532,16 @@ def warp_iface() -> str:
 def check_host_egress(ctx: Any, items: Any) -> None:
     """The report after a boot has this item: the server's own traffic, past the tunnel."""
     iface = warp_iface()
-    if host_leaves_via(ctx) != iface:
+    dev = host_leaves_via(ctx)
+    if not dev:
+        items.add("red", "egress", phrase("host_has_no_route_no_default", "the host has no route to {egress_probe} (no default route?)",
+                                          egress_probe=selfcheck.PROBE_IPS[0]))
+    elif dev != iface:
         items.add("green", "egress", phrase("repair_egress_direct", "the server's own traffic does not go through {iface}", iface=iface))
 
 
 def host_leaves_via(ctx: Any) -> str:
+    """The device of the server's own traffic; "" when it has no way out (or none was told)."""
     rc, out = ctx.run(["ip", "-4", "route", "get", selfcheck.PROBE_IPS[0]])
     m = re.search(r"\bdev\s+(\S+)", out) if rc == 0 else None
     return m.group(1) if m else ""
@@ -578,6 +591,7 @@ def plan_warp_routes(ctx: Any) -> dict[str, Any]:
 
 
 def do_warp_routes(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    warp_wanted(ctx)   # the plan waited for an answer: WARP may have been switched off meanwhile
     if plan["owner"] == "bot":
         why = asked(ctx, "warp_restart")
         return free_the_host(ctx) or why
@@ -608,6 +622,7 @@ def plan_warp_split(ctx: Any) -> dict[str, Any]:
 
 
 def do_warp_split(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    warp_wanted(ctx)
     return asked(ctx, "warp_split")
 
 

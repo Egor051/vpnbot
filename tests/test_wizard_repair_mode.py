@@ -76,8 +76,8 @@ class RepairHost(Host):
         self.file("/etc/amnezia").mkdir(parents=True, exist_ok=True)
         self.file("/etc/amnezia/out-warp.conf").write_text("[Interface]\nAddress = 198.51.100.7/32\n", encoding="utf-8")
         with sqlite3.connect(self.app / "data" / "vpn.db") as conn:
-            conn.execute("CREATE TABLE warp_settings (id INTEGER PRIMARY KEY, enabled INTEGER)")
-            conn.execute("INSERT INTO warp_settings VALUES (1, ?)", (enabled,))
+            conn.execute("CREATE TABLE IF NOT EXISTS warp_settings (id INTEGER PRIMARY KEY, enabled INTEGER)")
+            conn.execute("INSERT OR REPLACE INTO warp_settings VALUES (1, ?)", (enabled,))
         conn.close()
 
     def start(self, run: int, phase: str, action: str, unit: str = "", origin: int = 0) -> Any:
@@ -268,6 +268,20 @@ def test_helpers_are_not_taken_from_changed_files(host: RepairHost) -> None:
     host.say("dirty", " M scripts/helper-a\n")
     assert host.start(5, "plan", "helpers").returncode != 0
     assert "scripts/helper-a" in host.last() and host.file("/usr/local/sbin/helper-a").read_text(encoding="utf-8") == "old\n"
+
+
+def test_a_helper_that_was_a_link_is_a_link_again_after_a_failure(host: RepairHost) -> None:
+    mine = host.file("/root/helper-a.mine")
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text("mine\n", encoding="utf-8")
+    link = host.file("/usr/local/sbin/helper-a")
+    link.unlink(missing_ok=True)
+    link.symlink_to(mine)
+    (host.app / "data" / "vpn.db").chmod(0o644)
+    host.stub("vpn-bot-db-perms", "exit 1\n")
+    assert host.repair("safe").returncode != 0
+    assert host.events(5)[-1]["outcome"] == "rolled_back", host.said()
+    assert link.is_symlink() and link.read_text(encoding="utf-8") == mine.read_text(encoding="utf-8") == "mine\n"
 
 
 @pytest.mark.parametrize("how", ["edited", "committed"])
@@ -477,6 +491,34 @@ def test_warp_switched_off_in_the_bot_stays_off(host: RepairHost) -> None:
         assert host.start(run, "plan", action).returncode != 0
         assert "switched off in the bot" in host.last(run)
     assert host.changed_units() == []
+
+
+@pytest.mark.parametrize("action", ["warp_routes", "warp_split"])
+def test_warp_switched_off_after_the_plan_stays_off(host: RepairHost, action: str) -> None:
+    host.warp()
+    host.fail("warp-routes.service")
+    assert host.start(5, "plan", action).returncode == 0, host.last()
+    host.warp(enabled=0)
+    assert host.start(5, "execute", action).returncode != 0
+    assert "switched off in the bot" in host.said() and host.changed_units() == []
+    assert not [e for e in host.events(5) if e["event"] == "ask"]
+
+
+def test_a_server_without_a_way_out_is_not_called_repaired(host: RepairHost) -> None:
+    host.warp()
+    host.fail("warp-routes.service")
+    host.say("load-vpn-bot-warp-split.service", "not-found")
+    host.stub("awg", 'echo 0xca6c\n')
+    host.stub("iptables", 'echo "-A POSTROUTING -s 10.0.0.0/24 -o out-warp -j MASQUERADE"\n')
+    host.stub("ip", """case "$*" in
+  *"route get"*from*|*"route get"*mark*) echo "192.0.2.1 dev out-warp" ;;
+  *"route get"*) echo "RTNETLINK answers: Network is unreachable" >&2; exit 2 ;;
+  *"route show"*) echo "default dev out-warp scope link" ;;
+  *"rule show"*) echo "100: from 10.0.0.0/24 lookup 51820" ;;
+esac
+""")
+    assert host.repair("warp_routes").returncode != 0
+    assert host.items()["egress"]["level"] == "red" and "no route to" in host.items()["egress"]["text"]
 
 
 @pytest.mark.parametrize(("action", "what"), [("warp_split", "warp_split"), ("warp_routes", "warp_restart")])
