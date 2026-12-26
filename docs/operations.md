@@ -824,8 +824,9 @@ Xray, AWG and SOCKS5 come back by themselves; nothing has to be pressed or resta
   failure — and «🔁 Проверить снова» is for one you have removed yourself.
 - **«🔁 Проверить сейчас»** on «🔍 Диагностика серверов» runs the same check at once, for backends that are not
   marked too.
-- A user blocked during the fault, or a protocol switched off during it, may keep some access: «🔁 Снять
-  оставшийся доступ» / «🔁 Снять оставшиеся записи» under that result revokes the rest.
+- A user blocked during the fault does not get their access back with the backend: the check that brings it back
+  revokes their keys and SOCKS5. What a block or a protocol switched off during the fault still leaves is revoked
+  by «🔁 Снять оставшийся доступ» / «🔁 Снять оставшиеся записи» under that result, at any moment.
 
 MTProto is different: a failed reconcile at the start stops the bot, and a mark that comes later stays until the
 next start. Hysteria2's mark follows its health probe. The commands below are for looking closer.

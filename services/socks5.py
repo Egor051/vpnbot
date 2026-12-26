@@ -172,11 +172,15 @@ class Socks5Service:
         """Revoke without a role check — for trusted callers (e.g. block_user).
 
         The caller is responsible for authorising the operation. *actor_user_id*
-        is recorded as the revoker for audit/attribution purposes.
+        is recorded as the revoker for audit/attribution purposes. An access that
+        cannot be locked now is PENDING_REVOKE from here on: the next reconcile
+        locks it.
         """
-        return await self._revoke_socks5_proxy(actor_user_id, access_id, reason)
+        return await self._revoke_socks5_proxy(actor_user_id, access_id, reason, owed=True)
 
-    async def _revoke_socks5_proxy(self, actor_user_id: int, access_id: int, reason: str | None = None) -> ProxyAccess:
+    async def _revoke_socks5_proxy(
+        self, actor_user_id: int, access_id: int, reason: str | None = None, *, owed: bool = False
+    ) -> ProxyAccess:
         access = await self._get_access(access_id)
         if access.access_type != ProxyAccessType.SOCKS5:
             raise InvalidOperation("Это не SOCKS5-доступ", key="err_not_socks5_access")
@@ -192,7 +196,12 @@ class Socks5Service:
                 # turn the row REVOKED, and nothing retries the delete of a REVOKED
                 # row: the Linux user would stay for good. Finish the delete instead.
                 return await self._delete_locked(actor_user_id, access, reason or access.reason)
-            self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+            try:
+                self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+            except InvalidOperation:
+                if owed:
+                    await self.accesses.set_status(access.id, ProxyAccessStatus.PENDING_REVOKE, self.clock.now(), reason=reason)
+                raise
             previous_status = access.status
             await self.accesses.set_status(access.id, ProxyAccessStatus.PENDING_REVOKE, self.clock.now(), reason=reason)
             login = str(access.payload.get("login") or "")
@@ -202,7 +211,8 @@ class Socks5Service:
             except DanteUserNotFoundError:
                 pass
             except Exception as exc:
-                await self.accesses.set_status(access.id, previous_status, self.clock.now(), error=str(exc), reason=reason)
+                left = ProxyAccessStatus.PENDING_REVOKE if owed else previous_status
+                await self.accesses.set_status(access.id, left, self.clock.now(), error=str(exc), reason=reason)
                 await self._write_audit_best_effort(
                     actor_user_id=actor_user_id,
                     action="socks5_proxy_revoke_failed",
