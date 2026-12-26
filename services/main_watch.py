@@ -198,7 +198,7 @@ class MainWatchService:
     def _later(self, *, owed: bool) -> None:
         """The next pass by itself, while a relay watches or still owes a change: nothing else may ever
         wake this up, without RELAY_HEALTH_INTERVAL and for a relay that is switched off in the list.
-        It also finds what tells nobody: a language, a port, the failover switched on. A pass
+        It also finds what tells nobody: a language, a port. A pass
         without a difference asks no relay."""
         if self._retry is not None:
             self._retry.cancel()

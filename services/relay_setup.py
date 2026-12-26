@@ -246,6 +246,11 @@ class RelaySetup:
         setup = await self.setup()
         return setup if setup is not None and setup.open else None
 
+    async def running(self) -> bool:
+        """A server is being installed: nothing else touches the relays meanwhile (services/failover_start.py)."""
+        setup = await self.setup()
+        return setup is not None and setup.stage == RUN
+
     async def locale(self) -> str | None:
         setup = await self.setup()
         return await self.language(setup.actor) if setup is not None else None

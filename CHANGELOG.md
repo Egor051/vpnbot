@@ -136,6 +136,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   list has no place for «later» any more: `tests/test_no_console.py` refuses it.
 - **«🛰 Relay» and «⚙️ Параметры» are on the first page of the admin panel**: every new screen is at most three taps away
   (`tests/test_three_taps.py`). «🛰 Relay» stays in «🧩 Протоколы и маршрутизация» too.
+- **«🛡 Отказоустойчивость» switches itself on** (docs/failover.md#it-switches-itself-on), on servers that already run
+  too: the relays' own choice once there is a relay in Russia and one abroad, the DNS names once the token and the
+  origin are there. It moves no name and no relay's traffic, changes no threshold and leaves SOCKS5 through a relay
+  off. One message says what is on, what is not ready and why. The subscriptions' backup address is offered in it with a
+  button, after what a relay can do with it; it is not added by itself.
+  «⏹ Выключить» is remembered: after it nothing is switched on before «▶️ Включить» — also when it was pressed before
+  this update (the audit tells).
+- **The bot asks once where a new relay stands**, in Russia or abroad, with the country of its address as a hint.
+- **«▶️ Включить» is on the resilience screen only after «⏹ Выключить».** While something is missing the screen says
+  «Включится само, когда: …», with the button of that setting. «Перевести имена?» is asked only while everything is off
+  by hand.
 - **One view of progress everywhere** (docs/wizard.md#progress-one-view): ✅ 🔄 ⚪ steps with a counter, and stars
   that move by themselves every 3 s with the percentage beside them. There were three: the list of steps, «Состояние:
   ⏳ выполняется (шаг: …)» for the packages, the self-check, the dump, the certificate, the backup, the rollback and
