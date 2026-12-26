@@ -19,8 +19,9 @@ A new relay is added with [one command from the bot](#installing-a-relay-with-on
 **«➕ Добавить relay»** is the only way to create one.
 
 **Where it stands.** An internal relay (in Russia) can probe its upstreams and leave a dead one by
-itself, and carry SOCKS5 and the subscription's backup address: [failover.md](failover.md). All of
-it is off by default, and a relay then works as described here.
+itself, and carry SOCKS5 and the subscription's backup address: [failover.md](failover.md). The bot
+switches it on by itself (SOCKS5 excepted) once there is a relay abroad too, and asks where a new relay stands.
+Without it a relay works as described here.
 
 ## Topology
 
