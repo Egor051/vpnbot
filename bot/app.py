@@ -1330,7 +1330,7 @@ async def _build_app(
         dns=dns_service, language=_language_of,
     )
     packages_service.held = fleet_service.busy
-    failover_start.held.append(fleet_service.busy)
+    failover_start.held += (fleet_service.busy, relay_setup_service.running)
     wizard_service.add_finish_listener(fleet_service.wizard_finished)
     wizard_service.add_tick_hook(fleet_service.tick)
 

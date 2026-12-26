@@ -543,6 +543,22 @@ async def test_a_plan_nobody_confirmed_does_not_hold_it_back(bot: Bot) -> None:
     assert bot.on == (True, False)
 
 
+async def test_a_relay_that_is_being_installed_is_not_asked_about(bot: Bot) -> None:
+    """Its place was said before the installation and is written at the end of the pairing."""
+    on = True
+
+    async def held() -> bool:
+        return on
+
+    bot.start.held = [held]
+    await bot.world.add("he2", HE2, None)
+    await bot.look()
+    assert bot.asked == [] and bot.pending
+    on = False
+    await bot.quiet()
+    assert len(bot.asked) == 1
+
+
 def test_the_operations_it_waits_for_are_the_real_ones() -> None:
     assert RELAY_OPS == {DEPLOY_OP_KIND, TRACK_KIND}
 

@@ -197,7 +197,8 @@ class FailoverStart:
         # Both raise when no admin received the message. *ask*: a card that waits for an answer.
         self.notify, self.ask = notify, ask
         self.runs, self.ops, self.drills = runs, ops, drills
-        # Work of the bot over several servers or steps (services/fleet.py): it goes on between them too.
+        # Work of the bot over several servers or steps (services/fleet.py, services/relay_setup.py): it
+        # goes on between them too, and a relay it adds gets its place at the end of its step.
         self.held: list[Callable[[], Awaitable[bool]]] = []
         self._monotonic = monotonic
         self._sleep = sleep
@@ -269,6 +270,9 @@ class FailoverStart:
         config = await self.failover.decided()
         if config.off:
             await self._forget()
+            return
+        if await self._held():
+            self._later(AGAIN_SECONDS)
             return
         sent, asked = await self._flush(), await self._ask()
         if not sent or not asked:
@@ -343,6 +347,12 @@ class FailoverStart:
         if not await self._flush():
             self._later(AGAIN_SECONDS)
 
+    async def _held(self) -> bool:
+        for held in self.held:
+            if await held():
+                return True
+        return False
+
     async def _busy(self) -> str | None:
         """What is running now and must not be met half-way: a text's key, or None."""
         repo = self.fallback.repo
@@ -358,9 +368,8 @@ class FailoverStart:
             return "ft_busy_domain"
         if run is not None and run.state != "planned":
             return "ft_busy_task"
-        for held in self.held:
-            if await held():
-                return "ft_busy_task"
+        if await self._held():
+            return "ft_busy_task"
         if kinds & RELAY_OPS or self.failover.relays.working or self.failover.syncing or self.failover.moving_proxies:
             return "ft_busy_relay"
         return None

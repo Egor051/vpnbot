@@ -722,6 +722,16 @@ async def test_giving_up_takes_the_bots_line_and_the_pairing_away(bench: Bench) 
     assert (await bench.setup.begin(ADMIN, name="new1", host=HOST, target=TARGET, location="external", way=rs.KEY)).id == setup.id + 1
 
 
+async def test_the_others_know_that_it_runs(bench: Bench) -> None:
+    assert not await bench.setup.running()
+    setup = await bench.ready()
+    assert not await bench.setup.running()
+    await bench.go(setup)
+    assert await bench.setup.running()
+    await bench.over()
+    assert not await bench.setup.running()
+
+
 async def test_one_at_a_time_and_only_a_superadmin(bench: Bench) -> None:
     setup = await bench.ready()
     with pytest.raises(SetupError) as refused:
