@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   order, about how long it takes, and how many commits the main server gets after the release. After each relay the
   traffic through it is checked. A failure stops the run and leaves the others alone: «🔁 Повторить», «⏭ Пропустить этот»,
   «✖️ Закончить». A restart of the bot, its own update included, does not break it. No OS packages are installed meanwhile.
+  A new release, a new commit in `main` or a tag moved to other code stops it before the next server.
 - **A new release of the bot is told**: every 6 hours GitHub is asked, one message per version with the beginning of its
   notes and the servers that are behind. On by default, switched off beside the button above. Nothing is updated by itself.
 
