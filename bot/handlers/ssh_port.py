@@ -37,7 +37,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_chat, ensure_private_message
-from bot.progress import ProgressMessage, render_steps, steps_of
+from bot.progress import ProgressMessage, render_steps, steps_of, working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from models.dto import Relay
@@ -85,7 +85,8 @@ async def ssh_port_confirm(callback: CallbackQuery, services: Services, state: F
             return
         await card.drop_prompt()
         port, since = parsed
-        line = await services.ssh_port.confirm(callback.from_user.id, port, since)
+        async with working(callback.message, t("ssh_port_confirm_title", port=port), t("ssh_port_confirm_step"), beside=True):
+            line = await services.ssh_port.confirm(callback.from_user.id, port, since)
         logger.info("SSH port %d confirmed by superadmin %d: %s", port, callback.from_user.id, line)
         await safe_callback_answer(callback, t("ssh_port_confirmed_alert", port=port), show_alert=True)
         await card.edit(None, t("ssh_port_confirmed", port=port, line=h(line)), reply_markup=with_ok())
@@ -286,14 +287,13 @@ async def relay_ssh_port_set_input(message: Message, state: FSMContext, services
             await message.answer(t("relay_ssh_port_bad", value=h(raw[:20])), reply_markup=back)
             return
         await state.clear()
-        progress = await message.answer(t("relay_ssh_port_working"))
-        try:
-            await services.relays.set_ssh_port(message.from_user.id, relay_id, port=int(raw))
-            notice = t("relay_ssh_port_set_done", port=int(raw))
-        except ServiceError as exc:
-            notice = t("relay_ssh_port_failed", error=h(service_error_text(exc)))
-        text, markup = await _relay_screen(services, message.from_user.id, relay_id, notice)
-        await safe_edit_message_text(progress, text, reply_markup=markup)
+        async with working(message, t("relay_ssh_port_title"), t("relay_ssh_port_step_set", port=int(raw)), reply=True) as view:
+            try:
+                await services.relays.set_ssh_port(message.from_user.id, relay_id, port=int(raw))
+                notice = t("relay_ssh_port_set_done", port=int(raw))
+            except ServiceError as exc:
+                notice = t("relay_ssh_port_failed", error=h(service_error_text(exc)))
+        await view.result(*await _relay_screen(services, message.from_user.id, relay_id, notice))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -321,14 +321,14 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
             return
         await card.drop_prompt()
         verb, relay_id, port, since = parsed
-        await safe_callback_answer(callback, t("relay_ssh_port_working"))
+        await safe_callback_answer(callback)
         # The steps shown so far; empty when the progress message itself failed.
         steps_text = ""
         try:
             if verb == "ok":
                 view = ProgressMessage(callback.message, t("relay_ssh_port_progress", port=port),
-                                       steps_of(ssh_port_steps()), edit=card.edit)
-                await view.push(force=True)
+                                       steps_of(ssh_port_steps()), edit=card.edit, frame=card.frame)
+                await view.open()
 
                 # step_state, not state: the handler's FSMContext is `state`.
                 async def on_progress(step: str, step_state: str) -> None:
@@ -346,7 +346,8 @@ async def relay_ssh_port_button(callback: CallbackQuery, state: FSMContext, serv
                     steps_text = view.text(activity=False).split("\n", 2)[-1].strip()
                 notice = f"{steps_text}\n\n" + t("relay_ssh_port_finished", port=port)
             else:
-                await services.relays.keep_ssh_port(actor, relay_id, since=since, keep=verb == "keep")
+                async with working(callback.message, t("relay_ssh_port_title"), t(f"relay_ssh_port_step_{verb}"), beside=True):
+                    await services.relays.keep_ssh_port(actor, relay_id, since=since, keep=verb == "keep")
                 notice = t("relay_ssh_port_kept") if verb == "keep" else t("relay_ssh_port_resumed")
         except ServiceError as exc:
             notice = t("relay_ssh_port_failed", error=h(service_error_text(exc)))

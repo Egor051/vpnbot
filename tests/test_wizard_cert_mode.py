@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from cert_fakes import DOMAIN, HELPER, OPENSSL, TOKEN, ZONE, CertHost, b64
+from reality_fakes import shown_steps
 
 ROOT = Path(__file__).resolve().parents[1]
 WIZ = ROOT / "scripts" / "wizard"
@@ -86,6 +87,7 @@ def test_adopt_plans_the_diff_then_adopts_and_verifies(host: WizardCertHost) -> 
     assert ("apply", "ok") in steps and ("verify", "ok") in steps and not any(s == "rollback" for s, _ in steps)
     assert host.conf()["Le_ReloadCmd"] == b64(RELOAD) and host.conf()["Le_RealFullChainPath"] == ""
     assert [e for e in events if e["event"] == "backup"], "a backup before the change"
+    assert shown_steps(events) == ["cert_adopt wait", "cert_check wait", "cert_adopt run", "cert_adopt ok", "cert_check run"]
 
 
 def test_deploy_with_nothing_to_do_is_a_noop_plan(host: WizardCertHost) -> None:
@@ -94,6 +96,7 @@ def test_deploy_with_nothing_to_do_is_a_noop_plan(host: WizardCertHost) -> None:
     assert host.wizard(2, "plan", action="deploy").returncode == 0
     plan = next(e for e in host.events(2) if e["event"] == "plan")
     assert plan["noop"] is True and "Nothing to do" in plan["text"]
+    assert shown_steps(host.events(2)) == [], "nothing will run"
 
 
 def test_issue_plans_names_zone_and_readers_then_issues(host: WizardCertHost) -> None:
@@ -108,6 +111,8 @@ def test_issue_plans_names_zone_and_readers_then_issues(host: WizardCertHost) ->
     assert proc.returncode == 0, proc.stderr
     assert host.outcome(3) == "succeeded"
     assert host.file("/etc/hysteria/cert.pem").read_bytes() == new_chain
+    assert [line for line in shown_steps(host.events(3)) if line.endswith(" run")] == [
+        "cert_trial run", "cert_issue run", "cert_check run"]
     log = host.file("/var/log/vpn-bot-wizard/3.log").read_text(encoding="utf-8")
     assert TOKEN not in log
 

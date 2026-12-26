@@ -74,12 +74,13 @@ class ChatSession(BaseSession):
     async def make_request(self, bot: Bot, method: Any, timeout: Any = None) -> Any:
         if isinstance(method, SendMessage):
             self.last_id += 1
-            return self._put(self.last_id, method.text, method.reply_markup)
+            # Bound to the bot, as aiogram returns it: message.delete() of it works.
+            return self._put(self.last_id, method.text, method.reply_markup).as_(bot)
         if isinstance(method, EditMessageText):
             assert method.message_id is not None
             if method.message_id not in self.screen:
                 raise TelegramBadRequest(method=method, message="Bad Request: message to edit not found")
-            return self._put(method.message_id, method.text, method.reply_markup)
+            return self._put(method.message_id, method.text, method.reply_markup).as_(bot)
         if isinstance(method, DeleteMessage):
             if method.message_id not in self.screen:
                 raise TelegramBadRequest(method=method, message="Bad Request: message to delete not found")

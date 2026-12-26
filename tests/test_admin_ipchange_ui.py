@@ -16,11 +16,13 @@ import pytest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
+from fake_timer import FakeTimer
 from test_admin_fallback_ui import FakeCallback, FakeMessage, _callbacks
 from test_fallback_mode import MAIN, Fallback
 from test_ip_change import NEW, FakeBot, FakeShell, FakeWizard, _key, _run, _user, ip_world, prod_world
 from test_relay import ADMIN
 
+from bot import notice_run
 from bot.fsm.states import IpChangeStates
 from bot.handlers import admin_ipchange
 from bot.wizard_views import final_keyboard, menu_keyboard
@@ -144,15 +146,14 @@ async def test_the_notice_is_confirmed_then_sent_in_the_background(ui: Any) -> N
     text, markup = callback.message.edits[-1]
     assert t("ipc_notify_confirm", owners=1, keys=1) == text
     assert _callbacks(markup)[:2] == ["ipc:notify:go", "ipc:notify:drop"]
-    admin = FakeBot()
     go = FakeCallback("ipc:notify:go")
-    await admin_ipchange.ipchange_notify_go(go, _fsm(), ui.services, admin)  # type: ignore[arg-type]
-    for task in list(admin_ipchange._SENDING):
+    await admin_ipchange.ipchange_notify_go(go, _fsm(), ui.services)  # type: ignore[arg-type]
+    for task in list(notice_run.SENDING):
         with contextlib.suppress(Exception):
             await task
     assert [chat for chat, _t, _m in users.sent] == [owner]
     assert f"key:open:{key}" in _callbacks(users.sent[0][2])
-    assert admin.sent and t("ipc_notice_sent", owners=1, keys=1, sent=1, failed=0) == admin.sent[0][1]
+    assert t("ipc_notice_sent", owners=1, keys=1, sent=1, failed=0) == go.message.answers[-1][0], "a message of its own"
     assert await ui.world.db.get_meta(META_NOTICE) == "", "sent once"
 
 
@@ -165,27 +166,35 @@ def test_the_wizard_shows_the_screen_and_the_report_leads_back_to_it() -> None:
 async def test_a_failed_broadcast_is_reported_in_its_own_words_and_never_raises_out_of_the_task() -> None:
     """Z06-004: the failure report showed only the class name, and a report that could not be
     sent either raised out of the background task."""
-    from bot.handlers import admin_domain, admin_rotation
     from services.ip_change import IpChangeError
 
-    class Busy:
-        async def send_notice(self, *_: Any) -> Any:
-            raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
-
-    class Unreachable(FakeBot):
-        async def send_message(self, chat_id: int, text: str, reply_markup: Any = None, **_: Any) -> None:
+    class Unreachable(FakeMessage):
+        async def answer(self, *_: Any, **__: Any) -> Any:
             raise RuntimeError("Forbidden: bot was blocked by the user")
 
-    async def busy_job() -> str:
+    async def busy(_: Any) -> str:
         raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
 
-    want = t("ipc_notice_failed", error=t("ipc_notice_busy"))
-    for bot in (FakeBot(), Unreachable()):
-        admin_ipchange._send_in_background(bot, ADMIN, Busy(), ADMIN, None)  # type: ignore[arg-type]
-        admin_domain._send_in_background(bot, ADMIN, Busy(), ADMIN)  # type: ignore[arg-type]
-        admin_rotation._in_background(bot, ADMIN, job=busy_job())  # type: ignore[arg-type]
-        tasks = [*admin_ipchange._SENDING, *admin_domain._SENDING, *admin_rotation._SENDING]
-        done = await asyncio.gather(*tasks, return_exceptions=True)
-        assert done == [None] * 3, "the task ends quietly"
-        if not isinstance(bot, Unreachable):
-            assert [text for _c, text, _m in bot.sent] == [want] * 3
+    for screen in (FakeMessage(), Unreachable()):
+        notice_run.notify_in_background(screen, busy)  # type: ignore[arg-type]
+        done = await asyncio.gather(*notice_run.SENDING, return_exceptions=True)
+        assert done == [None], "the task ends quietly"
+        if not isinstance(screen, Unreachable):
+            assert [text for text, _m in screen.answers] == [t("ipc_notice_failed", error=t("ipc_notice_busy"))]
+
+
+async def test_a_long_broadcast_counts_the_owners_in_its_one_message(fake_timer: FakeTimer) -> None:
+    screen, gate = FakeMessage(), asyncio.Event()
+
+    async def send(on_stage: Any) -> str:
+        on_stage("send", 12, 46)
+        await gate.wait()
+        return "the summary"
+
+    notice_run.notify_in_background(screen, send)  # type: ignore[arg-type]
+    await fake_timer.parked(1)
+    await fake_timer.advance(1.0)
+    assert "12/46" in screen.answers[0][0] and t("ipc_notice_title") in screen.answers[0][0]
+    gate.set()
+    await asyncio.gather(*notice_run.SENDING)
+    assert len(screen.answers) == 1 and screen.children[0].edits[-1][0] == "the summary"

@@ -53,6 +53,7 @@ from bot.messages import (
 )
 from bot.person_routing import person_routing
 from bot.private_chat import ensure_private_callback
+from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
 
@@ -86,7 +87,7 @@ async def show_bundle_card(callback: CallbackQuery, services: Services, rate_lim
     actor = callback.from_user.id
     bundle = await services.key_bundle_views.get_for_actor(actor, bundle_id)
     keys = await services.key_bundle_views.list_keys_for_actor(actor, bundle_id)
-    views = await stats_views_for_screen(services, rate_limiter, actor, keys)
+    views = await stats_views_for_screen(services, rate_limiter, actor, keys, message=callback.message)
     routing = await person_routing(services, bundle)
     await safe_edit_message_text(
         callback.message,
@@ -250,8 +251,9 @@ async def confirm_bundle_action(callback: CallbackQuery, services: Services, rat
         action, bundle_id = _confirm_context(callback.data)
         if action == "revoke":
             rate_limiter.check(callback.from_user.id, "bundle_revoke", 10)
-            await safe_callback_answer(callback, t("executing"))
-            bundle = await services.key_bundles.revoke_bundle(callback.from_user.id, bundle_id)
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("bundle_run_title"), [("revoke", t("bundle_step_revoke"))]) as view:
+                bundle = await services.key_bundles.revoke_bundle(callback.from_user.id, bundle_id, on_stage=view.stage)
             await safe_edit_message_text(
                 callback.message,
                 t("bundle_revoked"),
@@ -260,8 +262,9 @@ async def confirm_bundle_action(callback: CallbackQuery, services: Services, rat
             return
         if action == "delete":
             rate_limiter.check(callback.from_user.id, "bundle_delete", 10)
-            await safe_callback_answer(callback, t("executing"))
-            await services.key_bundles.delete_bundle(callback.from_user.id, bundle_id)
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("bundle_run_title"), [("delete", t("bundle_step_delete"))]) as view:
+                await services.key_bundles.delete_bundle(callback.from_user.id, bundle_id, on_stage=view.stage)
             await safe_edit_message_text(
                 callback.message,
                 t("bundle_deleted"),

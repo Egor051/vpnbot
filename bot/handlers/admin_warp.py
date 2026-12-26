@@ -20,6 +20,7 @@ from bot.keyboards.warp_keyboard import (
 )
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
@@ -246,8 +247,9 @@ async def warp_enable(
             return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
-        await safe_callback_answer(callback, t("warp_processing"))
-        await services.warp_split.enable()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_title"), t("warp_step_routes_on"), handled=(Exception,)):
+            await services.warp_split.enable()
         await _render_main(callback, services)
     except RateLimitExceeded as exc:
         await answer_callback_error(callback, exc)
@@ -273,8 +275,9 @@ async def warp_disable(
             return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
-        await safe_callback_answer(callback, t("warp_processing"))
-        await services.warp_split.disable()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_title"), t("warp_step_routes_off"), handled=(Exception,)):
+            await services.warp_split.disable()
         await _render_main(callback, services)
     except Exception as exc:
         await _safe_render_after_error(callback, services)
@@ -304,8 +307,9 @@ async def warp_restart(
             await safe_callback_answer(callback, t("warp_restart_routes_off"), show_alert=True)
             await _render_main(callback, services)
             return
-        await safe_callback_answer(callback, t("warp_processing"))
-        await services.warp_split.restart_routes()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_title"), t("warp_step_routes_restart"), handled=(Exception,)):
+            await services.warp_split.restart_routes()
         await _render_main(callback, services)
     except Exception as exc:
         await _safe_render_after_error(callback, services)
@@ -328,8 +332,9 @@ async def warp_iface_restart(
             return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
-        await safe_callback_answer(callback, t("warp_processing"))
-        await services.warp.restart_interface()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_title"), t("warp_step_iface"), handled=(Exception,)):
+            await services.warp.restart_interface()
         warp_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
         await safe_edit_message_text(
@@ -429,17 +434,18 @@ async def warp_upload_receive(message: Message, state: FSMContext, services: Ser
                 reply_markup=upload_keyboard,
             )
             return
-        count = await services.warp.install_config(config_text)
+        async with working(message, t("warp_title"), t("warp_step_install"), reply=True) as view:
+            count = await services.warp.install_config(config_text)
         await state.clear()
         new_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
         installed, keyboard = installed_report(
             services.warp, count, warp_main_keyboard(new_state, split_status)
         )
-        await message.answer(
+        await view.result(
             f"{installed}\n\n"
             f"{warp_main_text(new_state, split_status, last_error=services.warp.last_error)}",
-            reply_markup=keyboard,
+            keyboard,
         )
     except Exception as exc:
         await state.clear()
@@ -484,8 +490,9 @@ async def warp_delete(
             return
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "warp_toggle", 10)
-        await safe_callback_answer(callback, t("warp_processing"))
-        await services.warp.delete_config()
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("warp_title"), t("warp_step_delete")):
+            await services.warp.delete_config()
         warp_state = await services.warp.get_state()
         split_status = await services.warp_split.status()
         await safe_edit_message_text(

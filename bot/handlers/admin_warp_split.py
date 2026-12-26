@@ -29,6 +29,7 @@ from bot.container import Services
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_message_error, service_error_text
 from bot.private_chat import ensure_private_message
+from bot.progress import working
 from bot.totp_gate import require_totp_message
 from i18n import t
 from services.errors import InvalidOperation
@@ -132,16 +133,18 @@ async def warp_split_add_cmd(message: Message, services: Services, state: FSMCon
         # origin='manual' in the database before the list is re-merged. Writing
         # the file directly (as this command used to) lost the prefix on the next
         # merge, which builds the list from the stored origins.
-        results, outcome = await services.warp_split_feeds.add_manual(
-            tokens, actor_user_id=message.from_user.id
-        )
-        changed = outcome is not None and outcome.changed
-        await message.answer(_format_add_report(results, changed=changed), reply_markup=with_ok())
+        async with working(message, t("warp_split_run_title"), t("warp_split_step_apply"), reply=True) as view:
+            try:
+                results, outcome = await services.warp_split_feeds.add_manual(
+                    tokens, actor_user_id=message.from_user.id
+                )
+                text = _format_add_report(results, changed=outcome is not None and outcome.changed)
+            except WarpSplitError as exc:
+                text = t("warp_split_apply_error", error=h(service_error_text(exc)))
+            except InvalidOperation as exc:
+                text = t("warp_split_reject", error=h(service_error_text(exc)))
+        await view.result(text, with_ok())
 
-    except WarpSplitError as exc:
-        await message.answer(t("warp_split_apply_error", error=h(service_error_text(exc))), reply_markup=with_ok())
-    except InvalidOperation as exc:
-        await message.answer(t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -201,10 +204,15 @@ async def warp_split_del_cmd(message: Message, services: Services, state: FSMCon
             await message.answer(_format_del_report(results, changed=False), reply_markup=with_ok())
             return
 
-        outcome = await services.warp_split_feeds.remove_manual_many(
-            manual, actor_user_id=message.from_user.id
-        )
-        await message.answer(_format_del_report(results, changed=outcome.changed), reply_markup=with_ok())
+        async with working(message, t("warp_split_run_title"), t("warp_split_step_apply"), reply=True) as view:
+            try:
+                outcome = await services.warp_split_feeds.remove_manual_many(
+                    manual, actor_user_id=message.from_user.id
+                )
+                text = _format_del_report(results, changed=outcome.changed)
+            except (WarpSplitError, InvalidOperation) as exc:
+                text = t("warp_split_reject", error=h(service_error_text(exc)))
+        await view.result(text, with_ok())
 
     except WarpSplitError as exc:
         await message.answer(t("warp_split_reject", error=h(service_error_text(exc))), reply_markup=with_ok())
@@ -238,14 +246,16 @@ async def warp_split_reload_cmd(message: Message, services: Services, state: FSM
         # reapply() forces the helper even on an unchanged file — the same call as
         # the panel's «🔄 Применить». apply_list() short-circuits on a byte-identical
         # file, so this command used to report a reload that never ran.
-        outcome = await mgr.reapply()
-        note = t("warp_split_reloaded", count=outcome.count)
-        if outcome.filtered:
-            note += "\n" + filtered_note(outcome.filtered)
-        await message.answer(note, reply_markup=with_ok())
+        async with working(message, t("warp_split_run_title"), t("warp_split_step_apply"), reply=True) as view:
+            try:
+                outcome = await mgr.reapply()
+                note = t("warp_split_reloaded", count=outcome.count)
+                if outcome.filtered:
+                    note += "\n" + filtered_note(outcome.filtered)
+            except WarpSplitError as exc:
+                note = t("warp_split_reload_error", error=h(service_error_text(exc)))
+        await view.result(note, with_ok())
 
-    except WarpSplitError as exc:
-        await message.answer(t("warp_split_reload_error", error=h(service_error_text(exc))), reply_markup=with_ok())
     except Exception as exc:
         await answer_message_error(message, exc)
 

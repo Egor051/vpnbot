@@ -21,20 +21,21 @@ SUPERADMIN only. Every change is a run of a wizard mode — a plan with the diff
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Coroutine
-from typing import Any, cast
+from dataclasses import asdict
+from typing import cast
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.guards import require_superadmin
-from bot.handlers.common import answer_callback_error, service_error_text
+from bot.handlers.common import answer_callback_error
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.notice_run import notify_in_background
 from bot.private_chat import ensure_private_callback
+from bot.progress import reading
 from bot.rotation_views import (
     categories_of_mask,
     compromise_keyboard,
@@ -58,14 +59,12 @@ from models.dto import WizardRun
 from services.compromise import CATEGORIES, CompromiseService
 from services.core_update import KEEP_CHOICES, CoreUpdateService
 from services.errors import ServiceError
-from services.notices import with_ok
 from services.reality_rotation import RealityRotationService
 from services.wizard import WizardService
-from utils.formatting import h
+from utils.stages import OnStage
 
 router = Router()
 logger = logging.getLogger(__name__)
-_SENDING: set[asyncio.Task[None]] = set()
 _MAX_MASK = (1 << len(CATEGORIES)) - 1
 
 
@@ -118,31 +117,6 @@ async def _already_running(callback: CallbackQuery, wizard: WizardService) -> bo
 async def _show_run(message: Message, wizard: WizardService, run: WizardRun) -> None:
     text, markup = run_view(run, await wizard.snapshot(run.id))
     await safe_edit_message_text(message, text, reply_markup=markup)
-
-
-async def _report_failure(bot: Bot, chat_id: int, exc: Exception) -> None:
-    """The broadcast's failure to the admin — a refusal in its own words; never raised out of
-    the background task (the admin may be unreachable too)."""
-    try:
-        await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))), reply_markup=with_ok())
-    except Exception as again:
-        logger.warning("Rotation notice failure not reported (%s)", type(again).__name__)
-
-
-def _in_background(bot: Bot, chat_id: int, *, job: Coroutine[Any, Any, str]) -> None:
-    """The broadcast runs after the button answered (a few hundred users take a while); its
-    summary comes as a message of its own."""
-
-    async def run() -> None:
-        try:
-            await bot.send_message(chat_id, await job, reply_markup=with_ok())
-        except Exception as exc:
-            logger.warning("Rotation notice failed (%s: %s)", type(exc).__name__, exc)
-            await _report_failure(bot, chat_id, exc)
-
-    task = asyncio.create_task(run())
-    _SENDING.add(task)
-    task.add_done_callback(_SENDING.discard)
 
 
 # ── «🔑 Ротация REALITY» ──────────────────────────────────────────────────────
@@ -230,7 +204,7 @@ async def reality_notify(callback: CallbackQuery, services: Services) -> None:
 
 
 @router.callback_query(F.data == "rea:notify:go")
-async def reality_notify_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def reality_notify_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -243,11 +217,10 @@ async def reality_notify_go(callback: CallbackQuery, state: FSMContext, services
             return
         actor = callback.from_user.id
 
-        async def job() -> str:
-            result = await service.send_notice(actor)
-            return t("ipc_notice_sent", owners=result.owners, keys=result.keys, sent=result.sent, failed=result.failed)
+        async def send(on_stage: OnStage) -> str:
+            return t("ipc_notice_sent", **asdict(await service.send_notice(actor, on_stage=on_stage)))
 
-        _in_background(bot, callback.message.chat.id, job=job())
+        notify_in_background(callback.message, send)
         text, markup = await reality_view(services, actor, t("ipc_notice_sending"))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
@@ -329,7 +302,7 @@ async def compromise_notify(callback: CallbackQuery, services: Services) -> None
 
 
 @router.callback_query(F.data == "cmp:notify:go")
-async def compromise_notify_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def compromise_notify_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -342,11 +315,10 @@ async def compromise_notify_go(callback: CallbackQuery, state: FSMContext, servi
             return
         actor = callback.from_user.id
 
-        async def job() -> str:
-            result = await service.send_notice(actor)
-            return t("cmp_notice_sent", users=result.users, sent=result.sent, failed=result.failed)
+        async def send(on_stage: OnStage) -> str:
+            return t("cmp_notice_sent", **asdict(await service.send_notice(actor, on_stage=on_stage)))
 
-        _in_background(bot, callback.message.chat.id, job=job())
+        notify_in_background(callback.message, send)
         text, markup = await compromise_view(services, actor, 0, t("ipc_notice_sending"))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
@@ -365,9 +337,10 @@ async def core_menu(callback: CallbackQuery, state: FSMContext, services: Servic
         assert callback.from_user is not None
         await state.clear()
         service = _core(services)
-        states = await service.states(callback.from_user.id)
-        settings = await service.settings()
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            states = await service.states(callback.from_user.id)
+        settings = await service.settings()
         await safe_edit_message_text(callback.message, core_text(states, settings), reply_markup=core_keyboard(states, settings))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -380,8 +353,9 @@ async def core_component(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         assert callback.data is not None and callback.from_user is not None
-        overview = await _core(services).overview(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            overview = await _core(services).overview(callback.from_user.id, callback.data.rsplit(":", 1)[-1])
         await safe_edit_message_text(callback.message, core_component_text(overview),
                                      reply_markup=core_component_keyboard(overview))
     except Exception as exc:
@@ -396,9 +370,10 @@ async def core_versions(callback: CallbackQuery, services: Services) -> None:
         assert callback.data is not None and callback.from_user is not None
         _c, _l, component, raw_page = callback.data.split(":")
         service = _core(services)
-        page = await service.release_page(callback.from_user.id, component, int(raw_page))
-        installed = next((s.version for s in await service.states(callback.from_user.id) if s.component == component), "")
         await safe_callback_answer(callback)
+        async with reading(callback.message, t("core_title")):
+            page = await service.release_page(callback.from_user.id, component, int(raw_page))
+            installed = next((s.version for s in await service.states(callback.from_user.id) if s.component == component), "")
         await safe_edit_message_text(callback.message, core_versions_text(page, installed),
                                      reply_markup=core_versions_keyboard(page, installed))
     except Exception as exc:

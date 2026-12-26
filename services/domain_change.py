@@ -91,6 +91,7 @@ from services.relays import AGENT_CHECK_SNI, RelayService, agent_uninstalled, on
 from services.wizard import Ask, WizardError, WizardService
 from utils.hosts_file import HOSTS_FILE_MAX_BYTES
 from utils.redact import redact_text
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -1206,7 +1207,7 @@ class DomainChangeService:
         return {"reason": "domain", "host": state["new"], "old": state["old"], "types": list(DIRECT_TYPES),
                 "issued_before": state.get("since"), "with_relays": True}
 
-    async def send_notice(self, actor_user_id: int) -> NoticeResult:
+    async def send_notice(self, actor_user_id: int, *, on_stage: OnStage = nobody) -> NoticeResult:
         """«Обновите ключ» to every owner of a standalone key (direct or relay) issued before
         the grace — services/ip_change.py sends it (one message per owner, a button per key)."""
         if self.ip_change is None:
@@ -1214,7 +1215,7 @@ class DomainChangeService:
         spec = await self.notice_spec(actor_user_id)
         if spec is None:
             raise DomainChangeError("нет переезда", key="dom_err_no_grace")
-        result = await self.ip_change.send_notice(actor_user_id, spec)
+        result = await self.ip_change.send_notice(actor_user_id, spec, on_stage=on_stage)
         await self._audit(actor_user_id, "domain_notice_sent", None, {"owners": result.owners, "keys": result.keys,
                                                                       "sent": result.sent, "failed": result.failed})
         return result
