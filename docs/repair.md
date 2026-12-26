@@ -36,6 +36,7 @@ programs: both repairs are safe and, when both are needed, go with one button.
 | `disk` | «🧹 Освободить место» | a list with sizes, then: the systemd journal over 100 MiB, apt's downloaded packages, copies of the Xray and AWG configurations over the limit, the wizard's backups of configurations before the last 20 runs | none: the plan says so |
 | `root_dir` | «🔧 Исправить права каталога /» | `/` is `0755 root:root` again, then the bot's failed services start | not needed |
 | `legacy_env` | «🧹 Убрать старые строки из .env» | a run of «⚙️ Параметры»: the file is checked, saved, replaced, the bot restarts ([parameters.md](parameters.md)) | the previous `.env` |
+| `netplan`, the old address in it | «🌐 Исправить адрес в netplan» | a run of «🌐 Смена IP»: the address and the gateway that work now are written for the next boot, the network is not touched ([ip-change.md](ip-change.md#a-static-netplan)) | the previous `/etc/netplan` |
 | `cert*` | «🔐 Сертификат и DNS» | opens the screen | — |
 | `core` | «⬆️ Xray / Hysteria2» | opens the screen | — |
 | `reboot` | «🔁 Безопасный ребут» | its plan | — |
@@ -63,7 +64,7 @@ managed. The journal lines reach the report without secrets.
 - No `awg-quick up` for `out-warp`: without the routes the tunnel would take the server's own traffic, SSH with it.
   If that is what a start came to, WARP is stopped at once; a tunnel the bot runs itself is switched off in the bot too.
 - It does not switch on a WARP that is off in the bot.
-- It does not repair netplan: that is a separate job ([ip-change.md](ip-change.md)).
+- It does not run `netplan apply`, and it leaves an unusual netplan (several addresses, routes of one's own) as it is.
 - It takes no commands: Telegram sends only the name of an action from the list and the name of a failed service.
 
 ## How it works

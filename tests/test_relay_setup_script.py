@@ -267,6 +267,24 @@ def test_a_start_that_did_not_start_leaves_nothing_running(server: Server) -> No
     assert not (server.root / "run/vpn-relay-setup.code").exists()
 
 
+def test_a_unit_that_has_said_its_verdict_is_waited_for(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The verdict is on the disk a moment before the unit is gone: «Закончить» right after it works."""
+    assert server.act("prepare")[0] == 0
+    server.tool("systemctl", f'[ "$1" = is-active ] || exit 0; [ -e "{server.log}.gone" ] && exit 3; exit 0')
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 2:
+            Path(f"{server.log}.gone").touch()
+
+    monkeypatch.setattr(server.module, "time", SimpleNamespace(sleep=sleep, time=time.time, monotonic=time.monotonic))
+    server.module.tell("running", "install")
+    assert server.ask(request="setup-clean")[1]["code"] == "refused" and not waits
+    server.module.tell("failed", "install")
+    assert server.ask(request="setup-clean")[0] == 0 and len(waits) == 2
+
+
 # ── the unit ─────────────────────────────────────────────────────────────────
 def _prepared(server: Server, installer: str = "", *, sha: str | None = None) -> None:
     """Everything up to the unit; the installer is this shell text."""

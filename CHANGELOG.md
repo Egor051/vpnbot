@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The bot installs a relay itself** (docs/relay.md, «The bot installs a relay»): «➕ Добавить relay» takes the address and
+  the root password from the hoster, or the bot's public key pasted at the hoster's when the server is created; the line
+  for the console stays as the third way. The server's key is confirmed by its fingerprint first, everything that stands
+  in the way is one list, and nothing changes until it is empty. Then one message shows the installation, the pairing, the
+  check of TCP and UDP, your SSH key added, the login by password closed, the input filter and the SSH port. It outlives a
+  dropped connection and the bot's restart, and «🔁 Повторить» goes on from the step that failed. The password is in memory
+  for 15 minutes at most and is wiped as soon as the bot's key works. The hoster's line of the bot's key, a full root
+  shell, is replaced with one that runs the relay's agent only. Agent 24 (`setup-status`, `sshd-keyonly`).
+- **«🌐 Исправить адрес в netplan»** under the self-check: when the working address is not the static one of `/etc/netplan`,
+  a run of «🌐 Смена IP» writes the address and the gateway for the next boot (a backup, `netplan generate`, never
+  `netplan apply`). An unusual netplan is shown and left alone.
+- **«🩹 Доделать» settles packages that conflict** (docs/packages.md): after `dpkg --configure -a` it goes on with
+  `apt-get -f install`, simulated first. When apt wants to remove packages, the bot shows the list and asks; it never
+  removes 🔴 packages or what its own services need.
+
 - **«🔎 Проверить доступ»** on the page of a relay with an agent (docs/relay.md, «Which server reaches a relay»): the
   main server and the other relays look whether SSH answers at its address, and the screen says who gets there and what
   that means. A new relay is looked at the same way before it is connected: when only a relay abroad reaches it, the
@@ -124,6 +139,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **What the bot asked to set right by hand it now does itself**: «⚙️ Модули протоколов» fills the lines missing in `.env`
+  from an Xray configuration that is kept; «🔑 Ротация REALITY» repairs a configuration whose key is not the one in
+  `.env`; «🌐 Смена домена» takes a site with its names in several `server_name` lines; a relay that is removed gives the
+  security updates back to Ubuntu even when its helper fails.
 - **A quote inside a value of `.env` (`Bob's`) no longer takes the lines after it into a service's environment
   file**: `deploy/service-env.py` opens a quote only where systemd does, at the start of a value.
 - **The subscription learns about a new address, domain or REALITY key at once.** «🌐 Смена IP», «🌐 Смена домена»,

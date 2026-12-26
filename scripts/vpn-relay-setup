@@ -189,6 +189,17 @@ def unit_active() -> bool:
     return run(["systemctl", "is-active", "--quiet", f"{UNIT}.service"], timeout=10).returncode == 0
 
 
+def installing() -> bool:
+    """The unit writes its verdict a moment before it is gone."""
+    for _ in range(20):
+        if not unit_active():
+            return False
+        if read_json(STATE).get("state") == "running":
+            return True
+        time.sleep(0.25)
+    return True
+
+
 def stdin_json() -> dict[str, Any]:
     raw = sys.stdin.buffer.read(MAX_STDIN + 1)
     try:
@@ -432,7 +443,7 @@ def prepare(data: dict[str, Any]) -> dict[str, Any]:
         want[name] = str(data.get(name) or "")
         if not _URL.fullmatch(want[name]):
             raise Refused(f"a malformed {name}")
-    if unit_active():
+    if installing():
         raise Refused("an installation is running")
     keys, refused = key_login(want["target"])
     if keys is None or refused is not None:
@@ -497,7 +508,7 @@ def cmd_start() -> dict[str, Any]:
         raise Refused("no pairing code on stdin")
     if not read_json(CONFIG).get("commit"):
         raise Refused("nothing to install: prepare first")
-    if unit_active():
+    if installing():
         raise Refused("an installation is running")
     run(["systemctl", "reset-failed", f"{UNIT}.service"])
     STAGES.unlink(missing_ok=True)
@@ -530,7 +541,7 @@ def cmd_log() -> dict[str, Any]:
 
 
 def cmd_clean() -> dict[str, Any]:
-    if unit_active():
+    if installing():
         raise Refused("an installation is running")
     config = read_json(CONFIG)
     keys = Path(str(config.get("authorized_keys") or ""))

@@ -588,3 +588,35 @@ jobs:
           sudo systemctl status vpn-relay.service vpn-relay-resolve.timer --no-pager || true
           sudo journalctl -u vpn-relay.service -u vpn-relay-resolve.service -t vpn-relay-agent -n 200 --no-pager || true
           for f in /var/log/vpn-bot-install.*; do echo "== $f"; sudo cat "$f"; done || true
+
+  relay-setup-e2e:
+    # The bot's own way of installing a relay (docs/relay.md «The bot installs a relay») on a
+    # REAL ubuntu-24.04 VM: the host is made what a hoster hands over (root's password, sshd open
+    # to it, the bot's key as a root shell), then the bot's ssh client drives scripts/vpn-relay-setup
+    # and the agent over the real sshd: the host key without a login, a wrong / expired password,
+    # the one restricted line, a stop that puts everything back, the installation in its own unit,
+    # hello, key-only login. Every phase is a hard assertion in tests/e2e/drive_relay_setup.py.
+    name: Relay installed by the bot end-to-end (ubuntu-24.04, systemd, sshd)
+    runs-on: ubuntu-24.04
+    needs: [dependency-audit]
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The server clones this checkout (file://) and checks out the commit under test by its SHA.
+          fetch-depth: 0
+
+      - name: Put the commit under test on a branch
+        run: git branch -f e2e-under-test HEAD
+
+      - name: Install a relay as the bot does
+        run: sudo bash tests/e2e/run_relay_setup_e2e.sh
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          sudo journalctl -u vpn-relay-setup.service -u ssh.service -t vpn-relay-agent -n 200 --no-pager || true
+          for f in /var/log/vpn-relay-setup.log /var/log/vpn-bot-install.*; do echo "== $f"; sudo cat "$f"; done || true

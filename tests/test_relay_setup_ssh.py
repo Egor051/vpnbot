@@ -2,7 +2,7 @@
 
 A fake ``ssh`` with the words of OpenSSH 9.6 (the table of tests/test_relay_access.py) and the real
 ``scripts/relay-askpass``: what is asked for the password, what is left of it, and what each answer
-of a hoster's image becomes. The real sshd is tests/e2e/run_relay_install_e2e.sh.
+of a hoster's image becomes. The real sshd is tests/e2e/run_relay_setup_e2e.sh.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ if said.get("tty"):
         sys.stdout.write(question); sys.stdout.flush()
         if question.endswith(": "):
             note["typed"].append(sys.stdin.readline())
-elif "RequestTTY" not in options:
+elif options.get("RequestTTY") != "force":
     note["stdin"] = sys.stdin.read()
 if said.get("learn"):
     with open(known, "a") as fh:

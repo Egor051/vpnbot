@@ -161,7 +161,7 @@ yellow ones ([repair.md](repair.md)):
 | `disk` — `/`, `/var`, the checkout | < 1 GiB or < 5 % free | < 15 % free |
 | `reboot` — `/var/run/reboot-required` | — | a reboot is required (with the packages) |
 | `legacy_env` — the obsolete `RELAY_ENABLED` / `RELAY_NAME` / `RELAY_HOST` / `RELAY_SOURCE_IPS` in `.env` | — | they are still there: the bot does not read them (relays live in the database) — delete them ([relay.md](relay.md#the-obsolete-relay_-in-env)) |
-| `netplan` — how the WAN interface (the default route's device) gets its IPv4 in `/etc/netplan/*.yaml` | — | a static `addresses:` on it: when the hoster moves the server, the host keeps the old address and loses the network — the bot (offline then) can neither see nor fix it ([ip-change.md](ip-change.md#a-static-netplan)); dhcp4, no netplan, or the WAN not in it — green |
+| `netplan` — how the WAN interface (the default route's device) gets its IPv4 in `/etc/netplan/*.yaml` | the static address in it is not the one that works now: a reboot brings the old one back — «🌐 Fix the address in netplan» ([ip-change.md](ip-change.md#a-static-netplan)) | a static `addresses:` with the current address: when the hoster moves the server, the host keeps it and loses the network; dhcp4, no netplan, or the WAN not in it — green |
 | `core` — per installed core (xray, hysteria): `<binary> version` against the version the bot pinned (`schema_meta` `core_versions`, `mode=ro`) and the latest GitHub release (cached 12 h in `core-releases.json`) | — | an update is available, or the binary is not the pinned one ([core-update.md](core-update.md)); GitHub unreachable is green with the reason |
 
 Each item is shown in the reader's language: the helper writes `msg` and `args` next

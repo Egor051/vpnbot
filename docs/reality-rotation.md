@@ -38,9 +38,10 @@ Every button and «✅ Применить» ask for the TOTP code (`wizard_reali
 ## A run (helper `vpn-bot-wizard-reality`)
 
 * **plan** — the facts (the public half of every inbound's private key — never the private key —, the
-  shortIds, `.env`), refused when the config's key is not `.env`'s public key (the links are already
-  broken), when the inbounds do not share one key, when `XRAY_SHORT_ID` is not in every inbound's
-  shortIds. The new pair is generated on the host — 32 random bytes clamped as RFC 7748 says, the public
+  shortIds, `.env`), refused when the inbounds do not share one key, when `XRAY_SHORT_ID` is not in every inbound's
+  shortIds. A config whose key is not `.env`'s public key means that the links are broken already: a new
+  key repairs that (the plan says so), only a rotation of the shortId alone is refused then. The new pair is
+  generated on the host — 32 random bytes clamped as RFC 7748 says, the public
   half computed by the same pure-Python X25519 as `vpn-bot-protocol-install` (never `xray x25519 -i
   <private>`: the private key would be on an argv every local user reads in `/proc`). The new private key
   lives only in the plan artifact (`/var/lib/vpn-bot-wizard/<id>.reality-plan.json`, root 0600) and is
