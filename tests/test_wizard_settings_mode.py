@@ -130,6 +130,13 @@ def test_apply_changes_exactly_the_asked_lines_and_waits_for_the_bot(host: Setti
     assert set(steps["steps"].values()) == {"ok"}
 
 
+def test_a_relative_log_dir_counts_from_the_bots_directory(host: SettingsHost) -> None:
+    """The unit works in /opt/vpn-service: the helper reads the log the bot writes there."""
+    host.env_file.write_text(ENV + "LOG_DIR=logs\n", encoding="utf-8")
+    done = host.go("ANOMALY_CHECK_INTERVAL:900")
+    assert done["outcome"] == "succeeded", host.events(5)
+
+
 def test_a_neighbour_gets_the_new_value_before_it_restarts(host: SettingsHost) -> None:
     assert "SUBSCRIPTION_RATE_LIMIT_SECONDS=5" in host.sub_env.read_text(encoding="utf-8").replace("'", "").replace('"', "")
     done = host.go("SUBSCRIPTION_RATE_LIMIT_SECONDS:30")

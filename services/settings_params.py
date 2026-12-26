@@ -71,15 +71,24 @@ def spell(value: int | bool | str | tuple[int, ...]) -> str:
     return str(value)
 
 
+def _number(text: str) -> int | None:
+    """A whole number as load_settings reads it (``+900`` is one); None: not one, or below zero."""
+    try:
+        number = int(text)
+    except ValueError:
+        return None
+    return number if number >= 0 else None
+
+
 def canonical(param: Parameter, raw: str | None, factory: str) -> str | None:
     """*raw* of .env as load_settings reads it, spelled one way; None: the bot would refuse it."""
     text = (raw or "").strip()
     if raw is None or (not text and param.kind in (INT, BOOL, DAYS)):
         return factory
     if param.kind == INT:
-        if not text.isdecimal():
+        number = _number(text)
+        if number is None:
             return None
-        number = int(text)
         text = str(max(number, param.floor) if number else 0)
     elif param.kind == BOOL:
         word = text.lower()
@@ -87,10 +96,10 @@ def canonical(param: Parameter, raw: str | None, factory: str) -> str | None:
     elif param.kind == CHOICE:
         text = text.lower()
     elif param.kind == DAYS:
-        days = [day.strip() for day in text.split(",") if day.strip()]
-        if not all(day.isdecimal() for day in days):
+        days = [_number(day) for day in text.split(",") if day.strip()]
+        if None in days:
             return None
-        text = ",".join(map(str, sorted({int(day) for day in days}, reverse=True)))
+        text = ",".join(map(str, sorted({day for day in days if day is not None}, reverse=True)))
     return text if allowed(param, text) else None
 
 
@@ -269,21 +278,28 @@ class SettingsParamsService:
                 continue
         return tuple(entries[:HISTORY_MAX])
 
-    async def undo(self, actor: int, run_id: int) -> ParamsView:
-        """What the change *run_id* replaced, back into the draft (it is applied like any other)."""
+    async def undo(self, actor: int, run_id: int) -> tuple[ParamsView, tuple[str, ...]]:
+        """What the change *run_id* replaced, back into the draft (it is applied like any other),
+        and the parameters it could not bring back: load_settings took what .env said, the catalogue
+        has no such value (written by hand). They stay as they are now — never the factory value
+        instead."""
         await self.users.require_superadmin(actor)
         entry = next((e for e in await self.history() if e.run_id == run_id), None)
         if entry is None:
             raise SettingsParamsError("нет такого изменения", key="param_err_history_gone")
         draft = await self._draft(actor)
+        left: list[str] = []
         for change in entry.changes:
             param = PARAMETERS.get(change.key)
             if param is None:
                 continue  # a protocol's switch: it goes off through its module, not here
             before = None if change.before is None else canonical(param, change.before, spell(param.default))
+            if before is None and change.before is not None:
+                left.append(change.key)
+                continue
             draft[change.key] = before
         await self._save_draft(actor, draft)
-        return await self._tidy(actor)
+        return await self._tidy(actor), tuple(left)
 
     # -------------------------------------------------------------------- run
     def _wizard(self) -> WizardService:
