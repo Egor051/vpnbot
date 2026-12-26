@@ -20,6 +20,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.rescue_views import off_keyboard, prompt_keyboard, rescue_keyboard, rescue_text
 from bot.servers import person
 from bot.totp_gate import require_totp, still_elevated
@@ -108,14 +109,14 @@ async def rescue_token(message: Message, state: FSMContext, services: Services) 
             await state.clear()
             await message.answer(t("relay_reauth"), reply_markup=prompt_keyboard())
             return
-        try:
-            status = await _service(services).connect(actor, raw)
-        except InvalidOperation as exc:
-            await message.answer(h(service_error_text(exc)), reply_markup=prompt_keyboard())
-            return
+        async with working(message, t("rescue_title"), t("rescue_work_connect"), reply=True) as view:
+            try:
+                status = await _service(services).connect(actor, raw)
+            except InvalidOperation as exc:
+                await view.result(h(service_error_text(exc)), prompt_keyboard())
+                return
         await state.clear()
-        text, markup = await _screen(services, t("rescue_connected", bot=h(status.username)))
-        await message.answer(text, reply_markup=markup)
+        await view.result(*await _screen(services, t("rescue_connected", bot=h(status.username))))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -126,7 +127,8 @@ async def rescue_test(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         await safe_callback_answer(callback)
-        error = await _service(services).test(callback.from_user.id)
+        async with working(callback.message, t("rescue_title"), t("rescue_work_test")):
+            error = await _service(services).test(callback.from_user.id)
         text, markup = await _screen(services, t(f"rescue_test_{error or 'ok'}"))
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -139,7 +141,8 @@ async def rescue_start(callback: CallbackQuery, services: Services) -> None:
         if not await _guard(callback, services):
             return
         await safe_callback_answer(callback)
-        await _service(services).start(callback.from_user.id)
+        async with working(callback.message, t("rescue_title"), t("rescue_work_start")):
+            await _service(services).start(callback.from_user.id)
         text, markup = await _screen(services)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -164,9 +167,10 @@ async def rescue_off_go(callback: CallbackQuery, state: FSMContext, services: Se
             return
         if not await require_totp(callback, state, services, action="rescue_change"):
             return
-        await _service(services).off(callback.from_user.id)
-        text, markup = await _screen(services, t("rescue_off_done"))
         await safe_callback_answer(callback)
+        async with working(callback.message, t("rescue_title"), t("rescue_work_off")):
+            await _service(services).off(callback.from_user.id)
+        text, markup = await _screen(services, t("rescue_off_done"))
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)

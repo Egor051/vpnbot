@@ -1485,7 +1485,7 @@ def test_a_relay_confirm_that_fails_before_its_steps_still_says_why(monkeypatch:
         def __init__(self, *_: Any, **__: Any) -> None:
             pass
 
-        async def push(self, *_: Any, **__: Any) -> None:
+        async def open(self, *_: Any, **__: Any) -> None:
             raise ServiceError("the progress message cannot be shown")
 
     shown: list[str] = []

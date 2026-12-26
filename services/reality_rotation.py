@@ -39,6 +39,7 @@ from services.errors import InvalidOperation, ServiceError
 from services.ip_change import IpChangeService, NoticeResult
 from services.wizard import Ask, WizardError, WizardService
 from services.wizard_asks import AskResponder, item, load_json
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -316,7 +317,7 @@ class RealityRotationService:
         await self.users.require_superadmin(actor_user_id)
         return load_json(await self.store.get_meta(META_NOTICE))
 
-    async def send_notice(self, actor_user_id: int) -> NoticeResult:
+    async def send_notice(self, actor_user_id: int, *, on_stage: OnStage = nobody) -> NoticeResult:
         """«Обновите ключ» to every owner of a standalone xray key that existed when the rotation
         ended — services/ip_change.py sends it (one message per owner, a button per key)."""
         if self.ip_change is None:
@@ -330,7 +331,7 @@ class RealityRotationService:
                 raise RealityError("нечего рассылать", key="rea_err_no_notice")
             await self.store.set_meta(META_NOTICE, "")
             try:
-                result = await self.ip_change.send_notice(actor_user_id, spec)
+                result = await self.ip_change.send_notice(actor_user_id, spec, on_stage=on_stage)
             except Exception:
                 # Refused before the first message (another broadcast, the keys unreadable):
                 # the notice stays pending.

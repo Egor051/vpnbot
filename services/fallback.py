@@ -96,6 +96,7 @@ from services.relay_pairing import format_ports, valid_dns_name
 from services.relays import CHECK_OK_CODES, RelayService, only_input_filter_failures
 from services.users import UserService
 from utils.dns_names import covers
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -800,11 +801,11 @@ class FallbackService:
             return None
         return "origin." + ".".join(labels[-2:])
 
-    async def prepare_origin(self, actor_user_id: int, value: str) -> Origin:
+    async def prepare_origin(self, actor_user_id: int, value: str, *, on_stage: OnStage = nobody) -> Origin:
         """The origin name: its record (→ main's IPv4, created or checked through the DNS API),
         then the public resolvers answer it. A record the bot OWNS (dns_records, purpose
         'fallback_origin'): the one list «Смена IP» and «Смена домена» rewrite. No relay is
-        touched here."""
+        touched here. *on_stage*: ``dns``, ``verify``."""
         await self.users.require_superadmin(actor_user_id)
         name = (value or "").strip().lower().rstrip(".")
         if not valid_dns_name(name):
@@ -819,7 +820,9 @@ class FallbackService:
             main = await self.main_ipv4()
             if main is None:
                 raise InvalidOperation("нет IPv4 main", key="fb_err_no_main_ipv4")
+            on_stage("dns")
             written = await self.dns_service.upsert_a(actor_user_id, name, main, purpose="fallback_origin")
+            on_stage("verify")
             answers = await self._wait_resolves(name, main)
             if not NameResult(name=name, ok=True, ipv4=main, doh=tuple(answers)).propagated:
                 raise InvalidOperation(

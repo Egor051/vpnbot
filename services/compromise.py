@@ -54,6 +54,7 @@ from services.errors import InvalidOperation, ServiceError
 from services.notices import with_ok
 from services.wizard import Ask, WizardService
 from services.wizard_asks import AskResponder, item, load_json
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -349,8 +350,9 @@ class CompromiseService:
         notice = load_json(await self.store.get_meta(META_NOTICE))
         return notice if notice is not None and notice.get("users") else None
 
-    async def send_notice(self, actor_user_id: int) -> NoticeResult:
-        """One message per affected user: what changed for them, a button per link."""
+    async def send_notice(self, actor_user_id: int, *, on_stage: OnStage = nobody) -> NoticeResult:
+        """One message per affected user: what changed for them, a button per link. *on_stage*:
+        ``send``, the users counted."""
         if self._notice_lock.locked():
             raise CompromiseError("рассылка уже идёт", key="ipc_notice_busy")
         async with self._notice_lock:
@@ -359,11 +361,12 @@ class CompromiseService:
             if notice is None:
                 raise CompromiseError("нечего рассылать", key="cmp_err_no_notice")
             await self.store.set_meta(META_NOTICE, "")
-            return await self._broadcast(actor_user_id, notice)
+            return await self._broadcast(actor_user_id, notice, on_stage)
 
-    async def _broadcast(self, actor_user_id: int, notice: dict[str, Any]) -> NoticeResult:
+    async def _broadcast(self, actor_user_id: int, notice: dict[str, Any], on_stage: OnStage = nobody) -> NoticeResult:
         sent = failed = 0
         for raw_owner, what in sorted(notice["users"].items(), key=lambda kv: int(kv[0])):
+            on_stage("send", sent + failed, len(notice["users"]))
             owner = int(raw_owner)
             if owner <= 0 or self.bot is None:
                 failed += 1

@@ -34,6 +34,7 @@ from full_backup_fakes import (
     stage,
     take_backup,
 )
+from reality_fakes import shown_steps
 
 from db.database import CURRENT_SCHEMA_VERSION
 
@@ -72,6 +73,7 @@ def test_backup_holds_every_registry_entry_and_nothing_else(source: FbHost) -> N
         names = tar.getnames()
         manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
     assert names[:3] == ["FORMAT", "manifest.json", "db/vpn.db"]
+    assert shown_steps(source.events(1)) == ["backup_snapshot run", "backup_check wait", "backup_snapshot ok", "backup_check run"]
     paths = {r["path"] for r in manifest["files"]}
     for wanted in ("/opt/vpn-service/.env", "/usr/local/etc/xray/config.json", "/etc/hysteria/config.yaml",
                    "/etc/danted.conf", "/etc/nginx/conf.d/selfsteal.conf", "/var/www/selfsteal/index.html",
@@ -188,6 +190,7 @@ def test_restore_moves_the_server(source: FbHost, target: FbHost) -> None:
     assert not (target.root / "var/lib/vpn-bot-wizard/backups/7/source.tar.gz").exists()
     steps = events(target, "steps")[-1]
     assert steps["order"][:3] == ["rst_snapshot", "rst_stop", "rst_files"]
+    assert all("checks" not in e["steps"] for e in events(target, "steps")), "the checks it runs last are no list of their own"  # type: ignore[operator]
 
 
 def test_restore_carries_this_hosts_wizard_runs_and_keeps_ids_moving(source: FbHost, target: FbHost) -> None:

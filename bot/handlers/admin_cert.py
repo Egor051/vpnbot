@@ -43,7 +43,9 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import reading
 from bot.totp_gate import require_totp, still_elevated
+from bot.wizard_start import run_title
 from bot.wizard_views import mode_title, run_view
 from i18n import t
 from services.cert import CertService, CertStatus
@@ -109,8 +111,9 @@ async def cert_menu(callback: CallbackQuery, state: FSMContext, services: Servic
             return
         assert callback.from_user is not None
         await state.clear()
-        text, markup = await cert_view(services, callback.from_user.id)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("cert")):
+            text, markup = await cert_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -126,9 +129,10 @@ async def cert_issue(callback: CallbackQuery, state: FSMContext, services: Servi
             return
         assert callback.from_user is not None
         await state.clear()
-        status, _ = await _status(services, callback.from_user.id)
-        names = _cert(services).chosen_names(callback.from_user.id, status)
         await safe_callback_answer(callback)
+        async with reading(callback.message, run_title("cert")):
+            status, _ = await _status(services, callback.from_user.id)
+        names = _cert(services).chosen_names(callback.from_user.id, status)
         await safe_edit_message_text(callback.message, issue_text(names, status), reply_markup=issue_keyboard(bool(names)))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -211,7 +215,8 @@ async def _start_run(
         if not await require_totp(callback, state, services, action="wizard_cert"):
             return
         cert = _cert(services)
-        status, _ = await _status(services, callback.from_user.id)
+        async with reading(callback.message, run_title("cert")):
+            status, _ = await _status(services, callback.from_user.id)
         if pick is not None:
             candidates = status.candidates if status is not None else []
             if pick >= len(candidates) or (status is not None and status.adopted):

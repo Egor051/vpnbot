@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from reality_fakes import items, outcome, run_phase
+from reality_fakes import items, outcome, run_phase, shown_steps
 from test_wizard_helpers import Host
 
 import pkg_fakes as fk
@@ -180,6 +180,34 @@ def test_execute_installs_the_security_packages_and_reports(host: PkgWizardHost)
     assert run["state"] == "ok" and run["conffiles"] == ["/etc/ssl/openssl.cnf", "/etc/ssl/openssl.cnf.dpkg-dist"]
 
 
+def _waiting(*, repair: bool = False) -> list[str]:
+    names = ("preflight", *(("repair",) if repair else ()), "update", "upgrade", "restart", "after", "recheck")
+    return [f"pkg_{name} wait" for name in names]
+
+
+def test_the_bot_is_shown_the_engines_steps(host: PkgWizardHost) -> None:
+    """The plan lists them, the run moves them one by one; apt's step counts the packages."""
+    assert shown_steps(run_phase(host, 50, "packages", "plan", "scope=security")) == _waiting()
+    seen = shown_steps(run_phase(host, 51, "packages", "execute", "scope=security"))
+    running = [line for line in seen if " run" in line]
+    assert [line.split()[0] for line in running] == [
+        "pkg_preflight", "pkg_update", *["pkg_upgrade"] * (len(running) - 5), "pkg_restart", "pkg_after", "pkg_recheck"]
+    assert "pkg_upgrade run 0/4" in running, "none of the 4 packages the scope takes yet"
+    last = run_phase(host, 52, "packages", "execute", "scope=security")
+    assert set([e for e in last if e["event"] == "steps"][-1]["steps"].values()) == {"ok"}
+
+
+def test_the_step_that_failed_is_named_and_the_rest_never_ran(host: PkgWizardHost) -> None:
+    host.put("apt-run", "E: Sub-process /usr/bin/dpkg returned an error code (1)\n")
+    host.put("apt-run-rc", "100")
+    last = [e for e in run_phase(host, 53, "packages", "execute", "scope=all") if e["event"] == "steps"][-1]
+    assert last["steps"] == {"pkg_preflight": "ok", "pkg_update": "ok", "pkg_upgrade": "fail", "pkg_restart": "ok",
+                             "pkg_after": "ok", "pkg_recheck": "ok"}
+    with fk.dpkg_locked(host.root):
+        blocked = [e for e in run_phase(host, 54, "packages", "execute", "scope=all") if e["event"] == "steps"][-1]
+    assert [blocked["steps"][key] for key in blocked["order"]] == ["fail"] + ["skip"] * 5
+
+
 def test_a_new_kernel_without_amneziawg_blocks_the_reboot(host: PkgWizardHost) -> None:
     (host.root / "etc/amnezia/amneziawg").mkdir(parents=True)
     (host.root / "etc/amnezia/amneziawg/awg0.conf").write_text("[Interface]\n", encoding="utf-8")
@@ -245,6 +273,8 @@ def test_repair_is_planned_and_done(host: PkgWizardHost) -> None:
     assert "dpkg --configure -a" in plan["text"]
     events = run_phase(host, 34, "packages", "execute", "scope=security", "repair=1")
     assert outcome(events) == "succeeded", events
+    running = [line for line in shown_steps(events) if line.endswith(" run")]
+    assert running[:3] == ["pkg_preflight run", "pkg_repair run", "pkg_update run"], "the list never goes back"
     assert not (host.bin.parent / "dpkg-audit").exists()
 
 

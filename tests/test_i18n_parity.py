@@ -9,7 +9,10 @@ These catch the classes of bug a manual review found once already:
 """
 from __future__ import annotations
 
+import ast
 import re
+from collections.abc import Iterator
+from pathlib import Path
 
 import i18n
 from i18n import en as en_mod
@@ -86,6 +89,32 @@ def test_html_tags_balanced() -> None:
             if problem is not None:
                 bad[f"{locale}:{key}"] = problem
     assert not bad, f"unbalanced/mis-nested HTML tags: {bad}"
+
+
+def _keys_in_the_code() -> Iterator[tuple[str, str, bool]]:
+    """Where, the key, whole or only the start of one (``t(f"batch_confirm_{action}")``)."""
+    root = Path(__file__).resolve().parent.parent
+    for folder in ("bot", "services", "repositories", "adapters", "utils"):
+        for path in sorted((root / folder).rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(node, ast.Call) and node.args):
+                    continue
+                if (node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")) != "t":
+                    continue
+                key, where = node.args[0], f"{path.relative_to(root)}:{node.lineno}"
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    yield where, key.value, True
+                elif isinstance(key, ast.JoinedStr) and isinstance(key.values[0], ast.Constant):
+                    yield where, str(key.values[0].value), False
+
+
+def test_every_text_the_code_asks_for_exists() -> None:
+    """A key that is gone is shown to the user as it is: «announce_update_list»."""
+    asked = list(_keys_in_the_code())
+    assert len(asked) > 1000, "the scan finds the calls"
+    gone = [f"{where}: {key}" for where, key, whole in asked
+            if not (key in RU if whole else any(name.startswith(key) for name in RU))]
+    assert not gone
 
 
 def test_no_empty_values() -> None:

@@ -368,6 +368,12 @@ def plan_dry(ctx: Any, verb: str) -> tuple[list[str], dict[str, Any], bool]:
     return lines, record, noop
 
 
+def stages_of(ctx: Any) -> Any:
+    """What apply and verify do, as the bot lists it: a trial issue first when it issues."""
+    action = ctx.params["action"]
+    return lib.Stages(ctx, [*(["cert_trial"] if action == "issue" else []), f"cert_{action}", "cert_check"])
+
+
 def step_plan(ctx: Any) -> int:
     action = ctx.params["action"]
     rc, st, rest = call(ctx, "status")
@@ -397,6 +403,8 @@ def step_plan(ctx: Any) -> int:
     text = "\n".join([phrase("action", "Action: {action_titles}", action_titles=ACTION_TITLES[action]), *lines])
     if noop:
         text += phrase("nothing_do_every_reader_already_holds", "\nNothing to do: every reader already holds the current pair.")
+    if not noop:
+        stages_of(ctx).emit()
     ctx.event("plan", text=text, noop=noop)
     print(text)
     return 0
@@ -476,20 +484,21 @@ def step_apply(ctx: Any) -> int:
                          planned_release=', '.join(planned_release) or phrase("none", "none"),
                          fresh=', '.join(fresh) or phrase("none", "none")), file=sys.stderr)
             return 1
+    stages = stages_of(ctx)
     if action == "issue":
         # The token, the zones, the names and DNS-01 — before the backup and any change.
-        ctx.say(phrase("trial_issue_running", "a trial issue at Let's Encrypt's staging CA"))
+        stages.start("cert_trial")
         rc, report, rest = call(ctx, "rehearse", "--names", ctx.params["names"], "--zone", ctx.params["zone"], timeout=REHEARSE_TIMEOUT)
         if rc != 0:
             text = failure(report, rest, rc)
             ctx.event("result", text=text, verdict="failed")
             print(text, file=sys.stderr)
             return 1
-        ctx.say(phrase("trial_issue_passed", "the trial issue passed"))
+        ctx.log.write("the trial issue passed")
     # Every reader's files, also those of a reader not installed now (nothing to lose).
     paths = sorted(set(touched_paths(st, plan)) | set(REGISTRY_FILES))
     lib.backup_paths(ctx.run_id, paths, log=ctx.log)
-    ctx.say(phrase("runs_cert", "vpn-bot-cert {action}", action=action))
+    stages.start(f"cert_{action}")
     if action == "issue":
         args = ["issue", "--names", ctx.params["names"], "--zone", ctx.params["zone"], "--rehearsed"]
     elif action == "renew":
@@ -553,6 +562,7 @@ def step_verify(ctx: Any) -> int:
     except lib.WizardError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    stages_of(ctx).start("cert_check")
     rc, st, rest = call(ctx, "status")
     if rc != 0:
         print(phrase("vpn_bot_cert_status_failed", "vpn-bot-cert status failed: {out}", out=failure(st, rest, rc)), file=sys.stderr)

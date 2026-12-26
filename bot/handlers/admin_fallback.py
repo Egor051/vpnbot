@@ -57,7 +57,7 @@ from bot.keyboards.admin_fallback import (
 )
 from bot.messages import add_ok, safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
-from bot.progress import ProgressMessage, steps_of
+from bot.progress import ProgressMessage, steps_of, working
 from bot.totp_gate import require_totp, still_elevated
 from i18n import t
 from services.errors import InvalidOperation, NotFound, ServiceError
@@ -141,9 +141,10 @@ async def fallback_preflight(callback: CallbackQuery, services: Services) -> Non
         if not await _guard(callback, services):
             return
         assert callback.from_user is not None
-        await safe_callback_answer(callback, t("fb_checking"))
+        await safe_callback_answer(callback)
         fallback = _service(services)
-        preflight = await fallback.preflight(callback.from_user.id)
+        async with working(callback.message, t("ft_title"), t("fb_step_preflight")):
+            preflight = await fallback.preflight(callback.from_user.id)
         overview = await fallback.overview(callback.from_user.id)
         keys = [item.key for item in preflight.items if not item.ok]
         await safe_edit_message_text(
@@ -217,7 +218,7 @@ async def _run_switch(callback: CallbackQuery, services: Services, action: str) 
 
     run = {"go": fallback.enable, "back": fallback.disable, "retry": fallback.repeat}[action]
     view.start("preflight")
-    await view.push(force=True)
+    await view.open()
     try:
         report = await view.run(run(actor, on_progress=on_progress))
     except ServiceError as exc:
@@ -244,7 +245,7 @@ async def fallback_switch(callback: CallbackQuery, state: FSMContext, services: 
         assert callback.from_user is not None and callback.data is not None
         if not await require_totp(callback, state, services, action="fallback_switch"):
             return
-        await safe_callback_answer(callback, t("fb_switching"))
+        await safe_callback_answer(callback)
         action = callback.data.split(":")[2]
         await _run_switch(callback, services, action)
     except Exception as exc:
@@ -297,12 +298,13 @@ async def fallback_proxy_notice_send(callback: CallbackQuery, state: FSMContext,
             await safe_callback_answer(callback)
             await _show(callback, services, t("fb_proxy_notice_none"))
             return
-        await safe_callback_answer(callback, t("announce_sending"))
-        source = await bot.send_message(callback.message.chat.id, proxy_notice_text(kinds, fallback.endpoints))
-        result = await services.announcements.send_to_all(
-            actor_user_id=callback.from_user.id, bot=bot, from_chat_id=callback.message.chat.id,
-            message_id=source.message_id, recipient_filter=_proxy_filter(kinds),
-        )
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("announce_run_title"), [("send", t("announce_step_send"))]) as view:
+            source = await bot.send_message(callback.message.chat.id, proxy_notice_text(kinds, fallback.endpoints))
+            result = await services.announcements.send_to_all(
+                actor_user_id=callback.from_user.id, bot=bot, from_chat_id=callback.message.chat.id,
+                message_id=source.message_id, recipient_filter=_proxy_filter(kinds), on_stage=view.stage,
+            )
         await fallback.clear_proxy_notice(callback.from_user.id)
         if not result.failed:
             # Only now: «✅ Ок» would delete what is still to be copied, to the rest of the recipients
@@ -422,7 +424,7 @@ async def fallback_on_with_names(callback: CallbackQuery, state: FSMContext, ser
             ))
             return
         await state.update_data({_UNCHECKED["o"]: []})
-        await safe_callback_answer(callback, t("fb_switching"))
+        await safe_callback_answer(callback)
         await _run_switch(callback, services, "go")
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -452,7 +454,8 @@ async def _setup_screen(services: Services, actor: int, state: FSMContext, notic
 
 async def _setup_show(callback: CallbackQuery, services: Services, state: FSMContext, notice: str | None = None) -> None:
     assert callback.from_user is not None
-    screen = await _setup_screen(services, callback.from_user.id, state, notice)
+    async with working(callback.message, setup_step_title(4), t("fb_step_preflight")):
+        screen = await _setup_screen(services, callback.from_user.id, state, notice)
     if screen is None:
         await _ask_token(callback, state, setup=True)
         return
@@ -470,7 +473,8 @@ async def fallback_setup(callback: CallbackQuery, state: FSMContext, services: S
         await safe_callback_answer(callback)
         if callback.data.endswith(":pf"):
             overview = await _service(services).overview(callback.from_user.id)
-            preflight = await _service(services).preflight(callback.from_user.id)
+            async with working(callback.message, setup_step_title(4), t("fb_step_preflight")):
+                preflight = await _service(services).preflight(callback.from_user.id)
             text = f"{setup_step_title(4)}\n{preflight_text(preflight)}\n\n" + (
                 t("fb_setup_done") if preflight.passed else t("fb_setup_fix")
             )
@@ -486,10 +490,14 @@ def _origin_prompt(fallback: FallbackService) -> str:
     return t("fb_ask_origin", suggestion=code(fallback.suggest_origin() or "origin.example.net"))
 
 
-async def _set_origin(services: Services, actor: int, name: str) -> tuple[str, bool]:
-    """The origin written and checked; the relays go to it in the background."""
+def _origin_steps() -> list[tuple[str, str]]:
+    return [("dns", t("fb_step_dns")), ("verify", t("fb_step_verify"))]
+
+
+async def _set_origin(services: Services, actor: int, name: str, view: ProgressMessage) -> tuple[str, bool]:
+    """The origin written and checked (:func:`_origin_steps`); the relays go to it in the background."""
     try:
-        origin = await _failover(services).set_origin(actor, name)
+        origin = await _failover(services).set_origin(actor, name, on_stage=view.stage)
     except ServiceError as exc:
         return t("fb_origin_failed", error=h(service_error_text(exc))), False
     return t(
@@ -521,18 +529,19 @@ async def fallback_origin(callback: CallbackQuery, state: FSMContext, services: 
         if suggestion is None:
             await safe_callback_answer(callback, t("action_stale"), show_alert=True)
             return
-        await safe_callback_answer(callback, t("fb_origin_working"))
-        await safe_edit_message_text(callback.message, t("fb_origin_working"))
+        await safe_callback_answer(callback)
         try:
-            notice, ok = await _set_origin(services, callback.from_user.id, suggestion)
-            await _after_origin(callback.message, services, callback.from_user.id, state, notice, ok)
+            async with working(callback.message, t("fb_origin_title"), _origin_steps(), handled=(Exception,)) as view:
+                notice, ok = await _set_origin(services, callback.from_user.id, suggestion, view)
+                screen = await _after_origin(services, callback.from_user.id, state, notice, ok)
+            await _edit(callback, screen)
         except Exception as exc:
             await show_callback_error(callback, exc, origin_keyboard(suggestion))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _after_origin(message: object, services: Services, actor: int, state: FSMContext, notice: str, ok: bool) -> None:
+async def _after_origin(services: Services, actor: int, state: FSMContext, notice: str, ok: bool) -> tuple[str, InlineKeyboardMarkup]:
     """The setup goes on where it is not finished; else «⚙️ Дополнительно»."""
     fallback = _service(services)
     if not ok:
@@ -541,8 +550,7 @@ async def _after_origin(message: object, services: Services, actor: int, state: 
         screen = await more_screen(services, actor, notice)
     else:
         screen = await _setup_screen(services, actor, state, notice)
-    text, markup = screen or (notice, back_keyboard())
-    await safe_edit_message_text(message, text, reply_markup=markup)  # type: ignore[arg-type]
+    return screen or (notice, back_keyboard())
 
 
 @router.callback_query(F.data == "admin:ft:setup:names:ok")
@@ -768,8 +776,13 @@ async def _done(message: Message, state: FSMContext, services: Services, actor: 
     await message.answer(text, reply_markup=markup)
 
 
+def _retry_screen(exc: ServiceError, cancel: str = "admin:ft:more") -> tuple[str, InlineKeyboardMarkup]:
+    return f"{h(service_error_text(exc))}\n{t('relay_try_again')}", cancel_keyboard(cancel)
+
+
 async def _retry(message: Message, exc: ServiceError, cancel: str = "admin:ft:more") -> None:
-    await message.answer(f"{h(service_error_text(exc))}\n{t('relay_try_again')}", reply_markup=cancel_keyboard(cancel))
+    text, markup = _retry_screen(exc, cancel)
+    await message.answer(text, reply_markup=markup)
 
 
 @router.message(AdminFallbackStates.token)
@@ -787,25 +800,22 @@ async def fallback_token_input(message: Message, state: FSMContext, services: Se
             return
         setup = bool((await state.get_data()).get("setup"))
         fallback = _service(services)
-        try:
-            status = await fallback.set_token(actor, raw)
-        except InvalidOperation as exc:
-            await _retry(message, exc, "admin:ft:more" if setup else "admin:ft:token")
-            return
-        notice = t("fb_token_saved", status=h(status))
-        try:
-            # Checked against the zone right away: a token for another zone would
-            # only fail at the switch.
-            notice += "\n" + t("fb_token_zone_ok", zone=code(await fallback.check_zone(actor)))
-        except InvalidOperation as exc:
-            notice += "\n" + h(service_error_text(exc))
-        if not setup:
-            await _done(message, state, services, actor, notice)
-            return
-        await state.clear()
-        screen = await _setup_screen(services, actor, state, notice)
-        if screen is not None:
-            await message.answer(screen[0], reply_markup=screen[1])
+        async with working(message, t("fb_token_title"), t("fb_step_token"), reply=True) as view:
+            try:
+                status = await fallback.set_token(actor, raw)
+            except InvalidOperation as exc:
+                await view.result(*_retry_screen(exc, "admin:ft:more" if setup else "admin:ft:token"))
+                return
+            notice = t("fb_token_saved", status=h(status))
+            try:
+                # Checked against the zone right away: a token for another zone would
+                # only fail at the switch.
+                notice += "\n" + t("fb_token_zone_ok", zone=code(await fallback.check_zone(actor)))
+            except InvalidOperation as exc:
+                notice += "\n" + h(service_error_text(exc))
+            await state.clear()
+            screen = await _setup_screen(services, actor, state, notice) if setup else await more_screen(services, actor, notice)
+        await view.result(*(screen or (notice, back_keyboard())))
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -853,8 +863,9 @@ async def fallback_origin_input(message: Message, state: FSMContext, services: S
         if actor is None:
             return
         await state.clear()
-        progress = await message.answer(t("fb_origin_working"))
-        notice, ok = await _set_origin(services, actor, message.text or "")
-        await _after_origin(progress, services, actor, state, notice, ok)
+        async with working(message, t("fb_origin_title"), _origin_steps(), reply=True) as view:
+            notice, ok = await _set_origin(services, actor, message.text or "", view)
+            screen = await _after_origin(services, actor, state, notice, ok)
+        await view.result(*screen)
     except Exception as exc:
         await answer_message_error(message, exc)

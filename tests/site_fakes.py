@@ -12,7 +12,6 @@ temporary directory.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import io
 import json
@@ -120,8 +119,10 @@ def zip_bytes(files: Mapping[str, bytes], *, extra: list[zipfile.ZipInfo] | None
 
 
 def tar_gz_bytes(files: Mapping[str, bytes], *, members: list[tuple[tarfile.TarInfo, bytes | None]] | None = None) -> bytes:
+    # Compressed as it is written: an uncompressed copy of the 75 MB bomb of
+    # tests/test_site_helper.py was the memory peak of the whole suite.
     raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
         for name, data in files.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
@@ -129,7 +130,7 @@ def tar_gz_bytes(files: Mapping[str, bytes], *, members: list[tuple[tarfile.TarI
             tar.addfile(info, io.BytesIO(data))
         for info, data in members or []:
             tar.addfile(info, io.BytesIO(data) if data is not None else None)
-    return gzip.compress(raw.getvalue())
+    return raw.getvalue()
 
 
 SITE_V1 = {

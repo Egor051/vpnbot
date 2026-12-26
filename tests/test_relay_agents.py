@@ -37,6 +37,7 @@ from typing import Any
 import pytest
 
 from relay_fakes import pair
+from stage_log import StageLog
 from conftest import wait_until_lock_contended
 from test_relay import ADMIN, _settings
 from test_relay_admin import MODERATOR, _Audit, _Users
@@ -800,7 +801,9 @@ async def test_change_forward_validates_and_records(world: World) -> None:
 async def test_delete_uninstalls_then_deletes(world: World) -> None:
     relay_id = await _paired(world)
     world.client.replies["uninstall"] = AgentReply(0, {"ok": True, "uninstall": {"ok": True}})
-    report = await world.service.delete(ADMIN, relay_id, with_keys=False)
+    stages = StageLog()
+    report = await world.service.delete(ADMIN, relay_id, with_keys=False, on_stage=stages)
+    assert stages.keys == ["uninstall", "record"]
     assert report.uninstalled and report.deleted
     assert [c["request"] for c in world.client.calls][-1] == "uninstall"
     assert await world.relay_repo.get_by_id(relay_id) is None
