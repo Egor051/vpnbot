@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,7 +27,7 @@ from bot.wizard_notifier import TelegramWizardNotifier
 from i18n import t
 from services import fleet as fleet_module
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
-from services.fleet import FAIL, GONE, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of
+from services.fleet import FAIL, GONE, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of, code_of
 from services.packages import PackagesService
 from services.tracked_ops import TrackedOp, TrackedOps
 from services.wizard import StatusSnapshot
@@ -311,12 +312,31 @@ async def test_a_release_that_came_out_meanwhile_is_not_what_was_confirmed(world
 @pytest.mark.parametrize("what", ["head", "tag"])
 async def test_code_that_changed_while_the_plan_was_read_is_not_confirmed(world: World, what: str) -> None:
     code = (await world.fleet.plan(ADMIN)).code
-    assert code == f"{'a' * 12}.{'e' * 12}" and len(go_data("v9999.9999.9999", {RU1}, code)) <= 64
-    setattr(world, "tag" if what == "head" else "head", None)   # not known: says nothing about the other one
-    setattr(world, what, "b" * 40)
+    data = go_data("v9999.9999.9999", {RU1}, code)
+    assert len(data) == 64 and re.fullmatch(admin_fleet.GO, data)
+    # Whoever may push can make two objects that begin alike: every character counts.
+    setattr(world, what, getattr(world, what)[:39] + "b")
     with pytest.raises(FleetError) as caught:
         await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
     assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
+
+
+@pytest.mark.parametrize("known", ["head", "tag"])
+async def test_a_plan_that_knew_one_of_the_commits_holds_that_one(world: World, known: str) -> None:
+    other = "tag" if known == "head" else "head"
+    kept = getattr(world, other)
+    setattr(world, other, None)
+    code = (await world.fleet.plan(ADMIN)).code
+    setattr(world, other, kept)   # known now: nobody can say that it moved
+    mine = getattr(world, known)
+    setattr(world, known, "b" * 40)
+    with pytest.raises(FleetError) as caught:
+        await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
+    assert caught.value.key == "fleet_err_moved" and META_RUN not in world.store.meta
+    setattr(world, known, mine)
+    await world.fleet.start(ADMIN, (RU1,), "v3.7.0", AT, choice=choice_of((RU1,)), code=code)
+    await world.settle()
+    assert (world.run.head, world.run.tag) == (world.head, world.tag) and world.updated == [RU1]
 
 
 @pytest.mark.parametrize("what", ["head", "tag"])
@@ -858,8 +878,8 @@ async def test_from_the_menu_to_the_run(world: World) -> None:
     assert world.fleet.picked(ADMIN) == {HE2} and "flt:plan" in _callbacks(pick.message.edits[-1][1])
     plan = FakeCallback("flt:plan")
     await admin_fleet.fleet_plan(plan, _fsm(), services)  # type: ignore[arg-type]
-    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}, f"{'a' * 12}.{'e' * 12}"), "flt:menu"]
-    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2}, f"{'a' * 12}.{'e' * 12}")), _fsm(), services)  # type: ignore[arg-type]
+    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}, code_of("a" * 40, "e" * 40)), "flt:menu"]
+    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2}, code_of("a" * 40, "e" * 40))), _fsm(), services)  # type: ignore[arg-type]
     await world.settle()
     assert world.updated == [HE2] and world.run.state == "done"
 
