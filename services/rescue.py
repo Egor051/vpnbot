@@ -83,12 +83,12 @@ class RescueStatus:
 
     @property
     def state(self) -> str:
-        """off, or how it does: ok · starting · silent · stopped · token · conflict · net."""
+        """off, or how it does: ok · starting · silent · stopped · token · conflict · net · api."""
         if not self.configured:
             return "off"
         if not self.active:
             return "stopped"
-        if self.problem in ("token", "conflict", "net"):
+        if self.problem in ("token", "conflict", "net", "api"):   # not "flood": it passes by itself
             return self.problem
         if self.polled_ago is None:
             return "starting"
