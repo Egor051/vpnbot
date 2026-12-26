@@ -11,7 +11,7 @@ What it holds, so that no mode re-invents it:
   MODES          the fixed table of modes: helper basename, read-only or not, the
                  typed parameters and the per-step timeouts. The launcher refuses a
                  mode or a parameter that is not here, whatever the bot sent.
-  paths          /var/lib/vpn-bot-wizard/<id>.status   JSON lines, root 0644
+  paths          /var/lib/vpn-bot-wizard/<id>.status   JSON lines, root:vpn-bot 0640
                  /var/log/vpn-bot-wizard/<id>.log      root:vpn-bot 0640 (redacted)
                  /var/lib/vpn-bot-wizard/<id>.<name>   artifacts (dump), 0640
                  /var/lib/vpn-bot-wizard/backups/<id>/ backups taken before a change
@@ -903,7 +903,7 @@ def redact_text(text: str) -> str:
 # Status file and run log
 # --------------------------------------------------------------------------- #
 class Status:
-    """Appends JSON lines to /var/lib/vpn-bot-wizard/<id>.status (root 0644)."""
+    """Appends JSON lines to /var/lib/vpn-bot-wizard/<id>.status (root:vpn-bot 0640: a report quotes the journal)."""
 
     MAX_TEXT = 3500
 
@@ -924,7 +924,7 @@ class Status:
         # The codes of the texts (phrase()), for the bot to say them in the reader's language.
         record.update((key, value) for key, value in coded(fields, redact_text).items() if key not in fields)
         line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
-        fd = _open_append(self.path, 0o644)
+        fd = _open_append(self.path, 0o640, bot_gid())
         try:
             os.write(fd, line.encode("utf-8"))
             os.fsync(fd)
