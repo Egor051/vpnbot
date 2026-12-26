@@ -499,6 +499,31 @@ async def test_revoke_failure_restores_previous_status(world: World) -> None:
     assert await world.audit_actions() == ["socks5_proxy_revoke_failed"]
 
 
+# Invariant: an access of a blocked user that could not be locked is locked by the next
+# reconcile, not left ACTIVE for a backend that comes back.
+@pytest.mark.parametrize("why", ["degraded", "failed"])
+async def test_a_hard_block_that_could_not_lock_is_finished_by_the_reconcile(world: World, why: str) -> None:
+    # Arrange
+    access = await world.seed(ProxyAccessStatus.ACTIVE)
+    world.dante.users.add("vpn_socks_100_aaaa")
+    if why == "degraded":
+        world.service.backend_health.mark_degraded(ProxyAccessType.SOCKS5, "startup_failed")
+    else:
+        world.dante.fail["lock_user"] = RuntimeError("passwd: permission denied")
+
+    # Act
+    with pytest.raises((InvalidOperation, RuntimeError)):
+        await world.service.revoke_socks5_proxy_system(ADMIN, access.id, "hard_block")
+    owed = await world.status(access.id)
+    world.dante.fail.clear()
+    await world.service.reconcile_socks5_state()
+
+    # Assert
+    assert owed is ProxyAccessStatus.PENDING_REVOKE
+    assert await world.status(access.id) is ProxyAccessStatus.REVOKED
+    assert world.dante.locked == {"vpn_socks_100_aaaa"}
+
+
 # Invariant: revoking an already revoked/inactive/deleted access is a no-op
 # (no adapter call, no audit row).
 @pytest.mark.parametrize("status", [ProxyAccessStatus.REVOKED, ProxyAccessStatus.INACTIVE, ProxyAccessStatus.DELETED])
