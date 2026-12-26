@@ -130,7 +130,7 @@ from services.ssh_port import SshPortMonitor
 from services.ufw import UfwApplier, UfwDeadmanMonitor
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 
-from services.relay_health import broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
+from services.relay_health import AdminsUnreachable, broadcast_to_admins, build_relay_health_supervisor, deliver_to_admins
 from services.cert import CertService
 from services.cert_coverage import CertCoverage, WildcardOffer
 from services.site import SiteService
@@ -146,6 +146,7 @@ from services.packages_notices import Told as PackagesTold
 from services.reality_rotation import RealityRotationService
 from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
+from services.failover_start import FailoverStart
 from services.fallback_auto import GAP_SECONDS, FallbackAutoSwitch
 from services.relays import RelayService, resolve_ipv4, warn_legacy_relay_env
 from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
@@ -877,6 +878,8 @@ async def _build_app(
         users=user_service, audit=audit_service, clock=clock, settings=settings,
         coverage=CertCoverage(path=settings.subscription_tls_cert, repo=failover_repo, shell=shell),
     )
+    # «⏹ Выключить» pressed before there was a setting for it: the audit knows.
+    await relay_failover_service.decided()
     await relay_failover_service.refresh()
     relay_service.status_listeners.append(relay_failover_service.relay_status)
     relay_service.catalog_listeners.append(relay_failover_service.refresh)
@@ -894,6 +897,14 @@ async def _build_app(
     relay_health_supervisor.pass_listeners.append(ru_checks.observe)
     # «🧪 Учебная проверка»: a relay in Russia through a spare for two minutes, on purpose.
     relay_drill_service = RelayDrillService(relays=relay_service, fallback=fallback_service, users=user_service, store=db, settings=settings)
+    # The failover switches itself on (services/failover_start.py): a look after every change
+    # of a relay, of the token, the origin, the names or its own settings, and on every pass —
+    # the last of the pass's listeners, so a switch that has just begun is seen.
+    failover_start = FailoverStart(relay_failover_service, drills=relay_drill_service)
+    relay_service.catalog_listeners.append(failover_start.changed)
+    for changes in (dns_service.listeners, fallback_service.listeners, relay_failover_service.listeners):
+        changes.append(failover_start.kick)
+    relay_health_supervisor.pass_listeners.append(failover_start.observe)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
     host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids)
@@ -1100,6 +1111,8 @@ async def _build_app(
     cert_service.client_hosts = relay_failover_service.client_hosts
     # A certificate issued or put back: what clients may get by its names is decided again.
     wizard_service.add_finish_listener(relay_failover_service.wizard_finished)
+    failover_start.runs = wizard_service
+    wizard_service.add_finish_listener(failover_start.wizard_finished)
     # A certificate without «*.<domain>»: the reissue is offered once.
     wildcard_offer = WildcardOffer(cert=cert_service, store=db, monotonic=time.monotonic)
     wizard_service.add_tick_hook(wildcard_offer.tick)
@@ -1223,6 +1236,7 @@ async def _build_app(
     # Long operations the bot watches across a lost connection and its own restart
     # (services/tracked_ops.py): a relay's deploy, a relay's packages upgrade.
     tracked_ops = TrackedOps(db)
+    failover_start.ops = tracked_ops
     # The scheduled update of the geo files, in the background.
     geo_service.cert_names = lambda: relay_failover_service.coverage.names
     geo_service.spawn = lambda work: tracked_ops.spawn(work, name="geo-scheduled")
@@ -1325,6 +1339,7 @@ async def _build_app(
         relay_health=relay_health_supervisor,
         relay_failover=relay_failover_service,
         ru_checks=ru_checks,
+        failover_start=failover_start,
         relay_drill=relay_drill_service,
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
@@ -1386,7 +1401,22 @@ async def _build_app(
         # Raises when no admin got it: kept and sent on a later pass.
         await deliver_to_admins(bot, settings.admin_ids, text, markup)
 
+    async def _relay_place_card(text: str, markup: InlineKeyboardMarkup | None) -> None:
+        """«Где стоит relay?» with its two answers: no «✅ Ок» under it. Raises when no admin
+        got it: asked again later."""
+        delivered = 0
+        for admin_id in settings.admin_ids:
+            try:
+                await bot.send_message(admin_id, text, reply_markup=markup)
+                delivered += 1
+            except Exception:
+                logger.warning("Failed to ask admin %d where a relay stands", admin_id, exc_info=True)
+        if settings.admin_ids and not delivered:
+            raise AdminsUnreachable("nobody was asked where a relay stands")
+
     fallback_auto.notify = _failover_notify
+    failover_start.notify = _failover_notify
+    failover_start.ask = _relay_place_card
 
     async def _core_notify(component: str, tag: str) -> None:
         # Raises when no admin got it: the release is then not marked told and is tried again.

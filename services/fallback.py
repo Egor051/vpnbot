@@ -398,6 +398,13 @@ class FallbackService:
         # Brings an external relay to where a spare has to be — the origin, the ports — when it
         # is not there yet (services/relay_failover.py sets it); raises when it cannot.
         self.prepare: Callable[[int | None, Relay], Awaitable[None]] | None = None
+        # Told that the origin, the names or an address changed (services/failover_start.py).
+        # Never blocks, never raises.
+        self.listeners: list[Callable[[], None]] = []
+
+    def _changed(self) -> None:
+        for listener in self.listeners:
+            listener()
 
     # ── state for the health loop ─────────────────────────────────────────────
 
@@ -668,6 +675,7 @@ class FallbackService:
                 raise InvalidOperation("имя уже в наборе", key="fb_err_name_exists", params={"value": name})
             await self._audit(actor_user_id, "failover_name_added", {"name": name})
             await self.refresh_state()
+            self._changed()
             return added
 
     async def remove_name(self, actor_user_id: int, name_id: int) -> FailoverName:
@@ -747,6 +755,7 @@ class FallbackService:
                     overrides[str(spare.id)] = address
                 await self.repo.set_setting(key, json.dumps(dict(list(overrides.items())[-MAX_OVERRIDES:])))
         await self._audit(actor_user_id, "failover_setting_changed", {"setting": key, "before": before, "after": address})
+        self._changed()
 
     async def set_sub_fallback_url(self, actor_user_id: int, on: bool) -> bool:
         await self.users.require_superadmin(actor_user_id)
@@ -834,6 +843,7 @@ class FallbackService:
         created = written.change == "created"
         await self._audit(actor_user_id, "failover_origin_set",
                           {"before": before, "origin": name, "main_ipv4": main, "origin_record_created": created})
+        self._changed()
         return Origin(name=name, main_ipv4=main, created_record=created)
 
     # ── preflight and the switch ──────────────────────────────────────────────

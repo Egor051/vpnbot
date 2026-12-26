@@ -1,5 +1,6 @@
 
 import logging
+from collections.abc import Collection
 from typing import Any, ClassVar
 from datetime import timedelta
 
@@ -108,6 +109,11 @@ class AuditService:
                 entity_type.value,
                 entity_id,
             )
+
+    async def last_of(self, actions: Collection[str]) -> dict[str, object] | None:
+        """The newest record of one of *actions*: a decision made before it had a setting of its
+        own. For the services themselves — nothing of it is shown to anybody."""
+        return await self.audit_logs.last_of(actions)
 
     async def count_all(self, actor_user_id: int) -> int:
         """Return the total number of audit records; requires superadmin."""

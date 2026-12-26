@@ -14,7 +14,9 @@ THE SWITCHES (:class:`models.failover_settings.FailoverSettings`, one JSON in sc
 * ``enabled`` and ``dns`` — the two halves of the failover, one switch for the admin: the
   relays in Russia choose their upstream; the bot moves the DNS names (services/fallback_auto.py);
 * ``proxy`` — SOCKS5 links go through a relay in Russia, by a DNS name;
-* ``backup`` — subscriptions carry a second update URL, through a relay in Russia.
+* ``backup`` — subscriptions carry a second update URL, through a relay in Russia;
+* ``off``, ``backup_off`` — the admin switched it off by hand: the bot, which switches the
+  failover on by itself (services/failover_start.py), leaves it alone.
 
 WHERE A RELAY FORWARDS (services/relay_topology.py checks every change). While the failover is
 in use, every EXTERNAL relay is ready to be the spare server: it forwards to the origin name —
@@ -80,6 +82,9 @@ PROXY_LABELS = ("px", "proxy", "relay-px")
 # A relay whose change failed is not tried again by the bot itself for this long.
 SYNC_BACKOFF_SECONDS = 1800.0
 MAX_TRACKED = 64
+# What the audit calls the admin's two «off» (:meth:`RelayFailoverService.decided`).
+OFF_ACTION = "relay_failover_disabled"
+BACKUP_ACTION = "relay_failover_backup_url"
 
 Progress = Callable[[str, str], Awaitable[None]]
 
@@ -353,6 +358,8 @@ class RelayFailoverService:
         self._held = False
         # relay id → when its last change failed (monotonic): the bot's own retry waits.
         self._failed: dict[int, float] = {}
+        # Told that a setting changed (services/failover_start.py). Never blocks, never raises.
+        self.listeners: list[Callable[[], None]] = []
         # What the screens and the links read synchronously (:meth:`refresh`).
         self.config = FailoverSettings()
         self.backup_host: str | None = None
@@ -398,15 +405,41 @@ class RelayFailoverService:
         await self.fallback.repo.set_setting(META_RELAY_FAILOVER, config.dump())
         await self.refresh()
 
-    async def _update(self, actor_user_id: int, action: str, **changes: Any) -> FailoverSettings:
+    async def _update(self, actor_user_id: int | None, action: str, **changes: Any) -> FailoverSettings:
+        """The settings as they are now. The bot itself (a None actor) changes nothing once the
+        admin has pressed «⏹ Выключить», however late in its own run that came."""
         async with self._lock:
             before = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
+            if actor_user_id is None and before.off:
+                return before
             after = replace(before, **changes)
             if after != before:
                 await self._save(after)
                 await self._audit(actor_user_id, action, {"before": _diff(before, after), "after": _diff(after, before)})
         self._failed.clear()
+        for listener in self.listeners if after != before else ():
+            listener()
         return after
+
+    async def decided(self) -> FailoverSettings:
+        """The settings with the admin's decisions known. A bot before those fields (or a damaged
+        value) left them out: the audit says, once — the last of «on» and «off», and what the
+        backup address was set to."""
+        async with self._lock:
+            config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
+            if config.off is not None and config.backup_off is not None:
+                return config
+            off, backup_off = config.off, config.backup_off
+            if off is None:
+                last = None if config.enabled or config.dns else await self.audit.last_of(("relay_failover_enabled", OFF_ACTION))
+                off = last is not None and last["action"] == OFF_ACTION
+            if backup_off is None:
+                last = None if config.backup else await self.audit.last_of((BACKUP_ACTION,))
+                set_to = last["details"].get("after") if last is not None and isinstance(last["details"], Mapping) else None
+                backup_off = isinstance(set_to, Mapping) and set_to.get("backup") is False
+            config = replace(config, off=off, backup_off=backup_off)
+            await self._save(config)
+            return config
 
     def _backup_names(self, relays: Sequence[Relay], *, forwarded_only: bool = False) -> list[str]:
         """The names internal relays could serve the subscription by: an address would not
@@ -456,7 +489,7 @@ class RelayFailoverService:
         relays = await self.relays_repo.list_all()
         config = FailoverSettings.parse(await self.fallback.repo.get_setting(META_RELAY_FAILOVER))
         names = tuple(await self.relays_repo.list_names())
-        unknown = tuple((r, self._country_of(r)) for r in relays if r.location is None)
+        unknown = tuple((r, self.country_of(r)) for r in relays if r.location is None)
         return Overview(
             settings=config, internal=tuple(self._internal(relays)), external=tuple(self._external(relays, config)),
             unknown=unknown, names=names, proxy_name=next((n.name for n in names if n.kind == "proxy"), None),
@@ -465,7 +498,8 @@ class RelayFailoverService:
             acting=await self.fallback.acting(), dns_ready=await self.fallback.configured(),
         )
 
-    def _country_of(self, relay: Relay) -> str | None:
+    def country_of(self, relay: Relay) -> str | None:
+        """The country of the relay's address: a hint for the admin, never an answer."""
         address = relay_ipv4(relay)
         return self._country(address) if address else None
 
@@ -526,9 +560,10 @@ class RelayFailoverService:
 
     # ── the plan ──────────────────────────────────────────────────────────────
 
-    async def plan(self, actor_user_id: int) -> FailoverPlan:
+    async def plan(self, actor_user_id: int | None) -> FailoverPlan:
         """What switching ``enabled`` on would do, relay by relay. Changes nothing."""
-        await self.users.require_superadmin(actor_user_id)
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
         config = replace(self.config, enabled=True)
         relays = await self.relays_repo.list_all()
         want = replace(await self._want(), config=config, carrying=True)
@@ -625,24 +660,40 @@ class RelayFailoverService:
 
     # ── bringing the relays there ─────────────────────────────────────────────
 
-    async def enable(self, actor_user_id: int, *, on_progress: Progress = _no_progress) -> tuple[RelayOutcome, ...]:
+    async def enable(self, actor_user_id: int | None, *, on_progress: Progress = _no_progress) -> tuple[RelayOutcome, ...]:
         """«✅ Включить», both halves of the failover: the wish is written first, then every relay is brought there — the
         external ones before the internal, so an upstream is ready before it is chosen. A
         relay that failed is tried again by the bot (:meth:`relay_status`). Subscriptions
-        without a second update URL get it on the way, where a relay can serve it."""
+        without a second update URL get it on the way, where a relay can serve it.
+
+        By the bot itself (None, services/failover_start.py): what the admin switched off stays
+        off, the backup address alone too."""
         plan = await self.plan(actor_user_id)
         if plan.problem is not None:
             raise InvalidOperation("нечего включать", key=plan.problem)
-        await self._update(actor_user_id, "relay_failover_enabled", enabled=True, dns=plan.dns,
-                           backup=self.config.backup or plan.adds_backup is not None)
+        config = await self.decided()
+        keep_off = actor_user_id is None and config.backup_off is True
+        backup = config.backup or (plan.adds_backup is not None and not keep_off)
+        # Nor does it take back a half that is on and cannot work for a while (the token was deleted).
+        dns = plan.dns or (actor_user_id is None and config.dns)
+        after = await self._update(actor_user_id, "relay_failover_enabled", enabled=True, dns=dns, off=False,
+                                   backup=backup, backup_off=keep_off)
+        if after.off:
+            return ()
         return await self.apply_all(actor_user_id, on_progress=on_progress)
+
+    async def allow(self, actor_user_id: int) -> None:
+        """«▶️ Включить» while there is nothing to switch on yet: the bot does it by itself again."""
+        await self.users.require_superadmin(actor_user_id)
+        await self._update(actor_user_id, "relay_failover_auto_allowed", off=False)
 
     async def disable(self, actor_user_id: int, *, on_progress: Progress = _no_progress) -> tuple[RelayOutcome, ...]:
         """«⏹ Выключить», both halves: every internal relay back on its configured upstream,
         the bot moves no name by itself. Names that are at a spare stay there until an admin
-        returns them: the internal relays then follow such a name."""
+        returns them: the internal relays then follow such a name. The bot does not switch it on
+        again before «▶️ Включить»."""
         await self.users.require_superadmin(actor_user_id)
-        await self._update(actor_user_id, "relay_failover_disabled", enabled=False, dns=False)
+        await self._update(actor_user_id, OFF_ACTION, enabled=False, dns=False, off=True)
         return await self.apply_all(actor_user_id, on_progress=on_progress)
 
     async def set_backup(self, actor_user_id: int, on: bool, *, on_progress: Progress = _no_progress) -> tuple[RelayOutcome, ...]:
@@ -652,7 +703,7 @@ class RelayFailoverService:
             raise InvalidOperation("у подписки нет публичного порта", key="rf_err_no_sub_port")
         if on and self.backup_candidate(await self.relays_repo.list_all()) is None:
             raise InvalidOperation("нет внутреннего relay с DNS-именем", key="rf_err_no_named_internal")
-        await self._update(actor_user_id, "relay_failover_backup_url", backup=on)
+        await self._update(actor_user_id, BACKUP_ACTION, backup=on, backup_off=not on)
         outcomes = await self.apply_all(actor_user_id, on_progress=on_progress) if on else ()
         await self.refresh()
         return outcomes
@@ -846,6 +897,16 @@ class RelayFailoverService:
             return
         if await self.differs(current):
             self.sync_in_background()
+
+    @property
+    def moving_proxies(self) -> bool:
+        """«SOCKS5 через relay» is being switched on."""
+        return self._held
+
+    @property
+    def syncing(self) -> bool:
+        """The relays that differ from the settings are being brought there."""
+        return self._sync_task is not None and not self._sync_task.done()
 
     def sync_in_background(self) -> asyncio.Task[None]:
         """Every relay that differs, one after another; one pass at a time."""
