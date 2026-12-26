@@ -181,6 +181,33 @@ def test_a_server_that_flaps_between_the_two_is_told_once_until_it_settles(world
     assert "Основной сервер не отвечает" in world.said()[0], "then it is gone for good: that is another thing"
 
 
+def test_the_time_the_server_is_gone_does_not_count_the_silent_vpn_port_before_it(world: World) -> None:
+    world.open = {54321}
+    world.minutes(10)
+    assert "уже 5 мин" in world.said()[0]
+    world.open = set()
+    world.minutes(6)
+    assert "Основной сервер не отвечает</b> уже 5 мин" in world.said()[0], "SSH answered until six minutes ago"
+    world.open = {54321}
+    world.minutes(6)
+    assert "VPN на нём не отвечает</b> уже 21 мин" in world.said()[0], "and the port has been silent all the time"
+    world.open = {443, 54321}
+    world.minutes(3)
+    assert "Он не отвечал 22 мин" in world.said()[0]
+
+
+def test_the_server_that_is_back_was_gone_for_as_long_as_it_was(world: World) -> None:
+    world.open = {54321}
+    world.minutes(10)
+    world.open = set()
+    world.minutes(7)
+    world.said()
+    world.open = {443, 54321}
+    world.minutes(3)
+    back = world.said()[0]
+    assert "Основной сервер снова отвечает" in back and "Он не отвечал 7 мин" in back
+
+
 def test_a_relay_without_a_network_says_nothing_of_the_server(world: World) -> None:
     world.open, world.net = set(), False
     assert world.minutes(30)["seen"] == "net" and not world.sent

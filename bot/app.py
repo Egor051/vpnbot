@@ -1433,6 +1433,7 @@ async def _build_app(
 
     superadmins.changed = _superadmins_changed
     relay_service.status_listeners.append(main_watch_service.relay_status)
+    relay_service.leaving = main_watch_service.leaving
     wizard_service.add_finish_listener(main_watch_service.wizard_finished)
 
     services = Services(

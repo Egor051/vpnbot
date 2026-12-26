@@ -2892,34 +2892,34 @@ services/relays.py:934	does_not_answer_relay	Карточка relay, «Обно�
 services/relays.py:934	main		main	—
 services/relays.py:973	tcp_udp		TCP {mark}, UDP {mark2}	—
 services/relays.py:974	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
-services/relays.py:1967	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2304	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2349	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2382	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2389	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2426	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2426	probe_targets		probe targets=	—
-services/relays.py:2482	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2512	owner_bot_ubuntu		owner: bot | ubuntu	—
-services/relays.py:2518	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
-services/relays.py:2592,2621	scope_3		scope: {package_scopes}	—
-services/relays.py:2596	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
-services/relays.py:2631	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
-services/relays.py:2631	repair_1		 repair=1	—
-services/relays.py:2767,2782	input_filter		input-filter on	—
-services/relays.py:2864	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2878,3114,3682	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:3012,3082	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:3121	input_filter_off		input-filter off	—
-services/relays.py:3145	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:3162	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:3164	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:3173	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3201	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3245	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3245	keep		keep	—
-services/relays.py:3245	resume		resume	—
-services/relays.py:3265	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:1970	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
+services/relays.py:2307	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2352	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2385	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2392	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2429	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2429	probe_targets		probe targets=	—
+services/relays.py:2485	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2515	owner_bot_ubuntu		owner: bot | ubuntu	—
+services/relays.py:2521	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
+services/relays.py:2596,2625	scope_3		scope: {package_scopes}	—
+services/relays.py:2600	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2635	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
+services/relays.py:2635	repair_1		 repair=1	—
+services/relays.py:2775,2790	input_filter		input-filter on	—
+services/relays.py:2872	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2886,3122,3690	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:3020,3090	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:3129	input_filter_off		input-filter off	—
+services/relays.py:3153	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3170	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3172	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3181	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3209	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3253	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3253	keep		keep	—
+services/relays.py:3253	resume		resume	—
+services/relays.py:3273	ssh_port_set_port_2		ssh-port-set port={port}	—
 services/relay_ssh.py:97	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
 services/relay_ssh.py:252	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:275	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
