@@ -98,7 +98,8 @@ At the moment main is cut off it is too late to prepare anything. So while the f
 external relay:
 
 * forwards to the origin name;
-* has the VPN ports open: `XRAY_PUBLIC_PORT` and `SUBSCRIPTION_PUBLIC_PORT` (TCP), `HYSTERIA2_PORT` (UDP);
+* has the VPN ports open: `XRAY_PUBLIC_PORT` and, while the subscription is on, `SUBSCRIPTION_PUBLIC_PORT` (TCP),
+  `HYSTERIA2_PORT` (UDP);
 * has the proxies' ports open (`SOCKS5_PORT`, `MTPROTO_PORT` of the modules that are on), as
   [optional ones](#socks5-must-not-look-like-a-dead-upstream);
 * holds the jump line that lets the bot manage the relays in Russia through it
