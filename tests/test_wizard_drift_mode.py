@@ -636,6 +636,29 @@ def test_the_merge_waits_for_the_bot_that_is_writing(host: DriftHost) -> None:
     assert host.phase("execute", "config_xray", XRAY)["outcome"] == "succeeded", host.events(5)
 
 
+@pytest.mark.parametrize("there", ["/run/vpn-bot", "/run/vpn-bot/xray"])
+def test_the_bots_first_write_waits_for_the_merge_too(host: DriftHost, there: str) -> None:
+    """There is no lock before the bot's first write: the merge makes it, or that write would put the
+    old structure back after it."""
+    _live_xray(host)
+    host.plan("config_xray", XRAY)
+    host.file(there).mkdir(parents=True)
+    lock = host.file("/run/vpn-bot/xray/.config.json.lock")
+    # `xray run -test` of the merge happens under the locks: what the bot would find there then.
+    host.stub("xray", f'if flock -n "{lock}" true; then echo free; else echo held; fi >> "$SD/lock"\n')
+    assert host.phase("execute", "config_xray", XRAY)["outcome"] == "succeeded", host.events(5)
+    assert set((host.sd / "lock").read_text(encoding="utf-8").split()) == {"held"}
+    owner, made = host.file("/run/vpn-bot").stat(), lock.stat()
+    assert (made.st_uid, made.st_gid, made.st_mode & 0o777) == (owner.st_uid, owner.st_gid, 0o600)
+    assert lock.parent.stat().st_uid == owner.st_uid
+
+
+def test_a_bot_of_root_gets_no_staging_directory(host: DriftHost) -> None:
+    _live_xray(host)
+    assert host.go("config_xray", XRAY)["outcome"] == "succeeded", host.events(5)
+    assert not host.file("/run/vpn-bot/xray").exists()
+
+
 def test_a_linked_xray_configuration_is_refused(host: DriftHost) -> None:
     _live_xray(host)
     host.put("/root/xray.json", host.text(XRAY))
