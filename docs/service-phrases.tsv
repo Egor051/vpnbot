@@ -2292,53 +2292,53 @@ scripts/wizard/vpn-bot-wizard-drift:655	drift_hy2_link	Мастер настро
 scripts/wizard/vpn-bot-wizard-drift:691	drift_ssh_no_ports	Мастер настройки: привести к репозиторию	the SSH port cannot be worked out: {out}	не удалось определить порт SSH: {out}
 scripts/wizard/vpn-bot-wizard-drift:707	drift_ssh_key	Мастер настройки: привести к репозиторию	Your own key is in root's authorized_keys: checked	Ваш личный ключ есть в authorized_keys root: проверено
 scripts/wizard/vpn-bot-wizard-drift:708	drift_ssh_wait	Мастер настройки: привести к репозиторию	After the change log in over SSH in a NEW window and press «✅ SSH works» within {minutes} minutes — without it the previous settings come back by themselves	После изменения зайдите по SSH в НОВОМ окне и нажмите «✅ SSH работает» за {minutes} мин.: без этого прежние настройки вернутся сами
-scripts/wizard/vpn-bot-wizard-drift:719,818	drift_gone	Мастер настройки: привести к репозиторию	the server no longer has this difference: {path}	на сервере этого расхождения уже нет: {path}
+scripts/wizard/vpn-bot-wizard-drift:719,819	drift_gone	Мастер настройки: привести к репозиторию	the server no longer has this difference: {path}	на сервере этого расхождения уже нет: {path}
 scripts/wizard/vpn-bot-wizard-drift:732	drift_beaten	Мастер настройки: привести к репозиторию	It is not from the repository and wins over it:	Файл не из репозитория и перебивает его значения:
 scripts/wizard/vpn-bot-wizard-drift:734	drift_beaten_move	Мастер настройки: привести к репозиторию	The file goes to {attic}, the values of the repository take effect	Файл переедет в {attic}, заработают значения репозитория
 scripts/wizard/vpn-bot-wizard-drift:736	drift_networkd_later	Мастер настройки: привести к репозиторию	systemd-networkd is not restarted (that could break the network): the change takes effect at the next reboot	systemd-networkd не перезапускается (это могло бы оборвать сеть): изменение подействует после перезагрузки
-scripts/wizard/vpn-bot-wizard-drift:774	drift_mismatch	Мастер настройки: привести к репозиторию	The file is right, but the running system does not follow it:	Файл правильный, но система по нему не работает:
-scripts/wizard/vpn-bot-wizard-drift:776	drift_mismatch_apply	Мастер настройки: привести к репозиторию	The settings are applied again; no file changes	Настройки применятся ещё раз, файлы не меняются
-scripts/wizard/vpn-bot-wizard-drift:786	drift_git_status	Мастер настройки: привести к репозиторию	git status failed: {out}	не удалось узнать, какие файлы изменены: {out}
-scripts/wizard/vpn-bot-wizard-drift:820	drift_dirty_state	Мастер настройки: привести к репозиторию	git lists the bot's own data among the changed files — this is not a tree to clean	среди изменённых файлов git показывает данные самого бота: такой каталог чистить нельзя
-scripts/wizard/vpn-bot-wizard-drift:823	drift_dirty_big	Мастер настройки: привести к репозиторию	the new files in {path} are too big to put aside: {mib} MiB	новые файлы в {path} слишком большие, чтобы их отложить: {mib} МиБ
-scripts/wizard/vpn-bot-wizard-drift:824	drift_dirty	Мастер настройки: привести к репозиторию	Changed in {path}, not by an update: {n} file(s)	Изменено в {path} не обновлением, файлов: {n}
-scripts/wizard/vpn-bot-wizard-drift:827	more_6	Мастер настройки: привести к репозиторию	  … and {n} more	  … и ещё {n}
-scripts/wizard/vpn-bot-wizard-drift:828	drift_dirty_save	Мастер настройки: привести к репозиторию	The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched	Сначала изменения сохранятся в {attic}, потом файлы снова станут как в установленной версии. .env, база и логи не затрагиваются
-scripts/wizard/vpn-bot-wizard-drift:850	drift_branch	Мастер настройки: привести к репозиторию	The second working copy {path} holds the branch main, and the update needs it	Вторая рабочая копия {path} держит ветку main, а она нужна обновлению
-scripts/wizard/vpn-bot-wizard-drift:851	drift_branch_free	Мастер настройки: привести к репозиторию	The copy lets the branch go; its files stay as they are	Копия отпустит ветку, её файлы останутся как есть
-scripts/wizard/vpn-bot-wizard-drift:866	git_fetch_origin_main	Мастер настройки: привести к репозиторию	git fetch origin main	получаю новую версию с GitHub
-scripts/wizard/vpn-bot-wizard-drift:869	git_fetch_origin_main_failed_exit	Мастер настройки: привести к репозиторию	"git fetch origin main failed (exit {rc}):
+scripts/wizard/vpn-bot-wizard-drift:775	drift_mismatch	Мастер настройки: привести к репозиторию	The file is right, but the running system does not follow it:	Файл правильный, но система по нему не работает:
+scripts/wizard/vpn-bot-wizard-drift:777	drift_mismatch_apply	Мастер настройки: привести к репозиторию	The settings are applied again; no file changes	Настройки применятся ещё раз, файлы не меняются
+scripts/wizard/vpn-bot-wizard-drift:787	drift_git_status	Мастер настройки: привести к репозиторию	git status failed: {out}	не удалось узнать, какие файлы изменены: {out}
+scripts/wizard/vpn-bot-wizard-drift:821	drift_dirty_state	Мастер настройки: привести к репозиторию	git lists the bot's own data among the changed files — this is not a tree to clean	среди изменённых файлов git показывает данные самого бота: такой каталог чистить нельзя
+scripts/wizard/vpn-bot-wizard-drift:824	drift_dirty_big	Мастер настройки: привести к репозиторию	the new files in {path} are too big to put aside: {mib} MiB	новые файлы в {path} слишком большие, чтобы их отложить: {mib} МиБ
+scripts/wizard/vpn-bot-wizard-drift:825	drift_dirty	Мастер настройки: привести к репозиторию	Changed in {path}, not by an update: {n} file(s)	Изменено в {path} не обновлением, файлов: {n}
+scripts/wizard/vpn-bot-wizard-drift:828	more_6	Мастер настройки: привести к репозиторию	  … and {n} more	  … и ещё {n}
+scripts/wizard/vpn-bot-wizard-drift:829	drift_dirty_save	Мастер настройки: привести к репозиторию	The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched	Сначала изменения сохранятся в {attic}, потом файлы снова станут как в установленной версии. .env, база и логи не затрагиваются
+scripts/wizard/vpn-bot-wizard-drift:851	drift_branch	Мастер настройки: привести к репозиторию	The second working copy {path} holds the branch main, and the update needs it	Вторая рабочая копия {path} держит ветку main, а она нужна обновлению
+scripts/wizard/vpn-bot-wizard-drift:852	drift_branch_free	Мастер настройки: привести к репозиторию	The copy lets the branch go; its files stay as they are	Копия отпустит ветку, её файлы останутся как есть
+scripts/wizard/vpn-bot-wizard-drift:867	git_fetch_origin_main	Мастер настройки: привести к репозиторию	git fetch origin main	получаю новую версию с GitHub
+scripts/wizard/vpn-bot-wizard-drift:870	git_fetch_origin_main_failed_exit	Мастер настройки: привести к репозиторию	"git fetch origin main failed (exit {rc}):
 {out}"	"не удалось получить новую версию с GitHub (код {rc}).
 {out}"
-scripts/wizard/vpn-bot-wizard-drift:878	drift_refused	Мастер настройки: привести к репозиторию	{why}. Nothing was changed	{why}. Ничего не изменено
-scripts/wizard/vpn-bot-wizard-drift:899	no_plan_run_plan_first_2	Мастер настройки: привести к репозиторию	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-drift:924	drift_render_failed	Мастер настройки: привести к репозиторию	{path} could not be written for the SSH port: {out}	не удалось записать {path} под порт SSH: {out}
-scripts/wizard/vpn-bot-wizard-drift:936,952	drift_dirty_not_saved	Мастер настройки: привести к репозиторию	the changes could not be saved, nothing was cleaned: {out}	изменения не удалось сохранить, поэтому ничего не очищено: {out}
-scripts/wizard/vpn-bot-wizard-drift:965	drift_dirty_not_clean	Мастер настройки: привести к репозиторию	the changed files could not be put back: {out}	изменённые файлы не удалось вернуть: {out}
-scripts/wizard/vpn-bot-wizard-drift:999	drift_xray_not_installed	Мастер настройки: привести к репозиторию	the new Xray configuration was not installed: {out}	новая конфигурация Xray не установлена: {out}
-scripts/wizard/vpn-bot-wizard-drift:1002	drift_clients_lost	Мастер настройки: привести к репозиторию	the new configuration lacks {n} client(s) of the old one	в новой конфигурации нет клиентов из прежней: {n}
-scripts/wizard/vpn-bot-wizard-drift:1006	drift_hysteria_not_installed	Мастер настройки: привести к репозиторию	the new Hysteria2 configuration was not installed: {out}	новая конфигурация Hysteria2 не установлена: {out}
-scripts/wizard/vpn-bot-wizard-drift:1013	drift_branch_not_free	Мастер настройки: привести к репозиторию	the second working copy did not let the branch go: {out}	вторая рабочая копия не отпустила ветку: {out}
-scripts/wizard/vpn-bot-wizard-drift:1015	unknown_change	Мастер настройки: привести к репозиторию	unknown change {kind}	неизвестное изменение {kind}
-scripts/wizard/vpn-bot-wizard-drift:1026	drift_sshd_refuses	Мастер настройки: привести к репозиторию	sshd refuses the new settings: {out}	sshd не принимает новые настройки: {out}
-scripts/wizard/vpn-bot-wizard-drift:1033	drift_command_failed	Мастер настройки: привести к репозиторию	the server refused «{command}»: {out}	{command} завершилась с ошибкой: {out}
-scripts/wizard/vpn-bot-wizard-drift:1065	unknown_action_2	Мастер настройки: привести к репозиторию	unknown action {verb}	неизвестное действие {verb}
-scripts/wizard/vpn-bot-wizard-drift:1089	drift_moved_on	Мастер настройки: привести к репозиторию	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
-scripts/wizard/vpn-bot-wizard-drift:1121	drift_applied	Мастер настройки: привести к репозиторию	changed; checking	изменено, идёт проверка
-scripts/wizard/vpn-bot-wizard-drift:1155	drift_dirty_left	Мастер настройки: привести к репозиторию	the files are still changed: {names}	файлы всё ещё изменены: {names}
-scripts/wizard/vpn-bot-wizard-drift:1166	drift_rows_left	Мастер настройки: привести к репозиторию	the check still says: {what}	проверка всё ещё находит: {what}
-scripts/wizard/vpn-bot-wizard-drift:1180,1267	drift_unit_down	Мастер настройки: привести к репозиторию	{unit} does not run after the change ({state})	{unit} не работает после изменения ({state})
-scripts/wizard/vpn-bot-wizard-drift:1183	drift_ports_down	Мастер настройки: привести к репозиторию	nothing listens on {ports} after the change	после изменения никто не слушает {ports}
-scripts/wizard/vpn-bot-wizard-drift:1185	drift_ssh_silent	Мастер настройки: привести к репозиторию	SSH does not answer after the change	SSH не отвечает после изменения
-scripts/wizard/vpn-bot-wizard-drift:1194	drift_ssh_not_confirmed	Мастер настройки: привести к репозиторию	nobody confirmed that SSH works	никто не подтвердил, что SSH работает
-scripts/wizard/vpn-bot-wizard-drift:1195	drift_ssh_refused	Мастер настройки: привести к репозиторию	you asked for the previous SSH settings	вы попросили вернуть прежние настройки SSH
-scripts/wizard/vpn-bot-wizard-drift:1197	verify_passed_but_dead_man_could	Мастер настройки: привести к репозиторию	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
-scripts/wizard/vpn-bot-wizard-drift:1201	drift_done	Мастер настройки: привести к репозиторию	Done: {path} is as the repository says	Готово: {path} теперь как в репозитории
-scripts/wizard/vpn-bot-wizard-drift:1203	drift_saved	Мастер настройки: привести к репозиторию	What was there is kept: {files}	Прежнее сохранено: {files}
-scripts/wizard/vpn-bot-wizard-drift:1245	nothing_roll_back_host	Мастер настройки: привести к репозиторию	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-drift:1245	already_rolled_back	Мастер настройки: привести к репозиторию	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-drift:1259	drift_not_restored	Мастер настройки: привести к репозиторию	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
-scripts/wizard/vpn-bot-wizard-drift:1275	drift_rolled_back	Мастер настройки: привести к репозиторию	everything is as it was before the change	всё как было до изменения
+scripts/wizard/vpn-bot-wizard-drift:879	drift_refused	Мастер настройки: привести к репозиторию	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-drift:900	no_plan_run_plan_first_2	Мастер настройки: привести к репозиторию	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-drift:925	drift_render_failed	Мастер настройки: привести к репозиторию	{path} could not be written for the SSH port: {out}	не удалось записать {path} под порт SSH: {out}
+scripts/wizard/vpn-bot-wizard-drift:937,953	drift_dirty_not_saved	Мастер настройки: привести к репозиторию	the changes could not be saved, nothing was cleaned: {out}	изменения не удалось сохранить, поэтому ничего не очищено: {out}
+scripts/wizard/vpn-bot-wizard-drift:966	drift_dirty_not_clean	Мастер настройки: привести к репозиторию	the changed files could not be put back: {out}	изменённые файлы не удалось вернуть: {out}
+scripts/wizard/vpn-bot-wizard-drift:1000	drift_xray_not_installed	Мастер настройки: привести к репозиторию	the new Xray configuration was not installed: {out}	новая конфигурация Xray не установлена: {out}
+scripts/wizard/vpn-bot-wizard-drift:1003	drift_clients_lost	Мастер настройки: привести к репозиторию	the new configuration lacks {n} client(s) of the old one	в новой конфигурации нет клиентов из прежней: {n}
+scripts/wizard/vpn-bot-wizard-drift:1007	drift_hysteria_not_installed	Мастер настройки: привести к репозиторию	the new Hysteria2 configuration was not installed: {out}	новая конфигурация Hysteria2 не установлена: {out}
+scripts/wizard/vpn-bot-wizard-drift:1014	drift_branch_not_free	Мастер настройки: привести к репозиторию	the second working copy did not let the branch go: {out}	вторая рабочая копия не отпустила ветку: {out}
+scripts/wizard/vpn-bot-wizard-drift:1016	unknown_change	Мастер настройки: привести к репозиторию	unknown change {kind}	неизвестное изменение {kind}
+scripts/wizard/vpn-bot-wizard-drift:1027	drift_sshd_refuses	Мастер настройки: привести к репозиторию	sshd refuses the new settings: {out}	sshd не принимает новые настройки: {out}
+scripts/wizard/vpn-bot-wizard-drift:1034	drift_command_failed	Мастер настройки: привести к репозиторию	the server refused «{command}»: {out}	{command} завершилась с ошибкой: {out}
+scripts/wizard/vpn-bot-wizard-drift:1066	unknown_action_2	Мастер настройки: привести к репозиторию	unknown action {verb}	неизвестное действие {verb}
+scripts/wizard/vpn-bot-wizard-drift:1090	drift_moved_on	Мастер настройки: привести к репозиторию	the server changed since the plan was shown: nothing was changed — start again	сервер изменился после показа плана, поэтому ничего не изменено. Начните заново
+scripts/wizard/vpn-bot-wizard-drift:1122	drift_applied	Мастер настройки: привести к репозиторию	changed; checking	изменено, идёт проверка
+scripts/wizard/vpn-bot-wizard-drift:1156	drift_dirty_left	Мастер настройки: привести к репозиторию	the files are still changed: {names}	файлы всё ещё изменены: {names}
+scripts/wizard/vpn-bot-wizard-drift:1167	drift_rows_left	Мастер настройки: привести к репозиторию	the check still says: {what}	проверка всё ещё находит: {what}
+scripts/wizard/vpn-bot-wizard-drift:1181,1268	drift_unit_down	Мастер настройки: привести к репозиторию	{unit} does not run after the change ({state})	{unit} не работает после изменения ({state})
+scripts/wizard/vpn-bot-wizard-drift:1184	drift_ports_down	Мастер настройки: привести к репозиторию	nothing listens on {ports} after the change	после изменения никто не слушает {ports}
+scripts/wizard/vpn-bot-wizard-drift:1186	drift_ssh_silent	Мастер настройки: привести к репозиторию	SSH does not answer after the change	SSH не отвечает после изменения
+scripts/wizard/vpn-bot-wizard-drift:1195	drift_ssh_not_confirmed	Мастер настройки: привести к репозиторию	nobody confirmed that SSH works	никто не подтвердил, что SSH работает
+scripts/wizard/vpn-bot-wizard-drift:1196	drift_ssh_refused	Мастер настройки: привести к репозиторию	you asked for the previous SSH settings	вы попросили вернуть прежние настройки SSH
+scripts/wizard/vpn-bot-wizard-drift:1198	verify_passed_but_dead_man_could	Мастер настройки: привести к репозиторию	verify passed, but the dead-man could not be disarmed — rolling back	проверка прошла, но отключить автоматический откат не удалось. Возвращаю всё как было
+scripts/wizard/vpn-bot-wizard-drift:1202	drift_done	Мастер настройки: привести к репозиторию	Done: {path} is as the repository says	Готово: {path} теперь как в репозитории
+scripts/wizard/vpn-bot-wizard-drift:1204	drift_saved	Мастер настройки: привести к репозиторию	What was there is kept: {files}	Прежнее сохранено: {files}
+scripts/wizard/vpn-bot-wizard-drift:1246	nothing_roll_back_host	Мастер настройки: привести к репозиторию	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-drift:1246	already_rolled_back	Мастер настройки: привести к репозиторию	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-drift:1260	drift_not_restored	Мастер настройки: привести к репозиторию	the previous files could not all be put back: {exc}	вернулись не все прежние файлы: {exc}
+scripts/wizard/vpn-bot-wizard-drift:1276	drift_rolled_back	Мастер настройки: привести к репозиторию	everything is as it was before the change	всё как было до изменения
 scripts/wizard/vpn-bot-wizard-repair:184	repair_unit_down	Мастер настройки: починить	{unit} did not start	{unit} не запустился
 scripts/wizard/vpn-bot-wizard-repair:186	repair_unit_down_why	Мастер настройки: починить	"{unit} did not start. The last lines of its journal:
 {lines}"	"{unit} не запустился. Последние строки его журнала:
@@ -2885,33 +2885,33 @@ services/relays.py:920	main		main	—
 services/relays.py:959	tcp_udp		TCP {mark}, UDP {mark2}	—
 services/relays.py:960	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
 services/relays.py:1948	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2284	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2325	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2358	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2365	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2402	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2402	probe_targets		probe targets=	—
-services/relays.py:2458	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2488	owner_bot_ubuntu		owner: bot | ubuntu	—
-services/relays.py:2494	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
-services/relays.py:2522,2551	scope_3		scope: {package_scopes}	—
-services/relays.py:2526	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
-services/relays.py:2561	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
-services/relays.py:2561	repair_1		 repair=1	—
-services/relays.py:2695,2710	input_filter		input-filter on	—
-services/relays.py:2792	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:2806,3042,3610	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:2940,3010	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:3049	input_filter_off		input-filter off	—
-services/relays.py:3073	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:3090	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:3092	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:3101	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3129	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3173	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3173	keep		keep	—
-services/relays.py:3173	resume		resume	—
-services/relays.py:3193	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:2285	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2330	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2363	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2370	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2407	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2407	probe_targets		probe targets=	—
+services/relays.py:2463	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2493	owner_bot_ubuntu		owner: bot | ubuntu	—
+services/relays.py:2499	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
+services/relays.py:2527,2556	scope_3		scope: {package_scopes}	—
+services/relays.py:2531	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2566	pkg_upgrade_scope		pkg-upgrade scope={scope}{repair}{risk_word}	—
+services/relays.py:2566	repair_1		 repair=1	—
+services/relays.py:2700,2715	input_filter		input-filter on	—
+services/relays.py:2797	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:2811,3047,3615	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:2945,3015	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:3054	input_filter_off		input-filter off	—
+services/relays.py:3078	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3095	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3097	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3106	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3134	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3178	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3178	keep		keep	—
+services/relays.py:3178	resume		resume	—
+services/relays.py:3198	ssh_port_set_port_2		ssh-port-set port={port}	—
 services/relay_ssh.py:97	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
 services/relay_ssh.py:252	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:275	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}

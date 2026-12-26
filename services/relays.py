@@ -2251,12 +2251,13 @@ class RelayService:
 
     async def change_forward(
         self, actor_user_id: int | None, relay_id: int, *, target_host: str, tcp: str, udp: str,
-        optional: Iterable[int] = (), system: bool = False, undo: bool = False,
+        optional: Iterable[int] | None = None, system: bool = False, undo: bool = False,
     ) -> AgentReply:
         """``apply`` on the relay: forward to another main-server name / other ports.
 
         *optional* (agent 15+): forwarded ports that do not answer are a warning, not a
-        failed check — a proxy's port, whose service may be down while the VPN works.
+        failed check — a proxy's port, whose service may be down while the VPN works. None:
+        the relay keeps those it has.
         *system*: the bot itself (*actor_user_id* None).
 
         Another target goes through :attr:`forward_guard` first: a relay never forwards to
@@ -2282,9 +2283,13 @@ class RelayService:
                 self._busy.discard(relay.id)
                 raise
         request = f"apply target={target} tcp={format_ports(tcp_ports)} udp={format_ports(udp_ports)}"
-        soft = sorted({port for port in optional if port in tcp_ports and port != 443})
+        soft = sorted({port for port in optional or () if port in tcp_ports and port != 443})
         if soft and not agent_older_than(agent, AGENT_FAILOVER):
             request += f" opt={format_ports(soft)}"
+        elif optional is not None:
+            has = (agent.last_status or {}).get("optional_tcp")
+            if isinstance(has, list) and any(port in tcp_ports for port in has):
+                request += " opt=none"
         try:
             reply = await self._call(relay, request, timeout=300.0)
             if reply.ok:

@@ -1180,7 +1180,7 @@ async def _build_app(
     # wizard's «subscription» runs; the relays that carry main's ports follow.
     subscription_switch_service = SubscriptionSwitchService(
         users=user_service, wizard=wizard_service, bundles=key_bundles_repo,
-        relays_follow=relay_failover_service.sync_in_background)
+        relays_follow=relay_failover_service.sync_in_background, relays_leave=relay_failover_service.subscription_leaves)
 
     # «🌐 Смена IP» (services/ip_change.py, docs/ip-change.md): the address drift detector
     # (WAN interface + egress against the address stored in schema_meta), the bot's part of

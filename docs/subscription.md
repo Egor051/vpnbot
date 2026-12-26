@@ -411,9 +411,10 @@ this one ([failover.md](failover.md)). When the flag is on but there is no publi
 
 **«⏹ Выключить подписку»** first says what stops working and for how many subscriptions: the apps cannot update them
 (the keys they already have go on working), the bundles leave the bot's screens, the [geo files](#geo-files-get-geosecretfile)
-are not served, and a relay's new input filter is [not confirmed by itself](#relay-ssh-probe-post-relayssh-probe). Then: the flag, the unit
-stopped and disabled, the port closed, the bot restarted. The port and the TLS paths stay in `.env`, so the links given
-out work again after the next switch on.
+are not served, and a relay's new input filter is [not confirmed by itself](#relay-ssh-probe-post-relayssh-probe). Then: the relays that
+carry main's ports are told not to judge main by the subscription's port ([failover.md](failover.md)), the flag, the unit
+stopped and disabled, the port closed, the bot restarted, and the relays drop the port. The port and the TLS paths stay in
+`.env`, so the links given out work again after the next switch on.
 
 ## Go-live by hand (the deploy installs the unit)
 
