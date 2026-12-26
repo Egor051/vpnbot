@@ -2875,7 +2875,7 @@ services/full_backup.py:761	ufw_3	Бэкап и восстановление	UFW
 services/full_backup.py:761	ufw_rules_not_applied	Бэкап и восстановление	the UFW rules are not applied: {summary}	правила UFW не применены: {summary}
 services/full_backup.py:764	ufw_rules_not_applied_2	Бэкап и восстановление	the UFW rules are not applied: {name}	правила UFW не применены: {name}
 services/packages.py:610	upgrade_unit_ended_without_verdict	«📦 Пакеты»	the upgrade's unit ended without a verdict	итог она записать не успела
-services/packages.py:1021,1099,1216	scope_4		scope: {scopes}	—
+services/packages.py:1022,1116,1241	scope_4		scope: {scopes}	—
 services/relays.py:250	pending_confirm		PENDING CONFIRM	—
 services/relays.py:467	failover_set_sni_fails_window_interval		failover-set sni={sni}{port} fails={fails} window={window} interval={interval} back={back}{via}	—
 services/relays.py:468	via		 via={via}	—

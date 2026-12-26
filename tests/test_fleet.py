@@ -167,7 +167,7 @@ class World:
     async def language(self, _user: int) -> str | None:
         return None
 
-    async def relay_chain_running(self) -> bool:
+    async def busy(self) -> bool:
         return self.packages_run
 
     async def transport(self, url: str, params: Any) -> Reply:
@@ -661,6 +661,48 @@ async def test_no_os_packages_while_servers_are_updated(world: World) -> None:
     assert await packages.maybe_auto_main() is None
     await world.reached(HE2)
     await world.stop()
+
+
+async def test_of_two_starts_at_once_one_is_refused(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plan is read anew for some seconds, and so is what the packages need: neither slips in."""
+    packages = PackagesService(store=world.store, users=Users(), audit=world.audit, wizard=None, relays=world.relays,  # type: ignore[arg-type]
+                               tracked=TrackedOps(world.store))  # type: ignore[arg-type]
+    started: list[str] = []
+
+    async def begin(_actor: int, mode: str, *_: Any, **__: Any) -> Any:
+        started.append(mode)
+        world.wizard.runs[7] = wizard_run(id=7, mode=mode)
+        return world.wizard.runs[7]
+
+    packages.wizard = SimpleNamespace(start=begin)  # type: ignore[assignment]
+    packages.held, world.fleet.packages = world.fleet.busy, packages
+    refused: list[str | None] = []
+    plan, word = world.fleet.plan, packages._word
+
+    async def beside_the_packages() -> str:
+        with pytest.raises(FleetError) as caught:
+            await world.start()
+        refused.append(caught.value.key)
+        return await word()
+
+    async def beside_the_plan(*args: Any, **kw: Any) -> Any:
+        for start in (packages.start_main(ADMIN, "security"), packages.start_relays(ADMIN, [HE2], "security")):
+            with pytest.raises(InvalidOperation) as caught:
+                await start
+            refused.append(caught.value.key)
+        return await plan(*args, **kw)
+
+    monkeypatch.setattr(packages, "_word", beside_the_packages)
+    await packages.start_main(ADMIN, "security")
+    assert refused == ["fleet_err_packages"] and started == ["packages"] and world.updated == []
+    with pytest.raises(FleetError) as caught:
+        await world.start()
+    assert caught.value.key == "wizard_busy", "begun: the wizard's run says it from here on"
+    world.wizard.over(7, mode="packages")
+    monkeypatch.setattr(world.fleet, "plan", beside_the_plan)
+    await world.start({HE2})
+    assert refused[1:] == ["packages_err_fleet"] * 2 and started == ["packages"] and world.updated == [HE2]
+    assert not await packages.busy() and not await world.fleet.busy()
 
 
 # ── a new release ─────────────────────────────────────────────────────────────

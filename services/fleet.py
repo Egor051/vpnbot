@@ -18,12 +18,13 @@ The notice of a new release (:meth:`FleetService.tick`): once per version, on by
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import time
 import tomllib
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -103,7 +104,7 @@ class _Wizard(Protocol):
 
 
 class _Packages(Protocol):
-    async def relay_chain_running(self) -> bool: ...
+    async def busy(self) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +279,7 @@ class FleetService:
         self._run: FleetRun | None = None
         self._loaded = False
         self._lock = asyncio.Lock()
+        self._starting = False
         self._task: asyncio.Task[None] | None = None
         # A message that did not arrive is tried again with the next tick.
         self._owed = False
@@ -290,9 +292,9 @@ class FleetService:
         return self._run
 
     async def busy(self) -> bool:
-        """A server is being updated now (no OS packages, no second run meanwhile)."""
+        """A server is being updated now, or is about to be (no OS packages, no second run meanwhile)."""
         run = await self.run()
-        return run is not None and run.state == RUNNING
+        return self._starting or (run is not None and run.state == RUNNING)
 
     async def locale(self) -> str | None:
         """The language of whoever started the run."""
@@ -401,11 +403,10 @@ class FleetService:
         :func:`choice_of` the servers that plan showed — *ids* may have changed in another message;
         *code*: the commits it showed (:attr:`Plan.code`)."""
         await self.users.require_superadmin(actor)
-        async with self._lock:
+        async with self._lock, self._alone():
             run = await self.run()
             if run is not None and run.open:
                 raise FleetError("уже идёт", key="fleet_err_open")
-            await self._alone()
             if choice_of(ids) != choice:
                 raise FleetError("выбраны другие серверы", key="fleet_err_choice")
             plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
@@ -421,13 +422,22 @@ class FleetService:
         await self._show()
         self._go()
 
-    async def _alone(self) -> None:
-        """Nothing else works on the servers: a run neither starts nor goes on beside it."""
-        active = await self.wizard.active()
-        if active is not None:
-            raise FleetError("мастер занят", key="wizard_busy", params={"id": active.id, "mode": active.mode})
-        if await self.packages.relay_chain_running():
-            raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
+    @contextlib.asynccontextmanager
+    async def _alone(self) -> AsyncIterator[None]:
+        """Nothing else works on the servers: a run neither starts nor goes on beside it. The place is
+        taken (:meth:`busy`) before the question and kept until the run is written, and the packages do the
+        same (services/packages.py ``_free``): of two starts at once one sees the other. Theirs is asked
+        first: a start of main's own packages that is over has left the wizard's run."""
+        self._starting = True
+        try:
+            if await self.packages.busy():
+                raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
+            active = await self.wizard.active()
+            if active is not None:
+                raise FleetError("мастер занят", key="wizard_busy", params={"id": active.id, "mode": active.mode})
+            yield
+        finally:
+            self._starting = False
 
     async def _mine(self, actor: int, run_id: int, at: Place, *states: str) -> FleetRun:
         """The run of a button; its message is the one the button was pressed in."""
@@ -464,14 +474,14 @@ class FleetService:
                 await self._save()
                 await self._show()
                 raise FleetError("подтверждение устарело", key="fleet_err_old")
-            await self._alone()
-            server = run.current
-            if server is not None and server.state == FAIL:
-                server.state = SKIP if skip else WAIT
-                if not skip:
-                    server.why, server.detail, server.wizard_run, server.started, server.finished = "", "", None, None, None
-            run.state, run.stop_after = RUNNING, False
-            await self._save()
+            async with self._alone():
+                server = run.current
+                if server is not None and server.state == FAIL:
+                    server.state = SKIP if skip else WAIT
+                    if not skip:
+                        server.why, server.detail, server.wizard_run, server.started, server.finished = "", "", None, None, None
+                run.state, run.stop_after = RUNNING, False
+                await self._save()
         await self._audit("fleet_update_resumed", skip=skip, server=server.name if server is not None else "")
         await self._show()
         self._go()
