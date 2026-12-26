@@ -142,6 +142,8 @@ class Setup:
     confirmed: bool = False
     # The personal keys that plan showed, their lines: no other one gets onto the server.
     keys: list[str] = field(default_factory=list)
+    # The server that plan showed (Setup.server): the password goes to no other one.
+    agreed: str = ""
     pairing: int | None = None
     done: list[str] = field(default_factory=list)
     # `prepare` was sent, and nobody knows yet what came of it.
@@ -189,6 +191,15 @@ class Setup:
     def tag(self) -> str:
         """The host key in the data of «Продолжить»: a button of another one confirms nothing."""
         return hashlib.sha256(self.host_key.encode()).hexdigest()[:16]
+
+    @property
+    def server(self) -> str:
+        """Where the root password goes: the address and the key of the server behind it."""
+        return f"{self.ssh_host}:{self.ssh_port} {self.host_key}"
+
+    def plan_tag(self, keys: Sequence[str]) -> str:
+        """What the plan showed, in the data of «Установить»: the server and the personal keys."""
+        return keys_tag([self.server, *keys])
 
     def dump(self) -> str:
         data = asdict(self)
@@ -368,17 +379,18 @@ class RelaySetup:
         return await self.relays.operator_keys(actor)
 
     async def _new_plan(self, setup: Setup) -> bool:
-        """The personal keys are not those of the confirmed plan any more, and they are not there yet."""
-        return setup.confirmed and "pair" not in setup.done and setup.keys != [k.line for k in await self.plan_keys(setup.actor)]
+        """Not the server of the confirmed plan any more, or not its personal keys, and they are not there yet."""
+        return setup.confirmed and "pair" not in setup.done and (
+            setup.agreed != setup.server or setup.keys != [k.line for k in await self.plan_keys(setup.actor)])
 
-    async def start(self, actor: int, setup_id: int, at: Place, keys: str) -> Setup:
-        """«✅ Установить». *keys*: keys_tag of the personal keys the plan showed."""
+    async def start(self, actor: int, setup_id: int, at: Place, shown: str) -> Setup:
+        """«✅ Установить». *shown*: Setup.plan_tag of the plan above the button."""
         async with self._lock:
             setup = await self._mine(actor, setup_id, PLAN)
             kept = [k.line for k in await self.plan_keys(actor)]
-            if keys_tag(kept) != keys:
-                raise SetupError("список ключей изменился", key="rsetup_err_keys")
-            setup.keys = kept
+            if setup.plan_tag(kept) != shown:
+                raise SetupError("план изменился", key="rsetup_err_plan")
+            setup.keys, setup.agreed = kept, setup.server
             if setup.pairing is None:
                 pairing = await self.relays.issue_setup(actor, name=setup.name, host=setup.host, target_host=setup.target)
                 setup.pairing = pairing.id

@@ -27,7 +27,7 @@ from bot.handlers import admin_relay_setup as ui
 from bot.handlers import admin_relays
 from i18n import t, use_locale
 from services import relay_setup as rs
-from services.relay_operator_keys import keys_tag, parse_operator_key
+from services.relay_operator_keys import parse_operator_key
 from services.relay_setup import Setup
 from services.service_text import DETAILS_OPEN
 
@@ -132,7 +132,8 @@ async def test_from_the_first_question_to_a_relay(bench: Bench) -> None:
     plan, buttons = _last(secret)
     owner = parse_operator_key(OWNER)
     assert owner.fingerprint in plan and f"</code>, {owner.comment}" in plan and t("rsetup_plan_keys", count=1) in plan
-    assert buttons == [f"rset:1:go:{keys_tag([OWNER])}", "rset:1:end"]
+    assert setup.fingerprint in plan and setup.fingerprint != owner.fingerprint, "where the password goes"
+    assert buttons == [f"rset:1:go:{setup.plan_tag([OWNER])}", "rset:1:end"]
     go = press(buttons[0])
     await ui.setup_run(go, state, services)
     setup = await bench.over()
@@ -248,7 +249,7 @@ async def test_with_a_stale_code_another_password_waits_for_the_plan(bench: Benc
     message = Chat("another")
     await ui.setup_password(message, state, services)
     plan, (button, _) = _last(message)
-    assert setup.stage == rs.PLAN and button == f"rset:1:go:{keys_tag([OWNER])}" and bench.server.did("preflight") == 1
+    assert setup.stage == rs.PLAN and button == f"rset:1:go:{setup.plan_tag([OWNER])}" and bench.server.did("preflight") == 1
     assert t("rsetup_plan_keys_changed") not in plan
     go = press(button)
     await ui.setup_run(go, state, services)   # asks for the code first
@@ -260,16 +261,19 @@ async def test_with_a_stale_code_another_password_waits_for_the_plan(bench: Benc
 
 async def test_a_plan_with_other_keys_is_shown_anew(bench: Bench) -> None:
     services, state = _services(bench), fsm()
-    await bench.ready()
-    stale = press(f"rset:1:go:{keys_tag([OWNER])}")
+    setup = await bench.ready()
+    stale = press(f"rset:1:go:{setup.plan_tag([OWNER])}")
     await bench.world.service.keep_operator_key(ADMIN, parse_operator_key(OTHER.replace("stranger", "<b>stranger")))
     await ui.setup_run(stale, state, services)
     setup, (plan, buttons) = await _now(bench), _last(stale.message)
     assert (setup.stage, bench.server.did("preflight")) == (rs.PLAN, 0)
     assert "&lt;b&gt;stranger" in plan and parse_operator_key(OTHER).fingerprint in plan and buttons[0] != stale.data
     # Confirmed, and changed once more before the bot could go on.
-    setup.confirmed, setup.keys = True, [OWNER]
-    assert t("rsetup_plan_keys_changed") in views.question(setup, "", await bench.setup.plan_keys(ADMIN))[0]
+    setup.confirmed, setup.keys, setup.agreed = True, [OWNER], setup.server
+    now = views.question(setup, "", await bench.setup.plan_keys(ADMIN))[0]
+    assert t("rsetup_plan_keys_changed") in now and t("rsetup_plan_server_changed") not in now
+    setup.agreed = "192.0.2.77:22 another"
+    assert t("rsetup_plan_server_changed") in views.question(setup, "", await bench.setup.plan_keys(ADMIN))[0]
 
 
 async def test_the_end_without_a_firewall_is_the_admins_own_word(bench: Bench) -> None:
@@ -427,7 +431,7 @@ def test_every_button_reaches_its_handler() -> None:
     markups += [views.question(_setup(stage=stage), "k")[1] for stage in (rs.ADDRESS, rs.OPERATOR, rs.HOST_KEY, rs.SECRET, rs.PLAN)]
     markups.append(views.run_keyboard(_setup(stage=rs.DONE, relay_id=4, names=[], zone=True, ip=NEW, failed={"keyonly": "x", "harden": "x"})))
     data = {one for markup in markups for one in _buttons(markup) if one and one.startswith("rset:")} | {"rset:open"}
-    assert {re.sub(r"\d+|[0-9a-f]{16}", "N", one) for one in data} >= {
+    assert {re.sub(r"[0-9a-f]{16}|\d+", "N", one) for one in data} >= {
         "rset:N:on", "rset:N:pw", "rset:N:go:N", "rset:N:end", "rset:N:end:any", "rset:N:log", "rset:N:con", "rset:N:ufw", "rset:N:dns", "rset:N:kl"}
     assert not [one for one in data if _resolve(one, None) in STALE_CATCH_ALLS]
     for one, state in (("rset:loc:external", AdminRelayStates.add_location), ("rset:way:key", AdminRelayStates.add_way)):

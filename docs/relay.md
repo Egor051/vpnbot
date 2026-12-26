@@ -839,10 +839,11 @@ It takes a clean Ubuntu 24.04 (x86_64 or arm64). What comes next is the same for
 3. **The server's key**, taken without logging in. Its fingerprint can be compared in the hoster's console. After
    «✅ Продолжить» the bot connects only to a server with this key.
 4. **The password**, asked only now. The message is deleted at once.
-5. **The plan**, then «✅ Установить» (TOTP). The plan names the fingerprint and the comment of every personal SSH key that
+5. **The plan**, then «✅ Установить» (TOTP). The plan names the server's address and the fingerprint of its key: the
+   password goes there and nowhere else. It also names the fingerprint and the comment of every personal SSH key that
    gets root's login on the new server: all the keys [kept in the bot](#adding-your-ssh-key), not only yours. No other one
-   gets there. When the list has changed since, the installation does not start, and one that runs stops before the pairing:
-   it takes a new plan and a new confirmation.
+   gets there. When the server or the list has changed since, the installation does not start, and one that runs stops
+   before the pairing: it takes a new plan and a new confirmation.
 
 ### The steps of the installation
 

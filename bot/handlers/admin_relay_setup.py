@@ -353,7 +353,7 @@ async def setup_run(callback: CallbackQuery, state: FSMContext, services: Servic
             try:
                 setup = await service.start(actor, setup_id, at, parts[3])
             except rs.SetupError as exc:
-                if exc.key != "rsetup_err_keys":
+                if exc.key != "rsetup_err_plan":
                     raise
                 await safe_callback_answer(callback, service_error_text(exc), show_alert=True)
                 changed = await service.setup()
