@@ -153,7 +153,8 @@ the check → on a failure all of it goes again.
 - **The check**: every service that ran before the removal runs again. Then the marker goes, the bot restarts,
   switches the module on and converges the firewall. When the bot or the subscription does not restart, the result says
   so and names the button.
-- **A failure** takes away what got only half way too: a package apt did not finish is purged.
+- **A failure** takes away what got only half way too: a package apt did not finish is purged. The removal stays on
+  record, so «↩️ Вернуть» can be pressed again.
 - **The users' keys do not return**: their access was revoked before the removal. Issue them again.
 
 ### Without the bot

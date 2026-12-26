@@ -36,6 +36,7 @@ sed -i "s|^$name:[^:]*:|$name:$hash:|" "$ST/shadow"
 """
         # The certificate's helper as it is: a removed reader gets nothing, a changed pair restarts the service.
         cert = """echo "vpn-bot-cert $*" >> "$CALLS"
+[[ -f "$ST/kill_check" ]] && { kill -9 $PPID; exit 1; }
 [[ -f "$ST/new_cert" && ! -e "$ROOTFS/etc/vpn-bot/uninstalled/hysteria2" ]] || exit 0
 [[ -f "$ST/fail_cert" ]] && exit 1
 cat "$ST/new_cert" > "$ROOTFS/etc/hysteria/cert.pem"; systemctl restart -- hysteria-server.service; systemctl start -- hysteria-server.service
@@ -128,6 +129,27 @@ def test_hysteria2_comes_back_with_the_certificate_of_today(host: BackHost, fres
     assert host.p("etc/hysteria/cert.pem").read_text(encoding="utf-8") == (fresh or "expired since\n")
     assert words in host.said(1) and ("certificate" in host.said(1)) == bool(words)
     assert host.unit_state("hysteria-server.service")["active"] == "active"
+
+
+@pytest.mark.parametrize("half", [False, True], ids=["removed", "removed_half_way"])
+def test_a_check_that_is_cut_off_leaves_the_removal_on_record(host: BackHost, half: bool) -> None:
+    """The certificate's helper may wait longer than the check has: the return can be tried again then."""
+    BUILDERS["hysteria2"](host)
+    before = host.stand()
+    host.remove("hysteria2")
+    marker, pending = host.p(f"{MARKERS}/hysteria2"), host.p(f"{BACKUPS}/hysteria2.pending")
+    if half:
+        pending.write_bytes(marker.read_bytes())
+        pending.chmod(0o600)
+        marker.unlink()
+    records = {path: (path.read_bytes(), path.stat().st_mode) for path in (marker, pending) if path.exists()}
+    gone = host.stand()
+    host.flag("kill_check")
+    assert host.back("hysteria2") == "rolled_back", host.said(1)
+    assert host.stand() == gone and {path: (path.read_bytes(), path.stat().st_mode) for path in (marker, pending) if path.exists()} == records
+    (host.st / "kill_check").unlink()
+    assert host.back("hysteria2", run=2) == "succeeded", host.said(2)
+    assert host.stand()["tree"] == before["tree"] and not marker.exists() and not pending.exists()
 
 
 def test_a_stopped_hysteria2_gets_its_certificate_and_stays_stopped(host: BackHost) -> None:

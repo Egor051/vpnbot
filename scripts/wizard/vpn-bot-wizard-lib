@@ -644,7 +644,8 @@ MODES: dict[str, Mode] = {
         helper="vpn-bot-wizard-protoback",
         read_only=False,
         params={"proto": Param("enum", "xray", choices=("xray", "awg", "socks5", "mtproto", "hysteria2"))},
-        timeouts={"plan": 300, "apply": 2400, "verify": 300, "rollback": 1800},
+        # verify: the certificate's helper waits up to 15 minutes while a certificate is renewed.
+        timeouts={"plan": 300, "apply": 2400, "verify": 1200, "rollback": 1800},
     ),
     # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report, then that
     # item's own check. The helper decides whose a unit is; `unit` is the failed one it names.

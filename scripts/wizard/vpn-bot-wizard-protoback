@@ -65,11 +65,14 @@ ENV_FILE = f"{lib.APP_DIR}/.env"
 # The switch of a protocol in .env (the manifest of vpn-bot-protocol-uninstall).
 SWITCHES = {"socks5": "SOCKS5_ENABLED", "mtproto": "MTPROTO_ENABLED", "hysteria2": "HYSTERIA2_ENABLED"}
 CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
+# It waits up to 900 s for a renewal that runs; what is left of the phase is for the services.
+CERT_TIMEOUT = lib.mode_of(MODE).budget("verify") - 180
 HY2_CERT, HY2_UNIT = "/etc/hysteria/cert.pem", "hysteria-server.service"
 # == scripts/vpn-bot-protocol-install apt_install
 POLICY_RC_D = "/usr/sbin/policy-rc.d"
 POLICY_RC_D_BODY = b"#!/bin/sh\n# vpn-bot-wizard-protoback: no service starts while a package is installed\nexit 101\n"
 MAX_META = 1 << 20
+MAX_RECORD = 64 << 10
 MAX_MEMBERS = 20_000
 MAX_SHOWN = 12
 APT_TIMEOUT = 900
@@ -121,7 +124,7 @@ def archive_of(proto: str) -> tuple[str, str, str]:
     record = record_path(proto)
     try:
         with hp(record).open("rb") as fh:
-            data = json.loads(fh.read(64 << 10))
+            data = json.loads(fh.read(MAX_RECORD))
         backup, wanted = str(data["backup"]), str(data["backup_sha256"])
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused(phrase("back_no_archive", "the removal left no record of its backup")) from None
@@ -476,6 +479,25 @@ def step_apply(ctx: Any) -> int:
     return 0
 
 
+def drop_records(ctx: Any, plan: dict[str, Any]) -> None:
+    """The removal is over. What names its backup is kept for the way back until this run ends."""
+    paths = [path for path in (f"{MARKER_DIR}/{plan['proto']}", f"{BACKUP_DIR}/{plan['proto']}.pending") if os.path.lexists(hp(path))]
+    journal = load(ctx, JOURNAL_ARTIFACT) or {}
+    journal["records"] = {}
+    for path in paths:
+        with hp(path).open("rb") as fh:
+            journal["records"][path] = [fh.read(MAX_RECORD).decode("utf-8", errors="replace"), stat.S_IMODE(os.fstat(fh.fileno()).st_mode)]
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    for path in paths:
+        hp(path).unlink()
+
+
+def put_records(journal: dict[str, Any]) -> None:
+    for path, (text, mode) in journal.get("records", {}).items():
+        if not os.path.lexists(hp(path)):
+            lib.write_private(hp(path), text.encode(), mode)
+
+
 def certificate_of_today(ctx: Any, plan: dict[str, Any]) -> bool:
     """Hysteria2 reads a copy of its own, and nobody renewed it while the protocol was away: the
     certificate's helper leaves a removed reader out, so this comes after the marker. False: what it
@@ -483,7 +505,7 @@ def certificate_of_today(ctx: Any, plan: dict[str, Any]) -> bool:
     if plan["proto"] != "hysteria2" or not hp(HY2_CERT).is_file():
         return True
     # It lays the bot's own certificate out where it differs, and restarts the service then.
-    ctx.run(["vpn-bot-cert" if lib.SELFTEST else CERT_HELPER, "deploy", "--json"], timeout=600)
+    ctx.run(["vpn-bot-cert" if lib.SELFTEST else CERT_HELPER, "deploy", "--json"], timeout=CERT_TIMEOUT)
     rc, _ = ctx.run(["openssl", "x509", "-noout", "-checkend", "0", "-in", str(hp(HY2_CERT))], timeout=30)
     valid = int(rc) == 0
     if any(row["unit"] == HY2_UNIT and row["active"] for row in plan["units"]):
@@ -506,8 +528,7 @@ def step_verify(ctx: Any) -> int:
         ctx.event("steps", steps=dict(states), order=list(STEPS))
         ctx.event("result", text=phrase("back_units_down", "these services do not run: {names}", names=short(waiting)), verdict="failed")
         return 1
-    for path in (f"{MARKER_DIR}/{plan['proto']}", f"{BACKUP_DIR}/{plan['proto']}.pending"):
-        hp(path).unlink(missing_ok=True)
+    drop_records(ctx, plan)
     fresh = certificate_of_today(ctx, plan)
     states["back_check"] = "ok"
     ctx.event("steps", steps=dict(states), order=list(STEPS))
@@ -540,6 +561,11 @@ def step_rollback(ctx: Any) -> int:
     left: list[str] = []
     if journal.get("policy"):   # a run that was killed in the middle of apt
         drop_policy()
+    # First: with them the return can be tried again, whatever else of this fails.
+    try:
+        put_records(journal)
+    except (OSError, lib.WizardError) as exc:
+        left.append(str(exc))
 
     def tried(result: tuple[int, str], text: Any) -> None:
         if result[0] != 0:

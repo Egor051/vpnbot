@@ -982,7 +982,7 @@ scripts/vpn-bot-protocol-install:1376	unset_2		(unset) → {known}	—
 scripts/vpn-bot-protocol-install:1379	config_json_kept_but_env_has	Модули: установка протокола	config.json is kept, but neither it nor .env says {missing}: the links will not work. Remove Xray from the server in the bot and install it anew	config.json остаётся прежним, но ни в нём, ни в .env нет {missing}: ссылки работать не будут. Удалите Xray с сервера в «⚙️ Модули протоколов» и установите заново
 scripts/vpn-bot-protocol-install:1385,1560	enable_now	Модули: установка протокола	enable --now	включить и запустить
 scripts/vpn-bot-protocol-install:1388,1437	reinstall_protocol_back_host	Модули: установка протокола	a reinstall: the protocol is back on the host	повторная установка: протокол возвращается на сервер
-scripts/vpn-bot-protocol-install:1396	larger_than_mib	Модули: установка протокола	larger than {limit} MiB	
+scripts/vpn-bot-protocol-install:1396	larger_than_mib	Модули: установка протокола	larger than {limit} MiB	больше {limit} МиБ
 scripts/vpn-bot-protocol-install:1455	bot_account_there	Модули: установка протокола	the bot's account is there	пользователь бота уже есть
 scripts/vpn-bot-protocol-install:1458	system_user_group_shared_never_removed	Модули: установка протокола	system user and group {bot_user}, {bot_home}, {nologin} (shared: never removed); vpn-bot-db-perms hands vpn.db to it	создать пользователя и группу {bot_user}, {bot_home}, {nologin} (общие, не удаляются); база бота перейдёт к нему
 scripts/vpn-bot-protocol-install:1462	account_there	Модули: установка протокола	the account is there	пользователь уже есть
@@ -1144,57 +1144,57 @@ scripts/wizard/vpn-bot-wizard-lib:440	must_absolute_path	Мастер настр
 scripts/wizard/vpn-bot-wizard-lib:444	must_unit_name	Мастер настройки: все режимы	must be the name of a systemd unit	нужно имя юнита systemd
 scripts/wizard/vpn-bot-wizard-lib:446	unknown_parameter_kind		unknown parameter kind {kind}	—
 scripts/wizard/vpn-bot-wizard-lib:476	step_has_no_total_limit_size		{helper}: the {step} step has no total limit to size a wait in	—
-scripts/wizard/vpn-bot-wizard-lib:749	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
-scripts/wizard/vpn-bot-wizard-lib:755	bad_run_id		bad run id {raw}	—
-scripts/wizard/vpn-bot-wizard-lib:766	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
-scripts/wizard/vpn-bot-wizard-lib:769	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
-scripts/wizard/vpn-bot-wizard-lib:771	parameter_given_twice		parameter {name} given twice	—
-scripts/wizard/vpn-bot-wizard-lib:775	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
-scripts/wizard/vpn-bot-wizard-lib:796	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
-scripts/wizard/vpn-bot-wizard-lib:803	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
-scripts/wizard/vpn-bot-wizard-lib:816	bad_artifact_name		bad artifact name {name}	—
-scripts/wizard/vpn-bot-wizard-lib:839	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
-scripts/wizard/vpn-bot-wizard-lib:901	bearer		Bearer ***	—
-scripts/wizard/vpn-bot-wizard-lib:1005	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
-scripts/wizard/vpn-bot-wizard-lib:1023	not_found_3		{argv}: not found	—
-scripts/wizard/vpn-bot-wizard-lib:1029	timed_out_after_4		"{partial}
+scripts/wizard/vpn-bot-wizard-lib:750	unknown_mode	Мастер настройки: все режимы	unknown mode {name}	неизвестный раздел мастера {name}. Обновите бота
+scripts/wizard/vpn-bot-wizard-lib:756	bad_run_id		bad run id {raw}	—
+scripts/wizard/vpn-bot-wizard-lib:767	bad_parameter_want_name_value		bad parameter {pair} (want name=value)	—
+scripts/wizard/vpn-bot-wizard-lib:770	mode_has_no_parameter		mode {mode_name} has no parameter {name}	—
+scripts/wizard/vpn-bot-wizard-lib:772	parameter_given_twice		parameter {name} given twice	—
+scripts/wizard/vpn-bot-wizard-lib:776	parameter	Мастер настройки: все режимы	parameter {name}: {exc}	параметр {name}: {exc}
+scripts/wizard/vpn-bot-wizard-lib:797	vpn_bot_wizard_selftest_1_needs		VPN_BOT_WIZARD_SELFTEST=1 needs VPN_BOT_WIZARD_ROOT	—
+scripts/wizard/vpn-bot-wizard-lib:804	selftest_refusing_write_outside		selftest: refusing to write {path} outside {fake_root}	—
+scripts/wizard/vpn-bot-wizard-lib:817	bad_artifact_name		bad artifact name {name}	—
+scripts/wizard/vpn-bot-wizard-lib:840	symlink_9	Мастер настройки: все режимы	{d} is a symlink	{d} — символическая ссылка, а нужна папка
+scripts/wizard/vpn-bot-wizard-lib:902	bearer		Bearer ***	—
+scripts/wizard/vpn-bot-wizard-lib:1006	refused_vpn_bot_wizard_selftest_not		{args}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
+scripts/wizard/vpn-bot-wizard-lib:1024	not_found_3		{argv}: not found	—
+scripts/wizard/vpn-bot-wizard-lib:1030	timed_out_after_4		"{partial}
 {argv}: timed out after {timeout}s"	—
-scripts/wizard/vpn-bot-wizard-lib:1118	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:1128,1157	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
-scripts/wizard/vpn-bot-wizard-lib:1146,1182	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
-scripts/wizard/vpn-bot-wizard-lib:1201	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
-scripts/wizard/vpn-bot-wizard-lib:1207	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
-scripts/wizard/vpn-bot-wizard-lib:1209	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
-scripts/wizard/vpn-bot-wizard-lib:1307	env_too_large	Мастер настройки: все режимы	{path} is larger than {limit} bytes: that is not a settings file	{path} больше {limit} байт: это не файл настроек
-scripts/wizard/vpn-bot-wizard-lib:1416	not_regular_file_3	Мастер настройки: все режимы	{env_file} is not a regular file	{env_file} — не обычный файл
-scripts/wizard/vpn-bot-wizard-lib:1463	service_env_failed	Мастер настройки: все режимы	{path} could not be rebuilt from .env (exit {rc})	не удалось пересобрать {path} из .env (код {rc})
-scripts/wizard/vpn-bot-wizard-lib:1505	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
-scripts/wizard/vpn-bot-wizard-lib:1539	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
-scripts/wizard/vpn-bot-wizard-lib:1547	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
-scripts/wizard/vpn-bot-wizard-lib:1557	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
-scripts/wizard/vpn-bot-wizard-lib:1578	bad_nonce		bad nonce {nonce}	—
-scripts/wizard/vpn-bot-wizard-lib:1606	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
-scripts/wizard/vpn-bot-wizard-lib:1610	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
-scripts/wizard/vpn-bot-wizard-lib:1612	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
-scripts/wizard/vpn-bot-wizard-lib:1616	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
-scripts/wizard/vpn-bot-wizard-lib:1620	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
-scripts/wizard/vpn-bot-wizard-lib:1622	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
-scripts/wizard/vpn-bot-wizard-lib:1636	bad_ask		bad ask {what}	—
-scripts/wizard/vpn-bot-wizard-lib:1728	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
-scripts/wizard/vpn-bot-wizard-lib:1777,1791	repair_ufw_failed	Мастер настройки: все режимы	the firewall cannot be read: {out}	файрвол не читается: {out}
-scripts/wizard/vpn-bot-wizard-lib:1799	repair_ufw_add	Мастер настройки: все режимы	Opened: {rules}	Откроется: {rules}
-scripts/wizard/vpn-bot-wizard-lib:1801	repair_ufw_delete	Мастер настройки: все режимы	No longer open: {rules}	Больше не будет открыто: {rules}
-scripts/wizard/vpn-bot-wizard-lib:1803	repair_ufw_policy	Мастер настройки: все режимы	Default policy: {changes}	Политика по умолчанию: {changes}
-scripts/wizard/vpn-bot-wizard-lib:1805	repair_ufw_enable	Мастер настройки: все режимы	The firewall is switched on	Файрвол включится
-scripts/wizard/vpn-bot-wizard-lib:1810	repair_ufw_pending	Мастер настройки: все режимы	a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back	изменение файрвол уже ждёт подтверждения: нажмите «Подтвердить» в его сообщении или дождитесь отката
-scripts/wizard/vpn-bot-wizard-lib:1814	repair_ufw_ssh	Мастер настройки: все режимы	The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached	Порт SSH остаётся открытым. Смена политики откатится сама через несколько минут, если новое подключение по SSH или ваше «Подтвердить» не докажет, что сервер доступен
-scripts/wizard/vpn-bot-wizard-lib:1818	repair_ufw_unknown	Мастер настройки: все режимы	Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone	Это порты не служб бота: {ports}. Снаружи их закрывает файрвол. Пункт останется красным, пока программа, которая там слушает, не будет убрана
-scripts/wizard/vpn-bot-wizard-lib:1886	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
-scripts/wizard/vpn-bot-wizard-lib:1900	unexpected_argument_2		unexpected argument {flag}	—
-scripts/wizard/vpn-bot-wizard-lib:1902	run_n_required		--run N is required	—
-scripts/wizard/vpn-bot-wizard-lib:1910	run_as_root		run as root	—
-scripts/wizard/vpn-bot-wizard-lib:1917	no_step		{mode_name}: no {step} step	—
-scripts/wizard/vpn-bot-wizard-lib:1931	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
+scripts/wizard/vpn-bot-wizard-lib:1119	refusing_redirect_non_https_url	Мастер настройки: все режимы	refusing a redirect to a non-https URL {newurl}	сайт перенаправил на незащищённый адрес {newurl}. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:1129,1158	refusing_non_https_url	Мастер настройки: все режимы	refusing a non-https URL {url}	адрес {url} без https. Загрузка отменена
+scripts/wizard/vpn-bot-wizard-lib:1147,1183	larger_than_bytes_3	Мастер настройки: все режимы	{url}: larger than {limit} bytes	{url}: больше {limit} байт
+scripts/wizard/vpn-bot-wizard-lib:1202	not_release_repository_wizard		not a release repository of this wizard: {repo}	—
+scripts/wizard/vpn-bot-wizard-lib:1208	not_github_release	Мастер настройки: все режимы	{url}: not a GitHub release	{url}: это не версия на GitHub
+scripts/wizard/vpn-bot-wizard-lib:1210	draft_prerelease	Мастер настройки: все режимы	{url}: a draft or a prerelease	{url}: черновик или предварительная версия
+scripts/wizard/vpn-bot-wizard-lib:1308	env_too_large	Мастер настройки: все режимы	{path} is larger than {limit} bytes: that is not a settings file	{path} больше {limit} байт: это не файл настроек
+scripts/wizard/vpn-bot-wizard-lib:1417	not_regular_file_3	Мастер настройки: все режимы	{env_file} is not a regular file	{env_file} — не обычный файл
+scripts/wizard/vpn-bot-wizard-lib:1464	service_env_failed	Мастер настройки: все режимы	{path} could not be rebuilt from .env (exit {rc})	не удалось пересобрать {path} из .env (код {rc})
+scripts/wizard/vpn-bot-wizard-lib:1506	another_wizard_run_holds_lock	Мастер настройки: все режимы	another wizard run holds the lock	уже идёт другой запуск мастера. Дождитесь его конца
+scripts/wizard/vpn-bot-wizard-lib:1540	dead_man_interval_must_30_3600		dead-man interval must be 30..3600 s	—
+scripts/wizard/vpn-bot-wizard-lib:1548	description_vpn_bot_wizard_run_dead		--description=vpn-bot wizard run {run_id}: dead-man rollback	—
+scripts/wizard/vpn-bot-wizard-lib:1558	cannot_arm_dead_man	Мастер настройки: все режимы	cannot arm the dead-man: {out}	автоматический откат не включился. Ничего не изменено. {out}
+scripts/wizard/vpn-bot-wizard-lib:1579	bad_nonce		bad nonce {nonce}	—
+scripts/wizard/vpn-bot-wizard-lib:1607	bot_answer	Мастер настройки: все режимы	the bot's answer: {exc}	ответ бота не читается: {exc}
+scripts/wizard/vpn-bot-wizard-lib:1611	bot_answer_not_regular_file	Мастер настройки: все режимы	the bot's answer is not a regular file	ответ бота повреждён
+scripts/wizard/vpn-bot-wizard-lib:1613	bot_answer_owner_uid_mode_refused	Мастер настройки: все режимы	the bot's answer: owner uid {st_uid}, mode {st_mode} — refused	ответ бота записан не ботом (владелец {st_uid}, права {st_mode}). Он отклонён
+scripts/wizard/vpn-bot-wizard-lib:1617	bot_answer_too_big	Мастер настройки: все режимы	the bot's answer is too big	ответ бота слишком большой
+scripts/wizard/vpn-bot-wizard-lib:1621	bot_answer_not_json	Мастер настройки: все режимы	the bot's answer is not JSON	ответ бота повреждён: это не JSON
+scripts/wizard/vpn-bot-wizard-lib:1623	bot_answer_another_run	Мастер настройки: все режимы	the bot's answer is of another run	ответ бота от другого запуска
+scripts/wizard/vpn-bot-wizard-lib:1637	bad_ask		bad ask {what}	—
+scripts/wizard/vpn-bot-wizard-lib:1729	refusing_backup_member	Мастер настройки: все режимы	refusing a backup member {name}	в копии лишний файл {name}. Она отклонена
+scripts/wizard/vpn-bot-wizard-lib:1778,1792	repair_ufw_failed	Мастер настройки: все режимы	the firewall cannot be read: {out}	файрвол не читается: {out}
+scripts/wizard/vpn-bot-wizard-lib:1800	repair_ufw_add	Мастер настройки: все режимы	Opened: {rules}	Откроется: {rules}
+scripts/wizard/vpn-bot-wizard-lib:1802	repair_ufw_delete	Мастер настройки: все режимы	No longer open: {rules}	Больше не будет открыто: {rules}
+scripts/wizard/vpn-bot-wizard-lib:1804	repair_ufw_policy	Мастер настройки: все режимы	Default policy: {changes}	Политика по умолчанию: {changes}
+scripts/wizard/vpn-bot-wizard-lib:1806	repair_ufw_enable	Мастер настройки: все режимы	The firewall is switched on	Файрвол включится
+scripts/wizard/vpn-bot-wizard-lib:1811	repair_ufw_pending	Мастер настройки: все режимы	a change of the firewall already waits for its confirmation: press «Confirm» in its message, or wait until it is taken back	изменение файрвол уже ждёт подтверждения: нажмите «Подтвердить» в его сообщении или дождитесь отката
+scripts/wizard/vpn-bot-wizard-lib:1815	repair_ufw_ssh	Мастер настройки: все режимы	The SSH port stays open. A change of the policy is taken back by itself in a few minutes unless a new SSH connection or your «Confirm» proves that the server can be reached	Порт SSH остаётся открытым. Смена политики откатится сама через несколько минут, если новое подключение по SSH или ваше «Подтвердить» не докажет, что сервер доступен
+scripts/wizard/vpn-bot-wizard-lib:1819	repair_ufw_unknown	Мастер настройки: все режимы	Not a port of the bot's services: {ports}. The firewall keeps it closed from outside. The item stays red until the program that listens there is gone	Это порты не служб бота: {ports}. Снаружи их закрывает файрвол. Пункт останется красным, пока программа, которая там слушает, не будет убрана
+scripts/wizard/vpn-bot-wizard-lib:1887	usage_helper_steps_run_n_param		usage: <helper> {{{steps}}} --run N [--param k=v ...]	—
+scripts/wizard/vpn-bot-wizard-lib:1901	unexpected_argument_2		unexpected argument {flag}	—
+scripts/wizard/vpn-bot-wizard-lib:1903	run_n_required		--run N is required	—
+scripts/wizard/vpn-bot-wizard-lib:1911	run_as_root		run as root	—
+scripts/wizard/vpn-bot-wizard-lib:1918	no_step		{mode_name}: no {step} step	—
+scripts/wizard/vpn-bot-wizard-lib:1932	must_root_owned_not_group_other_2	Мастер настройки: все режимы	{path} must be root-owned and not group/other-writable	файл {path} могут менять посторонние. Запуск отменён
 scripts/wizard/vpn-bot-wizard-backup:84	does_not_exist_bot_not_running	Мастер настройки: бэкап	{bot_runtime} does not exist — the bot is not running	папки {bot_runtime} нет: бот не запущен
 scripts/wizard/vpn-bot-wizard-backup:87	not_directory_4	Мастер настройки: бэкап	{bot_runtime} is not a directory	{bot_runtime} — не папка
 scripts/wizard/vpn-bot-wizard-backup:102	not_directory_5	Мастер настройки: бэкап	{out_dir} is not a directory	{out_dir} — не папка
@@ -2498,38 +2498,38 @@ scripts/wizard/vpn-bot-wizard-subscription:502	already_rolled_back	Мастер 
 scripts/wizard/vpn-bot-wizard-subscription:510	settings_env_not_restored	Мастер настройки: подписка	the previous .env could not be put back: {exc}	не удалось вернуть прежний .env: {exc}
 scripts/wizard/vpn-bot-wizard-subscription:523	sub_rollback_failed	Мастер настройки: подписка	not everything could be put back: {why}	вернулось не всё: {why}
 scripts/wizard/vpn-bot-wizard-subscription:525	drift_rolled_back	Мастер настройки: подписка	everything is as it was before the change	всё как было до изменения
-scripts/wizard/vpn-bot-wizard-protoback:116	back_not_removed	Мастер настройки: возврат протокола	the bot did not remove this protocol: there is nothing to bring back	бот не удалял этот протокол: возвращать нечего
-scripts/wizard/vpn-bot-wizard-protoback:127,129	back_no_archive	Мастер настройки: возврат протокола	the removal left no record of its backup	удаление не записало, где его копия
-scripts/wizard/vpn-bot-wizard-protoback:133	back_archive_gone	Мастер настройки: возврат протокола	the backup {path} is not there any more	копии {path} больше нет
-scripts/wizard/vpn-bot-wizard-protoback:135,137,154,227	back_archive_changed	Мастер настройки: возврат протокола	the backup {path} is not as the removal left it	копия {path} не такая, какой её оставило удаление
-scripts/wizard/vpn-bot-wizard-protoback:261	drift_refused	Мастер настройки: возврат протокола	{why}. Nothing was changed	{why}. Ничего не изменено
-scripts/wizard/vpn-bot-wizard-protoback:267	back_plan_from	Мастер настройки: возврат протокола	From the backup of the removal, {day} UTC:	Из копии, сделанной при удалении, {day} UTC:
-scripts/wizard/vpn-bot-wizard-protoback:268	back_plan_files	Мастер настройки: возврат протокола	  files: {count}	  файлы: {count}
-scripts/wizard/vpn-bot-wizard-protoback:270	back_plan_packages	Мастер настройки: возврат протокола	  packages are installed: {names}	  ставятся пакеты: {names}
-scripts/wizard/vpn-bot-wizard-protoback:272	back_plan_accounts	Мастер настройки: возврат протокола	  system accounts: {names}	  системные учётные записи: {names}
-scripts/wizard/vpn-bot-wizard-protoback:274	back_plan_units	Мастер настройки: возврат протокола	  services start: {names}	  запускаются службы: {names}
-scripts/wizard/vpn-bot-wizard-protoback:276	back_plan_env	Мастер настройки: возврат протокола	  .env: {key} as it was, the rest of the file stays	  .env: {key} как было, остальное не меняется
-scripts/wizard/vpn-bot-wizard-protoback:277	back_plan_keys	Мастер настройки: возврат протокола	The keys of the users do not come back: they were revoked before the removal. Issue them again.	Ключи пользователей не вернутся: доступ сняли ещё до удаления. Их нужно выдать заново.
-scripts/wizard/vpn-bot-wizard-protoback:278	back_plan_restart	Мастер настройки: возврат протокола	The bot restarts at the end, for about a minute.	В конце бот перезапустится, примерно на минуту.
-scripts/wizard/vpn-bot-wizard-protoback:301,329	back_step_failed	Мастер настройки: возврат протокола	{what}: {why}	{what}: {why}
-scripts/wizard/vpn-bot-wizard-protoback:301	exit_3	Мастер настройки: возврат протокола	exit {rc}	код выхода {rc}
-scripts/wizard/vpn-bot-wizard-protoback:316	back_what_files	Мастер настройки: возврат протокола	the files did not come back	файлы не вернулись
-scripts/wizard/vpn-bot-wizard-protoback:327	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
-scripts/wizard/vpn-bot-wizard-protoback:329	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
-scripts/wizard/vpn-bot-wizard-protoback:386	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
-scripts/wizard/vpn-bot-wizard-protoback:393,407,416	repair_unit_down	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
-scripts/wizard/vpn-bot-wizard-protoback:399,403	back_unit_off	Мастер настройки: возврат протокола	{unit} did not go off, as it was	{unit} не удалось выключить, а до удаления он был выключен
-scripts/wizard/vpn-bot-wizard-protoback:440	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
-scripts/wizard/vpn-bot-wizard-protoback:475	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
-scripts/wizard/vpn-bot-wizard-protoback:507	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
-scripts/wizard/vpn-bot-wizard-protoback:517	back_done	Мастер настройки: возврат протокола	The protocol is back and its services run. Issue the users their keys again	Протокол вернулся, его службы работают. Выдайте пользователям ключи заново
-scripts/wizard/vpn-bot-wizard-protoback:519	back_cert_expired	Мастер настройки: возврат протокола	Hysteria2 has no valid certificate, clients do not connect to it: «🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why	у Hysteria2 нет действующего сертификата, клиенты к нему не подключатся: «🔐 Сертификат и DNS» → «📦 Разложить заново» поможет или покажет причину
-scripts/wizard/vpn-bot-wizard-protoback:522	restart_vpn_bot_subscription_read_env	Мастер настройки: возврат протокола	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
-scripts/wizard/vpn-bot-wizard-protoback:525	restart_bot_read_env	Мастер настройки: возврат протокола	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
-scripts/wizard/vpn-bot-wizard-protoback:537	nothing_roll_back_host	Мастер настройки: возврат протокола	nothing to roll back on this host	на сервере возвращать нечего
-scripts/wizard/vpn-bot-wizard-protoback:538	already_rolled_back	Мастер настройки: возврат протокола	already rolled back	всё уже возвращено
-scripts/wizard/vpn-bot-wizard-protoback:576	back_rollback_left	Мастер настройки: возврат протокола	not everything went back: {names}	вернулось не всё: {names}
-scripts/wizard/vpn-bot-wizard-protoback:580	back_rolled_back	Мастер настройки: возврат протокола	the protocol stays removed, as before; its backup is kept	протокол остаётся удалённым, как и был; копия сохранена
+scripts/wizard/vpn-bot-wizard-protoback:119	back_not_removed	Мастер настройки: возврат протокола	the bot did not remove this protocol: there is nothing to bring back	бот не удалял этот протокол: возвращать нечего
+scripts/wizard/vpn-bot-wizard-protoback:130,132	back_no_archive	Мастер настройки: возврат протокола	the removal left no record of its backup	удаление не записало, где его копия
+scripts/wizard/vpn-bot-wizard-protoback:136	back_archive_gone	Мастер настройки: возврат протокола	the backup {path} is not there any more	копии {path} больше нет
+scripts/wizard/vpn-bot-wizard-protoback:138,140,157,230	back_archive_changed	Мастер настройки: возврат протокола	the backup {path} is not as the removal left it	копия {path} не такая, какой её оставило удаление
+scripts/wizard/vpn-bot-wizard-protoback:264	drift_refused	Мастер настройки: возврат протокола	{why}. Nothing was changed	{why}. Ничего не изменено
+scripts/wizard/vpn-bot-wizard-protoback:270	back_plan_from	Мастер настройки: возврат протокола	From the backup of the removal, {day} UTC:	Из копии, сделанной при удалении, {day} UTC:
+scripts/wizard/vpn-bot-wizard-protoback:271	back_plan_files	Мастер настройки: возврат протокола	  files: {count}	  файлы: {count}
+scripts/wizard/vpn-bot-wizard-protoback:273	back_plan_packages	Мастер настройки: возврат протокола	  packages are installed: {names}	  ставятся пакеты: {names}
+scripts/wizard/vpn-bot-wizard-protoback:275	back_plan_accounts	Мастер настройки: возврат протокола	  system accounts: {names}	  системные учётные записи: {names}
+scripts/wizard/vpn-bot-wizard-protoback:277	back_plan_units	Мастер настройки: возврат протокола	  services start: {names}	  запускаются службы: {names}
+scripts/wizard/vpn-bot-wizard-protoback:279	back_plan_env	Мастер настройки: возврат протокола	  .env: {key} as it was, the rest of the file stays	  .env: {key} как было, остальное не меняется
+scripts/wizard/vpn-bot-wizard-protoback:280	back_plan_keys	Мастер настройки: возврат протокола	The keys of the users do not come back: they were revoked before the removal. Issue them again.	Ключи пользователей не вернутся: доступ сняли ещё до удаления. Их нужно выдать заново.
+scripts/wizard/vpn-bot-wizard-protoback:281	back_plan_restart	Мастер настройки: возврат протокола	The bot restarts at the end, for about a minute.	В конце бот перезапустится, примерно на минуту.
+scripts/wizard/vpn-bot-wizard-protoback:304,332	back_step_failed	Мастер настройки: возврат протокола	{what}: {why}	{what}: {why}
+scripts/wizard/vpn-bot-wizard-protoback:304	exit_3	Мастер настройки: возврат протокола	exit {rc}	код выхода {rc}
+scripts/wizard/vpn-bot-wizard-protoback:319	back_what_files	Мастер настройки: возврат протокола	the files did not come back	файлы не вернулись
+scripts/wizard/vpn-bot-wizard-protoback:330	back_what_account	Мастер настройки: возврат протокола	the account {name} did not come back	учётная запись {name} не вернулась
+scripts/wizard/vpn-bot-wizard-protoback:332	back_uid_taken	Мастер настройки: возврат протокола	its number belongs to {name} now	её номер занят: {name}
+scripts/wizard/vpn-bot-wizard-protoback:389	back_what_package	Мастер настройки: возврат протокола	the package {name} was not installed	пакет {name} не установился
+scripts/wizard/vpn-bot-wizard-protoback:396,410,419	repair_unit_down	Мастер настройки: возврат протокола	{unit} did not start	{unit} не запустился
+scripts/wizard/vpn-bot-wizard-protoback:402,406	back_unit_off	Мастер настройки: возврат протокола	{unit} did not go off, as it was	{unit} не удалось выключить, а до удаления он был выключен
+scripts/wizard/vpn-bot-wizard-protoback:443	no_plan_run_plan_first_2	Мастер настройки: возврат протокола	no plan of this run: plan it first	у этого запуска нет плана. Начните заново
+scripts/wizard/vpn-bot-wizard-protoback:478	repair_applied	Мастер настройки: возврат протокола	done; checking	сделано, идёт проверка
+scripts/wizard/vpn-bot-wizard-protoback:529	back_units_down	Мастер настройки: возврат протокола	these services do not run: {names}	эти службы не работают: {names}
+scripts/wizard/vpn-bot-wizard-protoback:538	back_done	Мастер настройки: возврат протокола	The protocol is back and its services run. Issue the users their keys again	Протокол вернулся, его службы работают. Выдайте пользователям ключи заново
+scripts/wizard/vpn-bot-wizard-protoback:540	back_cert_expired	Мастер настройки: возврат протокола	Hysteria2 has no valid certificate, clients do not connect to it: «🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why	у Hysteria2 нет действующего сертификата, клиенты к нему не подключатся: «🔐 Сертификат и DNS» → «📦 Разложить заново» поможет или покажет причину
+scripts/wizard/vpn-bot-wizard-protoback:543	restart_vpn_bot_subscription_read_env	Мастер настройки: возврат протокола	vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why	vpn-bot-subscription не перезапустилась и работает со старыми настройками: причину покажет «🩺 Самопроверка»
+scripts/wizard/vpn-bot-wizard-protoback:546	restart_bot_read_env	Мастер настройки: возврат протокола	the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps	бот не перезапустился и работает со старыми настройками: поможет «🔄 Перезапустить бота» в боте-спасателе
+scripts/wizard/vpn-bot-wizard-protoback:558	nothing_roll_back_host	Мастер настройки: возврат протокола	nothing to roll back on this host	на сервере возвращать нечего
+scripts/wizard/vpn-bot-wizard-protoback:559	already_rolled_back	Мастер настройки: возврат протокола	already rolled back	всё уже возвращено
+scripts/wizard/vpn-bot-wizard-protoback:602	back_rollback_left	Мастер настройки: возврат протокола	not everything went back: {names}	вернулось не всё: {names}
+scripts/wizard/vpn-bot-wizard-protoback:606	back_rolled_back	Мастер настройки: возврат протокола	the protocol stays removed, as before; its backup is kept	протокол остаётся удалённым, как и был; копия сохранена
 scripts/wizard/vpn-bot-wizard-site:92	refused_vpn_bot_wizard_selftest_not_2		{argv}: refused (VPN_BOT_WIZARD_SELFTEST: not a stub)	—
 scripts/wizard/vpn-bot-wizard-site:101	not_found_3		{argv}: not found	—
 scripts/wizard/vpn-bot-wizard-site:131	timed_out_after_process_group_killed_2		{argv}: timed out after {timeout}s (its process group killed)	—
