@@ -328,6 +328,8 @@ def step_verify(ctx: Any) -> int:
             ctx.event("result", text=phrase("verify_ok_but_install_could_not", "verify ok, but the install could not be committed: {crest}",
                                             crest=crest[-200:]), verdict="failed")
             return 1
+    # Installed anew: the record of a removal that broke off before has nothing to bring back.
+    lib.host_path(f"/var/backups/vpn-bot/uninstall/{ctx.params['proto']}.pending").unlink(missing_ok=True)
     restarted = ""
     if planned.get("env"):
         # The bot and the subscription endpoint read their environment at start: XRAY_* take

@@ -317,8 +317,8 @@ def put_accounts(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> Non
         save(ctx, JOURNAL_ARTIFACT, journal)
         hashed = hashes.get(name, "")
         if hashed and not hashed.startswith(("!", "*")):
-            # Past the log: run_cmd without it, the hash is a secret.
-            rc, _ = lib.run_cmd(["usermod", "-p", hashed, "--", name])
+            # The hash is a secret: through stdin, not argv, and past the log.
+            rc, _ = lib.run_cmd(["chpasswd", "-e"], stdin_text=f"{name}:{hashed}\n")
             if rc != 0:
                 raise Refused(what)
 

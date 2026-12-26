@@ -27,7 +27,14 @@ class BackHost(Host):
         # The wizard gives its commands an environment of their own: the stubs carry theirs.
         known = f'export ST="{self.st}" CALLS="{self.calls}" ROOTFS="{self.root.resolve()}"\n'
         tar = '[[ -f "$ST/fail_tar" ]] && exit 2\nPATH=/usr/bin:/bin exec tar "$@"\n'
-        for name, body in {**STUBS, "tar": tar}.items():
+        # Only `chpasswd -e` with the line on stdin puts a hash back; its argv is written down.
+        chpasswd = """echo "chpasswd $*" >> "$CALLS"
+[[ "$*" == "-e" ]] || exit 2
+IFS=: read -r name hash
+[[ -n "$name" && -n "$hash" ]] || exit 2
+sed -i "s|^$name:[^:]*:|$name:$hash:|" "$ST/shadow"
+"""
+        for name, body in {**STUBS, "tar": tar, "chpasswd": chpasswd}.items():
             _stub(self.bin / name, known + body)
 
     def wizard(self, run: int, phase: str, proto: str) -> subprocess.CompletedProcess[str]:
@@ -183,12 +190,13 @@ def test_a_number_taken_by_another_account_stops_it(host: BackHost) -> None:
     assert "its number belongs to newcomer now" in host.said(1)
 
 
-def test_a_password_hash_stays_out_of_the_log(host: BackHost) -> None:
+def test_a_password_hash_stays_out_of_argv_and_the_log(host: BackHost) -> None:
     BUILDERS["socks5"](host)
     host.remove("socks5")
     assert host.back("socks5") == "succeeded"
     shadow = (host.st / "shadow").read_text(encoding="utf-8")
     assert "vpn_socks_543375855_6f32b9b9:$6$salt$hash988:" in shadow
+    assert "chpasswd -e" in host.calls.read_text(encoding="utf-8").splitlines(), "the hash is not in argv"
     for path in host.p("var/log").rglob("*"):
         assert not path.is_file() or "$6$salt" not in path.read_text(encoding="utf-8", errors="replace"), path
 

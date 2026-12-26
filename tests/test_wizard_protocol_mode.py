@@ -71,9 +71,13 @@ def test_plan_then_execute_installs_verifies_and_restarts_the_bot(host: WizardHo
     steps = [e for e in host.events(1) if e["event"] == "steps"]
     assert steps and set(steps[-1]["steps"].values()) == {"wait"}
 
+    # An earlier removal broke off: after an install there is nothing of it to bring back.
+    pending = host.file("/var/backups/vpn-bot/uninstall/xray.pending")
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text("{}", encoding="utf-8")
     proc = host.wizard(1, "execute")
     assert proc.returncode == 0, proc.stderr
-    assert host.outcome(1) == "succeeded"
+    assert host.outcome(1) == "succeeded" and not pending.exists()
     events = host.events(1)
     last_steps = [e for e in events if e["event"] == "steps"][-1]["steps"]
     assert last_steps["xray_config"] == "ok" and last_steps["marker"] == "skip"
