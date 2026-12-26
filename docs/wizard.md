@@ -83,7 +83,7 @@ first (`services/wizard_modes.py`); a test keeps the two tables identical.
 
    A read-only mode skips the confirmation and goes straight to `execute`; its
    `rollback` only removes its own artifact and the run stays `failed`.
-4. Progress is JSON lines in `/var/lib/vpn-bot-wizard/<id>.status` (root, 0644). The
+4. Progress is JSON lines in `/var/lib/vpn-bot-wizard/<id>.status` (root:vpn-bot, 0640). The
    bot reads it every 3 s, edits **one** message ([its view](#progress-one-view)), and turns it into
    the plan or the final report. The last line is always `{"event": "finished"}`; a
    unit that ended without it (killed) makes the run `failed`.
