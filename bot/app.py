@@ -1379,7 +1379,7 @@ async def _build_app(
         runner=PrivilegedHelperRunner(shell=shell, use_sudo=settings.privilege_helpers_enabled),
         bot_token=settings.bot_token, api_base=settings.telegram_api_base, probe=_rescue_probe, may_offer=_rescue_may_offer,
     )
-    totp_service.changed = superadmins.changed = rescue_service.poke
+    totp_service.changed = rescue_service.poke
     totp_service.shared = rescue_service
     # «🛟 Следить за main» (services/main_watch.py): a relay abroad looks at this server from
     # outside and writes with the rescue bot's token.
@@ -1388,6 +1388,12 @@ async def _build_app(
         failover_on=lambda: relay_failover_service.config.enabled,
     )
     rescue_service.changed = main_watch_service.poke
+
+    def _superadmins_changed() -> None:
+        rescue_service.poke()
+        main_watch_service.poke()
+
+    superadmins.changed = _superadmins_changed
     relay_service.status_listeners.append(main_watch_service.relay_status)
     wizard_service.add_finish_listener(main_watch_service.wizard_finished)
 

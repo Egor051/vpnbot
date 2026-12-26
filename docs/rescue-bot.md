@@ -97,11 +97,11 @@ The relay only sends (`sendMessage`). One process reads, on the main server, so 
 works; there are none under the message about a server that is off. A relay takes no command from Telegram.
 
 The bot hands the rescue bot's token and the superadmins' ids to the relay on the agent's stdin. There they are in
-`/etc/vpn-relay/watch.json` (`0600`, root), the counters in `/var/lib/vpn-relay/watch-state.json`. A new token, another
-list of superadmins and another address of the server are passed on by the bot itself. «⏹ Switch off», disconnecting
-the rescue bot and detaching the agent delete the token on the relay. When the relay does not answer then, the bot
-says that the token is still there. After «⏹ Switch off» it deletes it as soon as the relay answers; a relay that was
-forgotten is out of its reach, and the token has to be revoked at @BotFather.
+`/etc/vpn-relay/watch.json` (`0600`, root), the counters in `/var/lib/vpn-relay/watch-state.json`. A new token,
+another list of superadmins and another address of the server are passed on by the bot itself, at the latest within 30
+minutes. «⏹ Switch off», disconnecting the rescue bot and detaching the agent delete the token on the relay. When the
+relay does not answer then, the bot says that the token is still there. After «⏹ Switch off» it deletes it as soon as
+the relay answers; a relay that was forgotten is out of its reach, and the token has to be revoked at @BotFather.
 
 Whoever gets root on such a relay gets the rescue bot's token: they can send messages in its name and read what is
 written to it. They cannot pose as a superadmin or control the server. So open no links in the rescue bot and type no
