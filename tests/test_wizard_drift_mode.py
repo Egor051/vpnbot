@@ -340,6 +340,26 @@ def test_a_new_finding_after_the_move_puts_the_file_back(host: DriftHost) -> Non
     assert "net.x" in texts(host.events(5))
 
 
+def test_a_repair_that_fails_gives_the_kernel_its_values_back(host: DriftHost) -> None:
+    ours = "/etc/sysctl.d/99-bbr.conf"
+    host.put(ours, "# bbr\nnet.core.default_qdisc=fq\nnet.ipv4.tcp_rmem = 1 2 3\n")
+    host.say("rows", f"MISMATCH|sysctl|net.core.default_qdisc|{ours}|live pfifo_fast, repo fq\n")  # and it stays
+    host.stub("sysctl", 'case "$*" in "-n net.core.default_qdisc") echo pfifo_fast ;; "-n net.ipv4.tcp_rmem") echo "4 5 6" ;; esac\n')
+    assert host.go("host_mismatch", ours)["outcome"] == "rolled_back", host.events(5)
+    calls = host.calls_of("sysctl")
+    applied = next(i for i, call in enumerate(calls) if call.endswith(f"-p {host.file(ours)}"))
+    assert calls.index("sysctl -n net.core.default_qdisc") < applied
+    assert calls[-2:] == ["sysctl -w net.core.default_qdisc=pfifo_fast", "sysctl -w net.ipv4.tcp_rmem=4 5 6"]
+
+
+def test_a_file_too_large_for_a_setting_is_refused(host: DriftHost) -> None:
+    with host.put(FOREIGN_SYSCTL, "vm.swappiness=60\n").open("r+b") as fh:
+        fh.truncate(16 * 1024 * 1024 + 1)  # sparse
+    host.say("rows", BEATEN)
+    assert host.phase("plan", "host_beaten", FOREIGN_SYSCTL)["outcome"] == "failed"
+    assert "larger than 16 MiB" in texts(host.events(5))
+
+
 def test_a_setting_that_does_not_apply_is_applied_again(host: DriftHost) -> None:
     ours = "/etc/sysctl.d/99-bbr.conf"
     host.put(ours, "net.core.default_qdisc=fq\n")
@@ -437,6 +457,17 @@ def test_a_rollback_brings_the_local_changes_back(host: DriftHost) -> None:
     assert host.text(f"{APP}/extra/new.txt") == "mine\n"
 
 
+@pytest.mark.parametrize("name", [pytest.param("bot.py", id="tracked"), pytest.param("new.txt", id="untracked")])
+def test_a_file_edited_again_since_stops_the_cleaning(host: DriftHost, name: str) -> None:
+    """The list of files is the same, what is in one of them is not what the plan showed."""
+    host.put(f"{APP}/{name}", "print('patched')\n")
+    host.plan("dirty_tree", APP)
+    host.put(f"{APP}/{name}", "print('patched twice')\n")
+    assert host.phase("execute", "dirty_tree", APP)["outcome"] != "succeeded"
+    assert host.text(f"{APP}/{name}") == "print('patched twice')\n" and not host.attic()
+    assert "the server changed since the plan was shown" in texts(host.events(5))
+
+
 def test_a_file_changed_since_stops_the_cleaning(host: DriftHost) -> None:
     (host.app / "bot.py").write_text("print('patched')\n", encoding="utf-8")
     host.plan("dirty_tree", APP)
@@ -498,6 +529,43 @@ def test_xray_that_does_not_listen_gets_its_configuration_back(host: DriftHost) 
     host.stub("ss", ":\n")
     assert host.phase("execute", "config_xray", XRAY)["outcome"] == "rolled_back", host.events(5)
     assert host.text(XRAY) == before
+
+
+def test_a_block_that_only_moved_shows_no_client(host: DriftHost) -> None:
+    """`settings` after the other members: the merge puts the whole block elsewhere, so the
+    difference carries it — with the number of the clients, never a client."""
+    clients = _live_xray(host)
+    live = json.loads(host.text(XRAY))
+    live["inbounds"] = [{**{k: v for k, v in i.items() if k != "settings"}, "settings": i["settings"]} for i in live["inbounds"]]
+    host.put(XRAY, json.dumps(live))
+    host.plan("config_xray", XRAY)
+    shown = host.said() + host.file("/var/lib/vpn-bot-wizard/5.differences.txt").read_text(encoding="utf-8")
+    assert '"clients": "(3)"' in shown, "the block is in the difference"
+    assert not [c for c in clients if c["id"] in shown or c["email"] in shown]
+
+
+def test_the_way_back_keeps_the_clients_of_now(host: DriftHost) -> None:
+    """One key is revoked and one issued while Xray is being checked; the check fails."""
+    _live_xray(host)
+    host.plan("config_xray", XRAY)
+    new = "00000000-0000-4000-8000-00000000000a"
+    (host.sd / "bot-writes.py").write_text(f"""
+import json, pathlib
+path = pathlib.Path({str(host.file(XRAY))!r})
+config = json.loads(path.read_text())
+for inbound in config["inbounds"]:
+    if "clients" in (inbound.get("settings") or {{}}):
+        inbound["settings"]["clients"] = [*inbound["settings"]["clients"][1:], {{"id": "{new}", "email": "user-new"}}]
+path.write_text(json.dumps(config))
+""", encoding="utf-8")
+    host.stub("ss", f'[ -f "$SD/wrote" ] || {{ [ "$(cat "$SD/state-xray.service" 2>/dev/null)" = active ] && {sys.executable} "$SD/bot-writes.py" && : > "$SD/wrote"; }}\n')
+    assert host.phase("execute", "config_xray", XRAY)["outcome"] == "rolled_back", host.events(5)
+    now = json.loads(host.text(XRAY))
+    assert now["log"]["loglevel"] == "debug", "the structure of before"
+    for inbound in now["inbounds"]:
+        if "clients" in (inbound.get("settings") or {}):
+            assert [c["id"][-1] for c in inbound["settings"]["clients"]] == ["1", "2", "a"]
+    assert stat.S_IMODE(host.file(XRAY).stat().st_mode) == 0o600
 
 
 def test_a_configuration_xray_refuses_is_refused_in_the_plan(host: DriftHost) -> None:

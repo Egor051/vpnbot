@@ -27,6 +27,7 @@ VPN_BOT_WIZARD_ROOT, stub commands).
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -69,6 +70,9 @@ UNIT_DIR = "/etc/systemd/system"
 # The live configurations deploy.sh compares (its XRAY_CONF, HYSTERIA_CONF).
 XRAY_CONF = "/usr/local/etc/xray/config.json"
 HYSTERIA_CONF = "/etc/hysteria/config.yaml"
+# The bot's ConfigFileLock in the helper model (adapters/file_lock.py, in its staging directory).
+XRAY_BOT_LOCK = "/run/vpn-bot/xray/.config.json.lock"
+XRAY_LOCK_WAIT = 60
 PLAN_ARTIFACT = "drift-plan.json"
 JOURNAL_ARTIFACT = "drift-journal.json"
 DIFF_ARTIFACT = "differences.txt"
@@ -83,6 +87,7 @@ SSH_OK_SECONDS = 600
 DEADMAN_SECONDS = 1800
 SERVICE_WAIT = 3.0 if FAST else 60.0
 POLL = 0.05 if FAST else 1.0
+MAX_FILE_BYTES = 16 * 1024 * 1024       # a configuration, a unit: anything larger is not one
 MAX_UNTRACKED_BYTES = 256 * 1024 * 1024
 MAX_DIFF_BYTES = 512 * 1024
 MAX_SHOWN = 12
@@ -122,18 +127,43 @@ def git(ctx: Any, *args: str, cwd: str = "", timeout: int = 120) -> tuple[int, s
     return int(rc), str(out)
 
 
-def state_of(path: str) -> str:
-    """What is at *path* now, for «is it still the file the plan showed»."""
-    real = hp(path)
+def content_of(real: Path) -> str:
+    """What tells one content of *real* from another; read in parts."""
     try:
         st = os.lstat(real)
     except FileNotFoundError:
         return "absent"
     if stat.S_ISLNK(st.st_mode):
         return f"link:{os.readlink(real)}"
-    if stat.S_ISREG(st.st_mode):
-        return hashlib.sha256(real.read_bytes()).hexdigest()
-    return f"other:{stat.S_IFMT(st.st_mode)}"
+    if not stat.S_ISREG(st.st_mode):
+        return f"other:{stat.S_IFMT(st.st_mode)}"
+    digest = hashlib.sha256()
+    with real.open("rb") as fh:
+        while chunk := fh.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def too_big(path: str) -> Refused:
+    return Refused(phrase("drift_file_big", "{path} is larger than {mib} MiB: that is not a settings file", path=path, mib=MAX_FILE_BYTES // (1024 * 1024)))
+
+
+def state_of(path: str) -> str:
+    """What is at *path* now, for «is it still the file the plan showed»."""
+    real = hp(path)
+    with contextlib.suppress(FileNotFoundError):
+        if os.lstat(real).st_size > MAX_FILE_BYTES:
+            raise too_big(path)
+    return content_of(real)
+
+
+def read_small(path: str) -> bytes:
+    """A settings file whole, within MAX_FILE_BYTES."""
+    with hp(path).open("rb") as fh:
+        data = fh.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise too_big(path)
+    return data
 
 
 def load_json(ctx: Any, name: str) -> dict[str, Any] | None:
@@ -396,12 +426,97 @@ def client_ids(config: dict[str, Any]) -> set[tuple[str, str]]:
 
 def read_config(path: str) -> dict[str, Any]:
     try:
-        data = json.loads(hp(path).read_text(encoding="utf-8"))
+        data = json.loads(read_small(path).decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise Refused(phrase("drift_config_unreadable", "{path} cannot be read: {exc}", path=path, exc=type(exc).__name__)) from None
     if not isinstance(data, dict):
         raise Refused(phrase("drift_config_unreadable", "{path} cannot be read: {exc}", path=path, exc="not an object"))
     return data
+
+
+def bot_state(config: dict[str, Any]) -> dict[tuple[str, str], tuple[dict[str, Any], str]]:
+    """Where the parts of an Xray configuration are that the BOT writes (deploy/backend-config-sync.py,
+    extract_bot_state): (which, the inbound's tag or the outbound's number) → (the object, its key)."""
+    out: dict[tuple[str, str], tuple[dict[str, Any], str]] = {}
+    for inbound in config.get("inbounds") or []:
+        if not isinstance(inbound, dict):
+            continue
+        tag, settings = str(inbound.get("tag")), inbound.get("settings")
+        if isinstance(settings, dict) and isinstance(settings.get("clients"), list):
+            out["clients", tag] = (settings, "clients")
+        stream = inbound.get("streamSettings")
+        reality = stream.get("realitySettings") if isinstance(stream, dict) else None
+        if isinstance(reality, dict) and isinstance(reality.get("shortIds"), list):
+            out["shortIds", tag] = (reality, "shortIds")
+    freedom = [one for one in config.get("outbounds") or [] if isinstance(one, dict) and one.get("protocol") == "freedom"]
+    for number, outbound in enumerate(freedom):
+        out["sendThrough", f"{number}/{len(freedom)}"] = (outbound, "sendThrough")
+    return out
+
+
+def without_clients(config: dict[str, Any]) -> dict[str, Any]:
+    """A copy for a person: how many clients and shortIds there are, never one of them."""
+    shown: dict[str, Any] = json.loads(json.dumps(config))
+    for (what, _), (node, key) in bot_state(shown).items():
+        if what != "sendThrough":
+            node[key] = f"({len(node[key])})"
+    return shown
+
+
+@contextlib.contextmanager
+def xray_locked(config: Path) -> Iterator[None]:
+    """Every lock a writer of config.json takes: the bot's (next to the file, or in its staging
+    directory in the helper model — never created there: a root-owned one would lock the bot out)
+    and that of vpn-bot-xray-apply."""
+    bot_lock = hp(XRAY_BOT_LOCK)
+    paths = [config.with_name(f".{config.name}.lock"), *([bot_lock] if bot_lock.is_file() and not bot_lock.is_symlink() else []),
+             config.with_name(f".{config.name}.helper.lock")]
+    deadline = time.monotonic() + XRAY_LOCK_WAIT
+    with contextlib.ExitStack() as stack:
+        for path in paths:
+            lib.fence(path)
+            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if path == bot_lock else os.O_CREAT), 0o600)
+            stack.callback(os.close, fd)
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise lib.WizardError(phrase("held_bot_writing_xray_config_try", "{path} is held (the bot is writing Xray's config) — try again",
+                                                     path=path.name)) from None
+                    time.sleep(POLL)
+        yield
+
+
+def restore_xray(ctx: Any, archive: Path, path: str) -> None:
+    """The structure from before the run with the clients of NOW: the bot issues and revokes keys
+    while a run works, and the file as it was would bring a revoked one back."""
+    config = hp(path)
+    with xray_locked(config):
+        try:
+            now = bot_state(read_config(path))
+            with tarfile.open(archive, mode="r:gz") as tar:
+                source = tar.extractfile(path.lstrip("/"))
+                old = json.loads(source.read(MAX_FILE_BYTES + 1)) if source is not None else {}
+        except (Refused, KeyError, ValueError):   # no configuration to take the clients from
+            lib.restore_backup(archive, log=ctx.log)
+            return
+        changed = False
+        for place, (node, key) in bot_state(old).items():
+            if place not in now:
+                continue
+            value = now[place][0].get(now[place][1])
+            if value != node.get(key):
+                changed = True
+                node.pop(key, None)
+                if value is not None:
+                    node[key] = value
+        if not changed:
+            lib.restore_backup(archive, log=ctx.log)
+            return
+        lib.replace_file(config, json.dumps(old, ensure_ascii=False, indent=2).encode() + b"\n")
+        ctx.log.write(f"{path}: the previous structure with the clients of now")
 
 
 def env_value(key: str, default: str) -> str:
@@ -425,11 +540,12 @@ def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
     work = Path(tempfile.mkdtemp(prefix=".drift-xray.", dir=str(hp(lib.STATE_DIR))))
     try:
         # Both written the same way, so that the difference is the values and not the layout.
-        old, new = work / "live.json", work / "config.json"
-        for target, config in ((old, live), (new, merged)):
+        # The clients are left out of what is compared: a block that only moved would show them all.
+        old, new, whole = work / "live.json", work / "repo.json", work / "config.json"
+        for target, config in ((old, without_clients(live)), (new, without_clients(merged)), (whole, merged)):
             with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
                 fh.write(json.dumps(config, ensure_ascii=False, indent=2).encode() + b"\n")
-        rc, tested = lib.run_cmd(["xray", "run", "-test", "-config", str(new)], timeout=90)
+        rc, tested = lib.run_cmd(["xray", "run", "-test", "-config", str(whole)], timeout=90)
         if rc != 0:
             raise Refused(phrase("drift_xray_refuses", "Xray refuses the new configuration: {out}", out=lib.redact_text(tested.strip()[-300:])))
         have, want, diff = differences(ctx, root, path, old, new)
@@ -650,6 +766,11 @@ def changed_files(ctx: Any) -> list[tuple[str, str]]:
     return [(item[:2], item[3:]) for item in out.split("\0") if len(item) > 3]
 
 
+def dirty_state(ctx: Any) -> list[list[str]]:
+    """The changed files with what is in them: [status, path, content]."""
+    return [[status, name, content_of(hp(lib.APP_DIR) / name)] for status, name in changed_files(ctx)]
+
+
 def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
     if path != lib.APP_DIR:
         raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
@@ -660,7 +781,7 @@ def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
     # The operator's own state is ignored by git and never listed; were it listed, hands off.
     if any(name == ".env" or name.startswith(("data/", ".env.", "logs/")) for name in untracked):
         raise Refused(phrase("drift_dirty_state", "git lists the bot's own data among the changed files — this is not a tree to clean"))
-    size = sum(os.lstat(hp(lib.APP_DIR) / name).st_size for name in untracked)
+    size = sum(os.lstat(real).st_size for _, name in files if os.path.lexists(real := hp(lib.APP_DIR) / name))
     if size > MAX_UNTRACKED_BYTES:
         raise Refused(phrase("drift_dirty_big", "the new files in {path} are too big to put aside: {mib} MiB", path=path, mib=size // (1024 * 1024)))
     lines = [phrase("drift_dirty", "Changed in {path}, not by an update: {n} file(s)", path=path, n=len(files)),
@@ -676,7 +797,7 @@ def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
         with shown.open("rb") as fh:
             diff = fh.read(MAX_DIFF_BYTES).decode("utf-8", errors="replace")
         shown.unlink()
-    return base_plan(guard={}, do=[["dirty"]], files=[list(item) for item in files], lines=lines, diff=diff)
+    return base_plan(guard={}, do=[["dirty"]], files=dirty_state(ctx), lines=lines, diff=diff)
 
 
 def worktree_on_main(ctx: Any, path: str) -> bool:
@@ -743,10 +864,13 @@ def load_plan(ctx: Any) -> dict[str, Any]:
 
 def moved_on(ctx: Any, plan: dict[str, Any]) -> bool:
     """The host is not what the plan showed any more."""
-    if any(have != "live" and state_of(path) != have for path, have in plan["guard"].items()):
+    try:
+        if any(have != "live" and state_of(path) != have for path, have in plan["guard"].items()):
+            return True
+    except Refused:   # it grew beyond any settings file
         return True
     if plan["code"] == "dirty_tree":
-        return bool([list(item) for item in changed_files(ctx)] != plan["files"])
+        return bool(dirty_state(ctx) != plan["files"])
     return False
 
 
@@ -771,7 +895,7 @@ def save_dirty(ctx: Any, journal: dict[str, Any], files: list[list[str]]) -> Non
     if rc != 0 or not hp(patch).is_file():
         raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=out.strip()[-200:]))
     os.chmod(hp(patch), 0o600)
-    untracked = [name for status, name in files if status == "??"]
+    untracked = [name for status, name, _ in files if status == "??"]
     extra = ""
     if untracked:
         extra = attic_name("vpn-service-new-files.tar.gz")
@@ -818,7 +942,7 @@ def do_change(ctx: Any, root: str, journal: dict[str, Any], plan: dict[str, Any]
     elif kind == "deref":
         path = change[1]
         link = os.readlink(hp(path))
-        data = hp(os.path.join(os.path.dirname(path), link)).read_bytes()
+        data = read_small(os.path.join(os.path.dirname(path), link))
         undo("relink", path, link)
         install_file(path, data)
     elif kind == "xray":
@@ -881,6 +1005,8 @@ def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
         return [["systemctl", "disable", "--now", arg]]
     if verb == "sysctl":
         return [["sysctl", "-e", "-p", str(hp(arg))]]
+    if verb == "set":
+        return [["sysctl", "-w", arg]]
     if verb == "ssh-reload":
         # Not running (socket activation): the next connection reads the new settings.
         return [["systemctl", "reload", "ssh.service"]] if unit_state(ctx, "ssh.service") == "active" else []
@@ -890,6 +1016,23 @@ def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
         running = unit_state(ctx, "ssh.service") == "active"
         return [["systemctl", "restart", "ssh.socket"], *([["systemctl", "restart", "ssh.service"]] if running else [])]
     raise lib.WizardError(f"unknown action {verb!r}")
+
+
+def sysctl_values(ctx: Any, actions: list[str]) -> dict[str, str]:
+    """The running values of every key that the files of the `sysctl:<file>` *actions* set: what a
+    rollback writes back (the files themselves do not say what the kernel had)."""
+    values: dict[str, str] = {}
+    for action in actions:
+        verb, _, path = action.partition(":")
+        if verb != "sysctl" or not hp(path).is_file():
+            continue
+        for line in read_small(path).decode("utf-8", errors="replace").splitlines():
+            m = re.match(r"\s*-?\s*([A-Za-z0-9_./-]+)\s*=", line)
+            if m and m.group(1) not in values:
+                rc, out = ctx.run(["sysctl", "-n", m.group(1)], timeout=20)
+                if rc == 0 and out.strip():
+                    values[m.group(1)] = out.strip()
+    return values
 
 
 def step_apply(ctx: Any) -> int:
@@ -914,6 +1057,7 @@ def step_apply(ctx: Any) -> int:
         with exported(ctx, plan["target"]) as root:
             for change in plan["do"]:
                 do_change(ctx, root, journal, plan, change)
+        journal["sysctl"] = sysctl_values(ctx, plan["activate"])
     except (OSError, lib.WizardError, Refused) as exc:
         return fail(ctx, states, "drift_change", exc.args[0] if isinstance(exc, (lib.WizardError, Refused)) else str(exc))
     states.update(drift_change="ok", drift_restart="run")
@@ -1053,13 +1197,19 @@ def step_rollback(ctx: Any) -> int:
     why = ""
     try:
         if journal.get("backup"):
-            lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+            if plan["code"] == "config_xray":
+                restore_xray(ctx, Path(journal["backup"]), plan["path"])
+            else:
+                lib.restore_backup(Path(journal["backup"]), log=ctx.log)
         for entry in reversed(journal.get("undo") or []):
             take_back(ctx, entry)
     except (OSError, lib.WizardError, ValueError, tarfile.TarError) as exc:
         why = phrase("drift_not_restored", "the previous files could not all be put back: {exc}", exc=exc)
     if not why and journal.get("activated"):
         why = activate(ctx, plan["activate_back"])
+        for key, value in (journal.get("sysctl") or {}).items():
+            broken = activate(ctx, [f"set:{key}={value}"])
+            why = why or broken
         down = [unit for unit in plan["units"] if wait_active(ctx, unit)]
         if not why and down:
             why = phrase("drift_unit_down", "{unit} does not run after the change ({state})", unit=down[0], state=unit_state(ctx, down[0]))

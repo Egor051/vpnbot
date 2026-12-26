@@ -1281,6 +1281,7 @@ deploy_warn_marker() { printf '[deploy:warn %s] %s\n' "$1" "$2"; }
 # texts); a die before Phase 2 names its code in STOP="<code> [<file>]" right before the
 # call. The reasons that say it all by themselves (busy, fetch, dns, egress, no_venv,
 # tests, tests_oom) have no stop line.
+# shellcheck disable=SC2034  # read by the tests and the bot's parity check, not here
 DEPLOY_STOP_CODES=(
   not_root node_role deploy_args tools_missing app_dir tmp_files dirty_tree branch_held
   venv_missing disk_space repo_file log_dir env_optimize env_model env_ports model_switch

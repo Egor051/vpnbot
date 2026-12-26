@@ -40,7 +40,7 @@ itself.
 
 | Item | What it does | What checks it | Broken connections |
 |---|---|---|---|
-| The Xray configuration | `install-xray` of the target commit: the repository's structure, the server's clients and keys | `xray run -test` before and after; the same ports; the clients are there | Xray restarts, a few seconds |
+| The Xray configuration | `install-xray` of the target commit: the repository's structure, the server's clients and keys | `xray run -test` before and after; the same ports; the clients are there | Xray restarts, a few seconds; a rollback keeps the keys issued and revoked meanwhile |
 | The Hysteria2 configuration | `deploy/hysteria/install-config.sh`: the repository's file with this server's statistics secret | the installer's own checks; the service runs and listens | Hysteria2 restarts, a few seconds |
 | A unit file | the new version's file, a restart if the unit ran | `systemd-analyze verify`; the unit runs; the ports that listened listen | depends on the unit |
 | A file with the old name | the old one goes to `/root/attic`, the new one takes its place | the same | the unit restarts |
