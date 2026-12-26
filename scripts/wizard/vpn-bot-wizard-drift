@@ -310,6 +310,9 @@ def differences(ctx: Any, root: str, path: str, host: Path, repo: Path) -> tuple
 # --------------------------------------------------------------------------- #
 # Units, ports, the host check
 # --------------------------------------------------------------------------- #
+RUNS = ("active", "activating", "reloading")
+
+
 def unit_state(ctx: Any, unit: str) -> str:
     _, out = lib.run_cmd(["systemctl", "is-active", unit])
     return str(out).strip() or "unknown"
@@ -585,7 +588,8 @@ def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
     if hp(path).is_symlink():
         raise Refused(phrase("drift_config_link", "{path} is a link to {link}, not a file: the new configuration would replace the link", path=path, link=os.readlink(hp(path))))
     unit = env_value("XRAY_SERVICE_NAME", "xray").removesuffix(".service") + ".service"
-    structure = structure_of(path)   # before the merge reads it: a later edit is then seen
+    # Before the merge reads them: a later edit is then seen. It takes names and paths from .env.
+    guard = {path: structure_of(path), ENV_FILE: state_of(ENV_FILE)}
     # No log: the merged configuration carries the keys of every client.
     rc, out = lib.run_cmd(xray_install_argv(root, path, dry_run=True), timeout=90)
     if rc != 0:
@@ -613,7 +617,7 @@ def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
     lines = file_lines(path, have, want)
     lines += [phrase("drift_xray_clients", "The clients' keys stay: {n}", n=clients),
               phrase("drift_xray_restart", "Xray restarts: open connections break for a few seconds and come back by themselves")]
-    return base_plan(guard={path: structure}, backup=[path], do=[["xray", path]], activate=[f"restart:{unit}"], units=[unit],
+    return base_plan(guard=guard, backup=[path], do=[["xray", path]], activate=[f"restart:{unit}"], units=[unit],
                      ports=[f"*/{port}" for port in xray_ports(merged)], lines=lines, diff=diff)
 
 
@@ -799,6 +803,13 @@ def plan_mismatch(ctx: Any, root: str, path: str) -> dict[str, Any]:
             and row["family"] in ("sysctl", "unit", "masked")]
     if not mine:
         raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    if mine[0]["family"] == "masked":
+        # The switch itself is not there: stopping the unit would not put it there.
+        switch = state_of(path)
+        if switch == "absent":
+            raise Refused(phrase("drift_mask_later", "{unit} is not switched off yet, the next update does it", unit=Path(path).name))
+        if switch != "link:/dev/null":
+            return plan_mask(ctx, root, path)
     activate: list[str] = []
     undo: list[str] = []
     for row in mine:
@@ -811,6 +822,8 @@ def plan_mismatch(ctx: Any, root: str, path: str) -> dict[str, Any]:
             activate.append("daemon-reload")
             if row["family"] == "masked":
                 activate.append(f"stop:{unit}")
+                if unit_state(ctx, unit) in RUNS:
+                    undo.append(f"unstop:{unit}")
             elif unit.endswith(".timer"):
                 activate.append(f"enable:{unit}")
                 undo += timer_back(ctx, unit)
@@ -1072,12 +1085,23 @@ def activate(ctx: Any, actions: list[str]) -> str:
             return refused
     for action in actions:
         verb, _, arg = action.partition(":")
+        if verb == "unstop":
+            if why := unstop(ctx, arg):
+                return why
+            continue
         for argv in activation_argv(ctx, verb, arg):
             rc, out = ctx.run(argv, timeout=150)
             if rc != 0:
                 broken: str = phrase("drift_command_failed", "the server refused «{command}»: {out}", command=" ".join(argv), out=out.strip()[-300:])
                 return broken
     return ""
+
+
+def unstop(ctx: Any, unit: str) -> str:
+    """A switched-off (masked) unit that ran before runs again: "" or why not. systemd starts none
+    under its mask, so the mask goes for that moment and comes back in any case."""
+    why = activate(ctx, [f"unmask:{unit}", f"start:{unit}"])
+    return activate(ctx, [f"mask:{unit}"]) or why
 
 
 def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
@@ -1089,8 +1113,8 @@ def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
         return [["systemctl", "restart", arg]]
     if verb == "reload":
         return [["systemctl", "try-reload-or-restart", arg]]
-    if verb == "stop":
-        return [["systemctl", "stop", arg]]
+    if verb in ("stop", "start", "mask", "unmask"):
+        return [["systemctl", verb, arg]]
     if verb == "enable":
         return [["systemctl", "enable", "--now", arg]]
     if verb == "unenable":   # a running one goes on

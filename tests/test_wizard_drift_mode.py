@@ -63,6 +63,10 @@ case "$*" in
   "enable --now "*) echo enabled > "$SD/enabled-$3"; echo active > "$SD/state-$3" ;;
   "disable "*) rm -f "$SD/enabled-$2" ;;
   "stop "*) echo inactive > "$SD/state-$2" ;;
+  "unmask "*) rm "$VPN_BOT_WIZARD_ROOT/etc/systemd/system/$2" ;;
+  "start "*) [ -L "$VPN_BOT_WIZARD_ROOT/etc/systemd/system/$2" ] && { echo "Unit $2 is masked."; exit 1; }
+             [ -f "$SD/falls-$2" ] && { echo "Unit $2 not found."; exit 5; }; echo active > "$SD/state-$2" ;;
+  "mask "*) ln -s /dev/null "$VPN_BOT_WIZARD_ROOT/etc/systemd/system/$2" ;;
   "daemon-reload"|"reload "*|"try-reload"*|"reset-failed "*|"show "*) : ;;
   *) echo "unexpected: $*"; exit 1 ;;
 esac
@@ -412,6 +416,44 @@ def test_a_timer_gets_its_own_state_back(host: DriftHost, enabled: bool, runs: b
     assert (host.sd / f"state-{timer}").read_text(encoding="utf-8").strip() == ("active" if runs else "inactive")
 
 
+def _masked(host: DriftHost, *, runs: bool = True) -> tuple[str, Path]:
+    unit = MASKED.rsplit("/", 1)[1]
+    host.say("rows", f"MISMATCH|masked|{unit}|{MASKED}|{unit} is masked but still active\n")
+    host.say(f"state-{unit}", "active\n" if runs else "inactive\n")
+    real = host.file(MASKED)
+    real.parent.mkdir(parents=True, exist_ok=True)
+    return f"state-{unit}", real
+
+
+@pytest.mark.parametrize("runs", [pytest.param(True, id="ran"), pytest.param(False, id="did_not_run")])
+def test_a_switched_off_unit_gets_its_own_state_back(host: DriftHost, runs: bool) -> None:
+    """The row stays, so the repair is rolled back: the unit runs again under its mask, as before."""
+    state, real = _masked(host, runs=runs)
+    real.symlink_to("/dev/null")
+    assert host.go("host_mismatch", MASKED)["outcome"] == "rolled_back", host.events(5)
+    assert (host.sd / state).read_text(encoding="utf-8").strip() == ("active" if runs else "inactive")
+    assert real.readlink() == Path("/dev/null")
+
+
+def test_a_switched_off_unit_that_cannot_start_again_is_said(host: DriftHost) -> None:
+    state, real = _masked(host)
+    real.symlink_to("/dev/null")
+    host.say("falls-" + state.removeprefix("state-"), "")
+    assert host.go("host_mismatch", MASKED)["outcome"] == "failed", host.events(5)
+    assert "not found" in texts(host.events(5))
+    assert real.readlink() == Path("/dev/null"), "the mask is back in any case"
+
+
+def test_a_unit_without_its_switch_is_not_stopped(host: DriftHost) -> None:
+    state, real = _masked(host)
+    assert host.phase("plan", "host_mismatch", MASKED)["outcome"] == "failed"
+    assert "the next update does it" in texts(host.events(5))
+    real.write_text("[Service]\n", encoding="utf-8")   # a unit file of its own stands there
+    assert host.go("host_mismatch", MASKED)["outcome"] == "succeeded", host.events(5)
+    assert not os.path.lexists(real) and len(host.attic()) == 1
+    assert (host.sd / state).read_text(encoding="utf-8").strip() == "active"
+
+
 # --------------------------------------------------------------------------- #
 # SSH: the owner's key, the owner's word
 # --------------------------------------------------------------------------- #
@@ -620,6 +662,18 @@ def test_xray_changed_since_the_plan(host: DriftHost, what: str) -> None:
     else:
         assert done["outcome"] != "succeeded" and json.loads(host.text(XRAY)) == live
         assert "the server changed since the plan was shown" in texts(host.events(5))
+
+
+def test_xray_with_an_env_changed_since_the_plan(host: DriftHost) -> None:
+    """The merge takes the name and the path from .env: another one was in no plan."""
+    _live_xray(host)
+    env = host.file(APP + "/.env")
+    env.write_text((env.read_text(encoding="utf-8") if env.exists() else "") + "XRAY_XHTTP_PATH=/planned\n", encoding="utf-8")
+    host.plan("config_xray", XRAY)
+    before = host.text(XRAY)
+    env.write_text(env.read_text(encoding="utf-8").replace("/planned", "/another"), encoding="utf-8")
+    assert host.phase("execute", "config_xray", XRAY)["outcome"] != "succeeded"
+    assert "the server changed since the plan was shown" in texts(host.events(5)) and host.text(XRAY) == before
 
 
 def test_the_merge_waits_for_the_bot_that_is_writing(host: DriftHost) -> None:
