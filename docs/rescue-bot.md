@@ -47,6 +47,9 @@ is refused, never let through without a code.
 A button belongs to one saved version and to what was said about its database. When either has changed since
 the screen was shown, nothing begins, and the rescue bot asks to open the list again.
 
+On a full disk the status, the logs and the alerts go on; a rollback does not begin, because the rescue bot could
+not write down what it does.
+
 A rollback brings the libraries back too: a `.venv` that is gone or damaged is built anew.
 
 The buttons that change something live for 5 minutes. Presses and messages that piled up while the rescue bot

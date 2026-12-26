@@ -20,13 +20,13 @@ from test_relay_unified import PROGRESS, _agent_v, _patch  # noqa: F401 — _pat
 from adapters.bot_releases import INSTALL_HEADING, BotReleases, newest, version_of
 from adapters.github_releases import GithubError, Reply
 from bot.fleet_notifier import TelegramFleetScreen
-from bot.fleet_views import notice_keyboard, notice_text, plan_text, release_notes, run_keyboard, run_text
+from bot.fleet_views import go_data, notice_keyboard, notice_text, plan_text, release_notes, run_keyboard, run_text
 from bot.handlers import admin_fleet, admin_relays
 from bot.wizard_notifier import TelegramWizardNotifier
 from i18n import t
 from services import fleet as fleet_module
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
-from services.fleet import FAIL, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd
+from services.fleet import FAIL, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of
 from services.packages import PackagesService
 from services.tracked_ops import TrackedOps
 from services.wizard import StatusSnapshot
@@ -196,7 +196,7 @@ class World:
         self.told.append((found.tag, [s.name for s in behind]))
 
     async def start(self, ids: Any = (RU1, HE2, HE3, 0)) -> None:
-        await self.fleet.start(ADMIN, ids, "v3.7.0", AT)
+        await self.fleet.start(ADMIN, ids, "v3.7.0", AT, choice=choice_of(ids))
         await self.settle()
 
     async def settle(self) -> None:
@@ -298,6 +298,15 @@ async def test_a_release_that_came_out_meanwhile_is_not_what_was_confirmed(world
     with pytest.raises(FleetError) as caught:
         await world.start()
     assert caught.value.key == "fleet_err_changed" and META_RUN not in world.store.meta
+
+
+async def test_a_release_newer_than_the_one_kept_since_the_plan_is_seen_at_the_start(world: World) -> None:
+    """The plan read GitHub a minute ago; a relay takes the newest tag there is by itself."""
+    assert (await world.fleet.plan(ADMIN)).target == "v3.7.0"
+    world.github, world.ahead["v3.8.0"] = [release("v3.8.0"), release("v3.7.0")], 0
+    with pytest.raises(FleetError) as caught:
+        await world.start()
+    assert caught.value.key == "fleet_err_changed" and world.updated == []
 
 
 async def test_a_restart_in_the_middle_of_a_relay_goes_on_with_it(world: World) -> None:
@@ -474,6 +483,31 @@ async def test_main_waits_for_a_busy_wizard_and_gives_up_in_the_end(world: World
 # ── what excludes what ────────────────────────────────────────────────────────
 
 
+async def test_a_run_does_not_go_on_while_os_packages_are_installed(world: World) -> None:
+    services = _ui(world)
+    world.ends[HE2] = RelayEnd("failed")
+    await world.start({HE2, HE3})
+    world.packages_run = True
+    retry = FakeCallback(f"flt:rty:{world.run.id}")
+    await admin_fleet.fleet_run_button(retry, services)  # type: ignore[arg-type]
+    await world.settle()
+    assert world.run.state == "stopped" and world.updated == [HE2] and retry.message.edits == []
+    assert retry.alerts == [(t("fleet_err_packages"), True)]
+    world.packages_run = False
+    del world.ends[HE2]
+    await admin_fleet.fleet_run_button(retry, services)  # type: ignore[arg-type]
+    await world.settle()
+    assert world.run.state == "done"
+
+
+async def test_what_a_good_update_warns_of_is_in_the_report(world: World) -> None:
+    world.ends |= {HE2: RelayEnd("ok", "v3.7.0", "⚠️ нет личного ключа"), HE3: RelayEnd("ok", "v3.7.0", "⚠️" + "x" * 1500)}
+    await world.start({HE2, HE3})
+    assert world.run.state == "done"
+    text = world.shown[-1]
+    assert "<b>he2</b>\n⚠️ нет личного ключа" in text and f"<b>he3</b>\n{t('fleet_warnings_more')}" in text
+
+
 async def test_a_second_run_and_other_work_are_refused(world: World) -> None:
     world.packages_run = True
     with pytest.raises(FleetError) as caught:
@@ -607,10 +641,26 @@ async def test_from_the_menu_to_the_run(world: World) -> None:
     assert world.fleet.picked(ADMIN) == {HE2} and "flt:plan" in _callbacks(pick.message.edits[-1][1])
     plan = FakeCallback("flt:plan")
     await admin_fleet.fleet_plan(plan, _fsm(), services)  # type: ignore[arg-type]
-    assert _callbacks(plan.message.edits[-1][1]) == ["flt:go:v3.7.0", "flt:menu"]
-    await admin_fleet.fleet_go(FakeCallback("flt:go:v3.7.0"), _fsm(), services)  # type: ignore[arg-type]
+    assert _callbacks(plan.message.edits[-1][1]) == [go_data("v3.7.0", {HE2}), "flt:menu"]
+    await admin_fleet.fleet_go(FakeCallback(go_data("v3.7.0", {HE2})), _fsm(), services)  # type: ignore[arg-type]
     await world.settle()
     assert world.updated == [HE2] and world.run.state == "done"
+
+
+async def test_a_plan_confirms_the_servers_it_showed(world: World) -> None:
+    """The choice was changed in another message after this plan."""
+    services = _ui(world)
+    world.fleet.pick(ADMIN, {HE2})
+    plan = FakeCallback("flt:plan")
+    await admin_fleet.fleet_plan(plan, _fsm(), services)  # type: ignore[arg-type]
+    data = _callbacks(plan.message.edits[-1][1])[0]
+    world.fleet.pick(ADMIN, {HE2, HE3, 0})
+    press = FakeCallback(data)
+    await admin_fleet.fleet_go(press, _fsm(), services)  # type: ignore[arg-type]
+    assert press.alerts == [(t("fleet_err_choice"), True)]
+    with pytest.raises(FleetError) as caught:   # a code entered on the plan
+        await world.fleet.start(ADMIN, world.fleet.picked(ADMIN), "v3.7.0", AT, choice=data.rsplit(":", 1)[1])
+    assert caught.value.key == "fleet_err_choice" and world.updated == [] and len(data.encode()) <= 64
 
 
 async def test_all_the_servers_are_picked_at_once_and_a_run_that_goes_on_is_shown_instead(world: World) -> None:
@@ -725,7 +775,7 @@ async def _tell(told: list[tuple[Any, ...]], *step: Any) -> None:
 
 
 @pytest.mark.parametrize("last, state", [
-    (status("succeeded", message="updated to v9.1.0", release="v9.1.0"), "ok"), (status("failed", message="tests"), "failed"),
+    (status("succeeded", message="updated to v9.1.0", release="v9.1.0", warnings=[{"code": "no_personal_key", "text": ""}]), "ok"), (status("failed", message="tests"), "failed"),
 ], ids=["ok", "failed"])
 async def test_a_dropped_session_is_no_failure_and_the_verdict_is_the_deploys(prod: Any, fake_timer: Any, last: Any, state: str) -> None:  # noqa: F811
     await _agent_v(prod, "12")
@@ -739,7 +789,7 @@ async def test_a_dropped_session_is_no_failure_and_the_verdict_is_the_deploys(pr
     await fake_timer.drive(task, admin_relays.UPDATE_POLL_SECONDS)
     end = await task
     assert end.state == state and any(step[0] == t("deploy_step_tests") for step in told)
-    assert (end.release == "v9.1.0") if state == "ok" else end.detail
+    assert (end.release, end.detail) == ("v9.1.0", "⚠️ " + t("deploy_warn_no_personal_key")) if state == "ok" else end.detail
     assert await services.tracked_ops.get(admin_relays.DEPLOY_OP_KIND, "1") is None
 
 

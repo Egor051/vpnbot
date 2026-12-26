@@ -449,6 +449,15 @@ def test_a_broken_venv_is_built_anew_instead_of_stopping_the_way_back(lab: Lab, 
     assert block.index("  arm_rollback") < build < block.index('cp -a "$VENV" "$VENV_PREV"') < block.index("install_prod_deps")
 
 
+def test_every_library_the_bot_needs_is_looked_at() -> None:
+    names = {"python-dotenv": "dotenv"}
+    wanted = {names.get(n := line.split("==")[0].strip(), n) for line in (DEPLOY_SH.parents[1] / "requirements.txt").read_text(encoding="utf-8").splitlines()
+              if "==" in line and not line.startswith("#")}
+    block = DEPLOY_SH.read_text(encoding="utf-8").split("prod_venv_works() {")[1].split("\n}")[0]
+    asked = set(block.split("-c 'import ")[1].split("'")[0].split(", "))
+    assert wanted and wanted <= asked, wanted - asked
+
+
 def test_a_deleted_venv_takes_no_room_and_does_not_stop_the_plan(lab: Lab) -> None:
     """`set -euo pipefail`: du of a directory that is not there must not end phase 1."""
     text = DEPLOY_SH.read_text(encoding="utf-8")

@@ -18,6 +18,7 @@ The notice of a new release (:meth:`FleetService.tick`): once per version, on by
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -108,7 +109,7 @@ class _Packages(Protocol):
 @dataclass(frozen=True, slots=True)
 class RelayEnd:
     """How a relay's update ended: ok · noop · failed · busy. *detail*: the reason as the relay's
-    own screen says it (HTML)."""
+    own screen says it (HTML), or what an update that went well warns of."""
 
     state: str
     release: str = ""
@@ -144,7 +145,8 @@ class Server:
     # Traffic passed through the relay before its update: it must after it too.
     passed: bool | None = None
     wizard_run: int | None = None
-    # Why it failed: update · traffic · busy; and the words.
+    # Why it failed: update · traffic · busy; and the words. The words alone: warnings of an update
+    # that went well.
     why: str = ""
     detail: str = ""
 
@@ -211,6 +213,11 @@ class Plan:
     @property
     def minutes(self) -> int:
         return sum(s.minutes for s in self.due)
+
+
+def choice_of(ids: Collection[int]) -> str:
+    """The servers of a plan, for the data of its button."""
+    return hashlib.sha256(",".join(map(str, sorted(ids))).encode()).hexdigest()[:12]
 
 
 def update_minutes(relay: Relay) -> int | None:
@@ -324,10 +331,10 @@ class FleetService:
             logger.info("main was not compared with %s: %s", base[:12], exc)
             return None
 
-    async def plan(self, actor: int, ids: Collection[int] | None = None) -> Plan:
+    async def plan(self, actor: int, ids: Collection[int] | None = None, *, fresh: bool = False) -> Plan:
         """The servers *ids* (None: all): now → then; one that is there already is left out."""
         await self.users.require_superadmin(actor)
-        release = await self.latest()
+        release = await self.latest(fresh=fresh)
         after = await self._ahead(release.tag)
         try:
             commit = (await asyncio.to_thread(checkout_of, self.root))[2]
@@ -355,8 +362,9 @@ class FleetService:
         self._picked[actor] = frozenset(ids)
 
     # ---------------------------------------------------------------- the superadmin's buttons
-    async def start(self, actor: int, ids: Collection[int], target: str, at: Place) -> None:
-        """The plan the admin confirmed (with the code, when TOTP is on) runs."""
+    async def start(self, actor: int, ids: Collection[int], target: str, at: Place, *, choice: str) -> None:
+        """The plan the admin confirmed (with the code, when TOTP is on) runs. *choice*:
+        :func:`choice_of` the servers that plan showed — *ids* may have changed in another message."""
         await self.users.require_superadmin(actor)
         async with self._lock:
             run = await self.run()
@@ -367,7 +375,9 @@ class FleetService:
                 raise FleetError("мастер занят", key="wizard_busy", params={"id": active.id, "mode": active.mode})
             if await self.packages.relay_chain_running():
                 raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
-            plan = await self.plan(actor, ids)
+            if choice_of(ids) != choice:
+                raise FleetError("выбраны другие серверы", key="fleet_err_choice")
+            plan = await self.plan(actor, ids, fresh=True)   # a relay takes the newest tag there is
             if plan.target != target:
                 raise FleetError("вышел новый релиз", key="fleet_err_changed", params={"tag": plan.target})
             if not plan.due:
@@ -413,6 +423,8 @@ class FleetService:
                 await self._save()
                 await self._show()
                 raise FleetError("подтверждение устарело", key="fleet_err_old")
+            if await self.packages.relay_chain_running():
+                raise FleetError("идёт обновление пакетов", key="fleet_err_packages")
             server = run.current
             if server is not None and server.state == FAIL:
                 server.state = SKIP if skip else WAIT
@@ -505,6 +517,7 @@ class FleetService:
                 await self._failed(server, end.state, end.detail)
                 return
             server.then = end.release or server.then
+            server.detail = end.detail if len(end.detail) <= DETAIL_MAX else ""
             if server.passed is not True:
                 await self._done(server, end.state)
                 return
@@ -520,6 +533,7 @@ class FleetService:
                 return
             if left and await self.timer.wait(self.tracked.stop_event, TRAFFIC_INTERVAL):
                 raise asyncio.CancelledError
+        server.detail = ""
         await self._failed(server, "traffic")
 
     async def _traffic(self, relay_id: int) -> bool | None:

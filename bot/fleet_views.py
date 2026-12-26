@@ -27,6 +27,7 @@ from services.fleet import (
     FleetRun,
     Plan,
     Server,
+    choice_of,
     is_behind,
 )
 from services.notices import OK_CALLBACK, with_ok
@@ -34,6 +35,7 @@ from utils.formatting import h
 
 NOTES_SHOWN = 1500
 NAMES_SHOWN = 12
+WARNINGS_SHOWN = 1200
 
 
 def _row(text: str, data: str) -> list[InlineKeyboardButton]:
@@ -105,9 +107,14 @@ def plan_text(plan: Plan, *, needs_code: bool = False) -> str:
     return "\n".join(lines)
 
 
-def plan_keyboard(plan: Plan) -> InlineKeyboardMarkup:
+def go_data(target: str, ids: Collection[int]) -> str:
+    """«✅ Обновить» of a plan: the release and the servers it showed."""
+    return f"flt:go:{target}:{choice_of(ids)}"
+
+
+def plan_keyboard(plan: Plan, ids: Collection[int]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        *([_row(t("btn_fleet_go"), f"flt:go:{plan.target}")] if plan.due else []),
+        *([_row(t("btn_fleet_go"), go_data(plan.target, ids))] if plan.due else []),
         _row(t("btn_cancel") if plan.due else t("btn_back"), "flt:menu"),
     ])
 
@@ -139,6 +146,16 @@ def _failure(server: Server) -> str:
     return text + (f"\n\n{server.detail}" if server.detail else "")
 
 
+def _warnings(run: FleetRun) -> str:
+    """What the updates that went well warn of. All of it, as far as one message holds."""
+    lines, left = [], WARNINGS_SHOWN
+    for server in run.servers:
+        if server.state in (OK, NOOP) and server.detail:
+            left -= len(server.detail)
+            lines.append(f"<b>{_name(server)}</b>\n{server.detail if left >= 0 else t('fleet_warnings_more')}")
+    return "\n\n" + "\n".join(lines) if lines else ""
+
+
 def _footer(run: FleetRun) -> str:
     server = run.current
     if run.state == STOPPED and server is not None:
@@ -156,7 +173,7 @@ def _footer(run: FleetRun) -> str:
 
 def run_view(run: FleetRun) -> tuple[str, list[Step], str]:
     """The run for bot/progress.py: the title, the servers, the footer."""
-    return t("fleet_run_title", tag=h(run.target)), [_step(run, server) for server in run.servers], _footer(run)
+    return t("fleet_run_title", tag=h(run.target)), [_step(run, server) for server in run.servers], _footer(run) + _warnings(run)
 
 
 def run_text(run: FleetRun) -> str:

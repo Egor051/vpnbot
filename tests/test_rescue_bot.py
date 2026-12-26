@@ -8,10 +8,12 @@ production host.
 from __future__ import annotations
 
 import base64
+import errno
 import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import re
 import string
 import sys
@@ -373,6 +375,28 @@ def test_a_button_of_an_older_list_does_what_it_said_or_nothing(lab: Lab) -> Non
     assert lab.host.done == [] and lab.api.last()[0] == lab.mod.TEXTS["ru"]["rollback_changed"]
 
 
+def test_a_full_disk_leaves_the_status_the_logs_and_the_alert(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the rescue bot is for: it says that the disk is full, and it does not die of it."""
+    lab.get(lab.message("/start"))
+
+    def full(path: str, value: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(lab.mod, "write_private", full)
+    before = lab.bot.state["offset"]
+    lab.press("st")
+    assert lab.api.last()[0].startswith(lab.mod.TEXTS["ru"]["status"]), "answered"
+    assert lab.bot.state["offset"] > before and not lab.bot.saved
+    lab.press("rb")
+    lab.press(lab.button("rb:"))
+    lab.press(lab.button("rb:yes"))
+    assert lab.host.done == [] and lab.api.last()[0] == lab.mod.TEXTS["ru"]["rollback_no_state"]
+    assert lab.bot.state["rollback"] is None
+    lab.api.calls.clear()
+    _live(lab, 6, beats=False)
+    assert lab.api.shown(), "the alert"
+
+
 def test_a_failed_rollback_and_an_unreadable_list_are_said(lab: Lab) -> None:
     lab.bot.save(rollback={"admin": BOSS, "message": 5, "version": "v3.6.0"})
     lab.host.ok = False
@@ -713,6 +737,21 @@ def test_another_token_starts_the_process_again_with_a_state_of_its_own(lab: Lab
     assert said["username"] == "another_bot" and said["started"] == [] and said["polled_ago"] is None
     fresh = lab.new_process()
     assert fresh.state == {"bot": 987654321}
+
+
+def test_a_held_lock_is_found_in_a_list_that_is_read_line_by_line(mod: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lock, locks = tmp_path / "deploy.lock", tmp_path / "locks"
+    lock.touch()
+    st = lock.stat()
+    monkeypatch.setattr(mod, "hp", lambda path: locks if path == "/proc/locks" else lock)
+    other = "1: FLOCK  ADVISORY  WRITE 10 00:18:1 0 EOF\n"
+    mine = f"2: FLOCK  ADVISORY  WRITE 11 {os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino} 0 EOF\n"
+    for text, held in ((other, False), (other + mine, True), (other + mine.replace("FLOCK", "POSIX"), False)):
+        locks.write_text(text, encoding="ascii")
+        assert mod.lock_held("/run/x.lock") is held
+    locks.write_text(other * 20, encoding="ascii")
+    monkeypatch.setattr(mod, "MAX_LOCKS_BYTES", 100)
+    assert mod.lock_held("/run/x.lock"), "not read to its end: nothing is changed meanwhile"
 
 
 def test_what_proc_has_is_read_from_its_start(mod: ModuleType) -> None:

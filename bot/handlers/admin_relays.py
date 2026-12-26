@@ -1314,8 +1314,10 @@ def _success_notice(update: dict[str, Any], *, rollback: bool) -> str:
     return notice
 
 
-def _good_end(update: Mapping[str, Any], notice: str) -> RelayEnd:
-    return RelayEnd("noop" if update.get("state") == "noop" else "ok", str(update.get("release") or "")[:64], notice)
+def _good_end(update: Mapping[str, Any]) -> RelayEnd:
+    warnings = deploy_warnings_from(update.get("warnings"))
+    return RelayEnd("noop" if update.get("state") == "noop" else "ok", str(update.get("release") or "")[:64],
+                    deploy_warnings_text(warnings) if warnings else "")
 
 
 def _done_steps(view: ProgressMessage, poller: UpdatePoller, update: dict[str, Any]) -> bool:
@@ -1373,7 +1375,7 @@ async def _run_update(
         update: dict[str, Any] = raw_update if isinstance(raw_update, dict) else {}
         shown = _done_steps(view, poller, update)
         notice = _success_notice(update, rollback=rollback)
-        poller.end = _good_end(update, notice)
+        poller.end = _good_end(update)
     except NotFound:
         return None
     except RelayDeployDetached as exc:
@@ -1493,7 +1495,7 @@ async def _follow_deploy(
             final = update if isinstance(update, dict) else {}
             shown = _done_steps(view, poller, final)
             notice = _success_notice(final, rollback=rollback) + "\n" + t("relay_update_followed")
-            poller.end = _good_end(final, notice)
+            poller.end = _good_end(final)
         elif result.outcome == OUTCOME_UNCONFIRMED:
             await services.relays.abandon_followed(actor, relay.id, command, outcome="unconfirmed",
                                                    cause=(cause.key if cause is not None else None) or "relay_ssh_dropped",
