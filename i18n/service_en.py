@@ -2744,6 +2744,8 @@ PHRASES: dict[str, str] = {
     "svc_env_too_large": "{path} is larger than {limit} bytes: that is not a settings file",
     # a file that is no settings file
     "svc_drift_file_big": "{path} is larger than {mib} MiB: that is not a settings file",
+    # «⚠️ Что разошлось» (vpn-bot-wizard-drift)
+    "svc_drift_config_link": "{path} is a link to {link}, not a file: the new configuration would replace the link",
 }
 
 STRINGS: dict[str, str] = {**CODES, **PHRASES}

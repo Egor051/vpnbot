@@ -49,7 +49,7 @@ itself.
 | A setting is written but not in effect | it is applied again (`sysctl`, `daemon-reload`, the timer) | the host check | none |
 | A file in the way of a switched-off unit | the file goes to `/root/attic` | the item is gone | none |
 | The Hysteria2 unit file is a link | a plain file with the same content | the item is gone | none |
-| The bot's files were edited by hand | a patch and the new files go to `/root/attic`, the checkout is clean again | `git status` is empty | none |
+| The bot's files were edited by hand | a patch (one more for what only the index has) and the new files go to `/root/attic`, the checkout is clean again | `git status` is empty | none |
 | A second working copy holds `main` | the copy lets the branch go, its files stay | the branch is free | none |
 
 No file is ever deleted: `/root/attic/<name>.<time>` stays on the server. After a success there is
