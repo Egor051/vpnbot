@@ -255,10 +255,22 @@ def test_a_ufw_that_went_half_way_off_is_still_owed(server: Server) -> None:
     server.tool("ufw", UFW.format("enable"))
     server.tool("systemctl", 'case "$1" in is-active|cat) exit 3;; mask) exit 1;; esac')
     rc, said = server.act("prepare", ufw_off=True)
-    assert rc == server.module.E_FAILED and said["code"] == "ufw_back" and not server.keys.exists()
+    assert rc == server.module.E_FAILED and said["code"] == "ufw_back"
+    assert "vpn-relay-setup/runner" in server.keys.read_text(encoding="utf-8"), "the bot's way back to it"
+    assert server.ask(request="setup-clean")[1]["code"] == "ufw_back"
     server.write("/etc/ufw/ufw.conf", "ENABLED=no\n")
     assert server.act("prepare", ufw_off=True)[0] == 0
     assert server.ask(request="setup-clean")[1]["code"] == "ufw_back"
+    server.tool("ufw", "exit 0")
+    assert server.ask(request="setup-clean")[0] == 0 and server.keys.read_text(encoding="utf-8") == ""
+
+
+def test_a_ufw_that_came_back_leaves_the_keys_alone(server: Server) -> None:
+    server.write("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    server.tool("ufw", "exit 0")
+    server.tool("systemctl", 'case "$1" in is-active|cat) exit 3;; mask) exit 1;; esac')
+    rc, said = server.act("prepare", ufw_off=True)
+    assert rc == server.module.E_FAILED and said["code"] == "ufw_off" and not server.keys.exists()
 
 
 def test_ufw_goes_off_only_with_leave_and_standard_rules_and_comes_back(server: Server) -> None:

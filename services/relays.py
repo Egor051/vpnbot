@@ -2127,6 +2127,15 @@ class RelayService:
             paired = await self._pair(client, actor_user_id, pairing, probe, None, via, on_stage, partial=True)
         return await self._paired(actor_user_id, pairing, probe, None, via, paired, keys)
 
+    async def finish_setup(self, actor_user_id: int, relay: Relay, keys: Sequence[str]) -> None:
+        """What :meth:`complete_setup` does after the relay's row, once more for a bot that stopped in between:
+        the personal keys of the confirmed plan that are still kept, and the slot of the scheduled reboot. A
+        key that is there already stays as it is."""
+        await self.users.require_superadmin(actor_user_id)
+        kept = set(await self.relays.operator_ssh_keys())
+        await self._push_operator_keys(actor_user_id, relay, [line for line in keys if line in kept])
+        await self._push_reboot_slots(actor_user_id, relay)
+
     async def close_password_login(self, actor_user_id: int, relay_id: int) -> None:
         """``sshd-keyonly``: what the relay's first deploy would do — root's password is of no use
         over SSH from now on. The relay refuses it without a personal key and puts sshd back itself

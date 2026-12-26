@@ -437,7 +437,8 @@ class RelaySetup:
             else:
                 if (setup.keyed or setup.asked) and setup.left != INSTALLED:
                     left, detail = await self._clean(setup, anyway)
-                    if left == NO_UFW and not anyway:
+                    # Known to be off, and the server says nothing now: no end either.
+                    if (left == NO_UFW or (left == UNKNOWN and setup.left == NO_UFW)) and not anyway:
                         setup.stage, setup.why, setup.args, setup.detail, setup.left = STOPPED, "ufw_back", {}, detail, NO_UFW
                         await self._save()
                         return setup
@@ -457,10 +458,10 @@ class RelaySetup:
             async with self.relays.setup_route(setup.ssh_host, setup.ssh_port, setup.via) as via:
                 reply = await self._ask(setup, "setup-clean-anyway" if anyway else "setup-clean", via)
         except ServiceError as exc:
-            if not setup.keyed and exc.key in _NO_LINE:
+            if not setup.keyed and exc.key in _NO_LINE and setup.left != NO_UFW:
                 return UNTOUCHED, ""   # `prepare` did not get that far
             logger.info("The setup's line was not taken off the server: %s", exc)
-            return UNKNOWN, ""
+            return UNKNOWN, said_error(exc)[:600]
         if reply.code == "ufw_back" or reply.payload.get("ufw") == "off":
             return NO_UFW, reply.error[:600]
         return UNTOUCHED if reply.ok else UNKNOWN, ""
@@ -666,8 +667,9 @@ class RelaySetup:
                 setup.asked = isinstance(exc, ServiceError) and exc.key in _MAYBE
                 raise
             if not reply.ok:
-                setup.asked = False
-                raise _Stop(reply.code, NO_UFW if reply.code == "ufw_back" else UNTOUCHED, args=reply.args, detail=reply.error)
+                # ufw is off and does not come back: the line is there, `setup-clean` tries again.
+                setup.asked = reply.code == "ufw_back"
+                raise _Stop(reply.code, NO_UFW if setup.asked else UNTOUCHED, args=reply.args, detail=reply.error)
         status = await self._ask(setup, "setup-status", via)
         if not status.ok:
             raise _Stop(status.code, UNTOUCHED, args=status.args, detail=status.error)
@@ -749,6 +751,9 @@ class RelaySetup:
             await self._names(setup, outcome.host_mismatch)
             with contextlib.suppress(ServiceError):
                 setup.shell = await self.ssh.opens_shell(setup.ssh_host, setup.ssh_port, alias=self._alias(setup), host_key=setup.host_key, via=via)
+        elif setup.relay_id is None:
+            # The bot stopped between the relay's row and the end of the pairing: the rest of it.
+            await self.relays.finish_setup(setup.actor, relay, setup.keys)
         setup.relay_id = relay.id
         await self._save()
         if relay.location != setup.location:
