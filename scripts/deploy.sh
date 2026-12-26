@@ -5811,7 +5811,8 @@ post_start_log_scan() {
 }
 
 # Post-state regression for the rest of UNIT_SET (assemble_unit_set's pre-state): a unit
-# that was active before and is not now rolls back.
+# that was active before and is not now rolls back. The rescue bot does not: it is there for
+# when the main bot is down, no reason to take a good update back (docs/rescue-bot.md).
 unit_set_regression_check() {
   local u class t pre post
   for u in "${UNIT_SET[@]}"; do
@@ -5831,7 +5832,9 @@ unit_set_regression_check() {
         log "  ${u}: oneshot without a timer — not health-checked"
         ;;
       timer|regular)
-        if [[ "$pre" == "active" && "$post" != "active" ]]; then
+        if [[ "$pre" == "active" && "$post" != "active" && "$u" == "$RESCUE_UNIT" ]]; then
+          warn "${t}: was active before the deploy, now ${post} — the update stays; «🛟» in the bot shows its state"
+        elif [[ "$pre" == "active" && "$post" != "active" ]]; then
           rollback_now "${t} regressed: was active before deploy, now ${post}"; return 1
         elif [[ "$pre" != "active" && "$post" != "active" ]]; then
           warn "${t}: was ${pre} before and ${post} after — pre-existing, not caused by this deploy"
