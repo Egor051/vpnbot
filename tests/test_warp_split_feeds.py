@@ -16,6 +16,7 @@ import ipaddress
 from pathlib import Path
 
 import pytest
+from stage_log import StageLog
 
 from adapters.warp_feed_fetcher import FeedFetchError, FeedPayload
 from db.database import Database
@@ -235,7 +236,9 @@ class TestFetchFailures:
             await service.ensure_manual_adopted()
             fetcher.errors["telegram-cidr"] = error
 
-            result = await service.refresh(apply=True)
+            stages = StageLog()
+            result = await service.refresh(apply=True, on_stage=stages)
+            assert stages.keys == ["fetch", "merge"], "a source that fails does not end the list"
 
             assert manager.list_path.read_text(encoding="utf-8") == original
             assert shell.apply_calls == []

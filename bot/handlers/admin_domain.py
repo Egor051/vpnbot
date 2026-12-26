@@ -15,11 +15,11 @@ wizard's ``domain`` mode — a plan with the diff, then «✅ Применить
 
 from __future__ import annotations
 
-import asyncio
 import logging
+from dataclasses import asdict
 from typing import cast
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
@@ -38,21 +38,23 @@ from bot.fsm.states import DomainStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.notice_run import notify_in_background
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working, reading
 from bot.totp_gate import require_totp, still_elevated
-from bot.wizard_views import mode_title, run_view
+from bot.wizard_start import run_title, start_run
+from bot.wizard_views import mode_title
 from i18n import t
+from models.dto import WizardRun
 from services.domain_change import DomainChangeService
 from services.errors import InvalidOperation, ServiceError
-from services.ip_change import NoticeResult
-from services.notices import with_ok
 from services.relay_pairing import valid_dns_name
 from services.wizard import WizardService
-from utils.formatting import code, h
+from utils.formatting import h
+from utils.stages import OnStage
 
 router = Router()
 logger = logging.getLogger(__name__)
-_SENDING: set[asyncio.Task[None]] = set()
 
 
 def _service(services: Services) -> DomainChangeService:
@@ -102,24 +104,28 @@ async def domain_menu(callback: CallbackQuery, state: FSMContext, services: Serv
         # which can take longer than Telegram waits for the answer.
         await safe_callback_answer(callback)
         await state.clear()
-        text, markup = await domain_view(services, callback.from_user.id)
+        async with reading(callback.message, run_title("domain")):
+            text, markup = await domain_view(services, callback.from_user.id)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _start(message: Message, actor: int, services: Services, stage: str, new: str | None = None) -> None:
-    """The run's plan on *message* (the caller checked TOTP and that nothing runs)."""
-    wizard = _wizard(services)
-    async with wizard.exclusive():
-        busy = await wizard.active()
-        if busy is not None:
-            await safe_edit_message_text(message, t("wizard_already_running", id=busy.id, mode=h(mode_title(busy.mode))),
-                                         reply_markup=cancel_keyboard())
-            return
-        run = await _service(services).start(actor, stage, new, chat_id=message.chat.id, message_id=message.message_id)
-        text, markup = run_view(run, await wizard.snapshot(run.id))
-        await safe_edit_message_text(message, text, reply_markup=markup)
+async def _start(message: Message, actor: int, services: Services, stage: str, new: str | None = None, *,
+                 reply: bool = False) -> None:
+    """The run's plan on *message*, or under it (*reply*: the domain typed). The caller checked TOTP
+    and that nothing runs."""
+
+    async def start(chat: int, message_id: int | None) -> WizardRun:
+        return await _service(services).start(actor, stage, new, chat_id=chat, message_id=message_id)
+
+    async with working(message, run_title("domain"), t("dom_step_check" if new else "wizard_step_launch"), reply=reply) as view:
+        try:
+            await start_run(view, _wizard(services), start, cancel_keyboard())
+        except InvalidOperation as exc:
+            if not reply:
+                raise
+            await view.result(h(service_error_text(exc)), cancel_keyboard())
 
 
 @router.callback_query(F.data == "dom:new")
@@ -158,11 +164,7 @@ async def domain_new_input(message: Message, state: FSMContext, services: Servic
             await message.answer(t("dom_err_bad_name", value=h(value[:80])), reply_markup=cancel_keyboard())
             return
         await state.clear()
-        holder = await message.answer(t("dom_starting", new=code(value)))
-        try:
-            await _start(holder, message.from_user.id, services, "add", value)
-        except InvalidOperation as exc:
-            await safe_edit_message_text(holder, h(service_error_text(exc)), reply_markup=cancel_keyboard())
+        await _start(message, message.from_user.id, services, "add", value, reply=True)
     except Exception as exc:
         await answer_message_error(message, exc)
 
@@ -181,7 +183,8 @@ async def domain_finish(callback: CallbackQuery, services: Services) -> None:
             await safe_callback_answer(callback, t("dom_err_no_grace"), show_alert=True)
             return
         await safe_callback_answer(callback)
-        overview = await service.overview(callback.from_user.id)
+        async with reading(callback.message, run_title("domain")):
+            overview = await service.overview(callback.from_user.id)
         if overview.state is None:
             # Finished in between: the screen says so, the answer is spent.
             text, markup = await domain_view(services, callback.from_user.id, notice=t("dom_err_no_grace"))
@@ -209,26 +212,6 @@ async def domain_finish_go(callback: CallbackQuery, state: FSMContext, services:
         await answer_callback_error(callback, exc)
 
 
-def _send_in_background(bot: Bot, chat_id: int, service: DomainChangeService, actor: int) -> None:
-    async def run() -> None:
-        try:
-            result: NoticeResult = await service.send_notice(actor)
-            await bot.send_message(chat_id, t("ipc_notice_sent", owners=result.owners, keys=result.keys, sent=result.sent,
-                                              failed=result.failed), reply_markup=with_ok())
-        except Exception as exc:
-            logger.warning("Domain notice failed (%s: %s)", type(exc).__name__, exc)
-            try:
-                # A refusal in its own words; never raised out of the task (the admin may be
-                # unreachable too).
-                await bot.send_message(chat_id, t("ipc_notice_failed", error=h(service_error_text(exc))), reply_markup=with_ok())
-            except Exception as again:
-                logger.warning("Domain notice failure not reported (%s)", type(again).__name__)
-
-    task = asyncio.create_task(run())
-    _SENDING.add(task)
-    task.add_done_callback(_SENDING.discard)
-
-
 @router.callback_query(F.data == "dom:notify")
 async def domain_notify(callback: CallbackQuery, services: Services) -> None:
     try:
@@ -248,7 +231,7 @@ async def domain_notify(callback: CallbackQuery, services: Services) -> None:
 
 
 @router.callback_query(F.data == "dom:notify:go")
-async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services: Services, bot: Bot) -> None:
+async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -259,8 +242,13 @@ async def domain_notify_go(callback: CallbackQuery, state: FSMContext, services:
         if await service.notice_spec(callback.from_user.id) is None:
             await safe_callback_answer(callback, t("dom_err_no_grace"), show_alert=True)
             return
-        _send_in_background(bot, callback.message.chat.id, service, callback.from_user.id)
-        text, markup = await domain_view(services, callback.from_user.id, t("ipc_notice_sending"))
+        actor = callback.from_user.id
+
+        async def send(on_stage: OnStage) -> str:
+            return t("ipc_notice_sent", **asdict(await service.send_notice(actor, on_stage=on_stage)))
+
+        notify_in_background(callback.message, send)
+        text, markup = await domain_view(services, actor, t("ipc_notice_sending"))
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:

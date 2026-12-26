@@ -88,6 +88,7 @@ from services.wizard import Ask, WizardError, WizardService
 from services.wizard_modes import ipv4_ok
 from utils.formatting import code
 from utils.redact import redact_text
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -1031,17 +1032,20 @@ class IpChangeService:
         await self.store.set_meta(META_NOTICE, "")
         await self._audit(actor_user_id, "ipchange_notice_dropped", None, {})
 
-    async def send_notice(self, actor_user_id: int, spec: Mapping[str, Any] | None = None) -> NoticeResult:
+    async def send_notice(self, actor_user_id: int, spec: Mapping[str, Any] | None = None, *,
+                          on_stage: OnStage = nobody) -> NoticeResult:
         """«Обновите ключ» to every owner of a key of *spec* (default: the pending notice
         of the last run) — one message per owner, a button per key. Only standalone keys:
-        a subscription follows by itself, a relay key does not carry main's host."""
+        a subscription follows by itself, a relay key does not carry main's host.
+        *on_stage*: ``send``, the owners counted."""
         await self.users.require_superadmin(actor_user_id)
         if self._notice_lock.locked():
             raise IpChangeError("рассылка уже идёт", key="ipc_notice_busy")
         async with self._notice_lock:
-            return await self._broadcast(actor_user_id, spec)
+            return await self._broadcast(actor_user_id, spec, on_stage)
 
-    async def _broadcast(self, actor_user_id: int, spec: Mapping[str, Any] | None) -> NoticeResult:
+    async def _broadcast(self, actor_user_id: int, spec: Mapping[str, Any] | None,
+                         on_stage: OnStage = nobody) -> NoticeResult:
         claimed: str | None = None
         if spec is None:
             raw = await self.store.get_meta(META_NOTICE)
@@ -1062,6 +1066,7 @@ class IpChangeService:
             by_owner.setdefault(owner, []).append((key_id, key_type))
         sent = failed = 0
         for owner, owned in by_owner.items():
+            on_stage("send", sent + failed, len(by_owner))
             if owner <= 0 or self.bot is None:
                 failed += 1
                 continue

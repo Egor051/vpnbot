@@ -17,6 +17,7 @@ from bot.messages import (
     safe_edit_message_text,
 )
 from bot.private_chat import ensure_private_callback
+from bot.progress import reading
 from i18n import t
 
 router = Router()
@@ -28,7 +29,8 @@ async def _render_dashboard(callback: CallbackQuery, services: Services) -> None
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        snapshot = await services.dashboard.build_snapshot()
+        async with reading(callback.message, t("read_title_dashboard")):
+            snapshot = await services.dashboard.build_snapshot()
         await safe_edit_message_text(
             callback.message,
             dashboard_text(snapshot),
@@ -52,7 +54,7 @@ async def admin_dashboard_refresh(callback: CallbackQuery, services: Services) -
     """Refresh the admin live dashboard in place."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("dashboard_refreshing"))
+    await safe_callback_answer(callback)
     await _render_dashboard(callback, services)
 
 
@@ -61,8 +63,9 @@ async def _render_server_status(callback: CallbackQuery, services: Services) -> 
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        status = await services.server_status.snapshot_averaged()
-        online = await services.online_clients.get()
+        async with reading(callback.message, f"<b>{t('server_status_title')}</b>"):
+            status = await services.server_status.snapshot_averaged()
+            online = await services.online_clients.get()
         await safe_edit_message_text(
             callback.message,
             server_status_text(status, online),
@@ -131,7 +134,7 @@ async def admin_server_status(callback: CallbackQuery, services: Services) -> No
     except Exception as exc:
         await answer_callback_error(callback, exc)
         return
-    await safe_callback_answer(callback, t("updating_server_status"))
+    await safe_callback_answer(callback)
     # The network window is the shared sampler's (Z04-035, option b): opening the
     # panel only reads it, so another admin's card keeps its minute.
     await _render_server_status(callback, services)

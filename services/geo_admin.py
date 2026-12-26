@@ -65,6 +65,7 @@ from services.routing_profiles import RoutingError, RoutingProfile
 from services.users import UserService
 from utils.dns_names import covers, is_dns_name
 from utils.geo_downloads import GEO_DOWNLOADS_FILE, last_day, read_downloads
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 
@@ -758,8 +759,9 @@ class GeoService:
                 return profile, Verdict(target, taken, str(address), tuple(map(str, addresses)), found)
         return profile, Verdict(target, rest, addresses=tuple(map(str, addresses)), categories=found)
 
-    async def check(self, actor_user_id: int) -> list[PathCheck]:
-        """Fetch both files at the public address as an app would: straight, and through every relay."""
+    async def check(self, actor_user_id: int, *, on_stage: OnStage = nobody) -> list[PathCheck]:
+        """Fetch both files at the public address as an app would: straight, and through every relay.
+        *on_stage*: ``fetch``, the ways counted as they end."""
         await self.users.require_superadmin(actor_user_id)
         self._require_public()
         serving = await self.serving()
@@ -771,10 +773,16 @@ class GeoService:
             named = is_dns_name(relay.host) and covers(names, relay.host)
             ways.append((relay.name, relay.host if named else self.host, None if named else relay.host))
 
+        ended = 0
+        on_stage("fetch", ended, len(ways))
+
         async def one(relay: str | None, host: str, via: str | None) -> PathCheck:
+            nonlocal ended
             base = base_url(host, self.settings.subscription_public_port, serving.secret)
             got = {kind: await fetch(f"{base}/{name}", via=via, seconds=CHECK_SECONDS, user_agent=CHECK_USER_AGENT,
                                      max_bytes=serving.files[kind].size + 1) for kind, name in FILE_NAMES.items()}
+            ended += 1
+            on_stage("fetch", ended, len(ways))
             return PathCheck(relay, host, got, all(got[kind].sha256 == serving.files[kind].sha256 for kind in GEO_KINDS))
 
         return list(await asyncio.gather(*(one(*way) for way in ways)))

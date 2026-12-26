@@ -1,5 +1,6 @@
 
 import logging
+from bot.progress import working, reading
 from dataclasses import replace
 from typing import Any
 
@@ -610,14 +611,16 @@ async def admin_announcement_send(
             if rate_limiter is not None:
                 rate_limiter.check(callback.from_user.id, "announcement_send", 20)
             await state.clear()
-            await safe_callback_answer(callback, t("announce_sending"))
-            result = await services.announcements.send_to_all(
-                actor_user_id=callback.from_user.id,
-                bot=bot,
-                from_chat_id=from_chat_id,
-                message_id=message_id,
-                recipient_filter=recipient_filter,
-            )
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("announce_run_title"), [("send", t("announce_step_send"))]) as view:
+                result = await services.announcements.send_to_all(
+                    actor_user_id=callback.from_user.id,
+                    bot=bot,
+                    from_chat_id=from_chat_id,
+                    message_id=message_id,
+                    recipient_filter=recipient_filter,
+                    on_stage=view.stage,
+                )
         await safe_edit_message_text(
             callback.message,
             t("announce_sent", total=result.total, success=result.success, failed=result.failed, blocked=result.blocked),
@@ -722,7 +725,7 @@ async def admin_announcement_batches(callback: CallbackQuery, services: Services
     """Show the list of incomplete announcement batches."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("announce_update_list"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:
@@ -777,20 +780,22 @@ async def admin_announcement_batch_action(
         if action != "cancelbatch" and not await require_totp(callback, state, services, action="broadcast"):
             return
         if action == "cancelbatch":
-            await safe_callback_answer(callback, t("announce_update_list"))
+            await safe_callback_answer(callback)
             result = await services.announcements.cancel_batch(
                 actor_user_id=callback.from_user.id,
                 announcement_id=batch_id,
             )
             prefix = t("batch_cancelled", id=result.batch.id) if result.changed else t("batch_already_cancelled", id=result.batch.id)
         else:
-            await safe_callback_answer(callback, t("batch_resume_sending"))
-            resume_result = await services.announcements.resume_batch(
-                actor_user_id=callback.from_user.id,
-                bot=bot,
-                announcement_id=batch_id,
-                retry_failed=action == "retry",
-            )
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("announce_run_title"), [("send", t("announce_step_send"))]) as view:
+                resume_result = await services.announcements.resume_batch(
+                    actor_user_id=callback.from_user.id,
+                    bot=bot,
+                    announcement_id=batch_id,
+                    retry_failed=action == "retry",
+                    on_stage=view.stage,
+                )
             prefix = t(
                 "batch_processed",
                 id=resume_result.announcement_id,
@@ -916,7 +921,7 @@ async def admin_access_decision_confirm(callback: CallbackQuery, services: Servi
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("processing"))
+    await safe_callback_answer(callback)
     try:
         # Checked here and again by services.access.get_request()/approve()/reject().
         await require_moderator_or_admin(services, callback.from_user.id)
@@ -1081,7 +1086,7 @@ async def admin_user_approve(callback: CallbackQuery, services: Services, rate_l
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("processing"))
+    await safe_callback_answer(callback)
     try:
         actor = await require_superadmin(services, callback.from_user.id)
         if rate_limiter is not None:
@@ -1160,7 +1165,7 @@ async def admin_set_moderator(
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("processing"))
+    await safe_callback_answer(callback)
     try:
         actor = await require_superadmin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="user_role"):
@@ -1238,7 +1243,7 @@ async def admin_block_user_confirm(
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("blocking"))
+    await safe_callback_answer(callback)
     try:
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "admin_block_user", 5)
@@ -1252,7 +1257,8 @@ async def admin_block_user_confirm(
                 has_used_trial = not await services.trial_access.can_request_trial(user_id)
                 await safe_edit_message_text(callback.message, t("user_already_blocked"), reply_markup=user_actions_keyboard(current, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id))
             return
-        result = await services.users.block_user(callback.from_user.id, user_id, revoke_active_keys=True)
+        async with working(callback.message, t("user_block_title"), t("user_step_revoke")):
+            result = await services.users.block_user(callback.from_user.id, user_id, revoke_active_keys=True)
         if current.role == UserRole.MODERATOR:
             # A blocked moderator is no moderator: the /moderator menu goes too.
             await clear_moderator_commands(bot, services.settings, user_id)
@@ -1308,8 +1314,10 @@ async def admin_finish_block(
         actor = await require_moderator_or_admin(services, callback.from_user.id)
         if not await require_totp(callback, state, services, action="user_block"):
             return
-        await safe_callback_answer(callback, t("finishing_block"))
-        await _show_block_result(callback, services, actor, user_id, await services.users.finish_block(actor.telegram_user_id, user_id))
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("user_block_title"), t("user_step_revoke")):
+            result = await services.users.finish_block(actor.telegram_user_id, user_id)
+        await _show_block_result(callback, services, actor, user_id, result)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -1354,7 +1362,7 @@ async def admin_unblock_user_confirm(
         return
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("unblocking"))
+    await safe_callback_answer(callback)
     try:
         if rate_limiter is not None:
             rate_limiter.check(callback.from_user.id, "admin_unblock_user", 5)
@@ -1462,7 +1470,7 @@ async def admin_stats(callback: CallbackQuery, services: Services) -> None:
     """Show a page of traffic statistics across all keys."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("updating_stats"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     page = _page_from_callback(callback.data)
@@ -1470,11 +1478,12 @@ async def admin_stats(callback: CallbackQuery, services: Services) -> None:
         await require_superadmin(services, callback.from_user.id)
         total = await services.traffic_stats.count_for_superadmin(callback.from_user.id)
         total_pages = max(1, (total + ADMIN_STATS_PAGE_SIZE - 1) // ADMIN_STATS_PAGE_SIZE)
-        items = await services.traffic_stats.list_for_superadmin(
-            callback.from_user.id,
-            limit=ADMIN_STATS_PAGE_SIZE + 1,
-            offset=page_offset(page, ADMIN_STATS_PAGE_SIZE),
-        )
+        async with reading(callback.message, t("read_title_traffic")):
+            items = await services.traffic_stats.list_for_superadmin(
+                callback.from_user.id,
+                limit=ADMIN_STATS_PAGE_SIZE + 1,
+                offset=page_offset(page, ADMIN_STATS_PAGE_SIZE),
+            )
         views, has_next = split_page(items, ADMIN_STATS_PAGE_SIZE)
         rows = []
         if page > 0:
@@ -1495,14 +1504,15 @@ async def admin_proxy_combined(callback: CallbackQuery, services: Services) -> N
     """Show combined proxy status and statistics."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("updating_proxy_status"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
         lifecycle = await services.proxy.lifecycle_stats(callback.from_user.id)
         runtime = services.proxy.runtime_stats()
-        runtime_status = await services.mtproto.runtime_status()
+        async with reading(callback.message, t("proxy_admin_title")):
+            runtime_status = await services.mtproto.runtime_status()
         if runtime_status is not None:
             runtime = replace(
                 runtime,
@@ -1534,12 +1544,13 @@ async def admin_backend_diagnostics(callback: CallbackQuery, services: Services)
     """Run and show backend system diagnostics."""
     if not await ensure_private_callback(callback, t("admin_private_only_text")):
         return
-    await safe_callback_answer(callback, t("updating_diagnostics"))
+    await safe_callback_answer(callback)
     if callback.from_user is None or callback.message is None:
         return
     try:
         await require_superadmin(services, callback.from_user.id)
-        text, markup = await diagnostics_screen(services)
+        async with reading(callback.message, t("read_title_diagnostics")):
+            text, markup = await diagnostics_screen(services)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -2099,34 +2110,35 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
             # was open is refused before the wizard is cleared, so the admin sees why.
             require_server_for_issue(services.relays.snapshot, relay, _wizard_member(data), admin=True)
             await state.clear()
-            await safe_callback_answer(callback, t("creating_key"))
-            if key_type == VpnKeyType.XRAY.value:
-                result = await services.xray.create_xray_key(
-                    callback.from_user.id, profile, note,
-                    expires_at=expires_at,
-                    allow_pending_owner=owner_is_pending,
-                    fingerprint=fingerprint,
-                    transport=transport,
-                    xhttp_profile=xhttp_profile,
-                    relay=relay,
-                )
-            elif key_type == VpnKeyType.AWG.value:
-                result = await services.awg.create_awg_key(
-                    callback.from_user.id, profile, note,
-                    expires_at=expires_at,
-                    allow_pending_owner=owner_is_pending,
-                    mtu=mtu,
-                )
-            elif key_type == VpnKeyType.HYSTERIA2.value:
-                result = await services.hysteria.issue(
-                    callback.from_user.id, profile, note,
-                    expires_at=expires_at,
-                    allow_pending_owner=owner_is_pending,
-                    relay=relay,
-                )
-            else:
-                await safe_edit_message_text(callback.message, t("key_unknown_type"), reply_markup=with_ok())
-                return
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("key_run_title"), t("key_step_create")) as view:
+                if key_type == VpnKeyType.XRAY.value:
+                    result = await services.xray.create_xray_key(
+                        callback.from_user.id, profile, note,
+                        expires_at=expires_at,
+                        allow_pending_owner=owner_is_pending,
+                        fingerprint=fingerprint,
+                        transport=transport,
+                        xhttp_profile=xhttp_profile,
+                        relay=relay,
+                    )
+                elif key_type == VpnKeyType.AWG.value:
+                    result = await services.awg.create_awg_key(
+                        callback.from_user.id, profile, note,
+                        expires_at=expires_at,
+                        allow_pending_owner=owner_is_pending,
+                        mtu=mtu,
+                    )
+                elif key_type == VpnKeyType.HYSTERIA2.value:
+                    result = await services.hysteria.issue(
+                        callback.from_user.id, profile, note,
+                        expires_at=expires_at,
+                        allow_pending_owner=owner_is_pending,
+                        relay=relay,
+                    )
+                else:
+                    await view.result(t("key_unknown_type"), with_ok())
+                    return
             await safe_edit_message_text(
                 callback.message,
                 result.config_text,
@@ -2248,7 +2260,7 @@ async def admin_trial_approve(callback: CallbackQuery, services: Services) -> No
     try:
         await require_superadmin(services, callback.from_user.id)
         request_id = int(callback.data.rsplit(":", 1)[-1])
-        await safe_callback_answer(callback, t("processing"))
+        await safe_callback_answer(callback)
         await services.trial_access.approve_trial_request(callback.from_user.id, request_id)
         await safe_edit_message_text(
             callback.message,
@@ -2269,7 +2281,7 @@ async def admin_trial_reject(callback: CallbackQuery, services: Services) -> Non
     try:
         await require_superadmin(services, callback.from_user.id)
         request_id = int(callback.data.rsplit(":", 1)[-1])
-        await safe_callback_answer(callback, t("processing"))
+        await safe_callback_answer(callback)
         await services.trial_access.reject_trial_request(callback.from_user.id, request_id)
         await safe_edit_message_text(
             callback.message,
@@ -2311,7 +2323,7 @@ async def admin_trial_reset(callback: CallbackQuery, services: Services) -> None
     try:
         actor = await require_superadmin(services, callback.from_user.id)
         user_id = int(callback.data.split(":")[3])
-        await safe_callback_answer(callback, t("trial_quota_resetting"))
+        await safe_callback_answer(callback)
         await services.trial_access.admin_reset_trial_quota(callback.from_user.id, user_id)
         user = await services.users.get_user(user_id)
         await safe_edit_message_text(

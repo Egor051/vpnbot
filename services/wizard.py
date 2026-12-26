@@ -29,6 +29,7 @@ the monitor finds the active run, reads where the status file got to, and carrie
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -74,6 +75,8 @@ SCHEDULE_EVERY = timedelta(hours=24)
 # A report that cannot be delivered (the chat is gone) is retried on every pass for
 # this long, then dropped — the run stays in the history either way.
 REPORT_GIVE_UP = timedelta(hours=24)
+# … at the monitor's short interval at first: Telegram asked to wait, the network blinked.
+REPORT_RETRY_SOON = timedelta(minutes=5)
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 # «🔧 Починить» after «🔧 Починить» under one report: how many are followed back.
@@ -253,6 +256,10 @@ class StatusSnapshot:
     # A mode helper's own steps and their state (``steps`` events: «📦 Установить
     # протокол»), shown with bot/progress.py's icons; the last event of the run counts.
     helper_steps: dict[str, str] = field(default_factory=dict)
+    # The countable ones among them, {step: (done, total)} (packages set up, checks made).
+    helper_counts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # What the running step says now: the last ``progress`` line since it began ("" — nothing).
+    note: str = ""
     # Lines the bot adds to the final report (an after-success hook: the firewall after
     # an install). Never read from the status file.
     notes: list[str] = field(default_factory=list)
@@ -359,16 +366,22 @@ def parse_status(text: str) -> StatusSnapshot:
             state = str(rec.get("state") or "")
             snap.step = step
             snap.step_states[step] = state
+            snap.note = ""
             if state == "fail":
                 snap.failed_step_text = service_text(rec)
         elif kind == "progress":
             snap.progress.append(service_text(rec))
+            snap.note = snap.progress[-1]
         elif kind == "deploy":
             progress = rec.get("progress")
             if isinstance(progress, dict):
                 snap.deploy_progress = progress
         elif kind == "steps":
+            before = _running(snap.helper_steps)
             snap.helper_steps = _helper_steps(rec.get("steps"), rec.get("order"))
+            snap.helper_counts = _helper_counts(rec.get("counts"), snap.helper_steps)
+            if _running(snap.helper_steps) != before:
+                snap.note = ""  # it was the previous step's
         elif kind == "plan":
             snap.plan_text = service_text(rec)
             snap.plan_noop = bool(rec.get("noop"))
@@ -439,6 +452,25 @@ def _helper_steps(value: object, order: object = None) -> dict[str, str]:
     return steps
 
 
+def _running(steps: dict[str, str]) -> list[str]:
+    return [key for key, state in steps.items() if state == "run"]
+
+
+def _helper_counts(value: object, steps: dict[str, str]) -> dict[str, tuple[int, int]]:
+    """A ``steps`` event's ``counts``, {step: [done, total]}; what does not fit is dropped (an
+    older helper sends none)."""
+    if not isinstance(value, dict):
+        return {}
+    counts: dict[str, tuple[int, int]] = {}
+    for key, pair in value.items():
+        if key not in steps or not isinstance(pair, list) or len(pair) != 2:
+            continue
+        done, total = _int_or_none(pair[0]), _int_or_none(pair[1])
+        if done is not None and total is not None and 0 <= done and 0 < total <= 10**6:
+            counts[str(key)] = (min(done, total), total)
+    return counts
+
+
 # --------------------------------------------------------------------------- #
 # Who renders: the bot layer implements this (bot/wizard_notifier.py)
 # --------------------------------------------------------------------------- #
@@ -494,7 +526,7 @@ class WizardService:
         self.state_dir = state_dir
         self.log_dir = log_dir
         self.notifier = notifier
-        self._seen: dict[int, tuple[int, str]] = {}
+        self._seen: dict[int, tuple[int, str, int | None]] = {}
         # run id -> how many passes in a row found its unit gone without a verdict, since when.
         self._gone: dict[int, tuple[int, datetime]] = {}
         # mode -> what the bot does once a run of it succeeded, before the report (the
@@ -529,6 +561,8 @@ class WizardService:
         # no-op), so neither a failed delivery nor a restart leaves a stale screen.
         self._plan_shown: set[int] = set()
         self._poll_lock = asyncio.Lock()
+        # Set by whatever starts a phase: the monitor looks at once, not after its idle pause.
+        self.wake = asyncio.Event()
 
     # ------------------------------------------------------------- helpers
 
@@ -616,6 +650,7 @@ class WizardService:
         if result.returncode != 0:
             logger.warning("wizard run %d: launch refused (rc %s): %s", run.id, result.returncode, text)
             return False, text.splitlines()[-1] if text else f"exit {result.returncode}"
+        self.wake.set()
         return True, text
 
     # ------------------------------------------------------------- lifecycle
@@ -791,14 +826,16 @@ class WizardService:
                 logger.warning("Setup wizard: a startup hook failed (%s: %s)", type(exc).__name__, exc)
 
     async def poll_once(self) -> bool:
-        """One pass over the active run and the undelivered reports. True while a run is active."""
+        """One pass over the active run and the undelivered reports. True while a run is active or
+        its report still has to arrive: the next pass comes soon."""
         async with self._poll_lock:
             run = await self.repo.active()
             if run is not None:
                 await self._drive(run)
+            owed = False
             for done in await self.repo.unreported():
-                await self._report(done)
-            busy = (await self.repo.active()) is not None
+                owed = (not await self._report(done) and self._ended_just_now(done)) or owed
+            busy = owed or (await self.repo.active()) is not None
         for hook in self._tick_hooks:
             try:
                 busy = await hook() or busy
@@ -851,7 +888,7 @@ class WizardService:
         if snap.step and (snap.step != run.current_step or new_state != run.state):
             await self.repo.update(run.id, self.clock.now(), state=new_state, current_step=snap.step)
             run = await self.repo.get(run.id) or run
-        marker = (snap.events, run.state)
+        marker = (snap.events, run.state, run.message_id)
         if self._seen.get(run.id) != marker:
             self._seen[run.id] = marker
             if self.notifier is not None:
@@ -965,7 +1002,12 @@ class WizardService:
         self._hook_notes[run.id] = lines
         return lines
 
-    async def _report(self, run: WizardRun) -> None:
+    def _ended_just_now(self, run: WizardRun) -> bool:
+        finished = _parse_iso(run.finished_at or "")
+        return finished is not None and self._now() - finished < REPORT_RETRY_SOON
+
+    async def _report(self, run: WizardRun) -> bool:
+        """The run's report and what follows it; False: not delivered, a later pass tries again."""
         snap = await self.snapshot(run.id)
         snap.notes.extend(await self._hook_lines(run))
         delivered = True
@@ -986,7 +1028,7 @@ class WizardService:
         if not delivered:
             finished = _parse_iso(run.finished_at or "")
             if finished is None or self._now() - finished < REPORT_GIVE_UP:
-                return  # the next pass tries again
+                return False
             logger.warning("wizard run %d: report undeliverable for %s — giving up", run.id, REPORT_GIVE_UP)
         await self.repo.mark_reported(run.id, self.clock.now())
         self._hook_notes.pop(run.id, None)
@@ -995,6 +1037,7 @@ class WizardService:
                 await listener(run)
             except Exception as exc:
                 logger.warning("wizard run %d: a finish listener failed (%s: %s)", run.id, type(exc).__name__, exc)
+        return True
 
     async def _always(self, run: WizardRun) -> bool:
         predicate = self._report_always.get(run.mode)
@@ -1119,6 +1162,7 @@ async def wizard_loop(service: WizardService, *, active_interval: int = POLL_ACT
     await service.resume_on_startup()
     while True:
         busy = False
+        service.wake.clear()  # before the pass: what starts during it is looked at next
         try:
             busy = await service.poll_once()
             if not busy:
@@ -1128,5 +1172,6 @@ async def wizard_loop(service: WizardService, *, active_interval: int = POLL_ACT
             raise
         except Exception as exc:
             logger.warning("Setup wizard pass failed (%s: %s)", type(exc).__name__, exc)
-        await asyncio.sleep(active_interval if busy else idle_interval)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(service.wake.wait(), active_interval if busy else idle_interval)
 

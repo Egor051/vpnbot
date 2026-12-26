@@ -98,7 +98,8 @@ class PackagesNotice:
 
 @dataclass(frozen=True, slots=True)
 class RelayRunReport:
-    """A relay's upgrade for the bot layer: ``progress`` (the run.json so far), ``done``
+    """A relay's upgrade for the bot layer: ``progress`` (the run.json so far — {}: nothing is
+    known of it yet; *stopped*: no report follows, whoever started it says why), ``done``
     (finished, *run* is its verdict), ``refused`` (did not start: *reason*, *error*),
     ``lost`` (never confirmed / never ended: *outcome*), ``corrected`` (*message_id* is a
     ``done`` report that was wrong: *run* is the verdict that came after it), ``traffic`` (the

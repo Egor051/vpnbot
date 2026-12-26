@@ -49,6 +49,7 @@ from i18n import t
 from repositories.warp_split_sources import WarpSplitSourceRepository
 from services.service_text import error_said, say, say_code, say_short
 from utils.formatting import h
+from utils.stages import OnStage, nobody
 from warp.feed_state import PendingCandidate, SplitRun, SplitSource
 from warp.split_analysis import (
     HOLD_EMPTY_SOURCE,
@@ -420,16 +421,18 @@ class WarpSplitFeedService:
         slugs: Sequence[str] | None = None,
         apply: bool = True,
         actor_user_id: int | None = None,
+        on_stage: OnStage = nobody,
     ) -> RefreshResult:
         """Fetch the enabled sources, then merge and (optionally) apply.
 
         Every source is fetched independently and a failure is recorded on its
         row rather than raised: one dead feed must not stop the others from
         updating, and the merge that follows uses each source's last good
-        contribution regardless.
+        contribution regardless. *on_stage*: ``fetch`` (the sources counted), ``merge``.
         """
         await self.ensure_manual_adopted()
-        refreshed = await self._refresh_sources(slugs)
+        refreshed = await self._refresh_sources(slugs, on_stage)
+        on_stage("merge")
         # Escaped: the sinks send with parse_mode=HTML, and an error quoting a URL
         # with `&` or a `<` would make Telegram refuse the whole message.
         alerts = [
@@ -468,7 +471,7 @@ class WarpSplitFeedService:
             sources=tuple(refreshed), plan=plan, outcome=outcome, alerts=tuple(alerts)
         )
 
-    async def _refresh_sources(self, slugs: Sequence[str] | None) -> tuple[SourceRefresh, ...]:
+    async def _refresh_sources(self, slugs: Sequence[str] | None, on_stage: OnStage = nobody) -> tuple[SourceRefresh, ...]:
         """Fetch every enabled source (or just *slugs*), one at a time."""
         sources = await self._repo.list_sources()
         wanted = [
@@ -476,7 +479,11 @@ class WarpSplitFeedService:
             for source in sources
             if source.enabled and (slugs is None or source.slug in slugs)
         ]
-        return tuple([await self._refresh_one(source) for source in wanted])
+        done: list[SourceRefresh] = []
+        for source in wanted:
+            on_stage("fetch", len(done), len(wanted))
+            done.append(await self._refresh_one(source))
+        return tuple(done)
 
     async def _refresh_one(self, source: SplitSource) -> SourceRefresh:
         await self._repo.record_attempt(source.slug)

@@ -21,6 +21,7 @@ from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error
 from bot.messages import safe_callback_answer
 from bot.private_chat import ensure_private_chat
+from bot.progress import working
 from bot.totp_gate import require_totp
 from i18n import t
 from services.notices import with_ok
@@ -52,7 +53,8 @@ async def ufw_deadman_confirm(callback: CallbackQuery, services: Services, state
         if not await require_totp(callback, state, services, action="ufw_confirm", resume=card.resume):
             return
         await card.drop_prompt()
-        line = await services.ufw_deadman.confirm(callback.from_user.id, armed_at)
+        async with working(callback.message, t("ufw_confirm_title"), t("ufw_confirm_step"), beside=True):
+            line = await services.ufw_deadman.confirm(callback.from_user.id, armed_at)
         logger.info("UFW policy change of %d confirmed by superadmin %d: %s", armed_at, callback.from_user.id, line)
         await safe_callback_answer(callback, t("ufw_confirmed_alert"), show_alert=True)
         await card.edit(None, t("ufw_confirmed", line=h(line)), reply_markup=with_ok())

@@ -86,6 +86,7 @@ from bot.pagination import MAX_PAGE, page_offset
 from bot.protocol_texts import bundle_awg_notice
 from bot.person_routing import key_rules_offered, person_routing
 from bot.private_chat import ensure_private_callback, ensure_private_message
+from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
 from models.access import is_blocked_user
@@ -100,6 +101,7 @@ from services.key_templates_admin import SINGLE_MEMBERS, KeyTemplateService
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import Protocol
 from services.template_text import template_title
+from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -827,17 +829,19 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
                 services, callback.from_user.id, _bundle_kind(data), _bundle_template(data)
             )
             await state.clear()
-            await safe_callback_answer(callback, t("creating_bundle"))
-            bundle_result = await _create_bundle(
-                services,
-                callback.from_user.id,
-                profile,
-                note,
-                expires_at,
-                fingerprint,
-                kind=_bundle_kind(data),
-                template_id=_bundle_template(data),
-            )
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("bundle_run_title"), [("create", t("bundle_step_create"))]) as view:
+                bundle_result = await _create_bundle(
+                    services,
+                    callback.from_user.id,
+                    profile,
+                    note,
+                    expires_at,
+                    fingerprint,
+                    kind=_bundle_kind(data),
+                    template_id=_bundle_template(data),
+                    on_stage=view.stage,
+                )
             routing = await person_routing(services, bundle_result.bundle)
             await safe_edit_message_text(
                 callback.message,
@@ -863,16 +867,17 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         if member is not None:
             await _require_single_offered(services, callback.from_user.id, member)
         await state.clear()
-        await safe_callback_answer(callback, t("creating_key"))
-        if key_type == VpnKeyType.XRAY.value:
-            result = await services.xray.create_xray_key(callback.from_user.id, profile, note, expires_at=expires_at, fingerprint=fingerprint, transport=transport, xhttp_profile=xhttp_profile, relay=relay)
-        elif key_type == VpnKeyType.AWG.value:
-            result = await services.awg.create_awg_key(callback.from_user.id, profile, note, expires_at=expires_at, mtu=mtu)
-        elif key_type == VpnKeyType.HYSTERIA2.value:
-            result = await services.hysteria.issue(callback.from_user.id, profile, note, expires_at=expires_at, relay=relay)
-        else:
-            await safe_edit_message_text(callback.message, t("key_unknown_type"), reply_markup=with_ok())
-            return
+        await safe_callback_answer(callback)
+        async with working(callback.message, t("key_run_title"), t("key_step_create")) as view:
+            if key_type == VpnKeyType.XRAY.value:
+                result = await services.xray.create_xray_key(callback.from_user.id, profile, note, expires_at=expires_at, fingerprint=fingerprint, transport=transport, xhttp_profile=xhttp_profile, relay=relay)
+            elif key_type == VpnKeyType.AWG.value:
+                result = await services.awg.create_awg_key(callback.from_user.id, profile, note, expires_at=expires_at, mtu=mtu)
+            elif key_type == VpnKeyType.HYSTERIA2.value:
+                result = await services.hysteria.issue(callback.from_user.id, profile, note, expires_at=expires_at, relay=relay)
+            else:
+                await view.result(t("key_unknown_type"), with_ok())
+                return
         owner_ctx = admin_owner_context(result.key, callback.from_user.id)
         await safe_edit_message_text(
             callback.message,
@@ -920,7 +925,7 @@ async def open_key(callback: CallbackQuery, services: Services, rate_limiter: Ra
             key_screen_text(
                 key,
                 viewer_user_id=callback.from_user.id,
-                stats=await _key_stats(services, rate_limiter, callback.from_user.id, key),
+                stats=await _key_stats(services, rate_limiter, callback, key),
             ),
             reply_markup=key_actions_keyboard(
                 key,
@@ -934,10 +939,10 @@ async def open_key(callback: CallbackQuery, services: Services, rate_limiter: Ra
 
 
 async def _key_stats(
-    services: Services, rate_limiter: RateLimiter, actor_user_id: int, key: VpnKey
+    services: Services, rate_limiter: RateLimiter, callback: CallbackQuery, key: VpnKey
 ) -> TrafficStats | None:
-    """Traffic for one key's screen, or None when nothing could be read."""
-    views = await stats_views_for_screen(services, rate_limiter, actor_user_id, [key])
+    """Traffic for one key's screen (*callback*'s message), or None when nothing could be read."""
+    views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, [key], message=callback.message)
     return views[0].stats if views else None
 
 
@@ -1095,13 +1100,14 @@ async def confirm_key_action(callback: CallbackQuery, services: Services, rate_l
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         if action == "revoke":
             rate_limiter.check(callback.from_user.id, "key_revoke", 10)
-            await safe_callback_answer(callback, t("executing"))
-            if key.key_type == VpnKeyType.XRAY:
-                updated = await services.xray.revoke_xray_key(callback.from_user.id, key_id)
-            elif key.key_type == VpnKeyType.HYSTERIA2:
-                updated = await services.hysteria.revoke(callback.from_user.id, key_id)
-            else:
-                updated = await services.awg.revoke_awg_key(callback.from_user.id, key_id)
+            await safe_callback_answer(callback)
+            async with working(callback.message, t("key_run_title"), t("key_step_revoke")):
+                if key.key_type == VpnKeyType.XRAY:
+                    updated = await services.xray.revoke_xray_key(callback.from_user.id, key_id)
+                elif key.key_type == VpnKeyType.HYSTERIA2:
+                    updated = await services.hysteria.revoke(callback.from_user.id, key_id)
+                else:
+                    updated = await services.awg.revoke_awg_key(callback.from_user.id, key_id)
             await safe_edit_message_text(
                 callback.message,
                 t("key_revoked"),
@@ -1109,16 +1115,17 @@ async def confirm_key_action(callback: CallbackQuery, services: Services, rate_l
             )
         elif action == "delete":
             rate_limiter.check(callback.from_user.id, "key_delete", 10)
-            await safe_callback_answer(callback, t("executing"))
+            await safe_callback_answer(callback)
             owner_context = owner_context_from_callback or admin_owner_context(key, callback.from_user.id)
             if owner_context is not None and owner_context != key.owner_user_id:
                 raise AccessDenied(t("delete_context_stale"))
-            if key.key_type == VpnKeyType.XRAY:
-                await services.xray.delete_xray_key(callback.from_user.id, key_id)
-            elif key.key_type == VpnKeyType.HYSTERIA2:
-                await services.hysteria.delete_hysteria2_key(callback.from_user.id, key_id)
-            else:
-                await services.awg.delete_awg_key(callback.from_user.id, key_id)
+            async with working(callback.message, t("key_run_title"), t("key_step_delete")):
+                if key.key_type == VpnKeyType.XRAY:
+                    await services.xray.delete_xray_key(callback.from_user.id, key_id)
+                elif key.key_type == VpnKeyType.HYSTERIA2:
+                    await services.hysteria.delete_hysteria2_key(callback.from_user.id, key_id)
+                else:
+                    await services.awg.delete_awg_key(callback.from_user.id, key_id)
             if owner_context is not None:
                 items, current_page, total_pages, has_next = await load_list_page(
                     services,
@@ -1219,7 +1226,7 @@ async def edit_note_confirm(callback: CallbackQuery, state: FSMContext, services
     try:
         # Checked before clearing state so a throttled tap keeps the pending note.
         rate_limiter.check(callback.from_user.id, "note_edit", 5)
-        await safe_callback_answer(callback, t("saving"))
+        await safe_callback_answer(callback)
         data = await state.get_data()
         await state.clear()
         note = data.get("note")
@@ -1296,14 +1303,14 @@ async def edit_fp_select(
         bundle_id = data.get("bundle_id")
         if bundle_id is not None:
             require_subscription_ui(services)
-            await safe_callback_answer(callback, t("saving"))
+            await safe_callback_answer(callback)
             bundle, changed = await services.key_bundles.change_fingerprint(
                 callback.from_user.id, int(bundle_id), fp
             )
             keys = await services.key_bundle_views.list_keys_for_actor(
                 callback.from_user.id, bundle.id
             )
-            views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, keys)
+            views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, keys, message=callback.message)
             await safe_edit_message_text(
                 callback.message,
                 f"{t('bundle_fp_updated', count=changed)}\n\n"
@@ -1317,7 +1324,7 @@ async def edit_fp_select(
             )
             return
         key_id = int(data["key_id"])
-        await safe_callback_answer(callback, t("saving"))
+        await safe_callback_answer(callback)
         await services.xray.change_fingerprint(callback.from_user.id, key_id, fp)
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         await safe_edit_message_text(
@@ -1325,7 +1332,7 @@ async def edit_fp_select(
             key_screen_text(
                 key,
                 viewer_user_id=callback.from_user.id,
-                stats=await _key_stats(services, rate_limiter, callback.from_user.id, key),
+                stats=await _key_stats(services, rate_limiter, callback, key),
             ),
             reply_markup=key_actions_keyboard(key, owner_user_id=admin_owner_context(key, callback.from_user.id)),
         )
@@ -1528,6 +1535,7 @@ async def _create_bundle(
     *,
     kind: KeyBundleKind = KeyBundleKind.EXTENDED,
     template_id: int | None = None,
+    on_stage: OnStage = nobody,
 ) -> KeyBundleCreateResult:
     """Create an all-in-one bundle, turning a backend fault into a retry message.
 
@@ -1543,7 +1551,7 @@ async def _create_bundle(
     try:
         if template_id is None:  # the seeded template of the kind
             return await services.key_bundles.create_bundle(
-                actor_user_id, owner, note, expires_at=expires_at, fingerprint=fingerprint, kind=kind
+                actor_user_id, owner, note, expires_at=expires_at, fingerprint=fingerprint, kind=kind, on_stage=on_stage
             )
         return await services.key_bundles.create_bundle(
             actor_user_id,
@@ -1553,6 +1561,7 @@ async def _create_bundle(
             fingerprint=fingerprint,
             kind=kind,
             template_id=template_id,
+            on_stage=on_stage,
         )
     except InvalidOperation as exc:
         if getattr(exc, "key", None):

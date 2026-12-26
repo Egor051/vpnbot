@@ -134,7 +134,7 @@ def upload_text(status: SiteStatus | None) -> str:
         files=limits.get("files", 1000),
         total_mb=int(limits.get("bytes") or (64 << 20)) // (1 << 20),
         depth=limits.get("depth", 12),
-        ext=code(ext or "html css js …"),
+        ext=code(ext or "html css js"),
     )
 
 
