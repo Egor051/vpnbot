@@ -198,9 +198,9 @@ class Lab:
         where = {"id": who if chat == "private" else -5, "type": chat}
         return self.update("message", {"message_id": 7, "from": {"id": who}, "chat": where, "date": int(self.clock.wall - age), "text": text})
 
-    def press(self, data: str, who: int = BOSS) -> None:
+    def press(self, data: str, who: int = BOSS, message: int = 50) -> None:
         self.get(self.update("callback_query", {"id": "q", "from": {"id": who}, "data": data,
-                                                "message": {"message_id": 50, "chat": {"id": who, "type": "private"}}}))
+                                                "message": {"message_id": message, "chat": {"id": who, "type": "private"}}}))
 
     def get(self, *updates: Any) -> float:
         self.api.updates.append(list(updates))
@@ -316,10 +316,75 @@ def test_a_button_older_than_five_minutes_does_nothing(lab: Lab) -> None:
     old = lab.button("rs:yes")
     lab.clock.go(301)
     lab.press(old)
-    lab.press("rs:yes:99999999999")
-    assert lab.host.done == [] and lab.api.alerts() == [lab.mod.TEXTS["ru"]["expired"]] * 2
+    assert lab.host.done == [] and lab.api.alerts() == [lab.mod.TEXTS["ru"]["expired"]]
     lab.get(lab.message("/restart", age=400))
-    assert lab.api.alerts() == [lab.mod.TEXTS["ru"]["expired"]] * 2, "an old message is not even answered"
+    assert lab.api.alerts() == [lab.mod.TEXTS["ru"]["expired"]], "an old message is not even answered"
+
+
+def _forged(lab: Lab, data: str, who: int = BOSS, message: int = 50) -> None:
+    """The press does nothing: no restart, no rollback, the message stays, the pop-up says so."""
+    before, shown = len(lab.api.alerts()), len(lab.api.shown())
+    lab.press(data, who, message)
+    lang = "en" if who == SECOND else "ru"
+    assert lab.host.done == [] and len(lab.api.shown()) == shown
+    assert lab.api.alerts()[before:] == [lab.mod.TEXTS[lang]["foreign"]]
+
+
+@pytest.mark.parametrize("step", ["rs:yes", "rb:", "rb:yes"])
+def test_a_button_works_only_for_its_admin_in_its_message(lab: Lab, step: str) -> None:
+    lab.press(step[:2])
+    if step == "rb:yes":
+        lab.press(lab.button("rb:"))
+    real = lab.button(step)
+    assert len(real.encode()) <= 64
+    _forged(lab, real, message=51)                      # the same button in another message
+    _forged(lab, real, who=SECOND)                      # …of another superadmin
+    verb, at, mark = real.rsplit(":", 2)
+    _forged(lab, f"{verb}:{int(at) + 200}:{mark}")      # …made younger
+    _forged(lab, f"{verb}:{at}:{mark[:-1]}")
+    _forged(lab, f"{verb}:{at}:ё{mark[1:]}")
+    _forged(lab, f"{verb}:{at}")                        # what a relay with the token could write
+    _forged(lab, "rs:yes")
+    _forged(lab, f"rs:yes:{at}:{mark}" if step != "rs:yes" else f"rb:yes0123456789ab:{at}:{mark}")
+    lab.press(real)
+    assert lab.api.alerts()[-1] == lab.mod.TEXTS["ru"]["foreign"], "the real one asks nothing more"
+    assert lab.host.done == {"rs:yes": ["restart"], "rb:": [], "rb:yes": [f"rollback {BACKUP}"]}[step]
+
+
+def test_a_forged_button_does_not_end_the_dialog_of_a_rollback(lab: Lab) -> None:
+    lab.admins(({"id": BOSS, "lang": "ru", "totp": SECRET},))
+    lab.bot.stamps = ()
+    lab.get()
+    lab.press("rb")
+    lab.press(lab.button("rb:"))
+    lab.press(lab.button("rb:yes"))
+    _forged(lab, f"rs:yes:{int(lab.clock.wall)}:{'A' * 22}")
+    assert BOSS in lab.bot.codes
+
+
+def test_the_key_of_the_buttons_is_kept_nowhere(lab: Lab) -> None:
+    lab.press("rs")
+    button = lab.button("rs:yes")
+    lab.bot = lab.new_process()   # a restart, or a rescue bot on another server
+    _forged(lab, button)
+
+
+def test_a_message_that_had_to_be_sent_anew_has_buttons_that_work(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = lab.api.call
+
+    def call(method: str, **params: Any) -> Any:
+        if method == "editMessageText":
+            raise lab.mod.ApiError(400, "Bad Request: message to edit not found")
+        return real(method, **params)
+
+    monkeypatch.setattr(lab.api, "call", call)
+    lab.press("rs")
+    sent = [p for m, p in lab.api.calls if m == "sendMessage"][-1]
+    assert [b["callback_data"] for row in sent["reply_markup"]["inline_keyboard"] for b in row] == ["menu"]
+    signed = [p for m, p in lab.api.calls if m == "editMessageReplyMarkup"][-1]
+    button = signed["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    lab.press(button, message=signed["message_id"])
+    assert lab.host.done == ["restart"]
 
 
 @pytest.mark.parametrize("busy", ["deploy", "wizard", "reboot"])
@@ -699,6 +764,63 @@ def test_a_deploy_is_known_by_its_lock(mod: ModuleType, held: bool) -> None:
     mod.hp("/proc/locks").write_text(f"1: FLOCK  ADVISORY  WRITE 712 {place} 0 EOF\n2: POSIX  ADVISORY  READ 9 00:19:5 0 EOF\n", encoding="ascii")
     _show(mod, ActiveState="inactive")
     assert mod.Host().busy() == ("deploy" if held else "")
+
+
+def test_a_restart_holds_the_locks_of_a_deploy_and_of_the_wizard(mod: ModuleType, tmp_path: Path) -> None:
+    """While the bot restarts neither can begin; the locks are free again afterwards."""
+    _stub(mod, "systemctl", f"""case "$1" in
+  restart) for lock in {mod.hp(mod.DEPLOY_LOCK)} {mod.hp(mod.WIZARD_LOCK)}; do flock -n "$lock" true && echo free || echo held; done >> {tmp_path}/seen; echo restart >> {tmp_path}/seen;;
+  is-system-running) echo running;; list-units) ;; *) echo ActiveState=inactive;; esac""")
+    assert mod.Host().restart() is True
+    assert (tmp_path / "seen").read_text().split() == ["held", "held", "restart"]
+    with mod.maintenance() as free:
+        assert free
+
+
+@pytest.mark.parametrize("what", ["deploy", "wizard", "unit"])
+def test_what_began_after_the_press_is_not_disturbed(lab: Lab, mod: ModuleType, tmp_path: Path, what: str) -> None:
+    """The bot is stopped by a deploy on purpose: a restart that was confirmed a moment earlier leaves it so."""
+    begun = "active" if what == "unit" else "inactive"
+    _stub(mod, "systemctl", f'case "$1" in restart|reset-failed) echo "$1" >> {tmp_path}/seen;; list-units) ;; is-system-running) echo running;; *) echo ActiveState={begun};; esac')
+    lab.press("rs")
+    confirm = lab.button("rs:yes")
+    real, lab.host.restart = mod.Host(), lambda: real.restart()   # type: ignore[method-assign]
+    if what == "unit":
+        lab.press(confirm)
+    else:
+        with open(mod.hp(mod.DEPLOY_LOCK if what == "deploy" else mod.WIZARD_LOCK), "w", encoding="ascii") as lock:
+            mod.fcntl.flock(lock, mod.fcntl.LOCK_EX)
+            lab.press(confirm)
+    assert not (tmp_path / "seen").exists()
+    assert "Перезапустить бота" not in lab.api.last()[0] and lab.api.last()[0] == mod.tr("ru", "busy", busy=mod.tr("ru", "busy_deploy"))
+
+
+def test_a_lock_that_cannot_be_made_does_not_leave_the_bot_down(mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*_: Any, **__: Any) -> int:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(mod.os, "open", full)
+    with mod.maintenance() as free:
+        assert free
+
+
+def test_a_writing_verb_leaves_the_sandbox_of_the_bot_without_root(mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """deploy/vpn-bot.nonroot.example.service: ProtectSystem=strict holds for a helper of sudo too."""
+    ns = {"/proc/self/ns/mnt": "mnt:[4026532999]", "/proc/1/ns/mnt": "mnt:[4026531841]"}
+    monkeypatch.setattr(mod, "SELFTEST", False)
+    monkeypatch.setattr(mod.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(mod.os, "readlink", lambda path: ns[path])
+    monkeypatch.delenv(mod.HOSTNS_ENV, raising=False)
+    for argv in (["configure"], ["access"], ["on"], ["off"], ["claim", "5", "59000001"], ["wrong", "5"], ["forget", "5"]):
+        again = mod.host_mount_namespace_argv(argv)
+        assert again is not None and again[:3] == ["nsenter", "--mount=/proc/1/ns/mnt", "--"] and again[-len(argv):] == argv
+    for argv in (["run"], ["status"], ["test", "5"], []):
+        assert mod.host_mount_namespace_argv(argv) is None, "reads, or the unit with a sandbox of its own"
+    monkeypatch.setenv(mod.HOSTNS_ENV, "1")
+    assert mod.host_mount_namespace_argv(["on"]) is None, "never twice"
+    monkeypatch.delenv(mod.HOSTNS_ENV)
+    ns["/proc/self/ns/mnt"] = ns["/proc/1/ns/mnt"]
+    assert mod.host_mount_namespace_argv(["on"]) is None, "already there: root's unit"
 
 
 def test_a_run_of_the_wizard_and_a_boot_are_busy(mod: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
