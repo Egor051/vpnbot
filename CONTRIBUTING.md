@@ -225,6 +225,22 @@ is for the log. A phrase of theirs never goes into a message as it is:
 render the screens with typical answers, `tests/test_no_raw_answers.py` refuses a raw `message`, `error` or `why` in a
 message and a Russian literal in the code.
 
+### No Console
+
+The owner runs the bot, main and the relays from Telegram. A text of the catalogues does not ask to do anything on
+a server: no command to run, no .env to edit, no bot to restart, no journal to read. `tests/test_no_console.py`
+reads all four catalogues, in both languages, and fails on such a text.
+
+1. **Name the button**: «Нажмите «🩹 Доделать»», and put that button under the message.
+2. **No button, but the bot can do it** — make the step a wizard mode or a helper's command, then see 1.
+3. **It cannot be a button** (no agent on the relay, a secret, the check that you can still log in): a line
+   `key | reason` in the section `[постоянные]` of `i18n/console_allowed.txt`.
+4. **The button comes in a later pull request**: the section `[долг]`, `key | PR-N: what replaces the text`.
+
+What the bot itself does is not a request: «Бот проверит sshd -t» and «apt-get upgrade failed» pass. If the test cannot
+tell a step's name from a command, that is a permanent exception with the reason. A line whose key is gone or whose text
+no longer asks for anything fails the test too: delete it.
+
 ## Commit Message Format
 
 Use [Conventional Commits](https://www.conventionalcommits.org/):

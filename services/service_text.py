@@ -110,12 +110,15 @@ _LIST_ARGS = {"cats": "category", "categories": "category"}
 # others are names, numbers and what the admin typed: never taken for a phrase.
 _SAID_PARAMS = frozenset({"error", "detail", "reason", "rollback", "summary", "why", "message", "output"})
 
+# Packages dpkg left half-done, as dpkg itself and vpn-pkg-update say it: «🩹 Доделать» finishes them.
+_UNFINISHED = r"dpkg was interrupted|dpkg reports packages not installed or configured"
+
 # Errors of other programs met often enough to name the cause and the first thing to do:
 # what the text has → say_hint_<name>. The first match wins.
 _HINTS: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(pattern, re.IGNORECASE), name) for pattern, name in (
     (r"no space left on device|disk quota exceeded|enough free space", "disk_full"),
     (r"could not get lock|dpkg frontend lock|is another process using it", "apt_lock"),
-    (r"dpkg was interrupted", "dpkg_interrupted"),
+    (_UNFINISHED, "dpkg_interrupted"),
     (r"unmet dependencies|held broken packages", "apt_conflict"),
     (r"could not resolve|temporary failure (?:in name resolution|resolving)|name or service not known"
      r"|no address associated with hostname", "no_dns"),
@@ -362,6 +365,12 @@ def _hint(text: str) -> str:
         if pattern.search(text[:_MAX_PHRASE_CHARS]):
             return t(f"say_hint_{name}")
     return ""
+
+
+def packages_unfinished(*answers: object) -> bool:
+    """Whether one of *answers* — what a helper said — is about packages dpkg left half-done: the
+    text says «🩹 Доделать», so the message has to have that button (pkg:fix:…)."""
+    return any(re.search(_UNFINISHED, str(answer), re.IGNORECASE) for answer in answers if answer)
 
 
 class _Sources(list[str]):

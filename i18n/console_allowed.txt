@@ -1,0 +1,148 @@
+# Тексты бота, которые просят что-то сделать на сервере в консоли. Обычно такого не должно быть: есть кнопка или
+# бот делает это сам. По этому списку tests/test_no_console.py отличает известное исключение от новой просьбы.
+# Одна строка: ключ | причина. Лишняя строка (ключа нет или текст уже исправлен) тоже валит тест.
+# Правило для авторов: CONTRIBUTING.md, раздел «No Console».
+
+[постоянные]
+# Установка relay из консоли: запасной путь, когда бот не может войти на сервер сам.
+relay_pairing_new | команда установки relay для консоли
+relay_pairing_attach | команда установки агента на уже работающий relay
+relay_attach_other_server | про ту же команду установки: её выполнили не на том сервере
+relay_host_key_rejected | про ту же команду установки: её запускают заново с новым кодом
+
+# Сброс TOTP — только в консоли (решение владельца).
+totp_key_missing | ключ TOTP создаётся там же, где сбрасывается: в консоли
+totp_key_unusable | ключ TOTP чинится там же, где сбрасывается: в консоли
+
+# Сообщение в чате, которое Telegram не дал удалить боту. К серверу не относится.
+notice_delete_by_hand | удалить сообщение в чате
+fb_token_delete_by_hand | удалить сообщение с токеном в чате
+cert_token_delete_by_hand | удалить сообщение с токеном в чате
+bkp_restore_key_delete_by_hand | удалить сообщение с ключом в чате
+
+# Модель прав helper-nonroot: на проде не используется, бот там без root и без хелпера на это действие.
+warp_config_saved_observer_manual | только helper-nonroot: туннель поднимает администратор
+relay_key_create_failed | только helper-nonroot: ключ создаёт deploy.sh, сам бот не может
+svc_uninstall_must_run_as_root_sudo_n | только helper-nonroot: нет правила sudo для хелпера
+
+# Общий секрет MTProto: секретов в «Параметрах» нет, бот их не меняет.
+mtproto_secret_class_invalid | секрет в .env, бот секреты не правит
+static_mtproto_block_warning | секрет в .env, бот секреты не правит
+modules_panel_title | про общий секрет MTProto: бот секреты не правит
+module_disable_confirm1 | про общий секрет MTProto: бот секреты не правит
+
+# Проверка входа по SSH: бот не может войти вместо владельца и его ключом.
+ufw_deadman_pending | владелец проверяет, что его вход по SSH работает
+ssh_port_started | владелец проверяет, что его вход по SSH работает на новом порту
+
+# У бота нет туда доступа.
+relay_deleted_record_only | у relay нет агента, войти на него бот не может
+svc_relay_has_no_agent_if_relay | у relay нет агента, войти на него бот не может
+svc_relay_has_no_agent_if_forwards | у relay нет агента, войти на него бот не может
+svc_direct_links_point_bot_does_not | DNS-зона не у бота: запись меняют у её провайдера
+
+# Агент или код relay старше самой кнопки, и обновить его мешает ровно то, о чём текст.
+relay_sshd_override_agent_old | старый агент не умеет убирать файл, а обновление останавливается на нём же
+relay_sshd_override_manual | старый агент не умеет убирать файл, а обновление останавливается на нём же
+svc_checkout_cannot_deploy_release_no_deploy | код relay старше обновления из бота, нужен один запуск вручную
+
+# Установщика в боте нет.
+warp_err_awg_quick_missing | AmneziaWG бот не ставит
+svc_bot_cannot_install_configuration_restored_fa | протокол, который бот не ставит (AWG, MTProto)
+
+# Не просьба: название раздела или шага. Шаблон его от команды не отличает.
+module_uninstall_section_packages | заголовок раздела плана: что сделает бот
+relay_sshd_override_step | название шага, который выполняет агент
+svc_apt_get_update | название шага, который выполняет хелпер
+svc_dpkg_configure_a | название шага, который выполняет хелпер
+
+[долг]
+# PR-2: самовосстановление Xray, SOCKS5 и AWG.
+backend_degraded_blocked | PR-2: бот проверяет службу сам и пишет, когда следующая попытка
+block_action_warning | PR-2: неснятый доступ бот снимает повторно сам
+unblock_manual_check | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
+unblock_vpn_check_warning | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
+user_blocked_with_errors | PR-2: «🔁 Проверить сейчас» вместо ручной проверки
+module_disabled_partial | PR-2: неснятый доступ бот снимает повторно сам
+svc_startup_reconciliation_failed | PR-2: сверку повторяет бот
+svc_startup_drift_reconciliation_failed | PR-2: сверку повторяет бот
+svc_post_apply_mark_active_failed_compensation | PR-2: сверку повторяет бот
+svc_startup_pending_apply_mark_active_failed | PR-2: сверку повторяет бот
+svc_startup_pending_apply_rollback_succeeded_but | PR-2: сверку повторяет бот
+svc_ambiguous_orphan_client_xray_config | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
+svc_ambiguous_orphan_awg_config_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
+svc_ambiguous_orphan_awg_runtime_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
+svc_bot_managed_orphan_awg_config_peer | PR-2: «🗑 Убрать из конфига» и «🔁 Проверить снова»
+svc_auto_revoke_expiry_revoke_skipped_because | PR-2: пропущенный отзыв бот повторяет после восстановления
+
+# PR-3: «⚙️ Параметры».
+module_env_off_alert | PR-3: флаг включает кнопка
+svc_nothing_applied_either_raise_warp_split | PR-3: предел меняется в «⚙️ Параметры» → WARP
+
+# PR-4: обновление упёрлось в проверку.
+host_check_alert | PR-4: кнопки исправления вместо файла на сервере
+host_check_alert_more | PR-4: полный список в боте вместо файла на сервере
+deploy_fail_log | PR-4: лог деплоя файлом
+deploy_reason_timeout | PR-4: состояние деплоя и лог кнопкой
+deploy_reason_stalled | PR-4: состояние деплоя и лог кнопкой
+deploy_fail_step_oom_killed | PR-4: лог деплоя файлом
+svc_see_journalctl_u_vpn_relay_update | PR-4: код остановки и лог relay кнопкой
+svc_printed_nothing_looks_hung_agent_stopped | PR-4: код остановки и лог relay кнопкой
+svc_update_unit_ended_without_result_see | PR-4: код остановки и лог relay кнопкой
+
+# PR-5: «🔧 Починить» в самопроверке.
+say_hint_disk_full | PR-5: «🔧 Починить» → место на диске
+say_hint_refused | PR-5: «🔧 Починить» → упавшие службы
+say_hint_permission | PR-5: «🔧 Починить» → права файлов
+say_hint_unit_failed | PR-5: «Показать причину» под упавшей службой
+module_uninstall_failed_rollback_incomplete | PR-5: самопроверка с «🔧 Починить» вместо ручной проверки
+warp_alert_down_observer | PR-5: «🔧 Починить» → WARP
+warp_alert_degraded | PR-5: «🔧 Починить» → WARP
+warp_alert_routes_missing | PR-5: «🔧 Починить» → WARP
+svc_amneziawg_kernel_module_not_loaded_awg0 | PR-5: «🔧 Починить» → модуль amneziawg
+svc_amneziawg_not_installed_dkms_after_reboot | PR-5: «🔧 Починить» → модуль amneziawg
+svc_amneziawg_not_installed_dkms_awg0_warp | PR-5: «🔧 Починить» → модуль amneziawg
+svc_legacy_relay_env | PR-5: «🔧 Починить» убирает устаревшие строки .env
+svc_hy2_auth_healthz_does_not_answer | PR-5: «🔧 Починить» → упавшие службы
+svc_acme_sh_also_copies_domain_certificate | PR-5: «🔧 Починить» → «🔐 Сертификат»
+svc_restart_vpn_bot_subscription_read | PR-5: службу перезапускает «🔧 Починить»
+svc_restart_vpn_bot_subscription_read_env | PR-5: службу перезапускает «🔧 Починить»
+
+# PR-6: бот-спасатель.
+ssh_port_confirm_failed | PR-6: «📄 Лог» бота
+ufw_confirm_failed | PR-6: «📄 Лог» бота
+module_firewall_failed | PR-6: «📄 Лог» бота
+module_uninstall_purge_failed | PR-6: «📄 Лог» бота
+err_protocol_rights_off | PR-6: «🔄 Перезапустить»
+err_protocol_cleanup_off | PR-6: «🔄 Перезапустить»
+svc_restart_bot_read | PR-6: «🔄 Перезапустить»
+svc_restart_bot_read_env | PR-6: «🔄 Перезапустить»
+svc_restart_bot_read_new_env | PR-6: «🔄 Перезапустить»
+
+# PR-9: диагностика доступа к relay.
+say_hint_no_dns | PR-9: бот сам проверяет, откуда адрес доступен
+say_hint_timeout | PR-9: бот сам проверяет, откуда адрес доступен
+say_hint_no_route | PR-9: бот сам проверяет, откуда адрес доступен
+relay_check_failed_pairing | PR-9: бот сам проверяет, кто до кого достучался
+
+# PR-10: вход на новый relay и остатки «исправьте вручную».
+relay_ssh_no_client | PR-10: предпроверка перед входом на relay
+say_hint_apt_conflict | PR-10: «🩹 Доделать» разбирает и конфликт пакетов
+svc_upgrade_unit_ended_without_verdict_journalct | PR-10: причина и лог в боте
+svc_security_updates_not_back | PR-10: повтор кнопкой
+svc_netplan_static | PR-10: кнопка правит netplan
+svc_netplan_holds_as_static_address_next | PR-10: кнопка правит netplan
+svc_not_host_has_not_brought_new | PR-10: кнопка правит netplan или ответ, что нужна панель хостера
+svc_config_json_kept_but_env_has | PR-10: недостающие ключи .env
+svc_privatekey_config_json_does_not_belong | PR-10: ключи REALITY в config.json и .env
+svc_reality_inbounds_do_not_share_one | PR-10: ключи REALITY в config.json и .env
+svc_server_name_directives_vhost_edit_hand | PR-10: несколько server_name у сайта
+svc_vhost_link_out_of_nginx | PR-10: имя сайта nginx
+svc_other_vhost_keeps_old_names | PR-10: имя сайта nginx
+svc_host_files_still_name_not_changed | PR-10: старые адреса в известных конфигах
+svc_ufw_rule_line_carry_not_changed | PR-10: старые адреса в известных конфигах
+
+# PR-11: остаток.
+module_uninstall_helper_timeout | PR-11: ход и лог удаления протокола в боте
+module_uninstall_report_rollback | PR-11: откат удаления протокола кнопкой
+svc_xray_old_private_key_not_journaled | PR-11: возврат config.json из копии кнопкой

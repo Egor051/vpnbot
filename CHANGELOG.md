@@ -45,6 +45,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A text of the bot no longer sends to the console where a button does it.** Packages left half-done by an
+  interrupted run are answered with «🩹 Доделать», on main and on a relay, and the button is under the message:
+  a relay's blocked plan, a refused upgrade, any wizard run they stopped. «Подробности — в логе» names «📄 Лог»;
+  an agent too old for the update log or for the TLS name says «⬆️ Обновить агент»; a relay without traffic after
+  its upgrade has «🛰 Страница relay» in its report. The texts that still ask for the console are listed with the
+  reason in `i18n/console_allowed.txt`, and `tests/test_no_console.py` refuses a new one.
 - **A long step no longer looks hung**: the wizard's message changed only when the helper said something.
 - **A 429 or a lost network does not send the progress again as a new message**, and a late frame does not cover
   the report. A report Telegram did not take is kept and sent when it answers.
