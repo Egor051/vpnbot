@@ -463,6 +463,15 @@ def without_clients(config: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
+def structure_of(path: str) -> str:
+    """What tells one Xray configuration from another WITHOUT the parts the bot writes: clients
+    come and go between the plan and the change, anything else must be what the plan showed."""
+    config = read_config(path)
+    for node, key in list(bot_state(config).values()):
+        node.pop(key, None)
+    return "xray:" + hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
 @contextlib.contextmanager
 def xray_locked(config: Path) -> Iterator[None]:
     """Every lock a writer of config.json takes: the bot's (next to the file, or in its staging
@@ -527,7 +536,10 @@ def env_value(key: str, default: str) -> str:
 def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
     if path != XRAY_CONF:
         raise Refused(phrase("drift_not_ours", "{path} is not a file this can fix", path=path))
+    if hp(path).is_symlink():
+        raise Refused(phrase("drift_config_link", "{path} is a link to {link}, not a file: the new configuration would replace the link", path=path, link=os.readlink(hp(path))))
     unit = env_value("XRAY_SERVICE_NAME", "xray").removesuffix(".service") + ".service"
+    structure = structure_of(path)   # before the merge reads it: a later edit is then seen
     # No log: the merged configuration carries the keys of every client.
     rc, out = lib.run_cmd(xray_install_argv(root, path, dry_run=True), timeout=90)
     if rc != 0:
@@ -555,7 +567,7 @@ def plan_xray(ctx: Any, root: str, path: str) -> dict[str, Any]:
     lines = file_lines(path, have, want)
     lines += [phrase("drift_xray_clients", "The clients' keys stay: {n}", n=clients),
               phrase("drift_xray_restart", "Xray restarts: open connections break for a few seconds and come back by themselves")]
-    return base_plan(guard={path: "live"}, backup=[path], do=[["xray", path]], activate=[f"restart:{unit}"], units=[unit],
+    return base_plan(guard={path: structure}, backup=[path], do=[["xray", path]], activate=[f"restart:{unit}"], units=[unit],
                      ports=[f"*/{port}" for port in xray_ports(merged)], lines=lines, diff=diff)
 
 
@@ -727,6 +739,13 @@ def plan_beaten(ctx: Any, root: str, path: str) -> dict[str, Any]:
                      rows=[row_key(row) for row in mine], baseline=[row_key(row) for row in rows], lines=lines)
 
 
+def timer_back(ctx: Any, unit: str) -> list[str]:
+    """What undoes `enable --now` for *unit*: only what it changes, a timer that already ran stays."""
+    _, out = ctx.run(["systemctl", "is-enabled", unit], timeout=30)
+    enabled, runs = out.strip() == "enabled", unit_state(ctx, unit) == "active"
+    return [*([] if enabled else [f"unenable:{unit}"]), *([] if runs else [f"stop:{unit}"])]
+
+
 def plan_mismatch(ctx: Any, root: str, path: str) -> dict[str, Any]:
     rows = host_check(ctx, root)
     mine = [row for row in rows if row["verdict"] == "MISMATCH" and row["path"] == path
@@ -747,7 +766,7 @@ def plan_mismatch(ctx: Any, root: str, path: str) -> dict[str, Any]:
                 activate.append(f"stop:{unit}")
             elif unit.endswith(".timer"):
                 activate.append(f"enable:{unit}")
-                undo.append(f"disable:{unit}")
+                undo += timer_back(ctx, unit)
     activate = list(dict.fromkeys(activate))
     lines = [phrase("drift_file", "File: {path}", path=path),
              phrase("drift_mismatch", "The file is right, but the running system does not follow it:"),
@@ -764,6 +783,12 @@ def changed_files(ctx: Any) -> list[tuple[str, str]]:
     if rc != 0:
         raise lib.WizardError(phrase("drift_git_status", "git status failed: {out}", out=out.strip()[-200:]))
     return [(item[:2], item[3:]) for item in out.split("\0") if len(item) > 3]
+
+
+def partly_staged(files: list[tuple[str, str]]) -> bool:
+    """Something in the index is neither HEAD nor what the file says now (an unmerged file is no
+    such case: the file has both sides)."""
+    return any(status[0] in "MADT" and status[1] in "MDT" and status != "DD" for status, _ in files)
 
 
 def dirty_state(ctx: Any) -> list[list[str]]:
@@ -791,12 +816,13 @@ def plan_dirty(ctx: Any, root: str, path: str) -> dict[str, Any]:
     lines.append(phrase("drift_dirty_save", "The changes are saved to {attic} first, then the files become the installed version again. .env, the database and the logs are not touched", attic=ATTIC))
     # Through a file: the size of a change is not known beforehand.
     shown = lib.artifact_path(ctx.run_id, "dirty.diff")
-    git(ctx, "diff", "--no-color", f"--output={shown}", "HEAD")
     diff = ""
-    with contextlib.suppress(OSError):
-        with shown.open("rb") as fh:
-            diff = fh.read(MAX_DIFF_BYTES).decode("utf-8", errors="replace")
-        shown.unlink()
+    for which in ([], ["--cached"]) if partly_staged(files) else ([],):
+        git(ctx, "diff", "--no-color", f"--output={shown}", *which, "HEAD")
+        with contextlib.suppress(OSError):
+            with shown.open("rb") as fh:
+                diff += fh.read(MAX_DIFF_BYTES).decode("utf-8", errors="replace")
+            shown.unlink()
     return base_plan(guard={}, do=[["dirty"]], files=dirty_state(ctx), lines=lines, diff=diff)
 
 
@@ -865,7 +891,7 @@ def load_plan(ctx: Any) -> dict[str, Any]:
 def moved_on(ctx: Any, plan: dict[str, Any]) -> bool:
     """The host is not what the plan showed any more."""
     try:
-        if any(have != "live" and state_of(path) != have for path, have in plan["guard"].items()):
+        if any((structure_of(path) if have.startswith("xray:") else state_of(path)) != have for path, have in plan["guard"].items()):
             return True
     except Refused:   # it grew beyond any settings file
         return True
@@ -889,12 +915,18 @@ def wanted_bytes(ctx: Any, root: str, change: list[str]) -> bytes:
 
 
 def save_dirty(ctx: Any, journal: dict[str, Any], files: list[list[str]]) -> None:
-    """The changes into /root/attic (a binary patch, the untracked files), then the tree clean."""
-    patch = attic_name("vpn-service-changes.patch")
-    rc, out = git(ctx, "diff", "--binary", "--no-color", f"--output={hp(patch)}", "HEAD")
-    if rc != 0 or not hp(patch).is_file():
-        raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=out.strip()[-200:]))
-    os.chmod(hp(patch), 0o600)
+    """The changes into /root/attic (a binary patch, one more of what only the index has, the
+    untracked files), then the tree clean."""
+    def save(name: str, *which: str) -> str:
+        patch = attic_name(name)
+        rc, out = git(ctx, "diff", "--binary", "--no-color", f"--output={hp(patch)}", *which, "HEAD")
+        if rc != 0 or not hp(patch).is_file():
+            raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=out.strip()[-200:]))
+        os.chmod(hp(patch), 0o600)
+        return patch
+
+    patch = save("vpn-service-changes.patch")
+    staged = save("vpn-service-staged.patch", "--cached") if partly_staged([(status, name) for status, name, _ in files]) else ""
     untracked = [name for status, name, _ in files if status == "??"]
     extra = ""
     if untracked:
@@ -906,18 +938,19 @@ def save_dirty(ctx: Any, journal: dict[str, Any], files: list[list[str]]) -> Non
         with tarfile.open(hp(extra)) as tar:
             if sorted(tar.getnames()) != sorted(untracked):
                 raise lib.WizardError(phrase("drift_dirty_not_saved", "the changes could not be saved, nothing was cleaned: {out}", out=extra))
-    journal["undo"].append(["dirty", patch, extra])
-    journal["saved"] = [name for name in (patch, extra) if name]
+    journal["undo"].append(["dirty", patch, extra, staged])
+    journal["saved"] = [name for name in (patch, staged, extra) if name]
     save_json(ctx, JOURNAL_ARTIFACT, journal)
-    rc, out = git(ctx, "reset", "--hard", "HEAD")
-    if rc != 0:
-        raise lib.WizardError(phrase("drift_dirty_not_clean", "the changed files could not be put back: {out}", out=out.strip()[-200:]))
     for name in untracked:   # exactly the saved ones — a file that appeared since stays
         real = hp(lib.APP_DIR) / name
         lib.fence(real)
         real.unlink(missing_ok=True)
         with contextlib.suppress(OSError):   # directories they leave empty
             os.removedirs(real.parent)
+    # Last: a file taken out of the index only is untracked AND in HEAD, this brings it back.
+    rc, out = git(ctx, "reset", "--hard", "HEAD")
+    if rc != 0:
+        raise lib.WizardError(phrase("drift_dirty_not_clean", "the changed files could not be put back: {out}", out=out.strip()[-200:]))
 
 
 def do_change(ctx: Any, root: str, journal: dict[str, Any], plan: dict[str, Any], change: list[str]) -> None:
@@ -1001,8 +1034,8 @@ def activation_argv(ctx: Any, verb: str, arg: str) -> list[list[str]]:
         return [["systemctl", "stop", arg]]
     if verb == "enable":
         return [["systemctl", "enable", "--now", arg]]
-    if verb == "disable":
-        return [["systemctl", "disable", "--now", arg]]
+    if verb == "unenable":   # a running one goes on
+        return [["systemctl", "disable", arg]]
     if verb == "sysctl":
         return [["sysctl", "-e", "-p", str(hp(arg))]]
     if verb == "set":
@@ -1050,6 +1083,8 @@ def step_apply(ctx: Any) -> int:
     steps_event(ctx, states)
     if plan["backup"]:
         journal["backup"] = str(lib.backup_paths(ctx.run_id, plan["backup"], log=ctx.log))
+        # A backup is put back file by file: a link is not among them, and the change replaces it.
+        journal["undo"] += [["relink", path, os.readlink(hp(path))] for path in plan["backup"] if hp(path).is_symlink()]
         save_json(ctx, JOURNAL_ARTIFACT, journal)
     states.update(drift_backup="ok", drift_change="run")
     steps_event(ctx, states)
@@ -1178,13 +1213,16 @@ def take_back(ctx: Any, entry: list[str]) -> None:
         if rc != 0:
             raise lib.WizardError(out.strip()[-200:])
     elif kind == "dirty":
-        if hp(entry[1]).stat().st_size:
-            rc, out = git(ctx, "apply", "--binary", str(hp(entry[1])))
-            if rc != 0:
-                raise lib.WizardError(out.strip()[-200:])
-        if entry[2]:
+        broken = ""
+        for patch, how in ((entry[1], []), (entry[3], ["--cached"])):
+            if patch and hp(patch).stat().st_size:
+                rc, out = git(ctx, "apply", *how, "--binary", str(hp(patch)))
+                broken = broken or (out.strip()[-200:] or str(rc) if rc != 0 else "")
+        if entry[2]:   # in any case: they are gone from the tree
             with tarfile.open(hp(entry[2])) as tar:
                 tar.extractall(hp(lib.APP_DIR), filter="tar")
+        if broken:
+            raise lib.WizardError(broken)
 
 
 def step_rollback(ctx: Any) -> int:

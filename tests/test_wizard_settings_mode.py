@@ -224,6 +224,16 @@ def test_an_env_larger_than_any_env_is_refused_unread(host: SettingsHost) -> Non
     assert done["outcome"] == "failed" and "larger than 1048576 bytes" in json.dumps(host.events(5))
 
 
+def load_lib(monkeypatch: pytest.MonkeyPatch) -> Any:
+    loader = importlib.machinery.SourceFileLoader("wizard_lib_edit_env", str(ROOT / "scripts" / "wizard" / "vpn-bot-wizard-lib"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    lib = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, loader.name, lib)  # dataclasses look their module up there
+    loader.exec_module(lib)
+    return lib
+
+
 @pytest.mark.parametrize(("line", "gone"), [
     pytest.param("SERVER_FLAG_EMOJI=Bob's", "SERVER_FLAG_EMOJI=Bob's\n", id="an_apostrophe_inside"),
     pytest.param("SERVER_FLAG_EMOJI=x # it's a note", "SERVER_FLAG_EMOJI=x # it's a note\n", id="an_apostrophe_in_a_comment"),
@@ -233,16 +243,36 @@ def test_an_env_larger_than_any_env_is_refused_unread(host: SettingsHost) -> Non
 ])
 def test_only_the_parameters_own_lines_change(monkeypatch: pytest.MonkeyPatch, line: str, gone: str) -> None:
     """The lines of a value are those python-dotenv reads as the value: no neighbour goes with it."""
-    loader = importlib.machinery.SourceFileLoader("wizard_lib_edit_env", str(ROOT / "scripts" / "wizard" / "vpn-bot-wizard-lib"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    lib = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, loader.name, lib)  # dataclasses look their module up there
-    loader.exec_module(lib)
+    lib = load_lib(monkeypatch)
     text = ENV.replace("# how often\n", f"# how often\n{line}\n")
     assert dotenv_values(stream=StringIO(text)).keys() >= dotenv_values(stream=StringIO(ENV)).keys()
     assert lib.edit_env(text, {"SERVER_FLAG_EMOJI": None}) == text.replace(gone, "")
     assert lib.edit_env(text, {"SERVER_FLAG_EMOJI": "z"}) == text.replace(gone, "SERVER_FLAG_EMOJI=z\n")
+
+
+def test_a_value_on_several_lines_is_kept_whole_for_the_way_back(host: SettingsHost) -> None:
+    host.env_file.write_text(ENV + 'KEY_EXPIRY_NOTIFY_DAYS="7,\n3,\n1" # days\n', encoding="utf-8")
+    assert host.go("KEY_EXPIRY_NOTIFY_DAYS:5")["outcome"] == "succeeded"
+    assert host.last("settings")["changes"] == [
+        {"key": "KEY_EXPIRY_NOTIFY_DAYS", "before": "7,\n3,\n1", "after": "5", "value": "5"}]
+    assert host.env_file.read_text(encoding="utf-8") == ENV + "KEY_EXPIRY_NOTIFY_DAYS=5\n"
+
+
+@pytest.mark.parametrize("line", [
+    pytest.param("A=1 # note", id="plain"),
+    pytest.param("export A='x # y' # note", id="single"),
+    pytest.param('A="a\\"b\\n"', id="escapes"),
+    pytest.param("A='it\\'s \\n'", id="single_escape"),
+    pytest.param('A="one\ntwo"', id="two_lines"),
+    pytest.param("A=Bob's", id="an_apostrophe_inside"),
+    pytest.param("A=", id="empty"),
+    pytest.param("A=1\r", id="crlf"),
+])
+def test_the_values_are_those_the_bot_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, line: str) -> None:
+    lib = load_lib(monkeypatch)
+    path = tmp_path / ".env"
+    path.write_bytes(f"Z=0\n{line}\nB=2\n".encode())
+    assert lib.env_file_values(path) == dict(dotenv_values(path))
 
 
 def test_a_neighbour_that_does_not_listen_rolls_back(host: SettingsHost) -> None:

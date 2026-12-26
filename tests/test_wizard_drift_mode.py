@@ -58,7 +58,11 @@ case "$*" in
   "is-active "*) f="$SD/state-$2"; [ -f "$f" ] && cat "$f" || echo inactive ;;
   "restart "*) [ -f "$SD/falls-$2" ] && { rm -f "$SD/falls-$2"; echo failed > "$SD/state-$2"; exit 0; }
                echo active > "$SD/state-$2" ;;
-  "daemon-reload"|"reload "*|"stop "*|"enable "*|"disable "*|"try-reload"*|"reset-failed "*|"show "*) : ;;
+  "is-enabled "*) cat "$SD/enabled-$2" 2>/dev/null || { echo disabled; exit 1; } ;;
+  "enable --now "*) echo enabled > "$SD/enabled-$3"; echo active > "$SD/state-$3" ;;
+  "disable "*) rm -f "$SD/enabled-$2" ;;
+  "stop "*) echo inactive > "$SD/state-$2" ;;
+  "daemon-reload"|"reload "*|"try-reload"*|"reset-failed "*|"show "*) : ;;
   *) echo "unexpected: $*"; exit 1 ;;
 esac
 '''
@@ -215,6 +219,17 @@ def test_a_unit_that_does_not_come_up_is_put_back(host: DriftHost) -> None:
     assert host.text("/../state-vpn-bot-ip2asn.service").strip() == "active"
 
 
+def test_a_linked_unit_is_a_link_again_after_a_failure(host: DriftHost) -> None:
+    host.put("/root/my.service", "[Service]\nExecStart=/mine\n")
+    host.file(UNIT).unlink()
+    host.file(UNIT).symlink_to("/root/my.service")
+    host.say("state-vpn-bot-ip2asn.service", "active")
+    host.say("falls-vpn-bot-ip2asn.service", "")
+    assert host.go("unit_drift", UNIT)["outcome"] == "rolled_back", host.events(5)
+    assert os.readlink(host.file(UNIT)) == "/root/my.service"
+    assert host.text("/root/my.service") == "[Service]\nExecStart=/mine\n"
+
+
 def test_what_changed_after_the_plan_is_not_touched(host: DriftHost) -> None:
     host.plan("unit_drift", UNIT)
     host.put(UNIT, "[Service]\nExecStart=/edited-since\n")
@@ -369,6 +384,21 @@ def test_a_setting_that_does_not_apply_is_applied_again(host: DriftHost) -> None
     assert host.text(ours) == "net.core.default_qdisc=fq\n"
 
 
+@pytest.mark.parametrize("enabled", [pytest.param(True, id="enabled"), pytest.param(False, id="not_enabled")])
+@pytest.mark.parametrize("runs", [pytest.param(True, id="runs"), pytest.param(False, id="stopped")])
+def test_a_timer_gets_its_own_state_back(host: DriftHost, enabled: bool, runs: bool) -> None:
+    """The row stays (the stub never clears it), so the repair is rolled back."""
+    timer, path = "vpn-bot-ip2asn.timer", "/etc/systemd/system/vpn-bot-ip2asn.timer"
+    host.put(path, "[Timer]\n")
+    host.say("rows", f"MISMATCH|unit|{timer}|{path}|NeedDaemonReload=yes\n")
+    if enabled:
+        host.say(f"enabled-{timer}", "enabled\n")
+    host.say(f"state-{timer}", "active\n" if runs else "inactive\n")
+    assert host.go("host_mismatch", path)["outcome"] == "rolled_back", host.events(5)
+    assert (host.sd / f"enabled-{timer}").exists() is enabled
+    assert (host.sd / f"state-{timer}").read_text(encoding="utf-8").strip() == ("active" if runs else "inactive")
+
+
 # --------------------------------------------------------------------------- #
 # SSH: the owner's key, the owner's word
 # --------------------------------------------------------------------------- #
@@ -457,6 +487,33 @@ def test_a_rollback_brings_the_local_changes_back(host: DriftHost) -> None:
     assert host.text(f"{APP}/extra/new.txt") == "mine\n"
 
 
+def test_what_only_the_index_has_is_saved_and_comes_back(host: DriftHost) -> None:
+    original = (host.app / "bot.py").read_text(encoding="utf-8")
+    (host.app / "bot.py").write_text("print('staged')\n", encoding="utf-8")
+    git(host.app, "add", "bot.py")
+    (host.app / "bot.py").write_text(original, encoding="utf-8")
+    host.plan("dirty_tree", APP)
+    assert "print('staged')" in host.file("/var/lib/vpn-bot-wizard/5.differences.txt").read_text(encoding="utf-8")
+    for phase, text in (("apply", "the bot"), ("rollback", "staged")):
+        proc = host.helper("vpn-bot-wizard-drift", phase, "--run", "5", "--param", "code=dirty_tree", "--param", f"path={APP}")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert git(host.app, "show", ":bot.py") == f"print('{text}')\n"
+    assert (host.app / "bot.py").read_text(encoding="utf-8") == original
+    assert ["print('staged')" in p.read_text(encoding="utf-8") for p in host.attic() if "staged" in p.name] == [True]
+
+
+def test_a_file_taken_out_of_the_index_only(host: DriftHost) -> None:
+    """Deleted in the index and untracked at once: the tree is clean WITH the file, the way back has its text."""
+    git(host.app, "rm", "-q", "--cached", "bot.py")
+    (host.app / "bot.py").write_text("print('mine')\n", encoding="utf-8")
+    host.plan("dirty_tree", APP)
+    for phase, text in (("apply", "the bot"), ("rollback", "mine")):
+        proc = host.helper("vpn-bot-wizard-drift", phase, "--run", "5", "--param", "code=dirty_tree", "--param", f"path={APP}")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert (host.app / "bot.py").read_text(encoding="utf-8") == f"print('{text}')\n"
+        assert phase == "rollback" or git(host.app, "status", "--porcelain") == ""
+
+
 @pytest.mark.parametrize("name", [pytest.param("bot.py", id="tracked"), pytest.param("new.txt", id="untracked")])
 def test_a_file_edited_again_since_stops_the_cleaning(host: DriftHost, name: str) -> None:
     """The list of files is the same, what is in one of them is not what the plan showed."""
@@ -520,6 +577,35 @@ def test_xray_gets_the_structure_and_keeps_its_clients(host: DriftHost) -> None:
     assert SECRET in host.text(XRAY) and SECRET not in host.said()
     assert not [c for c in clients if c["id"] in host.said()], "no client's id in the log"
     assert "systemctl restart xray.service" in host.calls_of("systemctl")
+
+
+@pytest.mark.parametrize("what", [pytest.param("client", id="a_client"), pytest.param("rule", id="a_rule")])
+def test_xray_changed_since_the_plan(host: DriftHost, what: str) -> None:
+    """A key issued in between is the bot's; a rule added in between was in no plan."""
+    _live_xray(host)
+    host.plan("config_xray", XRAY)
+    live = json.loads(host.text(XRAY))
+    if what == "client":
+        next(i for i in live["inbounds"] if "clients" in (i.get("settings") or {}))["settings"]["clients"].append(
+            {"id": "00000000-0000-4000-8000-00000000000a", "email": "user-new"})
+    else:
+        live.setdefault("routing", {}).setdefault("rules", []).append({"type": "field", "port": "25", "outboundTag": "block"})
+    host.put(XRAY, json.dumps(live))
+    done = host.phase("execute", "config_xray", XRAY)
+    if what == "client":
+        assert done["outcome"] == "succeeded" and "00000000000a" in host.text(XRAY), host.events(5)
+    else:
+        assert done["outcome"] != "succeeded" and json.loads(host.text(XRAY)) == live
+        assert "the server changed since the plan was shown" in texts(host.events(5))
+
+
+def test_a_linked_xray_configuration_is_refused(host: DriftHost) -> None:
+    _live_xray(host)
+    host.put("/root/xray.json", host.text(XRAY))
+    host.file(XRAY).unlink()
+    host.file(XRAY).symlink_to("/root/xray.json")
+    assert host.phase("plan", "config_xray", XRAY)["outcome"] != "planned"
+    assert "is a link to /root/xray.json" in texts(host.events(5)) and host.file(XRAY).is_symlink()
 
 
 def test_xray_that_does_not_listen_gets_its_configuration_back(host: DriftHost) -> None:

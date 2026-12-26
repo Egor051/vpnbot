@@ -2269,6 +2269,7 @@ scripts/wizard/vpn-bot-wizard-drift:401,403	drift_config_unreadable	Мастер
 scripts/wizard/vpn-bot-wizard-drift:403	not_object	Мастер настройки: привести к репозиторию	not an object	не объект JSON
 scripts/wizard/vpn-bot-wizard-drift:486	held_bot_writing_xray_config_try	Мастер настройки: привести к репозиторию	{path} is held (the bot is writing Xray's config) — try again	настройки Xray сейчас меняет бот ({path}). Повторите через минуту
 scripts/wizard/vpn-bot-wizard-drift:414,454,478,493	drift_not_ours	Мастер настройки: привести к репозиторию	{path} is not a file this can fix	{path} — не тот файл, который бот может исправить
+scripts/wizard/vpn-bot-wizard-drift:540	drift_config_link	Мастер настройки: привести к репозиторию	{path} is a link to {link}, not a file: the new configuration would replace the link	{path} — ссылка на {link}, а не файл: новая конфигурация встала бы на место ссылки
 scripts/wizard/vpn-bot-wizard-drift:419,423	drift_xray_no_merge	Мастер настройки: привести к репозиторию	the new structure does not fit this server's Xray configuration: {out}	новая структура не подходит к конфигурации Xray на этом сервере: {out}
 scripts/wizard/vpn-bot-wizard-drift:434	drift_xray_refuses	Мастер настройки: привести к репозиторию	Xray refuses the new configuration: {out}	Xray не принимает новую конфигурацию: {out}
 scripts/wizard/vpn-bot-wizard-drift:440	drift_xray_clients	Мастер настройки: привести к репозиторию	The clients' keys stay: {n}	Ключи пользователей останутся: {n}
