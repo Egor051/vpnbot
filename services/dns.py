@@ -183,6 +183,8 @@ class DnsService:
         # wizard run) would both see «no record» and both create one. Not self.lock — a
         # token change holds that one, and a write never waits for it.
         self._write_lock = asyncio.Lock()
+        # Told that a token was stored (services/failover_start.py). Never blocks, never raises.
+        self.listeners: list[Callable[[], None]] = []
 
     # ── the token ─────────────────────────────────────────────────────────────
 
@@ -284,6 +286,8 @@ class DnsService:
         if len(check.zones) > 1:
             details["zones"] = [z.name for z in check.zones]
         await self._audit(actor_user_id, audit_action, details)
+        for listener in self.listeners:
+            listener()
         return check
 
     async def delete_token(self, actor_user_id: int, *, audit_action: str = "dns_token_deleted") -> bool:
