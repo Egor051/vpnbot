@@ -229,6 +229,28 @@ def test_perms_that_do_not_take_are_given_back(host: RepairHost) -> None:
     assert host.items()["perms"]["level"] == "red", "the report shows what is there now"
 
 
+def test_the_databases_own_modes_come_back_too(host: RepairHost) -> None:
+    db = host.app / "data" / "vpn.db"
+    db.chmod(0o644)
+    was = mode(db.parent)
+    host.stub("vpn-bot-db-perms", f'chmod 700 "{db.parent}"; chmod 600 "{db}"; echo "refused"; exit 2\n')
+    assert host.repair("perms").returncode != 0
+    assert host.outcome() == "rolled_back" and (mode(db), mode(db.parent)) == (0o644, was)
+
+
+def test_a_database_kept_elsewhere_is_told_to_the_helper(host: RepairHost) -> None:
+    """docs/operations.md: DB_PERMS_DATA_ROOT in .env; the helper takes it from its environment."""
+    db = host.file("/srv/vpnbot/vpn.db")
+    db.parent.mkdir(parents=True)
+    db.write_text("db", encoding="utf-8")
+    db.chmod(0o644)
+    env = host.app / ".env"
+    env.write_text(env.read_text(encoding="utf-8") + "DB_PATH=/srv/vpnbot/vpn.db\nDB_PERMS_DATA_ROOT=/srv/vpnbot\n", encoding="utf-8")
+    host.stub("vpn-bot-db-perms", f'[ "$DB_PATH $DB_PERMS_DATA_ROOT" = "/srv/vpnbot/vpn.db /srv/vpnbot" ] || exit 2\nchmod 700 "{db.parent}"; chmod 600 "{db}"\n')
+    assert host.repair("perms").returncode == 0, host.last()
+    assert mode(db) == 0o600 and mode(db.parent) == 0o700
+
+
 def test_helpers_come_back_from_a_clean_checkout_with_the_registrys_mode(host: RepairHost) -> None:
     (host.app / "scripts" / "deploy.sh").write_text(
         'OUT_OF_REPO_HELPERS=(\n  "scripts/helper-a|/usr/local/sbin/helper-a|required"\n'
