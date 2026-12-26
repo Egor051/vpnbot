@@ -31,6 +31,8 @@ TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub 
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import grp
 import hashlib
 import importlib.machinery
@@ -44,7 +46,7 @@ import tarfile
 import tempfile
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -254,10 +256,23 @@ def plan_perms(ctx: Any) -> dict[str, Any]:
     ], env=[str(path), mode, group])
 
 
+def db_modes(env: Mapping[str, str]) -> list[list[Any]]:
+    """[path, inode, mode, uid, gid] of all the helper may change: the way back needs it."""
+    db = hp(env.get("DB_PATH", "").strip() or f"{lib.APP_DIR}/data/vpn.db")
+    found: list[list[Any]] = []
+    for path in (db.parent, db, Path(f"{db}-wal"), Path(f"{db}-shm")):
+        with contextlib.suppress(FileNotFoundError):
+            st = os.stat(path, follow_symlinks=False)
+            found.append([str(path), st.st_ino, stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid])
+    return found
+
+
 def do_perms(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
     path, mode, group = env_target(ctx)
     st = os.stat(path, follow_symlinks=False)
     journal["env"] = [stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid]
+    env = selfcheck.app_env()
+    journal["db"] = db_modes(env)
     save_json(ctx, JOURNAL_ARTIFACT, journal)
     lib.fence(path)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -267,7 +282,10 @@ def do_perms(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
         os.fchmod(fd, mode)
     finally:
         os.close(fd)
-    rc, out = ctx.run([Path(DB_PERMS).name if lib.SELFTEST else DB_PERMS], timeout=60)
+    # Where the owner says the database is (docs/operations.md): the helper reads DB_PATH from
+    # .env by itself, but the directory it may touch only from its environment.
+    where = {key: env[key].strip() for key in ("DB_PATH", "DB_PERMS_DATA_ROOT") if env.get(key, "").strip()}
+    rc, out = ctx.run([Path(DB_PERMS).name if lib.SELFTEST else DB_PERMS], timeout=60, env=where)
     if rc != 0:
         broken: str = phrase("repair_perms_failed", "the permissions of the database were not set: {out}", out=out.strip()[-300:])
         return broken
@@ -282,6 +300,22 @@ def undo_perms(ctx: Any, journal: dict[str, Any]) -> None:
         if os.geteuid() == 0 and not lib.SELFTEST:
             os.chown(path, uid, gid, follow_symlinks=False)
         os.chmod(path, mode)
+    for name, inode, mode, uid, gid in reversed(journal.get("db") or []):   # the directory last
+        path = Path(name)
+        lib.fence(path)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ELOOP):
+                continue   # a -wal or -shm gone with a closed database; the helper touches no link
+            raise
+        try:
+            if os.fstat(fd).st_ino == inode:   # not one SQLite made anew
+                if os.geteuid() == 0 and not lib.SELFTEST:
+                    os.fchown(fd, uid, gid)
+                os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
 
 
 # --------------------------------------------------------------------------- #
