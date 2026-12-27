@@ -779,11 +779,9 @@ def _callbacks(markup: object) -> list[str]:
     return [button.callback_data for row in markup.inline_keyboard for button in row]  # type: ignore[attr-defined]
 
 
-def test_admin_panel_shows_the_section_only_with_subscriptions_on() -> None:
-    # «All-in-One» sits in the «Протоколы и маршрутизация» section of the panel.
-    assert "admin:aio" in _callbacks(admin_group_keyboard("infra", subscription_enabled=True))
-    assert "admin:aio" not in _callbacks(admin_group_keyboard("infra", subscription_enabled=False))
-    assert "admin:aio" not in _callbacks(admin_group_keyboard("infra"))
+def test_the_section_is_there_with_subscriptions_off_too() -> None:
+    # «All-in-One» sits in the «Протоколы и маршрутизация» section; it is where they are switched on.
+    assert "admin:aio" in _callbacks(admin_group_keyboard("infra"))
 
 
 @pytest.mark.parametrize(
@@ -808,11 +806,21 @@ async def test_non_superadmin_is_refused_by_every_handler(world: _World, handler
     assert (await world.bundle(bundle.id)).kind is KeyBundleKind.EXTENDED
 
 
-async def test_section_refused_while_subscriptions_are_off(world: _World) -> None:
+async def test_section_offers_to_switch_on_while_subscriptions_are_off(world: _World) -> None:
     world.configure(subscription_enabled=False)
     callback = _Callback("admin:aio")
     await admin_bundles.admin_bundles_panel(callback, _services(world))
-    assert callback.answers[-1] == (t("err_subscription_disabled"), True)
+    text, markup = callback.message.edits[-1]
+    assert text == t("sub_off_title")
+    assert _callbacks(markup) == ["admin:aio:on", "admin:grp:infra"]
+
+
+async def test_bulk_run_is_refused_while_subscriptions_are_off(world: _World) -> None:
+    world.configure(subscription_enabled=False)
+    for handler, data in ((admin_bundles.admin_bundles_plan, "admin:aio:plan:top"), (admin_bundles.admin_bundles_run, "admin:aio:run:top")):
+        callback = _Callback(data)
+        await handler(callback, _services(world))
+        assert callback.answers[-1] == (t("err_subscription_disabled"), True)
 
 
 @pytest.mark.parametrize("data", ["admin:aio:plan:basic", "admin:aio:run:basic"])

@@ -82,6 +82,12 @@ PROXY_LABELS = ("px", "proxy", "relay-px")
 # A relay whose change failed is not tried again by the bot itself for this long.
 SYNC_BACKOFF_SECONDS = 1800.0
 MAX_TRACKED = 64
+# «⏹ Выключить подписку» (:meth:`RelayFailoverService.subscription_leaves`): how long the relays may
+# do without its port before it is a required one again (a run that was refused; one that went on
+# restarts the bot): its plan may wait half an hour for «Применить», the run itself takes as long at
+# most. And how long the run waits for one pass over the relays.
+SUB_LEAVES_SECONDS = 3600.0
+SUB_LEAVES_WAIT = 60.0
 # What the audit calls the two sides of the switch (:meth:`RelayFailoverService.decided`).
 ON_ACTION = "relay_failover_enabled"
 OFF_ACTION = "relay_failover_disabled"
@@ -358,6 +364,8 @@ class RelayFailoverService:
         self._held = False
         # relay id → when its last change failed (monotonic): the bot's own retry waits.
         self._failed: dict[int, float] = {}
+        # The subscription is being switched off until then (monotonic).
+        self._sub_leaves = 0.0
         # Told that a setting changed (services/failover_start.py). Never blocks, never raises.
         self.listeners: list[Callable[[], None]] = []
         # What the screens and the links read synchronously (:meth:`refresh`).
@@ -611,8 +619,9 @@ class RelayFailoverService:
         """What this relay should forward and where: what it has, the VPN ports, and the
         proxies' while others may come through it. A port is only ever taken away when the bot
         put it there: the relay says it is optional, or — on an external one, where a spare had
-        them as required — it is a proxy's. As a required port nothing listens on any more it
-        would fail the relay's check and roll the new ones back."""
+        them as required — it is a proxy's, or it is the subscription's, which is off. As a
+        required port nothing listens on any more it would fail the relay's check and roll the
+        new ones back, and main would look dead to it."""
         agent, config = relay.agent, want.config
         assert agent is not None
         vpn_tcp, vpn_udp = self.fallback.vpn_ports()
@@ -627,6 +636,12 @@ class RelayFailoverService:
         elif relay.internal and config.proxy and SOCKS5 in want.proxies:
             optional = {want.proxies[SOCKS5]}
         if spare or (relay.internal and (config.enabled or config.backup)):
+            subscription = self.settings.subscription_public_port
+            if subscription not in vpn_tcp:
+                tcp.discard(subscription)
+            elif self._monotonic() < self._sub_leaves and subscription not in (443, self.settings.xray_public_port) and (
+                    not agent_older_than(agent, AGENT_FAILOVER)):
+                optional = optional | {subscription}
             tcp |= set(vpn_tcp)
             udp |= set(vpn_udp)
         if want.origin is not None:
@@ -928,6 +943,16 @@ class RelayFailoverService:
         except Exception:
             logger.warning("Relay failover: the background sync failed", exc_info=True)
 
+    async def subscription_leaves(self) -> None:
+        """Before the subscription is switched off (services/subscription_switch.py): its port is
+        an optional one on every relay, or a relay would take main for dead as soon as it closes.
+        It is forwarded until the bot is back with the subscription off. A relay that does not
+        answer now is told by the bot's own sync."""
+        self._sub_leaves = self._monotonic() + SUB_LEAVES_SECONDS
+        self._failed.clear()
+        for _ in range(2):  # a pass that was under way may be past a relay already
+            await asyncio.wait({self.sync_in_background()}, timeout=SUB_LEAVES_WAIT)
+
     async def shutdown(self) -> None:
         task, self._sync_task = self._sync_task, None
         if task is not None and not task.done():
@@ -1164,7 +1189,7 @@ def target_of(relay: Relay) -> str:
 
 def same_forward(relay: Relay, forward: Forward) -> bool:
     return (target_of(relay) == forward.target and (set(forward.tcp), set(forward.udp)) == forwarded(relay)
-            and set(forward.optional) <= set(optional_ports(relay)))
+            and set(forward.optional) == set(optional_ports(relay)) & set(forward.tcp))
 
 
 def _report_of(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:

@@ -298,7 +298,7 @@ NOT_OFFERED: dict[str, str] = {
     "HYSTERIA2_SERVICE_NAME": _UNIT,
     "HYSTERIA2_AUTH_SERVICE_NAME": _UNIT,
     "HYSTERIA2_CONFIG_PATH": _PATH,
-    "SUBSCRIPTION_ENABLED": "needs a certificate and a public port as well (docs/subscription.md)",
+    "SUBSCRIPTION_ENABLED": "switched in «🔗 All-in-One» with its certificate, port and service (docs/subscription.md)",
     "SUBSCRIPTION_BIND_HOST": _ADDRESS,
     "SUBSCRIPTION_BIND_PORT": _ADDRESS,
     "SUBSCRIPTION_PUBLIC_PORT": _ADDRESS,

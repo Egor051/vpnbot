@@ -575,7 +575,8 @@ class RuChecks(_Alerts):
         subscriptions have keys through — served also when no longer «в подписках»."""
         s, sni = self.settings, self.settings.xray_sni
         found: dict[str, tuple[str, str]] = {}
-        port = s.subscription_public_port
+        # Switched off («🔗 All-in-One»), nobody answers there: no finding.
+        port = s.subscription_public_port if s.subscription_enabled else 0
         if port > 0 and valid_dns_name(self.subscription_host):
             found["url_main"] = (self.subscription_host, f"{self.subscription_host}:{port}/{self.subscription_host}")
         backup = self.failover.backup_host

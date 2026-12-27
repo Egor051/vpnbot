@@ -138,9 +138,7 @@ async def admin_panel_view(services: Services, actor_user_id: int) -> tuple[str,
 
 def admin_group_view(services: Services, group: str) -> tuple[str, InlineKeyboardMarkup]:
     """One section of the admin panel."""
-    return t(f"admin_group_{group}_title"), admin_group_keyboard(
-        group, subscription_enabled=services.settings.subscription_enabled
-    )
+    return t(f"admin_group_{group}_title"), admin_group_keyboard(group)
 
 
 async def staff_panel_view(services: Services, actor_user_id: int) -> tuple[str, InlineKeyboardMarkup]:

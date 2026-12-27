@@ -69,7 +69,7 @@ def moderator_panel_keyboard() -> InlineKeyboardMarkup:
 ADMIN_GROUPS: tuple[str, ...] = ("people", "mon", "comms", "infra", "ops")
 
 
-def admin_group_keyboard(group: str, *, subscription_enabled: bool = False) -> InlineKeyboardMarkup:
+def admin_group_keyboard(group: str) -> InlineKeyboardMarkup:
     """One section of the admin panel (``admin:grp:<group>``)."""
     def row(key: str, data: str) -> list[InlineKeyboardButton]:
         return [InlineKeyboardButton(text=t(key), callback_data=data)]
@@ -99,7 +99,7 @@ def admin_group_keyboard(group: str, *, subscription_enabled: bool = False) -> I
         rows = [
             row("btn_modules", "admin:modules"),
             row("btn_relays", "admin:relays"),
-            *([row("btn_admin_bundles", "admin:aio")] if subscription_enabled else []),
+            row("btn_admin_bundles", "admin:aio"),
             row("btn_warp", "admin:warp"),
         ]
     elif group == "ops":

@@ -103,6 +103,8 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_backup.backup_menu": "view: the backup and restore screen",
     # ── All-in-One ──────────────────────────────────────────────────────────────
     "admin_bundles.admin_bundles_panel": "view: the bulk operation and the way to the templates",
+    "admin_bundles.subscription_on": "view: the plan of switching the subscription on, read-only; «Применить» under it is gated (wizard_subscription)",
+    "admin_bundles.subscription_off": "view: what stops working; switching off under it is gated (wizard_subscription)",
     "admin_bundles.admin_bundles_removed": "view: an alert under a button of an older bot; nothing is planned or written",
     "admin_bundles.admin_bundles_plan": "view: a dry run (nothing written); the run is gated (bundles_reconcile)",
     # ── templates (docs/key-templates.md): offers and names; the apply / move is gated ─

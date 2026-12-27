@@ -42,6 +42,7 @@
 | `vpn-bot-wizard-settings` | Режим «⚙️ Параметры» (выбранные параметры `.env` и ничего другого в нём: проверка настоящим `load_settings` до записи на диск, атомарная замена, файлы окружения служб, перезапуск тех, кто их читает, verify по polling бота, откат, [parameters.ru.md](parameters.ru.md)) |
 | `vpn-bot-wizard-drift` | Режим «🔧 Привести к репозиторию» (одно расхождение, остановившее обновление: файлы и инструменты из целевого коммита, бэкап, проверка, перезапуск, откат; для SSH — ваш вход за 10 минут, [drift.ru.md](drift.ru.md)) |
 | `vpn-bot-wizard-repair` | Режим «🔧 Починить» (одно действие из фиксированного списка для одного пункта самопроверки, затем проверка этого пункта: упавший юнит, права, хелперы, файрвол, WARP, место на диске, [repair.ru.md](repair.ru.md)) |
+| `vpn-bot-wizard-subscription` | Режим «🔗 Подписка All-in-One» (эндпоинт подписки включить или выключить: имя, сертификат, порт, юнит, файрвол и TLS handshake, [subscription.ru.md](subscription.ru.md#включение-и-выключение-из-бота)) |
 | `vpn-bot-totp-reset` | Аварийный сброс TOTP (root CLI, бот его не вызывает) |
 
 В модели helper-nonroot бот обращается к лаунчеру через одну строку sudoers
@@ -79,6 +80,9 @@ namespace PID 1 (`nsenter --mount=/proc/1/ns/mnt`), так же как `vpn-bot-
    |---|---|---|
    | `plan` | `<helper> plan` — dry-run, печатает, что изменится | `planned` (ждёт «✅ Применить» / «✖️ Отменить», 30 мин) или `failed` |
    | `execute` | `<helper> apply`, затем `<helper> verify`; при любом сбое `<helper> rollback` | `succeeded`, `rolled_back` или `failed` |
+
+   Запуск, подтверждённый *до* начала, после плана не ждёт, если только событие плана не говорит
+   `ask`: он делает больше, чем назвал экран перед стартом.
 
    Режим только для чтения не ждёт подтверждения и сразу идёт в `execute`; его
    `rollback` удаляет только собственный артефакт, запуск остаётся `failed`.
@@ -534,6 +538,13 @@ geodata Xray — отдельный запуск (`component=geodata`). Бот �
 самопроверки и загрузки. Опасный: TOTP (`wizard_repair`). Действия и что не запускается никогда:
 [repair.ru.md](repair.ru.md).
 
+### 🔗 Подписка All-in-One
+
+Режим `subscription` (helper `vpn-bot-wizard-subscription`): параметр `action` = `on` | `off`. В меню мастера кнопки нет:
+его запускает «🔗 All-in-One» в «🧩 Протоколы и маршрутизация». Общую для любой правки `.env` часть — проверку через
+`load_settings`, перезапуски, ожидание бота — helper берёт из `vpn-bot-wizard-settings`. Опасный: TOTP
+(`wizard_subscription`). Что проверяется и что возвращается: [subscription.ru.md](subscription.ru.md#включение-и-выключение-из-бота).
+
 ### 🛰 Relay
 
 Не режим: «🛰 Relay» мастера открывает ОДИН экран relay админ-панели — см.
@@ -703,6 +714,7 @@ Test seam: `VPN_BOT_WIZARD_SELFTEST=1` переносит все пути под
 | Geo-файлы: раздача, прошлая версия, свои категории ([geo-files.ru.md](geo-files.ru.md)) | «▶️ Включить» / «⏹ Выключить» и «↩️ Вернуть прошлую версию» под планом, «💾 Сохранить» под списком, «🗑 Удалить категорию» под вопросом |
 | Свой домен мини-аппа ([miniapp.ru.md](miniapp.ru.md)) | «✅ Создать запись» и «🗑 Удалить запись и отключить»: единственная запись `CNAME` страницы (`dns_record`); проверка имени и ожидание — без кода |
 | All-in-One: массовый прогон по всем подпискам | «✅ Выполнить» под dry run |
+| Подписка All-in-One: включение и выключение | «✅ Применить» под планом, «⏹ Да, выключить» |
 | SSH-порт основного сервера: подтвердить новый порт (фаза 2 закрывает старый) ([host-state.ru.md](host-state.ru.md)) | «✅ Подтвердить: я зашёл на порт …» под сообщением о переезде |
 | UFW: подтвердить взведённое изменение политики (dead-man снимается) ([host-state.ru.md](host-state.ru.md)) | «✅ Подтвердить: SSH отвечает» под сообщением dead-man |
 
@@ -721,7 +733,7 @@ Elevation живёт только в процессе бота — рестар�
 
 ### Инвентарь
 
-Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_repair`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
+Ключи `DANGEROUS_ACTIONS` (`bot/totp_gate.py`): `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_repair`, `wizard_subscription`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
 
 Каждый staff-обработчик `bot/handlers` — тот, что проверяет `require_superadmin` или
 `require_moderator_or_admin`, — либо под гейтом (доходит до `require_totp`,
