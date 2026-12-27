@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.8.1](https://github.com/Egor051/vpnbot/releases/tag/v3.8.1) — 2026-12-27
+
+### Fixed
+
+- **A relay can be updated again.** Two tests that a server runs before the installation depended on the server itself.
+  One needs a host without `conntrack`, and every relay has it since 3.6.0: the test failed there every time. The other
+  read the answer of an earlier check when the server was slow. The update stopped before any change with «тесты релиза
+  не прошли на сервере». The bot, the agent and the relay's helpers are the same as in 3.8.0.
+
 ## [3.8.0](https://github.com/Egor051/vpnbot/releases/tag/v3.8.0) — 2026-12-27
 
 ### Added
@@ -5308,7 +5317,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
-[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.8.0...HEAD
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.8.1...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0
