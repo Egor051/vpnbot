@@ -14,6 +14,7 @@ sandbox of tests/test_vpn_relay_apply.py plus a `conntrack` stub):
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,22 @@ class FailoverRelay(NamedRelay):
 
     def deleted(self) -> list[str]:
         return [c for c in self.calls() if c.startswith("conntrack ")]
+
+
+def path_without(tool: str, shadow: Path) -> str:
+    """This host's PATH with everything on it but *tool*. Removing the stub is not enough: a relay
+    has the real `conntrack` (its deploy installs it), and Phase 1 runs this suite there as root."""
+    dirs: list[str] = []
+    for n, name in enumerate(os.environ["PATH"].split(":")):
+        if (Path(name) / tool).exists():
+            copy = shadow / str(n)
+            copy.mkdir(parents=True)
+            for entry in Path(name).iterdir():
+                if entry.name != tool:
+                    (copy / entry.name).symlink_to(entry)
+            name = str(copy)
+        dirs.append(name)
+    return ":".join(dirs)
 
 
 @pytest.fixture
@@ -166,9 +183,18 @@ def test_clear_with_an_unresolvable_name_keeps_the_choice(relay: FailoverRelay) 
     assert relay.target.exists() and not relay.nft_files()
 
 
-def test_without_the_conntrack_tool_the_switch_still_happens(relay: FailoverRelay) -> None:
+def test_without_the_conntrack_tool_the_switch_still_happens(
+    relay: FailoverRelay, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The host has the tool, as every relay does: it must be neither found nor run.
+    host_sbin, ran = tmp_path / "host-sbin", tmp_path / "host-conntrack-ran"
+    host_sbin.mkdir()
+    _stub(host_sbin / "conntrack", f'touch "{ran}"\n')
+    monkeypatch.setenv("PATH", f"{os.environ['PATH']}:{host_sbin}")
+    monkeypatch.setenv("PATH", path_without("conntrack", tmp_path / "shadow"))
     relay.conntrack = None
     result = relay.run("failover-set", "he2", HUB)
+    assert not ran.exists()
     assert result.returncode == 0, result.stderr
     assert "conntrack" in result.stderr and "WARNING" in result.stderr
     assert relay.target.exists()

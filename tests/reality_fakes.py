@@ -12,7 +12,9 @@ plays the real one closely enough to prove what matters:
   privateKey in the fake config.json belongs to that publicKey and the shortId is in its
   shortIds. It prints Xray's own words when it does not ("REALITY: received real
   certificate") and leaves its verdict for the fake `openssl`, which then verifies — or not —
-  through the probe's port.
+  through the probe's port. The verdict is of THAT client: the fake `openssl` waits for the one
+  signed by a client that is still running, on the port it connects to. A client that starts
+  slowly (python on a relay with 1 vCPU) used to be answered for by the previous probe's «ok».
 
 Nothing reaches the network or a loopback listener of the host the suite runs on.
 """
@@ -35,6 +37,10 @@ PUB2 = "dVH8NRXqCSVT9lhQeGugnFi2ILWMXeLvoZLspWdoJB4"
 SID = "ab12cd34"
 SNI = "vpn.example.org"
 CLIENT_UUID = "11111111-2222-4333-8444-555555555555"
+
+# How long the fake `openssl` waits for the probe client's verdict: below the helper's own limit
+# on s_client (TLS_TIMEOUT). Only a client that never answers costs this much.
+VERDICT_WAIT = 8.0
 
 FAKE_XRAY = r'''
 import importlib.machinery, importlib.util, json, os, sys, time
@@ -106,14 +112,19 @@ if NAME == "xray" and args[:2] == ["run", "-config"]:
     ok = (x25519_public(reality["privateKey"]) == rs["publicKey"] and rs["shortId"] in reality["shortIds"]
           and any(c["id"] == user["id"] for c in clients) and not (SD / "core-broken").exists()
           and "broken=1" not in installed)
+    time.sleep(float((SD / "probe-delay").read_text()) if (SD / "probe-delay").exists() else 0)
     verdict = "ok" if ok else "refused"
     if (SD / "probe-blocked").exists() and ok:
         verdict = "blocked"
-    (SD / "probe-verdict").write_text(verdict)
     print("Xray started")
     if verdict == "refused":
         print("transport/internet/reality: REALITY: received real certificate (potential MITM or redirection)")
     sys.stdout.flush()
+    # Last, and in one piece: once it is there the helper may stop this process at any moment.
+    port = client["inbounds"][0]["port"]
+    tmp = SD / f"probe-verdict.{os.getpid()}"
+    tmp.write_text(f"{verdict} {port} {os.getpid()}")
+    tmp.replace(SD / "probe-verdict")
     time.sleep(60)
     sys.exit(0)
 if NAME == "hysteria" and args[:1] == ["server"]:
@@ -137,18 +148,34 @@ print("fake " + NAME + ": " + " ".join(args))
 '''
 
 FAKE_OPENSSL = r'''
-import os, sys
+import os, sys, time
 from pathlib import Path
 
 SD = Path(os.environ["SD"])
 args = sys.argv[1:]
+
+
+def verdict_of(port, wait=%(wait)r):
+    """What the probe client listening on *port* found; an earlier client's word does not count."""
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            verdict, of_port, pid = (SD / "probe-verdict").read_text().split()
+            os.kill(int(pid), 0)  # the client of an earlier probe is stopped and reaped
+            if of_port == port:
+                return verdict
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        time.sleep(0.02)
+    return "none"
+
+
 if args[:1] == ["s_client"]:
     port = args[args.index("-connect") + 1].rsplit(":", 1)[-1]
     if port == "443":
         rc = int((SD / "sclient-rc").read_text()) if (SD / "sclient-rc").exists() else 0
     else:
-        verdict = (SD / "probe-verdict").read_text() if (SD / "probe-verdict").exists() else "none"
-        rc = 0 if verdict == "ok" else 1
+        rc = 0 if verdict_of(port) == "ok" else 1
     print("CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\nVerification: OK" if rc == 0
           else "40F7:error:0A000086:SSL routines::certificate verify failed")
     sys.exit(rc)
@@ -211,7 +238,7 @@ class CoreHost(Host):
         self.write("/etc/hysteria/config.yaml", HY2_CONFIG, 0o640)
         (sd / "fake_xray.py").write_text(FAKE_XRAY % {"wiz": str(WIZ), "name": "xray"}, encoding="utf-8")
         (sd / "fake_hysteria.py").write_text(FAKE_XRAY % {"wiz": str(WIZ), "name": "hysteria"}, encoding="utf-8")
-        (sd / "fake_openssl.py").write_text(FAKE_OPENSSL, encoding="utf-8")
+        (sd / "fake_openssl.py").write_text(FAKE_OPENSSL % {"wait": VERDICT_WAIT}, encoding="utf-8")
         self.stub("xray", 'exec python3 -I "$SD/fake_xray.py" "$@"\n')
         self.stub("hysteria", 'exec python3 -I "$SD/fake_hysteria.py" "$@"\n')
         self.stub("openssl", 'exec python3 -I "$SD/fake_openssl.py" "$@"\n')

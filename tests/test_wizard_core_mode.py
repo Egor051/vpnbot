@@ -162,7 +162,11 @@ def test_a_unit_that_does_not_come_back_gets_the_old_binary_back(host: CoreHost)
     assert host.file("/usr/local/share/xray/geosite.dat").read_text() == "geosite-old"
 
 
-def test_a_handshake_that_passed_before_and_fails_after_rolls_back(host: CoreHost) -> None:
+@pytest.mark.parametrize("probe_delay", ["0", "1"], ids=["fast_host", "slow_host"])
+def test_a_handshake_that_passed_before_and_fails_after_rolls_back(host: CoreHost, probe_delay: str) -> None:
+    """``slow_host``: the client takes longer to start than the helper waits before s_client, as on
+    he3 (the update to v3.8.0) — the second probe was given the first one's «ok»."""
+    host.set("probe-delay", probe_delay)
     publish_xray(host, data=_xray_zip(broken=True))
     events = _update(host, 54)
     assert outcome(events) == "rolled_back", events
