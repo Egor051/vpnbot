@@ -1581,11 +1581,11 @@ def test_input_filter_needs_a_pairing(host: Host) -> None:
 
 
 def test_the_agent_says_its_version() -> None:
-    assert agent.AGENT_VERSION == "22" and "input-filter" in agent.COMMANDS
+    assert agent.AGENT_VERSION == "23" and "input-filter" in agent.COMMANDS
     assert {"sshd-check", "sshd-override-off", "update-log", "check-sni", "rollback",
             "authorized-key-add", "reboot-offset-set", "pkg-check", "pkg-plan", "pkg-upgrade", "pkg-status",
             "failover-set", "failover-off", "failover-return", "failover-pin", "failover-drill", "probe",
-            "main-watch-set", "main-watch-off"} <= set(agent.COMMANDS)
+            "main-watch-set", "main-watch-off", "tcp-probe"} <= set(agent.COMMANDS)
 
 
 # --------------------------------------------------------------------------- #

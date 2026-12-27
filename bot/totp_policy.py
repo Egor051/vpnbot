@@ -334,6 +334,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_servers.server_add_plan": "view: the plan of adding keys (nothing written); the run is gated (bundles_reconcile)",
     "admin_servers.server_notice_plan": "view: the message and its recipients; sending is gated (broadcast)",
     "admin_relays.relay_check_now": "view: one health probe of the relay, read-only",
+    "admin_relays.relay_access_check": "view: which own server reaches the relay's SSH port, read-only",
     "admin_relays.relay_reboot": "view: the relay's reboot slot and the bot's proposal; setting either is gated (relay_reboot)",
     "admin_relays.relay_delete_prompt": "view: the deletion choices; each is gated (relay_delete*, relay_uninstall)",
     "admin_relays.relay_add_name": "step: «Добавить relay» (the name); the code is issued gated (relay_pair)",

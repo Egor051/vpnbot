@@ -98,6 +98,9 @@ everything else is refused with exit 2 before anything is read or changed:
     probe [deep=1] targets=<host>:<port>/<sni>[,...]
                                           TLS and one HTTP request to each (at most 8) from this
                                           relay's point of view, read-only
+    tcp-probe targets=<ipv4>:<port>[,...]  does an SSH server answer there (at most 4 public
+                                          addresses, v23): the TCP connection, the banner, the
+                                          time — nothing is sent, read-only
 
 `apply` takes an optional last argument, opt=<ports>|none: which of the forwarded TCP ports
 may fail the check without failing the forward (RELAY_OPTIONAL_TCP_PORTS; a SOCKS5 proxy that
@@ -265,17 +268,21 @@ import binascii
 import calendar
 import collections
 import contextlib
+import errno
 import fcntl
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
 import select
 import shutil
+import socket
 import subprocess  # noqa: S404 — fixed argv lists of system tools, never a shell
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -391,7 +398,7 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 # 21: a failed `update` / `rollback` names what stopped the deploy: `stops` (deploy.sh «Stops»).
 # 22: the watch over the main server (scripts/vpn-relay-watch): `main-watch-set` (the config on
 # stdin), `main-watch-off`, `main_watch` in `status`.
-AGENT_VERSION = "22"
+AGENT_VERSION = "23"
 PROTOCOL = 1
 # A `jump` list is the longest request (up to 32 host:port entries).
 MAX_REQUEST = 4096
@@ -463,6 +470,16 @@ WATCH_HELPER = "/usr/local/sbin/vpn-relay-watch"
 MAX_WATCH_STDIN = 32 << 10
 MAX_BACKUPS = 4
 MAX_PROBES = 8
+# `tcp-probe`: the ssh ports of servers that are being added or do not answer.
+MAX_TCP_PROBES = 4
+TCP_CONNECT_TIMEOUT = 6.0
+TCP_BANNER_TIMEOUT = 5.0
+TCP_BANNER_MAX = 2048
+SSH_BANNER = b"SSH-2.0-"
+# Not the hoster's own network, not this host: an address of the internet only.
+NOT_PUBLIC = tuple(ipaddress.ip_network(net) for net in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3"))
 # git fetch: tried up to FETCH_TRIES times while its error is the network's, FETCH_PAUSE
 # x the attempt seconds apart (5 s, 10 s); any other error is final at once.
 FETCH_TRIES = 3
@@ -567,6 +584,7 @@ _OPEN = rf"{_HOST}:[0-9]{{1,5}}"
 # A relay's name (config/validators.py) at its host; a target of `probe`.
 _VIA = rf"[a-z0-9][a-z0-9-]{{0,31}}@{_HOST}"
 _PROBE = rf"{_HOST}:[0-9]{{1,5}}/{_HOST}"
+_TCP = r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}:[0-9]{1,5}"
 # A drop-in of sshd directly in /etc/ssh/sshd_config.d: a plain name, never a glob.
 _SSHD_DROPIN = r"/etc/ssh/sshd_config\.d/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.conf"
 # services/relay_ssh.py _REQUEST is the same list (tests/test_relay_jump.py runs both).
@@ -619,6 +637,7 @@ WHITELIST: dict[str, re.Pattern[str]] = {
     "main-watch-set": re.compile(r"main-watch-set"),
     "main-watch-off": re.compile(r"main-watch-off"),
     "probe": re.compile(rf"probe(?: deep=(?P<deep>1))? targets=(?P<targets>{_PROBE}(?:,{_PROBE}){{0,{MAX_PROBES - 1}}})"),
+    "tcp-probe": re.compile(rf"tcp-probe targets=(?P<targets>{_TCP}(?:,{_TCP}){{0,{MAX_TCP_PROBES - 1}}})"),
 }
 _LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 
@@ -1670,6 +1689,74 @@ def cmd_probe(args: dict[str, str]) -> dict[str, Any]:
         found[target] = {"ok": row.get("ok") is True, "stage": str(row.get("stage") or "")[:32],
                          "error": str(row.get("error") or "")[:200], "ip": str(row.get("ip") or "")[:45]}
     return {"probe": {"net": str(data.get("net") or "ok")[:16], "targets": found}}
+
+
+def parse_tcp_targets(raw: str) -> list[tuple[str, int]]:
+    """`tcp-probe`'s targets: public IPv4 addresses with a port, each once."""
+    found: list[tuple[str, int]] = []
+    for item in raw.split(","):
+        ip, _, port = item.partition(":")
+        if not valid_ipv4(ip) or any(ipaddress.ip_address(ip) in net for net in NOT_PUBLIC):
+            if not (SELFTEST and ip == "127.0.0.1"):
+                raise Refused(phrase("tcp_not_public_ipv4", "{item} is not a public IPv4 address", item=repr(item)))
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+            raise Refused(phrase("open_port_not_1_65535", "open: {item} — the port is not in 1..65535", item=repr(item)))
+        if (ip, int(port)) not in found:
+            found.append((ip, int(port)))
+    return found
+
+
+def tcp_error(exc: OSError) -> str:
+    """The word for a failed connection (adapters/tcp_probe.py error_word, the same rule)."""
+    if isinstance(exc, TimeoutError) or exc.errno == errno.ETIMEDOUT:
+        return "timeout"
+    if isinstance(exc, ConnectionRefusedError):
+        return "refused"
+    if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+        return "reset"
+    return "no_route" if exc.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH) else "other"
+
+
+def tcp_answer(ip: str, port: int) -> dict[str, Any]:
+    """One connection and the first bytes of an SSH server, which speaks first."""
+    start = time.monotonic()
+    try:
+        sock = socket.create_connection((ip, port), timeout=TCP_CONNECT_TIMEOUT)
+    except OSError as exc:
+        return {"tcp": False, "banner": False, "error": tcp_error(exc), "ms": int((time.monotonic() - start) * 1000)}
+    row = {"tcp": True, "banner": False, "error": "other", "ms": int((time.monotonic() - start) * 1000)}
+    seen, deadline = b"", time.monotonic() + TCP_BANNER_TIMEOUT
+    with contextlib.closing(sock):
+        try:
+            while len(seen) < TCP_BANNER_MAX:
+                sock.settimeout(max(0.01, deadline - time.monotonic()))
+                part = sock.recv(256)
+                if not part:
+                    return {**row, "error": "reset"}
+                seen += part
+                if seen.startswith(SSH_BANNER) or b"\n" + SSH_BANNER in seen:
+                    return {**row, "banner": True, "error": ""}
+        except OSError as exc:
+            return {**row, "error": tcp_error(exc)}
+    return row
+
+
+def cmd_tcp_probe(args: dict[str, str]) -> dict[str, Any]:
+    """`tcp-probe targets=…` — read-only, no lock: all targets at once, eleven seconds at most."""
+    require_paired()
+    targets = parse_tcp_targets(args["targets"])
+    found: dict[str, Any] = {}
+
+    def ask(ip: str, port: int) -> None:
+        found[f"{ip}:{port}"] = tcp_answer(ip, port)
+
+    threads = [threading.Thread(target=ask, args=target, daemon=True) for target in targets]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(TCP_CONNECT_TIMEOUT + TCP_BANNER_TIMEOUT + 2)
+    late = {"tcp": False, "banner": False, "error": "timeout", "ms": 0}
+    return {"tcp_probe": {f"{ip}:{port}": found.get(f"{ip}:{port}", late) for ip, port in targets}}
 
 
 def _check_lines(done: subprocess.CompletedProcess[str]) -> list[str]:
@@ -2766,6 +2853,7 @@ COMMANDS = {
     "main-watch-set": cmd_main_watch_set,
     "main-watch-off": cmd_main_watch_off,
     "probe": cmd_probe,
+    "tcp-probe": cmd_tcp_probe,
 }
 
 

@@ -1086,11 +1086,11 @@ async def test_a_relay_behind_the_hub_is_followed_through_the_hub(tmp_path: Path
     pytest.param("Connection to 198.51.100.7 closed by remote host.\n", "relay_ssh_dropped", id="closed_by_peer"),
     pytest.param("Timeout, server 198.51.100.7 not responding.\n", "relay_ssh_dropped", id="server_alive"),
     pytest.param("client_loop: send disconnect: Broken pipe\n", "relay_ssh_dropped", id="broken_pipe"),
-    pytest.param("ssh: connect to host 198.51.100.7 port 22: Connection refused\n", "relay_ssh_failed",
+    pytest.param("ssh: connect to host 198.51.100.7 port 22: Connection refused\n", "relay_ssh_refused",
                  id="refused"),
-    pytest.param("kex_exchange_identification: Connection closed by remote host\n", "relay_ssh_failed",
+    pytest.param("kex_exchange_identification: Connection closed by remote host\n", "relay_ssh_banner_cut",
                  id="closed_at_connect"),
-    pytest.param("root@198.51.100.7: Permission denied (publickey).\n", "relay_ssh_failed", id="auth"),
+    pytest.param("root@198.51.100.7: Permission denied (publickey).\n", "relay_ssh_key_refused", id="auth"),
 ])
 def test_what_an_ssh_exit_255_means(stderr: str, key: str) -> None:
     error = _ssh_failure(stderr, via=None, target="198.51.100.7")

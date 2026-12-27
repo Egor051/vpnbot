@@ -719,7 +719,7 @@ def _services(world: Env, totp: FakeTotp | None = None) -> Any:
         load_relays=world.repo.list_all, port=443, sni="example.com", admin_ids=frozenset(), window=300,
         probe=lambda *_: _true(), agent_probe=world.service.poll_agent,
     )
-    return SimpleNamespace(users=_Users(), relays=world.service, relay_health=health, totp=totp or FakeTotp(),
+    return SimpleNamespace(users=_Users(), relays=world.service, relay_health=health, relay_access=None, totp=totp or FakeTotp(),
                            settings=world.settings)
 
 

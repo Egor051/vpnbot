@@ -428,6 +428,8 @@ class RuReport:
     problems: tuple[Problem, ...]
     # One internal relay: the client's own hop to it is not covered (docs/failover.md).
     limited: bool = False
+    # When it was made (unix seconds): what it saw is evidence for a while only.
+    at: float = 0.0
 
     @property
     def cert_refused(self) -> bool:
@@ -567,7 +569,7 @@ class RuChecks(_Alerts):
                 Check(k, targets[k][0], ok=row.get("ok") is True, stage=str(row.get("stage") or ""), ip=str(row.get("ip") or ""))
                 for k in targets if (row := seen.get(k)) is not None
             )
-            return RuReport(prober.name, checks, tuple(await self._problems(checks, snapshot, ways)), limited)
+            return RuReport(prober.name, checks, tuple(await self._problems(checks, snapshot, ways)), limited, self._clock())
         return None
 
     def _targets(self, snapshot: RelaySnapshot, issued: AbstractSet[str | None] = frozenset()) -> dict[str, tuple[str, str]]:

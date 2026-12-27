@@ -654,8 +654,14 @@ def say_sentence(value: object, *, general: str = "") -> str:
 
 
 def said_params(params: Mapping[str, object]) -> dict[str, object]:
-    """The parameters of a service error (services/errors.py), ready for ``t(key, **params)``."""
-    return {name: say(value) if name in _SAID_PARAMS and isinstance(value, str) else value for name, value in params.items()}
+    """The parameters of a service error (services/errors.py), ready for ``t(key, **params)``.
+    ``source``: another program's words the error has explained already — only the details show them."""
+    found: dict[str, object] = {}
+    for name, value in params.items():
+        if isinstance(value, str):
+            value = with_source("", [value]) if name == "source" else say(value) if name in _SAID_PARAMS else value
+        found[name] = value
+    return found
 
 
 def say_code(group: str, code: object) -> str:
