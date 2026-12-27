@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.8.2](https://github.com/Egor051/vpnbot/releases/tag/v3.8.2) — 2026-12-27
+
+### Fixed
+
+- **«⬆️ Обновить бота» gets past the tests again.** The update's own setting (`PHASE1_REUSE_STAMP=1`) reached the tests a
+  server runs before the installation, and two of them failed because of it. The update stopped before any change.
+  deploy.sh now starts its tests without the settings of the deploy that runs them, and a test compares the list with
+  everything `redeploy.sh` forwards. The bot, the agent and the relay's helpers are the same as in 3.8.1.
+- **A relay's rollback to 3.8.1 no longer stops at the tests.** It ran them with `DEPLOY_ROLLBACK=1`, and 13 failed. A
+  rollback to 3.8.0 or older still stops there, before any change: those releases carry the test that fails wherever
+  `conntrack` is installed (fixed in 3.8.1).
+
 ## [3.8.1](https://github.com/Egor051/vpnbot/releases/tag/v3.8.1) — 2026-12-27
 
 ### Fixed
@@ -5317,7 +5329,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
-[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.8.1...HEAD
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.8.2...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0
