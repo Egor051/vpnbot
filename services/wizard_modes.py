@@ -55,11 +55,14 @@ MAX_LABELS = 40
 _ACCEPT_RE = re.compile(r"[a-z][a-z0-9_]{1,31}:[0-9a-f]{16}(?:,[a-z][a-z0-9_]{1,31}:[0-9a-f]{16})*")
 MAX_ACCEPT = 24
 _PATH_RE = re.compile(r"/[A-Za-z0-9._@:+/-]{1,250}")
+_UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@:_.\\-]{0,120}\.(?:service|timer|socket|mount|path|target|slice|scope|swap|device|automount)")
 # The findings «🔧 Привести к репозиторию» fixes: the lib's DRIFT_CODES.
 DRIFT_CODES = (
     "config_xray", "config_hysteria", "unit_drift", "host_file_legacy", "host_mask", "hy2_auth_unit",
     "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
 )
+# «🔧 Починить»: what the repair mode can do.
+REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir")
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -73,7 +76,7 @@ def ipv4_ok(raw: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ParamSpec:
-    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path"
+    kind: str  # "int" | "bool" | "enum" | "names" | "zone" | "zones" | "digest" | "ipv4" | "name" | "backup" | "sid" | "tag" | "labels" | "stamp" | "settings" | "accept" | "path" | "unit"
     default: str
     minimum: int = 0
     maximum: int = 0
@@ -168,6 +171,10 @@ class ParamSpec:
                     not _PATH_RE.fullmatch(value) or ".." in value or "//" in value)):
                 raise WizardParamError(f"{name}: не путь", key="wizard_param_invalid", params={"name": name})
             return value
+        if self.kind == "unit":
+            if not isinstance(value, str) or (value and not _UNIT_RE.fullmatch(value)):
+                raise WizardParamError(f"{name}: не юнит", key="wizard_param_invalid", params={"name": name})
+            return value
         raise WizardParamError(f"{name}: неизвестный тип", key="wizard_param_invalid", params={"name": name})
 
 
@@ -232,6 +239,19 @@ MODES: dict[str, WizardMode] = {
         needs_confirmation=True,
         # `origin`: the update run whose screen it came from (0: the host check's alert).
         params={"code": ParamSpec("enum", "config_xray", choices=DRIFT_CODES), "path": ParamSpec("path", ""),
+                "origin": ParamSpec("int", "0", maximum=2_000_000_000)},
+        menu=False,
+    ),
+    # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report. Started
+    # from the button under the item, not from the menu.
+    "repair": WizardMode(
+        key="repair",
+        helper="vpn-bot-wizard-repair",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        # `origin`: the run whose report the button stood under.
+        params={"action": ParamSpec("enum", "safe", choices=REPAIR_ACTIONS), "unit": ParamSpec("unit", ""),
                 "origin": ParamSpec("int", "0", maximum=2_000_000_000)},
         menu=False,
     ),

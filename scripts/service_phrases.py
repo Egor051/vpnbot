@@ -82,6 +82,7 @@ PY_SOURCES: Mapping[str, str] = {
     "scripts/wizard/vpn-bot-wizard-selfcheck": f"{WIZARD}: самопроверка",
     "scripts/wizard/vpn-bot-wizard-settings": f"{WIZARD}: параметры",
     "scripts/wizard/vpn-bot-wizard-drift": f"{WIZARD}: привести к репозиторию",
+    "scripts/wizard/vpn-bot-wizard-repair": f"{WIZARD}: починить",
     "scripts/wizard/vpn-bot-wizard-site": f"{WIZARD}: сайт",
     "scripts/wizard/vpn-bot-wizard-snapshot": f"{WIZARD}: снимок и восстановление",
     "scripts/wizard/vpn-bot-wizard-update": f"{WIZARD}: обновление бота",

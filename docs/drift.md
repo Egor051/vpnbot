@@ -113,7 +113,8 @@ the last 50). There is no «for ever».
 | `ssh_config`, `host_beaten`, `host_mismatch`, `host_mask`, `hy2_auth_unit`, `dirty_tree`, `branch_held` | [the table above](#-привести-к-репозиторию) | fix |
 | `config_unreadable` | a configuration that cannot be read | — |
 | `host_file`, `host_latent`, `host_effect`, `host_check`, `ssh_port`, `ufw_plan`, `ufw_listener` | the host state | — |
-| `env_optimize`, `env_model`, `env_ports`, `model_switch`, `nonroot_setup`, `sudoers` | `.env` and the permissions | — |
+| `env_optimize` | the line `PYTHONOPTIMIZE` in `.env` | «🧹 Убрать эту строку из .env» ([repair.md](repair.md)) |
+| `env_model`, `env_ports`, `model_switch`, `nonroot_setup`, `sudoers` | `.env` and the permissions | — |
 | `not_root`, `node_role`, `deploy_args`, `tools_missing`, `app_dir`, `tmp_files`, `venv_missing`, `disk_space`, `log_dir` | the preconditions | — |
 | `repo_file`, `unit_invalid`, `unit_hardening` | an error of the version itself | — |
 | `rollback_archive`, `rollback_refused` | a rollback | — |

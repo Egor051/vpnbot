@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«🔧 Починить» under the self-check's report** (docs/repair.md), its daily alert and the report after a boot: a
+  button for each red or yellow item that can be repaired. A failed service of the bot is started (one that is not the
+  bot's only loses its mark; SSH, the network, the resolver, dbus and `even-day-reboot.service` are never started), file
+  permissions, the bot's installed programs, the firewall, WARP and its split routes, disk space, the obsolete lines of
+  `.env`. A plan first, one confirmation (TOTP), then only that item is checked and the same message shows the report
+  with it replaced.
+- **The self-check looks at `/` itself** (`root_dir`): with other permissions than `0755 root:root` every service that
+  does not run as root is down. A failed service now comes with the last lines of its journal, without secrets.
+
 - **«⚠️ Что разошлось»: an update stopped by a check is settled from the bot** (docs/drift.md). `deploy.sh` stops
   before any change when the server differs from the repository; the bot used to say only that a check had failed, and
   the way out was in the console. Now «⬆️ Обновить бота» shows every stop at once, before «apply»: the file, what the

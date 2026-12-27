@@ -151,7 +151,7 @@ def check_egress(ctx: Any, items: Any) -> None:
     iface = selfcheck.app_env().get("WARP_INTERFACE", "").strip() or selfcheck.WARP_IFACE
     if dev == iface:
         items.add("red", "egress", phrase("host_own_egress_goes_through_state", "the host's own egress goes through {dev} — the state warp-failsafe exists for (SSH and the backends' replies leave through the tunnel)",
-                                          dev=dev))
+                                          dev=dev), fix=("warp_routes",))
     else:
         items.add("green", "egress", phrase("host_leaves_via_probe_route_lookup", "the host leaves via {dev} (probe {egress_probe}, a route lookup — no packet sent)",
                                             dev=dev, egress_probe=EGRESS_PROBE))
