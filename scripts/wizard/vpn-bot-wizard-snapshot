@@ -196,6 +196,7 @@ REGISTRY: tuple[Entry, ...] = (
     Entry("acme", "/root/.acme.sh", "dir", "replace", phrase("acme_sh_acme_account_certificates_dns", "acme.sh: the ACME account, certificates, DNS hook")),
     Entry("cert_state", "/var/lib/vpn-bot-cert", "dir", "replace", phrase("vpn_bot_cert_state_adopted_domain", "vpn-bot-cert's state (the adopted domain)")),
     Entry("totp_key", "/etc/vpn-bot/totp.key", "file", "mirror", phrase("totp_key_totp_credentials", "the TOTP key (totp_credentials)")),
+    Entry("rescue", "/etc/vpn-bot/rescue", "dir", "mirror", phrase("rescue_bot_token_admins", "the rescue bot: its token, whom it answers, their TOTP secrets")),
     Entry("relay_ssh", "/etc/vpn-bot/relay_ssh", "dir", "mirror", phrase("bot_ssh_key_relay_agents", "the bot's SSH key to the relay agents")),
     Entry("cf_token", "/etc/vpn-bot/dns_failover", "dir", "mirror", phrase("bot_cloudflare_token", "the bot's Cloudflare token")),
     Entry("amnezia", "/etc/amnezia", "dir", "replace", phrase("warp_account_config_routes_list_awg", "WARP account/config, its routes list, the AWG server config"),
@@ -247,6 +248,7 @@ PROTOCOL_FILES: tuple[tuple[str, str, str], ...] = (
 SPECIAL_KEYS = ("db", "acme_cron", "protocols")
 # State paths the code knows of that a snapshot deliberately leaves out, and why.
 NOT_STATE: dict[str, str] = {
+    "/var/lib/vpn-bot-rescue": "the rescue bot's state on THIS host (the last update it read, what it told)",
     "/etc/vpn-bot/claim.json": "a pending first-superadmin claim of THIS install — a restore closes it",
     "/var/lib/vpn-bot-wizard": "the wizard's runs on THIS host (their status files and logs)",
     "/var/lib/vpn-bot-deploy": "deploy.sh's own state of THIS host",

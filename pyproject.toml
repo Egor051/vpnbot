@@ -78,6 +78,7 @@ extend-include = [
     "scripts/vpn-bot-cert",
     "scripts/vpn-bot-domain-stats",
     "scripts/vpn-bot-protocol-install",
+    "scripts/vpn-bot-rescue",
     "scripts/vpn-bot-site",
     "scripts/vpn-bot-ssh-port",
     "scripts/vpn-bot-totp-reset",

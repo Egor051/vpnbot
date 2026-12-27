@@ -865,7 +865,9 @@ def test_helper_refresh_reapplies_only_the_two_git_derived_units() -> None:
     restarted = {arg for verb, arg in systemctl_calls(body) if verb in ("restart", "start", "stop")}
     # The third: mtproxy, whose ExecStart= IS the refreshed wrapper (run-mtproxy-managed),
     # gated like warp-routes on "the wrapper changed" and a was-active pre-state.
-    assert restarted == {"$WARP_ROUTES_UNIT", "$HY2_MARK_UNIT", "$mt_unit"}, (
+    # The fourth: the rescue bot, whose ExecStart= is the refreshed program too — only when it
+    # changed and only where it runs (docs/rescue-bot.md).
+    assert restarted == {"$WARP_ROUTES_UNIT", "$HY2_MARK_UNIT", "$mt_unit", "$RESCUE_UNIT"}, (
         "install_out_of_repo_helpers may only re-apply the units whose input is "
         f"git-derived, but it acts on {sorted(restarted)}. If a split/failsafe restart was "
         "added here 'for symmetry', remove it: their state belongs to the operator "

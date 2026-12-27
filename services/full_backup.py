@@ -97,6 +97,7 @@ REGISTRY: tuple[tuple[str, str, str, str], ...] = (
     ("acme", "/root/.acme.sh", "dir", "replace"),
     ("cert_state", "/var/lib/vpn-bot-cert", "dir", "replace"),
     ("totp_key", "/etc/vpn-bot/totp.key", "file", "mirror"),
+    ("rescue", "/etc/vpn-bot/rescue", "dir", "mirror"),
     ("relay_ssh", "/etc/vpn-bot/relay_ssh", "dir", "mirror"),
     ("cf_token", "/etc/vpn-bot/dns_failover", "dir", "mirror"),
     ("amnezia", "/etc/amnezia", "dir", "replace"),
@@ -132,7 +133,7 @@ ARCHIVE_KEYS = frozenset({key for key, _path, _kind, restore in REGISTRY if rest
 NOT_STATE: tuple[str, ...] = (
     "/etc/vpn-bot/claim.json", "/var/lib/vpn-bot-wizard", "/var/lib/vpn-bot-deploy", "/var/lib/vpn-bot-host-check",
     "/var/lib/vpn-bot-protocol-install", "/var/lib/vpn-bot/ssh-migration.json", "/var/lib/vpn-bot/ufw-deadman.json",
-    "/var/lib/vpn-bot/warp-feeds", "/var/lib/vpn-bot-geo", "/etc/vpn-bot/env",
+    "/var/lib/vpn-bot/warp-feeds", "/var/lib/vpn-bot-geo", "/var/lib/vpn-bot-rescue", "/etc/vpn-bot/env",
 )
 
 

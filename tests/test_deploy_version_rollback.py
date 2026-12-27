@@ -431,6 +431,42 @@ def test_the_plan_names_the_data_loss_and_the_backups_time(lab: Lab) -> None:
     assert "[deploy:skip tests]" in proc.stdout, "a version rollback does not run the tests again"
 
 
+@pytest.mark.parametrize(("python", "works"), [
+    pytest.param("exit 0", True, id="works"), pytest.param("exit 1", False, id="a-library-is-gone"), pytest.param("", False, id="no-interpreter"),
+    pytest.param('[ "$1" != -B ]', False, id="its-cacert-is-gone"),
+])
+def test_a_broken_venv_is_built_anew_instead_of_stopping_the_way_back(lab: Lab, python: str, works: bool) -> None:
+    venv = lab.tmp / "venv" / "bin"
+    venv.mkdir(parents=True)
+    if python:
+        (venv / "python").write_text(f"#!/bin/sh\n{python}\n", encoding="utf-8")
+        (venv / "python").chmod(0o755)
+    proc = lab.run(f'VENV="{lab.tmp}/venv"\nif prod_venv_works; then echo works; else echo broken; fi\n')
+    assert proc.stdout.strip().endswith("works" if works else "broken"), proc.stderr
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    block = text[text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1'):]
+    build = block.index('    python3 -m venv "$VENV"\n')
+    assert block.index("  arm_rollback") < build < block.index('cp -a "$VENV" "$VENV_PREV"') < block.index("install_prod_deps")
+
+
+def test_every_library_the_bot_needs_is_looked_at() -> None:
+    names = {"python-dotenv": "dotenv"}
+    wanted = {names.get(n := line.split("==")[0].strip(), n) for line in (DEPLOY_SH.parents[1] / "requirements.txt").read_text(encoding="utf-8").splitlines()
+              if "==" in line and not line.startswith("#")}
+    block = DEPLOY_SH.read_text(encoding="utf-8").split("prod_venv_works() {")[1].split("\n}")[0]
+    asked = set(block.split("-c 'import ")[1].split("'")[0].split(", "))
+    assert wanted and wanted <= asked, wanted - asked
+
+
+def test_a_deleted_venv_takes_no_room_and_does_not_stop_the_plan(lab: Lab) -> None:
+    """`set -euo pipefail`: du of a directory that is not there must not end phase 1."""
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    block = text[text.index("version_rollback_phase1() {"):]
+    line = next(line for line in block.splitlines() if "need_app=$((" in line)
+    proc = lab.run(f'VENV="{lab.tmp}/no-venv"\n{line}\necho "need=$need_app"\n')
+    assert proc.returncode == 0 and "need=1073741824" in proc.stdout, proc.stderr
+
+
 def test_phase2_is_the_deploys_shape() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
     block = text[text.index('if [[ -n "$ROLLBACK_ARCHIVE" ]]; then\n  version_rollback_phase1'):]

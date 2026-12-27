@@ -50,6 +50,7 @@ registry --json` его печатает):
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |
 | `acme_cron` | crontab root: строка `acme.sh --cron` | дописывается — никогда не весь crontab, и только строка того вида, который пишет `acme.sh --install-cronjob` для `/root/.acme.sh` (расписание, `acme.sh --cron --home …`, необязательный `--config-home`, `> /dev/null`) |
 | `totp_key` | `/etc/vpn-bot/totp.key` | mirror |
+| `rescue` | `/etc/vpn-bot/rescue` | mirror — токен бота-спасателя, суперадмины и их секреты TOTP ([rescue-bot.ru.md](rescue-bot.ru.md)); после восстановления его включает основной бот |
 | `relay_ssh` | `/etc/vpn-bot/relay_ssh` | mirror — ключ бота к агентам relay; их **закреплённые ключи хостов** — `relays.host_key` в БД |
 | `cf_token` | `/etc/vpn-bot/dns_failover` | mirror |
 | `amnezia` | `/etc/amnezia` (без `*.bak`) | replace — аккаунт и конфиг WARP, `out-warp-routes.list`, серверный конфиг AWG |

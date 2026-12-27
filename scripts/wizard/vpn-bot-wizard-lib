@@ -714,6 +714,7 @@ MODES: dict[str, Mode] = {
             "subs": Param("bool", "0"),
             "reality": Param("bool", "0"),
             "totp": Param("bool", "0"),
+            "rescue": Param("bool", "0"),
         },
         timeouts={"plan": 300, "apply": 1800, "verify": 600, "rollback": 900},
     ),

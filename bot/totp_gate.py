@@ -139,6 +139,9 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "drift_keep": "dangerous_drift_keep",
     # «🔧 Починить» (bot/handlers/admin_repair.py): «✅ Применить» under the plan of a repair.
     "wizard_repair": "dangerous_wizard_repair",
+    # «🛟 Бот-спасатель» (bot/handlers/admin_rescue.py): whose bot may restart this one and roll
+    # it back — the token, and switching it off.
+    "rescue_change": "dangerous_rescue_change",
     "ipc_notice": "dangerous_ipc_notice",
     # «🌐 Смена домена» (bot/handlers/admin_domain.py): a run of the wizard's «domain» mode
     # (its plan and «✅ Применить»), «🏁 Завершить» (after its own confirmation with the

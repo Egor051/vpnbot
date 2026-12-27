@@ -72,6 +72,7 @@ from bot.handlers import (
     admin_params,
     admin_drift,
     admin_repair,
+    admin_rescue,
     admin_schedule,
     admin_servers,
     admin_rotation,
@@ -157,7 +158,7 @@ ROUTERS = [
     admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, backend_buttons, ufw,
     admin_wizard, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
-    admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, first_setup,
+    admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue, first_setup,
     admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
@@ -743,7 +744,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair,
+                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 
