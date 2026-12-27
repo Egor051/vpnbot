@@ -67,7 +67,7 @@ _PAIRING_COLUMNS = (
 )
 PAIRING_STATES = frozenset({"pending", "completed", "cancelled", "expired"})
 # What patch_agent_status may replace on its own (a fixed set: the key is a JSON path).
-PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp", "packages"})
+PATCHABLE_STATUS_KEYS = frozenset({"reboot", "failover", "optional_tcp", "tcp", "udp", "packages", "main_watch"})
 PAIRING_KINDS = frozenset({"new", "attach"})
 
 # Columns an update may change. ``name`` is absent on purpose: it is the value

@@ -115,6 +115,9 @@ def relay_card_keyboard(
         rows.append(_row(t("btn_relay_ssh_key"), f"{base}:ag:key"))
         # Its slot of the scheduled reboot (agent 11, docs/relay.md «Scheduled reboot»).
         rows.append(_row(t("btn_relay_reboot"), f"{base}:ag:rbt"))
+        if relay.external:
+            # It tells that the main server itself is gone (bot/handlers/relay_watch.py).
+            rows.append(_row(t("btn_main_watch"), f"rwatch:{relay.id}"))
         rows.append(_row(t("btn_relay_detach"), f"{base}:ag:detach"))
         if fallback:
             # Its agent is reached through a relay abroad, always (services/relays.py).

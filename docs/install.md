@@ -30,7 +30,8 @@ checked.
 
 1. **Mode** — `1) main server` or `2) relay`. Relay mode asks for nothing but the
    **pairing code** the bot shows in «🛡 Админ-панель → 🛰 Relay → ➕ Добавить relay» (the wizard's «🛰 Relay» opens the same screen)
-   (no token, no Telegram ID — a relay never talks to Telegram); the bot's one-line command
+   (no token, no Telegram ID — a relay has no bot; it writes to Telegram only when the owner later switches
+   [the watch over the main server](rescue-bot.md#when-the-server-itself-is-off) on); the bot's one-line command
    runs it as `install.sh --relay` with the code on stdin. Everything about it:
    [relay.md](relay.md#installing-a-relay-with-one-command).
 2. **Bot token** from [@BotFather](https://t.me/BotFather), typed hidden. It must look like

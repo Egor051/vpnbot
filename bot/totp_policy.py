@@ -350,6 +350,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_relays.stale_relay_callback": "view: an old button leads to the relay list",
     "relay_hardening.relay_harden_later": "safe: the «довести до нормы» reminder is postponed; the relay stays as it is",
     "relay_hardening.relay_filter_list": "view: the relays' input filters",
+    "relay_watch.relay_watch": "view: how this relay watches the main server",
     "ssh_port.relay_ssh_port_list": "view: the relays' SSH ports",
     "ssh_port.relay_ssh_port_card": "view: a relay's SSH port and migration",
     # ── REALITY rotation, compromise, core update: screens; runs and notices are gated ─

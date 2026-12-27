@@ -1,0 +1,15 @@
+# Every minute: vpn-relay-watch.service (docs/rescue-bot.md). While the feature is off for
+# this relay the service's ConditionPathExists skips the run.
+# Installed verbatim, enabled and started by scripts/install.sh (relay mode) and by
+# scripts/deploy.sh (role relay); the host check (role relay) wants it enabled + active.
+[Unit]
+Description=vpnbot L4 relay: look at the main server every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=vpn-relay-watch.service
+
+[Install]
+WantedBy=timers.target

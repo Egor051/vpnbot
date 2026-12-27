@@ -99,6 +99,7 @@ import contextlib
 import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -227,6 +228,8 @@ AGENT_FAILOVER = 15
 AGENT_PIN = 17
 # 18 — failover-drill: through a spare for two minutes on purpose, back by itself (services/relay_drill.py).
 AGENT_DRILL = 18
+# …`main-watch-set` / `main-watch-off` (services/main_watch.py).
+AGENT_MAIN_WATCH = 22
 # 8 — a bare `hello` reads the pairing token from stdin; every answer carries `agent`, so
 # the host-key probe (no secret) tells the version before the hello (audit Z09-008).
 AGENT_HELLO_STDIN = 8
@@ -751,12 +754,23 @@ def agent_uninstalled(agent: RelayAgent) -> bool:
     return agent.uninstalled
 
 
+def main_watch_report(relay: Relay) -> Mapping[str, Any] | None:
+    """The relay's ``main_watch`` (scripts/vpn-relay-watch); None: an agent before 22, or none."""
+    raw = (relay.agent.last_status or {}).get("main_watch") if relay.agent is not None else None
+    return raw if isinstance(raw, Mapping) else None
+
+
+def watches_main(relay: Relay) -> bool:
+    """The relay has the rescue bot's token and watches the main server."""
+    return (main_watch_report(relay) or {}).get("enabled") is True
+
+
 def _slim(payload: Mapping[str, Any]) -> dict[str, object]:
     """What is kept of a status answer (no unbounded fields)."""
     keep = ("agent", "protocol", "target_host", "tcp", "udp", "live_target", "resolved", "ip_forward",
             "units", "ssh_ports", "egress", "checkout", "update", "check", "paired_at", "input_status", "jump",
             "ssh_migration", "sshd_drift", "sshd_overrides", "host_check_at", "check_sni", "personal_keys",
-            "reboot", "net", "packages", "optional_tcp", "failover")
+            "reboot", "net", "packages", "optional_tcp", "failover", "main_watch")
     return {k: payload[k] for k in keep if k in payload}
 
 
@@ -1023,6 +1037,8 @@ class RelayDeletionReport:
     failure: Exception | None = None
     remaining_keys: int = 0
     uninstalled: bool = False
+    # As in DetachReport: only the record went, and the relay has the rescue bot's token.
+    watch_left: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1109,6 +1125,8 @@ class ViaHubResult:
 class DetachReport:
     relay: Relay
     uninstalled: bool
+    # The rescue bot's token stays there: the relay watched the main server and did not answer.
+    watch_left: bool = False
 
 
 _UNSET = object()
@@ -1217,6 +1235,9 @@ class RelayService:
         # Called with (relay, status payload) after a status answer is kept (the SSH
         # port monitor, services/ssh_port.py). Set by the bot's wiring.
         self.status_listeners: list[Callable[[Relay, Mapping[str, Any]], Awaitable[None]]] = []
+        # While a relay's agent is forgotten nobody brings its watch over the main server in line
+        # (services/main_watch.py ``leaving``).
+        self.leaving: Callable[[int], contextlib.AbstractAsyncContextManager[None]] = lambda _relay_id: contextlib.nullcontext()
         # Called after the snapshot is replaced: what others derive from the relays (the
         # subscription's backup host, services/relay_failover.py). Set by the bot's wiring.
         self.catalog_listeners: list[Callable[[], Awaitable[None]]] = []
@@ -1617,7 +1638,8 @@ class RelayService:
             )
             await self.refresh_catalog()
             done = RelayDeletionReport(
-                relay=relay, deleted=True, deleted_key_ids=tuple(deleted_ids), uninstalled=uninstalled
+                relay=relay, deleted=True, deleted_key_ids=tuple(deleted_ids), uninstalled=uninstalled,
+                watch_left=not uninstalled and watches_main(relay),
             )
         await self.sync_jumps_quietly()
         return done
@@ -2519,6 +2541,53 @@ class RelayService:
         except ServiceError as exc:
             logger.warning("Relay %d is forgotten while the bot installs its security updates: %s", relay.id, exc)
 
+    # ── a relay abroad watches the main server (services/main_watch.py; agent 22) ──
+    async def main_watch_set(self, actor_user_id: int | None, relay_id: int, config: Mapping[str, Any]) -> dict[str, Any]:
+        """``main-watch-set``: *config* on the agent's stdin, the rescue bot's token in it — never
+        in the request, the audit or an error. The relay's ``main_watch`` report."""
+        return await self._main_watch(actor_user_id, relay_id, "main-watch-set", json.dumps(dict(config), sort_keys=True))
+
+    async def main_watch_off(self, actor_user_id: int | None, relay_id: int) -> dict[str, Any]:
+        """``main-watch-off``: the token is deleted on the relay."""
+        return await self._main_watch(actor_user_id, relay_id, "main-watch-off", None)
+
+    async def _main_watch(self, actor_user_id: int | None, relay_id: int, request: str, stdin: str | None) -> dict[str, Any]:
+        if actor_user_id is not None:
+            await self.users.require_superadmin(actor_user_id)
+        relay = await self._claim(relay_id)
+        try:
+            if agent_older_than(relay.agent, AGENT_MAIN_WATCH):
+                raise RelayAgentError("агент relay устарел", key="relay_agent_outdated", params={"name": relay.name})
+            reply = await self._call(relay, request, timeout=90.0, stdin=stdin)
+            raw = reply.payload.get("main_watch")
+            report: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            if reply.ok:   # before anybody else may delete the relay: what it has is known by then
+                await self.relays.patch_agent_status(relay.id, "main_watch", report)
+        finally:
+            self._busy.discard(relay.id)
+        failed = str(report.get("failed") or "")
+        if reply.ok:
+            await self.refresh_catalog()
+        await self._audit(actor_user_id, "relay_main_watch_on" if stdin is not None else "relay_main_watch_off", relay.id,
+                          {"name": relay.name, "ok": reply.ok, **({} if reply.ok else {"error": failed or reply.error[:300]})})
+        if not reply.ok and failed in ("start", "token", "net"):
+            raise RelayAgentError(f"main-watch-set: {failed}", key=f"main_watch_err_{failed}", params={"name": relay.name})
+        self._require_ok(reply, relay)
+        return report
+
+    async def _stop_main_watch(self, relay: Relay) -> bool:
+        """A relay the bot forgets must not keep the rescue bot's token; False: it still does."""
+        # Anew: the step before this one asked the relay, and the watch could be switched on meanwhile.
+        relay = await self._require(relay.id)
+        if not watches_main(relay):
+            return True
+        try:
+            await self.main_watch_off(None, relay.id)
+        except ServiceError as exc:
+            logger.warning("Relay %d is forgotten with the rescue bot's token on it: %s", relay.id, exc)
+            return False
+        return True
+
     async def packages_plan(self, actor_user_id: int, relay_id: int, scope: str, *, risk: str = "") -> dict[str, Any]:
         """``pkg-plan`` (agent 19+): what the upgrade would install, what comes along with it and
         what is left out (scripts/vpn-pkg-update plan). Read-only."""
@@ -2628,14 +2697,21 @@ class RelayService:
             on_stage("uninstall")
             await self._uninstall(actor_user_id, relay)
             uninstalled = True
-        elif not uninstalled:
+        if not uninstalled:
             await self._give_security_back(relay)
-        on_stage("record")
+        async with self.leaving(relay_id):
+            watch_left = not uninstalled and not await self._stop_main_watch(relay)
+            on_stage("record")
+            after = await self._forget_agent(actor_user_id, relay_id, uninstalled)
+        await self.sync_jumps_quietly()
+        return DetachReport(relay=after, uninstalled=uninstalled, watch_left=watch_left)
+
+    async def _forget_agent(self, actor_user_id: int, relay_id: int, uninstalled: bool) -> Relay:
         async with self._lock:
             current = await self._require(relay_id)
             self._ensure_idle(current)
             if current.agent is None:
-                return DetachReport(relay=current, uninstalled=uninstalled)
+                return current
             await self.relays.clear_agent(relay_id, now=self.clock.now(), updated_by=actor_user_id)
             after = await self._require(relay_id)
             await self._audit(
@@ -2646,8 +2722,7 @@ class RelayService:
                  "uninstalled": uninstalled},
             )
             await self.refresh_catalog()
-        await self.sync_jumps_quietly()
-        return DetachReport(relay=after, uninstalled=uninstalled)
+        return after
 
     # ── «Довести»: the input filter on, then SSH off 22 (module docstring) ────
 

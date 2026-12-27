@@ -624,6 +624,10 @@ OUT_OF_REPO_HELPERS=(
   # vpn-relay-failover.service (deploy/relay/) and by the agent (`failover-*`, `probe`,
   # `status`) — `required` on every relay; it does nothing until the bot switches it on.
   "scripts/vpn-relay-failover|/usr/local/sbin/vpn-relay-failover|required|relay"
+  # A relay abroad watches the main server (docs/rescue-bot.md): executed by
+  # vpn-relay-watch.service (deploy/relay/) and by the agent (`main-watch-*`, `status`) —
+  # `required` on every relay; it does nothing until the bot switches it on.
+  "scripts/vpn-relay-watch|/usr/local/sbin/vpn-relay-watch|required|relay"
   # THE OS packages engine (docs/packages.md): executed by vpn-pkg-check.service (a
   # MANAGED_HOST_FILES unit of BOTH roles), by the relay agent (`pkg-upgrade` starts its
   # `run` in vpn-pkg-update.service) and loaded by the wizard's `packages` mode on main —

@@ -196,6 +196,9 @@ async def main() -> None:
                     )
                 else:
                     logger.warning("Relay health monitor not started: XRAY_SNI is empty")
+            # The relays that watch this server: what one of them did not take before the restart.
+            if services.main_watch is not None:
+                services.main_watch.poke()
             # Xray, AWG and SOCKS5 marked as degraded are reconciled again until they pass
             # (docs/operations.md, "A backend in trouble").
             if services.backend_recovery is not None:
@@ -311,8 +314,9 @@ async def main() -> None:
                 logger.warning("Live refresh loops shutdown failed", exc_info=True)
             # The relays' failover brought up to its settings, the DNS names' way back and a
             # check from Russia: the first is taken up again by the next status, the others by
-            # the next pass. A switch cut short here is finished after the start.
-            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks")):
+            # the next pass. A switch cut short here is finished after the start. The relays that
+            # watch this server: as the first.
+            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "main_watch")):
                 if background is not None:
                     try:
                         await background.shutdown()

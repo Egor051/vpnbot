@@ -21,6 +21,8 @@ def rescue_text(status: RescueStatus, waiting: list[str], notice: str = "") -> s
     lines += ["", t(f"rescue_state_{status.state}", bot=h(status.username))]
     if status.configured and waiting:
         lines += ["", t("rescue_waiting", bot=h(status.username), names=", ".join(waiting))]
+    if status.configured:
+        lines += ["", t("rescue_watch_hint")]
     if notice:
         lines += ["", notice]
     return "\n".join(lines)

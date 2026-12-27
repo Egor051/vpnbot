@@ -94,6 +94,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "relay_harden": "dangerous_relay_harden",
     # «🧹 Убрать чужую настройку входа» (bot/handlers/relay_sshd.py): a file of sshd_config.d to the attic.
     "relay_sshd_override": "dangerous_relay_sshd_override",
+    # «🛟 Следить за main» (bot/handlers/relay_watch.py): the rescue bot's token on that relay, or off it.
+    "relay_watch": "dangerous_relay_watch",
     # «🗑 Убрать из конфига» (bot/handlers/backend_buttons.py): a client no key owns, out of Xray or AWG.
     "backend_unknown_remove": "dangerous_backend_unknown_remove",
     # «🔑 Добавить мой SSH-ключ» (bot/handlers/admin_relays.py): a shell key into root's
