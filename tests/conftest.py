@@ -430,7 +430,10 @@ def _isolate_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
 # suite as its Phase 1 gate, in its own environment, so whatever the operator set
 # for THAT deploy reaches every test — `CHECK=1 redeploy` exports PHASE1_ONLY=1,
 # `FORCE=1` and the ALLOW_* are passed through as given. tests/test_deploy_knob_isolation.py
-# fails when deploy.sh gains a knob that is missing here, or drops one listed here.
+# fails when deploy.sh gains a knob that is missing here, or drops one listed here,
+# and when redeploy.sh forwards a name (DEPLOY_ENV_PASSTHROUGH) that is missing here:
+# v3.8.1 did not install from the bot, because «Обновить бота» runs its CHECK with
+# PHASE1_REUSE_STAMP=1 and only the ALLOW_* half of that list was compared.
 #
 # DEPLOY_REF and DEPLOY_HANDOVER_SHA too: the relay agent's `update` (the bot's path)
 # runs `DEPLOY_REF=<tag> redeploy.sh`, and a relay's handover exports
@@ -442,6 +445,13 @@ DEPLOY_ENV_KNOBS: tuple[str, ...] = (
     "FORCE_TESTS",
     "PHASE1_STAMP",
     "PHASE1_STAMP_TTL",
+    "PHASE1_REUSE_STAMP",
+    "DRIFT_ACCEPTED",
+    "SCHEMA_WAIT_TIMEOUT",
+    "HY2_AUTH_BIND_TIMEOUT",
+    "ROLLBACK_ARCHIVE",
+    "ROLLBACK_LIST",
+    "DEPLOY_ROLLBACK",
     # The memory limit of Phase 1's pytest: a test that sources deploy.sh must see the
     # defaults, not the limit of the deploy that runs the suite.
     "PHASE1_TEST_MEMORY_MAX",

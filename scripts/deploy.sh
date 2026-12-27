@@ -7470,11 +7470,26 @@ phase1_oom_die() {
 # which stops here (tests_oom). Sets PHASE1_TOTAL ("" when unknown). Called in the main
 # shell, never in $(…): the probe's verdict and a die must reach this process.
 PHASE1_TOTAL=""
+# The knobs of THIS deploy that its pytest never sees: the tests source deploy.sh, and a
+# knob inherited from the running deploy sends them down another path than in CI (v3.8.1
+# from the bot: PHASE1_REUSE_STAMP=1). tests/conftest.py strips the same names
+# (DEPLOY_ENV_KNOBS; tests/test_deploy_knob_isolation.py compares the two) — but a relay's
+# rollback (DEPLOY_ROLLBACK=1) runs the tests of an OLDER release with that release's
+# conftest, so they are dropped here too. `export -n` in the subshell of the run: the
+# variables keep their values for the functions of this script, only children lose them.
+PHASE1_TESTS_UNEXPORT=(
+  PHASE1_ONLY FORCE FORCE_TESTS PHASE1_STAMP PHASE1_STAMP_TTL PHASE1_REUSE_STAMP
+  DRIFT_ACCEPTED SCHEMA_WAIT_TIMEOUT HY2_AUTH_BIND_TIMEOUT
+  ROLLBACK_ARCHIVE ROLLBACK_LIST DEPLOY_ROLLBACK
+  PHASE1_TEST_MEMORY_MAX PHASE1_TEST_SWAP_MAX DEPLOY_REF DEPLOY_HANDOVER_SHA
+  ALLOW_MODEL_SWITCH ALLOW_UNIT_DRIFT ALLOW_BACKEND_CONFIG_DRIFT ALLOW_SCHEMA_DOWNGRADE ALLOW_SSH_CHANGE
+)
+
 phase1_collect_total() {
   local dir
   phase1_mem_probe
   dir="$(mktemp -d)"
-  PHASE1_TOTAL="$( (cd "$WT" && phase1_limited "${dir}/state" "${TEST_VENV}/bin/python" -m pytest --collect-only -q -p no:cacheprovider 2>/dev/null) \
+  PHASE1_TOTAL="$( (export -n "${PHASE1_TESTS_UNEXPORT[@]}"; cd "$WT" && phase1_limited "${dir}/state" "${TEST_VENV}/bin/python" -m pytest --collect-only -q -p no:cacheprovider 2>/dev/null) \
                    | sed -nE 's/^([0-9]+) tests? collected.*/\1/p' | tail -n 1 || true)"
   if phase1_oom_seen "${dir}/state"; then
     phase1_oom_die "${dir}/state" "" "" "$dir"
@@ -7533,7 +7548,8 @@ def pytest_runtest_logreport(report):
 phase1_pytest_run() {
   local dir="$1" ids="$2" started="$3" state="$4"
   shift 4
-  ( cd "$WT" && PYTHONPATH="${dir}${PYTHONPATH:+:${PYTHONPATH}}" VPNBOT_PHASE1_FAILED_IDS="$ids" \
+  ( export -n "${PHASE1_TESTS_UNEXPORT[@]}"
+    cd "$WT" && PYTHONPATH="${dir}${PYTHONPATH:+:${PYTHONPATH}}" VPNBOT_PHASE1_FAILED_IDS="$ids" \
       VPNBOT_PHASE1_STARTED_IDS="$started" \
       phase1_limited "$state" "${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )
 }
