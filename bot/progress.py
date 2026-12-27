@@ -332,6 +332,11 @@ class ProgressMessage:
             self._sent(text)
         return True
 
+    @property
+    def gone(self) -> bool:
+        """A frame found no message to edit: nobody sees what moves here any more."""
+        return self._over
+
     async def animate(self, stop: asyncio.Event) -> None:
         """Until *stop*: one frame per *interval* (the stars move between the step changes;
         a step change waits for the next tick)."""
@@ -421,6 +426,10 @@ class ProgressMessage:
             return
         self.fail_running()
         await self.finish(markup=with_ok())
+
+
+def running_step(steps: Sequence[Step]) -> Step | None:
+    return next((step for step in reversed(steps) if step.state == "run"), None)
 
 
 def steps_of(pairs: Sequence[tuple[str, str]], **states: Any) -> list[Step]:

@@ -509,13 +509,19 @@ async def _proxies(bot: Bot, on: bool) -> None:
     bot.world.failover._held = on
 
 
+async def _held(bot: Bot, on: bool) -> None:
+    async def held() -> bool:
+        return True
+    bot.start.held = [held] if on else []
+
+
 @pytest.mark.parametrize(("work", "need"), [
     (_switching, "ft_busy_switch"), (_away, "ft_busy_away"), (_drill, "ft_busy_drill"), (_op(OP_KIND), "ft_busy_drill"),
     (_journal, "ft_busy_domain"), (_run("domain", "planned"), "ft_busy_domain"), (_run("ipchange", "running"), "ft_busy_domain"),
     (_run("backup", "running"), "ft_busy_task"), (_op(DEPLOY_OP_KIND), "ft_busy_relay"), (_op(TRACK_KIND), "ft_busy_relay"),
-    (_relay_busy, "ft_busy_relay"), (_proxies, "ft_busy_relay"),
+    (_relay_busy, "ft_busy_relay"), (_proxies, "ft_busy_relay"), (_held, "ft_busy_task"),
 ], ids=["switch", "names_away", "drill", "drill_after_restart", "domain_journal", "domain_plan", "ip_change", "task",
-        "relay_deploy", "relay_packages", "relay_told", "proxies"])
+        "relay_deploy", "relay_packages", "relay_told", "proxies", "all_servers"])
 async def test_it_waits_while_something_else_is_going_on(bot: Bot, work: Callable[[Bot, bool], Any], need: str) -> None:
     await bot.world.add("he2", HE2, "external")
     await bot.world.add("ru1", RU1, "internal")

@@ -287,6 +287,11 @@ async def main() -> None:
                         logger.info("Resumed the watch of %d long operation(s)", resumed)
                 except Exception:
                     logger.warning("Resuming the watched operations failed", exc_info=True)
+            if services.fleet is not None:
+                try:
+                    await services.fleet.resume()
+                except Exception:
+                    logger.warning("Resuming the update of all servers failed", exc_info=True)
             # «🛡 Отказоустойчивость» switches itself on: a first look, once things are quiet.
             if services.failover_start is not None:
                 services.failover_start.kick()

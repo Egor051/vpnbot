@@ -83,6 +83,7 @@ from services.packages_notices import (
     Told,
     Trouble,
 )
+from services.relay_topology import safest_first
 from services.errors import InvalidOperation, ServiceError
 from services.relays import PACKAGE_SCOPES, SECURITY_SCOPES, RelayDeployDetached
 from services.tracked_ops import (
@@ -709,6 +710,7 @@ class PackagesService:
         self._last_tick = 0.0
         # Who holds the place of the one relay chain now (_one_chain); a watched one is in *tracked*.
         self._chains = 0
+        self._starting = 0
         # The queue changes hands and grows under it.
         self._queue_lock = asyncio.Lock()
         # Each relay's list as it was last read (relay_host), for LIST_SECONDS.
@@ -724,6 +726,9 @@ class PackagesService:
         # … and the report of a run an admin started, into its own chat; the answer: where it was
         # shown (chat, message), for a correction.
         self.report: Callable[[RelayRunReport], Awaitable[tuple[int, int] | None]] | None = None
+        # «⬆️ Обновить все серверы» goes from server to server now (services/fleet.py): no package is
+        # installed meanwhile.
+        self.held: Callable[[], Awaitable[bool]] | None = None
         if wizard is not None:
             wizard.add_scheduler(self.maybe_auto_main)
             wizard.add_tick_hook(self.tick)
@@ -1076,6 +1081,29 @@ class PackagesService:
         return await self.wizard.start(actor_user_id, WIZARD_MODE, {"scope": "all", "check": "1", "risk": await self._word()},
                                        chat_id=chat_id, message_id=message_id)
 
+    async def _held(self) -> bool:
+        return self.held is not None and await self.held()
+
+    async def _refuse_held(self) -> None:
+        if await self._held():
+            raise InvalidOperation("серверы обновляются", key="packages_err_fleet")
+
+    @contextlib.asynccontextmanager
+    async def _free(self) -> AsyncIterator[bool]:
+        """Around the start of an upgrade, up to what is stored of it. The place is taken (:meth:`busy`)
+        before the question whether all servers are updated, and services/fleet.py does the same:
+        of two starts at once one sees the other."""
+        self._starting += 1
+        try:
+            yield not await self._held()
+        finally:
+            self._starting -= 1
+
+    async def busy(self) -> bool:
+        """An upgrade of a relay's packages runs, or one of any server is about to begin (main's own is
+        the wizard's run after that)."""
+        return self._starting > 0 or await self.relay_chain_running()
+
     async def _word(self) -> str:
         return labels_word(await self.labels())
 
@@ -1088,9 +1116,12 @@ class PackagesService:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.wizard is None:
             raise ServiceError("мастер не подключён", key="wizard_not_installed")
-        return await self.wizard.start(
-            actor_user_id, WIZARD_MODE, {"scope": scope, "risk": await self._word(), **({"repair": "1"} if repair else {})},
-            chat_id=chat_id, message_id=message_id)
+        async with self._free() as free:
+            if not free:
+                raise InvalidOperation("серверы обновляются", key="packages_err_fleet")
+            return await self.wizard.start(
+                actor_user_id, WIZARD_MODE, {"scope": scope, "risk": await self._word(), **({"repair": "1"} if repair else {})},
+                chat_id=chat_id, message_id=message_id)
 
     async def _after_main_run(self, run: WizardRun) -> str | None:
         """The line under a successful run: a reboot now required, and why; under a change of who
@@ -1152,6 +1183,8 @@ class PackagesService:
     async def maybe_auto_main(self) -> WizardRun | None:
         """The wizard's idle scheduler: the main server's security updates, in the window,
         once a day, when the mode says so and unattended-upgrades does not do it."""
+        if await self._held():
+            return None
         chosen = await self.security.bring_main()
         if chosen is not None:
             return chosen
@@ -1170,13 +1203,16 @@ class PackagesService:
         if (done.get(MAIN) == today or done.get(f"{MAIN}:noop") == f"{scope}:{host.digest}"
                 or await self.wizard.active() is not None):
             return None
-        await self._mark_auto(MAIN, today)
-        try:
-            return await self.wizard.start(None, WIZARD_MODE, {"scope": scope, "risk": await self._word()},
-                                           origin="scheduled", confirmed=True)
-        except ServiceError as exc:
-            logger.warning("Automatic security upgrade of the main server not started: %s", exc)
-            return None
+        async with self._free() as free:
+            if not free:
+                return None
+            await self._mark_auto(MAIN, today)
+            try:
+                return await self.wizard.start(None, WIZARD_MODE, {"scope": scope, "risk": await self._word()},
+                                               origin="scheduled", confirmed=True)
+            except ServiceError as exc:
+                logger.warning("Automatic security upgrade of the main server not started: %s", exc)
+                return None
 
     # ── relays: one at a time, followed ──────────────────────────────────────
     async def start_relays(self, actor_user_id: int | None, relay_ids: Sequence[int], scope: str, *,
@@ -1191,7 +1227,10 @@ class PackagesService:
                 raise InvalidOperation("обновление пакетов relay уже идёт", key="packages_relay_busy",
                                        params={"name": running.relay if running is not None else "relay"})
             if entries:
-                await self._next(None, entries)
+                async with self._free() as free:
+                    if not free:
+                        raise InvalidOperation("серверы обновляются", key="packages_err_fleet")
+                    await self._next(None, entries)
 
     async def _entries(self, actor: int | None, relay_ids: Sequence[int], scope: str, chat_id: int | None,
                        message_id: int | None, repair: bool) -> list[QueueEntry]:
@@ -1202,16 +1241,13 @@ class PackagesService:
             raise InvalidOperation(f"scope: {' | '.join(SCOPES)}", key="packages_bad_scope")
         if self.relays is None or self.tracked is None:
             raise ServiceError("relay-агенты не подключены", key="relay_agent_unavailable")
+        await self._refuse_held()
         ids = list(dict.fromkeys(int(i) for i in relay_ids))[:QUEUE_MAX]
         return await self._ordered([QueueEntry(i, scope, actor, chat_id, message_id, repair) for i in ids])
 
     async def _in_order(self, relay_ids: Sequence[int]) -> list[int]:
-        """Whose mistake costs least goes first: a relay abroad nobody goes through, the others, and
-        last the one that carries their traffic. (main is upgraded after all of them.)"""
         assert self.relays is not None
-        busy = await self.relays.carrying_relays()
-        abroad = {relay.id for relay in await self.relays.managed_relays() if relay.external}
-        return sorted(relay_ids, key=lambda i: (i in busy, i not in abroad))
+        return await safest_first(self.relays, relay_ids)
 
     async def _ordered(self, entries: Sequence[QueueEntry]) -> list[QueueEntry]:
         by_id = {e.relay_id: e for e in entries}
@@ -1659,7 +1695,7 @@ class PackagesService:
 
     async def _auto_relays(self, settings: PackagesSettings, hosts: Sequence[HostPackages]) -> None:
         now = datetime.fromtimestamp(self.clock(), UTC)
-        if not settings.in_window(now) or self.relays is None or self.tracked is None:
+        if not settings.in_window(now) or self.relays is None or self.tracked is None or await self._held():
             return
         async with self._one_chain() as admitted:
             if not admitted:
@@ -1672,8 +1708,9 @@ class PackagesService:
                    and done.get(f"{h.key}:noop") != f"{scope}:{h.digest}"]
             # Each one is marked done for today as it starts (_start): one left over when
             # the window closes is due again in the next window.
-            if due:
-                await self._next(None, await self._ordered([QueueEntry(i, scope, None) for i in due]))
+            async with self._free() as free:
+                if due and free:
+                    await self._next(None, await self._ordered([QueueEntry(i, scope, None) for i in due]))
 
     async def _auto_day(self) -> str | None:
         """The day an automatic start counts for (UTC) — None: not now (the mode is no longer

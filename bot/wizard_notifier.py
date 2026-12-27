@@ -43,6 +43,8 @@ from services.wizard import StatusSnapshot, WizardService
 
 logger = logging.getLogger(__name__)
 
+Elsewhere = Callable[[WizardRun, StatusSnapshot], Awaitable[bool]]
+
 
 class TelegramWizardNotifier:
     def __init__(self, *, bot: Bot, service: WizardService, admin_ids: AbstractSet[int] | Callable[[], AbstractSet[int]]) -> None:
@@ -52,6 +54,10 @@ class TelegramWizardNotifier:
         # The run on the screen (one is active at a time): its id, chat and message, and the
         # animation in it.
         self._live: tuple[tuple[int, int, int], ProgressMessage] | None = None
+        # «⬆️ Обновить все серверы» shows the update of the main server as a step of its own message
+        # (bot/fleet_notifier.py); True from it: nothing is said here.
+        self.elsewhere_moves: Elsewhere | None = None
+        self.elsewhere_over: Elsewhere | None = None
         # Telegram's flood control: no plan and no report before this time of the timer.
         self._not_before = 0.0
 
@@ -100,6 +106,8 @@ class TelegramWizardNotifier:
     async def progress(self, run: WizardRun, snap: StatusSnapshot) -> None:
         """The run moved, or moved to another message: what the animation draws from now on."""
         chat = self._chat(run)
+        if self.elsewhere_moves is not None and await self.elsewhere_moves(run, snap):
+            return
         if run.message_id is None or chat is None:
             return  # the handler that started it attaches the message right after
         where = (run.id, chat, run.message_id)
@@ -135,6 +143,8 @@ class TelegramWizardNotifier:
         return await self._show(run, plan_text(run, snap), plan_keyboard(run))
 
     async def finished(self, run: WizardRun, snap: StatusSnapshot) -> bool:
+        if self.elsewhere_over is not None and await self.elsewhere_over(run, snap):
+            return True
         ok = await self._show(run, final_text(run, snap), final_keyboard(
             run, artifact=snap.artifact is not None, backups=listed_backups(run, snap), snap=snap))
         chat = self._chat(run)

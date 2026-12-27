@@ -386,7 +386,12 @@ def _row(text: str, data: str) -> list[InlineKeyboardButton]:
 
 
 def menu_keyboard(*, active: WizardRun | None, daily: bool, postboot: str = "deviations") -> InlineKeyboardMarkup:
-    rows = [_row(f"{mode_title(key)}", f"wiz:start:{key}") for key, mode in MODES.items() if mode.menu]
+    rows = []
+    for key in (key for key, mode in MODES.items() if mode.menu):
+        rows.append(_row(mode_title(key), f"wiz:start:{key}"))
+        if key == "update":
+            # Every server, one after another (bot/handlers/admin_fleet.py).
+            rows.append(_row(t("btn_fleet"), "flt:menu"))
     if active is not None:
         rows.insert(0, _row(t("btn_wizard_active", id=active.id, mode=mode_title(active.mode)), f"wiz:run:{active.id}"))
     # «🧭 Первичная настройка»: start or resume (services/first_setup.py).

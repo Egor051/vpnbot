@@ -79,7 +79,7 @@ when that is ready too.
   main would be moved by it: the bot does not start, says why once and waits until that relay forwards to main.
   A relay in Russia that goes through a spare stays there.
 * **It waits** for a switch of the names, for names that are at a spare, for the drill, a change of the domain or
-  of the IP address, a running task of the server and an update of a relay.
+  of the IP address, a running task of the server, an update of a relay and one of all servers, from its start to its end.
 * **A relay without a place** is not guessed about: the bot asks once, with «🏠 в РФ» / «🌍 за рубежом» and the
   country of its address as a hint.
 * **The subscriptions' [backup address](#subscriptions-for-russia) is only offered**, with a button in the message

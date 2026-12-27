@@ -82,6 +82,8 @@ chosen one needs is installed and named («Придут вместе с ними
 
 ### The order of the servers
 
+[The update of all servers](fleet-update.md) goes in the same order; no OS packages are installed while it runs.
+
 - A relay abroad through which nobody else goes is first, then the others, the one that carries the others'
   traffic last, and main after all of them.
 - After each relay, while others wait, the bot checks that traffic still passes through it (the check the

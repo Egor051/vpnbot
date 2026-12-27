@@ -9,8 +9,9 @@ forward to, and which way its traffic goes now. Pure functions; no I/O.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from models.dto import Relay
 from models.failover_settings import FailoverView
@@ -90,3 +91,18 @@ def carriers(relays: Sequence[Relay], view: FailoverView) -> set[int]:
             if via is not None:
                 found.add(via.id)
     return found
+
+
+class _Relays(Protocol):
+    async def managed_relays(self) -> list[Relay]: ...
+
+    async def carrying_relays(self) -> set[int]: ...
+
+
+async def safest_first(relays: _Relays, relay_ids: Iterable[int]) -> list[int]:
+    """The order of an operation that goes from relay to relay (packages, updates): whose mistake
+    costs least goes first. A relay abroad nobody goes through, the others, and last the one that
+    carries their traffic. The main server comes after them all."""
+    busy = await relays.carrying_relays()
+    abroad = {relay.id for relay in await relays.managed_relays() if relay.external}
+    return sorted(relay_ids, key=lambda i: (i in busy, i not in abroad))

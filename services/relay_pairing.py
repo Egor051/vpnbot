@@ -352,20 +352,22 @@ def _origin_url(commondir: Path) -> str:
     return url.group(1) if url else ""
 
 
-def installer_source(repo_root: Path) -> Source:
-    """The installer the relay runs: this checkout's commit (its file's sha256).
-
-    The checkout is read from its files (no ``git`` subprocess) — a plain one or a
-    linked worktree alike (:func:`_git_dirs`).
-    """
+def checkout_of(repo_root: Path) -> tuple[str, str, str]:
+    """(owner, repository, commit) of this checkout, read from its files (no ``git`` subprocess) —
+    a plain one or a linked worktree alike (:func:`_git_dirs`)."""
     dirs = _git_dirs(repo_root)
     commit = None if dirs is None else _read_head(*dirs)
     if dirs is None or commit is None:
         raise InvalidOperation("не удалось определить коммит бота (.git)", key="relay_pair_no_commit")
-    _, commondir = dirs
+    owner, repo = github_remote(_origin_url(dirs[1])) or (DEFAULT_OWNER, DEFAULT_REPO)
+    return owner, repo, commit
+
+
+def installer_source(repo_root: Path) -> Source:
+    """The installer the relay runs: this checkout's commit (its file's sha256)."""
+    owner, repo, commit = checkout_of(repo_root)
     try:
         digest = hashlib.sha256((repo_root / "scripts" / "install.sh").read_bytes()).hexdigest()
     except OSError as exc:
         raise InvalidOperation("нет scripts/install.sh в checkout бота", key="relay_pair_no_installer") from exc
-    owner, repo = github_remote(_origin_url(commondir)) or (DEFAULT_OWNER, DEFAULT_REPO)
     return Source(owner=owner, repo=repo, commit=commit, installer_sha256=digest)
