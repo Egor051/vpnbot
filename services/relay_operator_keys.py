@@ -26,6 +26,7 @@ import base64
 import binascii
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -86,6 +87,11 @@ class OperatorKey:
     def tag(self) -> str:
         """10 hex characters naming the key in callback data (64 bytes at most)."""
         return hashlib.sha256(self.blob.encode("ascii")).hexdigest()[:10]
+
+
+def keys_tag(lines: Sequence[str]) -> str:
+    """A list of keys in callback data: another key, or another comment, gives another one."""
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
 
 
 def _refused(reason: str, message: str, **params: object) -> InvalidOperation:

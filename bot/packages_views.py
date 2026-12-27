@@ -11,7 +11,8 @@
   pkg:rel               every relay at once: which packages
   pkg:all:<scope>       every relay: the order and the counts; pkg:allok:<scope> — start (TOTP)
   pkg:chk:main|<id>     a fresh check: a relay's agent, main — a wizard run that only checks
-  pkg:fix:main|<id>:<scope>  «🩹 Доделать»: dpkg --configure -a, then the upgrade again (TOTP)
+  pkg:fix:main|<id>:<scope>  «🩹 Доделать»: dpkg --configure -a, apt-get -f install, then the upgrade again (TOTP)
+  pkg:rm:main|<id>:<scope>:<list>  … with the removal of the packages of the list just shown (TOTP)
   pkg:q:<id>|all:<scope>[:fix]  the queue button after the relay that is upgraded now (TOTP)
   pkg:ai:main|<id>      a question about the host's packages for a neural network, and its file
   pkg:lab / pkg:lab:new / pkg:l:<name> / pkg:ls:r|y|g|0:<name>  the admin's own labels (TOTP to set)
@@ -38,22 +39,26 @@ from bot.progress import Step
 from i18n import t
 from models.dto import Relay
 from services.package_security import BOT
+from services.package_labels import packages_of
 from services.packages import (
     HostPackages,
     PackagesSettings,
     Queued,
     RunningChain,
     reason_text,
+    removal_id,
     stopped_lines,
 )
 from services.packages_notices import SKIP_TOLD, RelayRunReport, Trouble
 from services.relays import SECURITY_SCOPES
-from services.service_text import packages_unfinished, say, say_code, say_sentence, service_text
+from services.service_text import coded_phrase, packages_unfinished, say, say_code, say_sentence, service_text
 from utils.display_time import moment, when
 from utils.formatting import h
 
 # A run that failed this way left packages half-done or can simply go on: «🩹 Доделать».
 REPAIRABLE = frozenset({"unit", "crashed", "stopped", "dpkg_audit", "apt_failed"})
+# The packages a repair would remove, one line each.
+REMOVALS_SHOWN = 30
 
 
 def _mapping(value: object) -> Mapping[str, Any]:
@@ -334,8 +339,10 @@ def report_text(report: RelayRunReport) -> str:
         elif state == "noop":
             lines = [t("packages_relay_done_noop", name=name, scope=scope)]
         else:
+            asked = removal_lines(run)
+            message = "\n".join(asked) or h(say(service_text(run, "message")))
             lines = [t("packages_relay_done_failed", name=name, scope=scope, reason=h(say_code("packages_fail", run.get("reason") or "failed")),
-                       message=h(say(service_text(run, "message")))), *(h(line) for line in stopped_lines(run))]
+                       message=message), *(h(line) for line in ([] if asked else stopped_lines(run)))]
         lines = corrected + lines + run_lines(run)
     if report.remaining:
         lines.append(t("packages_relay_remaining", n=report.remaining))
@@ -378,9 +385,29 @@ def ended_text(report: RelayRunReport) -> str:
     return t("packages_relay_ended", name=h(report.relay), scope=t(f"packages_scope_{report.scope}"))
 
 
+def remove_row(target: str, scope: str, listed: object) -> list[list[InlineKeyboardButton]]:
+    """«Удалить их и доделать»: *listed* — the id of the list the message shows."""
+    list_id = removal_id(listed)
+    return [_row(t("btn_packages_remove"), f"pkg:rm:{target}:{scope}:{list_id}")] if list_id else []
+
+
+def removal_lines(run: Mapping[str, Any]) -> list[str]:
+    """A repair that has to remove packages: which ones, their labels and who uses them."""
+    listed = packages_of(run.get("fix_remove"), {})
+    if not listed or not removal_id(run.get("fix_remove_id")):
+        return []
+    lines = [t("packages_remove_title", n=len(listed))]
+    for p in listed[:REMOVALS_SHOWN]:
+        used = f" — {h(say(coded_phrase('risk_used', services=', '.join(p.used))))}" if p.used else ""
+        lines.append(f"{p.icon} <b>{h(p.name)}</b> {h(p.old)}{used}")
+    if len(listed) > REMOVALS_SHOWN:
+        lines.append(t("packages_plan_more", n=len(listed) - REMOVALS_SHOWN))
+    return [*lines, t("packages_remove_ask")]
+
+
 def report_keyboard(report: RelayRunReport) -> InlineKeyboardMarkup:
     """Under the end of a run: «🩹 Доделать» when it can go on, and the way to the screen."""
-    rows = []
+    rows = remove_row(str(report.relay_id), report.scope, report.run.get("fix_remove_id"))
     unfinished = report.reason == "dpkg_audit" if report.kind == "refused" else (
         report.run.get("state") == "failed" and report.run.get("reason") in REPAIRABLE)
     if unfinished or packages_unfinished(report.error, report.run.get("message")):

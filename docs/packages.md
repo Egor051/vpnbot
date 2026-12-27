@@ -27,7 +27,7 @@ last runs and a reboot required (and why), with:
 | «⬆️ Только 🟢» | what touches no running service |
 | «⬆️ Только security» | the packages whose new version is published in a security archive (Ubuntu `-security`, Debian-Security) and that are installed now, with any label |
 | «🔄 Проверить сейчас» | a fresh check (apt-get update): a relay — by its agent; main — a run of the wizard that only checks, with nothing to confirm |
-| «🩹 Доделать» (after a run that broke off, or when dpkg has half-configured packages) | `dpkg --configure -a`, the pre-checks, then the upgrade again with the same scope |
+| «🩹 Доделать» (after a run that broke off, or when dpkg has half-configured packages) | `dpkg --configure -a`, the dependencies ([below](#what-finish-it-does)), the pre-checks, then the upgrade again with the same scope |
 | «🔁 Безопасный ребут» (main, when a reboot is required) | the wizard's [safe reboot](reboot.md) |
 | «🤖 Скопировать для нейросети» | [a question about these packages](#the-question-for-a-neural-network), as a message and a `.txt` file |
 | «⬆️ Все relay сразу» (in the menu) | every managed relay, ONE AT A TIME: the set, then the plan with [the order](#the-order-of-the-servers), then a report for each |
@@ -261,8 +261,8 @@ The engine is ONE script, `scripts/vpn-pkg-update` (`/usr/local/sbin`), on both 
 
 - **the dpkg lock** (`/var/lib/dpkg/lock-frontend`, `lock`) — held by another package manager (named:
   unattended-upgrades, apt …): refused;
-- **`dpkg --audit`** — packages half-installed or half-configured: refused («🩹 Доделать» runs
-  `dpkg --configure -a` first);
+- **`dpkg --audit`** — packages half-installed or half-configured: refused («🩹 Доделать»
+  [puts them in order](#what-finish-it-does) first);
 - **free space** — at least 500 MiB on `/`, and 150 MiB on `/boot` when the chosen scope installs a kernel: refused;
 - **held packages** — left as they are, and listed;
 - **a relay's network** — the agent asks [THE network check](relay.md#when-the-relays-network-is-broken)
@@ -312,6 +312,19 @@ nothing is rolled back.
   also wherever half-configured packages stopped something else: under a relay's plan that they block and
   under the result of any wizard run on main. A relay needs agent 16 for it.
 - **No traffic through a relay after its upgrade**: the report has «🛰 Страница relay».
+
+#### What «Finish it» does
+
+1. `dpkg --configure -a`: the packages that were unpacked and not set up.
+2. If packages still conflict with each other — `apt-get -f install`, **simulated first**. When it only installs or sets up,
+   it runs at once.
+3. When apt wants to **remove** packages, nothing is done. The report lists them and asks separately: «🗑 Удалить их и
+   доделать». The answer is good for exactly the list that was shown: if apt wants something else by then, it stops and
+   asks again.
+4. **Never removed**, with any answer: packages with the 🔴 label, Python, and what the bot's own services run on. Then
+   the bot says which package it is and that it cannot help here.
+
+On a relay the question about the removal needs agent 24; an older one says «⬆️ Обновить агент».
 
 ### A new kernel and amneziawg
 

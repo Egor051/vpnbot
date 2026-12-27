@@ -471,7 +471,7 @@ startup. Current tables:
 | [docs/proxy.md](docs/proxy.md) | SOCKS5/Dante and MTProto (static + managed) deployment and recovery. |
 | [docs/warp.md](docs/warp.md) | WARP outbound-IP masking: config format, install, proxy egress, selective-split. |
 | [docs/xray-xhttp-inbound.md](docs/xray-xhttp-inbound.md) | One-time server-side setup for the VLESS (HTTP) / XHTTP transport. |
-| [docs/relay.md](docs/relay.md) | L4 relays ("via relay" keys): topology, DNS, one relay model (with or without an agent), installing a relay with one command, the relay screen in the admin panel, the health monitor, limitations. |
+| [docs/relay.md](docs/relay.md) | L4 relays ("via relay" keys): topology, DNS, one relay model (with or without an agent), the bot installing a relay by the root password or its own key, the command for the console, the relay screen in the admin panel, the health monitor, limitations. |
 | [docs/failover.md](docs/failover.md) | «🛡 Отказоустойчивость»: the screen and the drill, internal (in Russia) and external relays, who forwards where, an internal relay that chooses its upstream, the DNS names the bot moves to a spare server and back, proxies and backup subscription URLs through a relay, the checks made from Russia. |
 | [docs/releasing.md](docs/releasing.md) | Making a release: the release PR (the version, the changelog, the release text), what the `Release` workflow does after the merge, what to do when it fails. |
 | [docs/backend-config-sync.md](docs/backend-config-sync.md) | The co-owned Xray/AmneziaWG configs: ownership split, tracked skeletons, drift gate, merge installer, bootstrap. |

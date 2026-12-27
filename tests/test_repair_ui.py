@@ -132,6 +132,19 @@ def test_the_buttons_follow_the_items_the_red_ones_first(world: World) -> None:
         "rpr:env:7", "wiz:log:7"]
 
 
+async def test_the_address_netplan_would_bring_back_is_an_ip_change(world: World) -> None:
+    stale = {**_item("red", "netplan", "netplan"), "msg": "netplan_stale",
+             "args": {"iface": "eth0", "file": "50.yaml", "old": "192.0.2.10", "new": "198.51.100.20"}}
+    run, snap = world.report(stale)
+    assert _callbacks(final_keyboard(run, snap=snap))[0] == "rpr:net:7"
+    await world.press("rpr:net:7")
+    assert world.wizard.started[-1][:2] == ("ipchange", {"old": "192.0.2.10", "new": "198.51.100.20"})
+    for bad in ({}, {"old": "192.0.2.10", "new": "192.0.2.10"}, {"old": "x", "new": "198.51.100.20"}):
+        world.report({**stale, "args": bad})
+        callback = await world.press("rpr:net:7")
+        assert callback.alerts and len(world.wizard.started) == 1
+
+
 def test_the_safe_repairs_share_a_button_and_warp_has_one() -> None:
     snap = _report(_item("red", "perms", "perms"), _item("yellow", "helpers", "helpers"), _item("red", "warp", "warp_routes"),
                    _item("red", "warp:rule", "warp_routes"), _item("red", "failed_units", units=[WARP]))

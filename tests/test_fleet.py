@@ -1047,8 +1047,8 @@ async def test_a_gone_message_that_could_not_be_replaced_at_once_is_replaced_lat
     assert len(bot.sent) == 1 and world.run.message_id == 501
     await world.fleet.tick()
     assert len(bot.sent) == 1, "shown: nothing is owed any more"
-    assert screen._live is not None
-    await screen._live[1].end()
+    assert screen._screen._live is not None
+    await screen._screen._live[1].end()
 
 
 async def test_a_message_deleted_during_the_run_is_replaced(world: World, fake_timer: Any) -> None:
@@ -1069,8 +1069,8 @@ async def test_a_message_deleted_during_the_run_is_replaced(world: World, fake_t
     await world.fleet.progress("тесты", 500, 800)
     await world.fleet.tick()
     assert len(bot.sent) == 1, "one message, and it moves"
-    assert screen._live is not None and not screen._live[1].gone
-    await screen._live[1].end()
+    assert screen._screen._live is not None and not screen._screen._live[1].gone
+    await screen._screen._live[1].end()
 
 
 async def test_a_run_confirmed_while_the_last_ones_report_is_being_sent_does_not_hang(world: World) -> None:

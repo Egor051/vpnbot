@@ -232,7 +232,7 @@ async def _offer_queue(callback: CallbackQuery, service: PackagesService, runnin
 
 
 async def _start_relays(callback: CallbackQuery, service: PackagesService, target: str, relay_ids: list[int], scope: str, *,
-                        repair: bool = False) -> None:
+                        repair: bool = False, remove: str = "") -> None:
     """The upgrade on *relay_ids*; its progress moves in this message from the first moment
     (bot/packages_report.py). A refusal is seen: before it as the queue's offer, after it — in
     its place (never a message that hangs)."""
@@ -244,7 +244,7 @@ async def _start_relays(callback: CallbackQuery, service: PackagesService, targe
     await safe_callback_answer(callback)
     try:
         await service.start_relays(callback.from_user.id, relay_ids, scope, chat_id=callback.message.chat.id,
-                                   message_id=callback.message.message_id, repair=repair)
+                                   message_id=callback.message.message_id, repair=repair, remove=remove)
     except Exception as exc:
         # Another start was a moment earlier: the same offer.
         busy = isinstance(exc, InvalidOperation) and exc.key == "packages_relay_busy"
@@ -255,14 +255,16 @@ async def _start_relays(callback: CallbackQuery, service: PackagesService, targe
             await _offer_queue(callback, service, running, target, relay_ids, scope, repair=repair)
 
 
-async def _start_main(callback: CallbackQuery, state: FSMContext, services: Services, scope: str, *, repair: bool = False) -> None:
+async def _start_main(callback: CallbackQuery, state: FSMContext, services: Services, scope: str, *, repair: bool = False,
+                      remove: str = "") -> None:
     """main's plan: a run of the wizard's ``packages`` mode, behind its TOTP."""
     assert callback.from_user is not None and callback.message is not None
     if await _wizard(services).active() is None and not await require_totp(callback, state, services, action="wizard_packages"):
         return
     service = _service(services)
     actor, chat, message = callback.from_user.id, callback.message.chat.id, callback.message.message_id
-    await _main_run(callback, services, lambda: service.start_main(actor, scope, chat_id=chat, message_id=message, repair=repair))
+    await _main_run(callback, services, lambda: service.start_main(actor, scope, chat_id=chat, message_id=message, repair=repair,
+                                                                 remove=remove))
 
 
 @router.callback_query(F.data.regexp(r"^pkg:(go|now):main:(all|nored|green|security)$"))
@@ -308,24 +310,25 @@ async def packages_plan(callback: CallbackQuery, services: Services) -> None:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(rf"^pkg:(ok|fix):(main|[1-9][0-9]{{0,9}}):{RUN_SCOPE}$"))
+@router.callback_query(F.data.regexp(rf"^pkg:(ok|fix):(main|[1-9][0-9]{{0,9}}):{RUN_SCOPE}$|^pkg:rm:(main|[1-9][0-9]{{0,9}}):{RUN_SCOPE}:[0-9a-f]{{16}}$"))
 async def packages_go(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """The upgrade of one host: a relay — started there. ``fix``: «🩹 Доделать» —
-    `dpkg --configure -a` before it; main's is the wizard's run."""
+    the packages are put in order before it; main's is the wizard's run. ``rm``: the same with the
+    removal of exactly the packages the message above the button lists."""
     try:
         if not await _guard(callback, services):
             return
         assert callback.data is not None
-        _p, what, target, scope = callback.data.split(":")
-        repair = what == "fix"
+        _p, what, target, scope, *listed = callback.data.split(":")
+        repair, remove = what in ("fix", "rm"), listed[0] if listed else ""
         service = _service(services)
         if target == "main":
-            await _start_main(callback, state, services, scope, repair=repair)
+            await _start_main(callback, state, services, scope, repair=repair, remove=remove)
             return
         if not await require_totp(callback, state, services, action="packages_relay"):
             return
         await _host(service, target)  # still ours
-        await _start_relays(callback, service, target, [int(target)], scope, repair=repair)
+        await _start_relays(callback, service, target, [int(target)], scope, repair=repair, remove=remove)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

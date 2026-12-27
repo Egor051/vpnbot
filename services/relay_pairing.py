@@ -41,6 +41,8 @@ PAIRING_TTL_SECONDS = 30 * 60
 # How long after ``exp`` the bot still completes a pairing (the relay's agent accepts
 # its first ``hello`` for as long: scripts/vpn-relay-agent HELLO_GRACE_SECONDS).
 COMPLETION_GRACE_SECONDS = 15 * 60
+# The bot's own installation of a relay (services/relay_setup.py) may be resumed for as long.
+SETUP_TTL_SECONDS = 7 * 24 * 3600
 # The installer accepts a code this far past ``exp`` (clock skew between the hosts).
 INSTALL_CLOCK_SKEW_SECONDS = 300
 MAX_PORTS_PER_PROTOCOL = 8

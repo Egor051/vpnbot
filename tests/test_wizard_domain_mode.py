@@ -315,6 +315,23 @@ def test_the_site_block_of_a_shared_file_is_the_one_that_changes(host: DomainHos
     assert text == API + VHOST.replace(f"server_name {OLD} www.{OLD};", f"server_name {NEW} www.{NEW} {OLD} www.{OLD};")
 
 
+def test_names_in_several_directives_are_one_list(host: DomainHost) -> None:
+    """nginx reads several server_name lines of a server as one; the change writes them as one."""
+    split = VHOST.replace(f"server_name {OLD} www.{OLD};", f"server_name {OLD};\n    server_name www.{OLD} {OLD};")
+    host.vhost.write_text(split, encoding="utf-8")
+    with FakeBot(host, 2, ADD_ANSWERS):
+        assert host.phase(2, "plan").returncode == 0
+        assert host.vhost.read_text(encoding="utf-8") == split
+        assert host.phase(2, "execute").returncode == 0
+    text = host.vhost.read_text(encoding="utf-8")
+    assert text == VHOST.replace(f"server_name {OLD} www.{OLD};", f"server_name {NEW} www.{NEW} {OLD} www.{OLD};\n    ")
+    host.vhost.write_text(VHOST.replace(f"    server_name {OLD} www.{OLD};   # the self-steal names\n", ""), encoding="utf-8")
+    with FakeBot(host, 3, ADD_ANSWERS):
+        assert host.phase(3, "plan").returncode == 0, "a site without a name takes every one: nothing to change"
+        assert host.phase(3, "execute").returncode == 0
+    assert "server_name" not in host.vhost.read_text(encoding="utf-8").partition("8443")[2]
+
+
 def test_an_unclear_site_vhost_blocks_the_change(host: DomainHost) -> None:
     host.vhost.with_name("twin.conf").write_text(VHOST, encoding="utf-8")
     with FakeBot(host, 2, ADD_ANSWERS):

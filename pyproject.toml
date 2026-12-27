@@ -90,6 +90,7 @@ extend-include = [
     "scripts/vpn-relay-netcheck",
     "scripts/vpn-relay-watch",
     "scripts/vpn-relay-reboot",
+    "scripts/vpn-relay-setup",
     "scripts/wizard/vpn-bot-wizard",
     "scripts/wizard/vpn-bot-wizard-backup",
     "scripts/wizard/vpn-bot-wizard-cert",

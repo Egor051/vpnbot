@@ -29,8 +29,9 @@ def relays_list_keyboard(
     *,
     servers: bool = False,
     resilience: bool = False,
+    setup: list[InlineKeyboardButton] | None = None,
 ) -> InlineKeyboardMarkup:
-    """The relay list. *servers* adds «🖥 Серверы» (bot/handlers/admin_servers.py); *resilience*
+    """The relay list. *setup*: the way back to an installation that is not over. *servers* adds «🖥 Серверы» (bot/handlers/admin_servers.py); *resilience*
     «🛡 Отказоустойчивость» (bot/handlers/admin_resilience.py), marked while it is not said where
     some relay stands."""
     from bot.relays import relay_icon
@@ -45,6 +46,8 @@ def relays_list_keyboard(
         )
     for pairing in pending:
         rows.append(_row(f"⏳ {pairing.name}", f"admin:rpair:{pairing.id}"))
+    if setup is not None:
+        rows.append(setup)
     if servers:
         rows.append(_row(t("btn_srv_section"), nav.enter(nav.RELAYS, "srv:menu")))
     if resilience:

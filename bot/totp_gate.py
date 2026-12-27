@@ -82,6 +82,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "relay_delete_keys": "dangerous_relay_delete_keys",
     "relay_pair": "dangerous_relay_pair",
     "relay_connect": "dangerous_relay_connect",
+    # The bot installs a relay itself: «✅ Установить» and what goes on after a stop.
+    "relay_setup": "dangerous_relay_setup",
     "relay_update": "dangerous_relay_update",
     # «↩️ Откатить релиз»: the relay back to its previous release (the agent's `rollback`).
     "relay_rollback": "dangerous_relay_rollback",

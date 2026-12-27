@@ -19,8 +19,9 @@ What the code and the host have, measured for this mode (step 0 of the PR):
 | the main IPv4 override | `schema_meta` `failover_main_ipv4` when it is the old address | the bot |
 | relays | an agent's relay forwards to a **DNS name** (`parse_target_host` refuses an IPv4) and re-resolves it every 5 minutes (`vpn-relay-resolve.timer`): nothing to change; a hand-made relay without an agent may use `RELAY_UPSTREAM_IPV4` — the plan names it, change it on the relay | — |
 | anomaly detection | excludes **only** the relays' source IPs (the database); the main server's address is in no list — nothing to change (a relay whose source IPs cover the old address is a warning) | — |
-| UFW | the rule set is computed (`vpn-bot-ufw-apply`): no rule has a destination address; `deploy/host/ufw/extra.list` is empty on the live host. The plan searches `/etc/ufw/user*.rules` and **shows** any hit — never edits UFW | by hand / extra.list |
-| host files | `/etc/danted.conf` (`external:` may be the address), xray's `config.json`, `/etc/hysteria/config.yaml`, nginx, `/etc/netplan/*.yaml`, the AWG server config, `/etc/hosts`: searched and **shown** | by hand |
+| UFW | the rule set is computed (`vpn-bot-ufw-apply`): no rule has a destination address; `deploy/host/ufw/extra.list` is empty on the live host. The plan searches `/etc/ufw/user*.rules` and **shows** any hit — never edits UFW, the forwarding works without it | — |
+| netplan | a static record of the old address on the WAN interface: the address and the gateway are replaced with those that work now ([below](#a-static-netplan)) | the root helper |
+| other host files | `/etc/danted.conf` (`external:` may be the address), xray's `config.json`, `/etc/hysteria/config.yaml`, nginx, the AWG server config, `/etc/hosts`: searched and **shown**. The bot writes no address there itself, so such a line is somebody's own | — |
 | links | see [below](#links-on-a-dns-name) | — |
 
 The SSH port and UFW's SSH rule are never touched.
@@ -134,12 +135,23 @@ Audit: `links_to_name`, `failover_direct_host_changed`, `ipchange_notice_sent`.
 
 ## A static netplan
 
-The bot cannot see a host that did not bring the new address up: it has no network then, and
-neither the detector nor the mode can run. With **DHCP** (`dhcp4: true` — the cloud-init default
-of most VPS) the host takes the new address by itself. With a **static** address in
-`/etc/netplan/*.yaml` the host keeps the old one after the move and is offline until the
-netplan is changed from the hoster's console (`netplan apply`); the next reboot of a host whose
-netplan still names the old address brings it back. The self-check's **`netplan`** item says
-which it is: dhcp4 🟢, a static address on the WAN interface 🟡 (with this explanation), no
-netplan or the WAN not in it 🟢 (not netplan's). The mode's plan warns when a netplan file still
-holds the old address.
+With **DHCP** (`dhcp4: true` — the cloud-init default of most VPS) the host takes a new address by itself. With a
+**static** address in `/etc/netplan/*.yaml` two things can happen:
+
+- **the new address is not on the server.** It has no network then: neither the detector nor the mode can run, and only
+  the hoster's panel or console helps. The mode says so when it is asked for an address that is not on the interface;
+- **the new address is up already, the file still names the old one** (somebody added it by hand). Everything works until
+  the next reboot, which brings the old address back. The self-check's **`netplan`** item is red then, with the button
+  **«🌐 Fix the address in netplan»**; it opens the plan of an ordinary run of this mode.
+
+What the run does with netplan (the step «netplan»):
+
+1. finds the one static record of the old address on the WAN interface and the gateway of the current default route;
+2. copies the whole of `/etc/netplan` into the run's backups;
+3. writes the new address and the gateway with `netplan set`, reads them back with `netplan get`;
+4. checks the result with `netplan generate`; a failure puts the files back.
+
+**`netplan apply` is never run**: the network works already, the record is for the next boot. The bot does not guess: several
+static addresses, routes or a bond of one's own, a WAN that cannot be told — the run says what it has found and leaves
+netplan alone. Other states of the self-check's item: dhcp4 🟢, a static address that is the current one 🟡 (a move of the
+server will need the hoster's console), no netplan or the WAN not in it 🟢.

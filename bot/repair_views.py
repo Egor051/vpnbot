@@ -9,7 +9,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
 from models.dto import WizardRun
-from services.repair import LEGACY_ENV, SCREENS, Offer, offers
+from services.repair import LEGACY_ENV, NETPLAN, SCREENS, Offer, offers
 from services.settings_param import decode
 from services.wizard import FailedUnit, StatusSnapshot
 from config.settings_catalog import RETIRED
@@ -43,6 +43,8 @@ def _offer_row(run_id: int, offer: Offer) -> list[InlineKeyboardButton]:
         return _row(t(label), data)
     if offer.what == LEGACY_ENV:
         return _row(t("btn_repair_legacy_env"), f"rpr:env:{run_id}")
+    if offer.what == NETPLAN:
+        return _row(t("btn_repair_netplan"), f"rpr:net:{run_id}")
     return _row(t(f"btn_repair_{offer.what}"), f"rpr:go:{run_id}:{offer.what}")
 
 

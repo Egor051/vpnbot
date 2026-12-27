@@ -17,7 +17,7 @@
 |---|---|---|
 | сертификат | SAN домена acme.sh бота (vpn-bot-cert, [certificate.ru.md](certificate.ru.md)); его читают hysteria (её `sniGuard` по умолчанию `dns-san`: SNI вне SAN отклоняется), self-steal vhost nginx и endpoint подписок | корневой хелпер → `vpn-bot-cert issue` |
 | REALITY | `inbounds[*].streamSettings.realitySettings.serverNames` в `config.json` Xray — REALITY-клиент с SNI не из списка уходит на decoy | корневой хелпер (под `ConfigFileLock` бота, `xray run -test`, рестарт) |
-| nginx | `server_name` vhost'а на `127.0.0.1:8443` (цель self-steal и masquerade Hysteria2); `vpn-bot-site` берёт его первое имя как домен сайта | корневой хелпер (`nginx -t`, reload) |
+| nginx | `server_name` vhost'а на `127.0.0.1:8443` (цель self-steal и masquerade Hysteria2); `vpn-bot-site` берёт его первое имя как домен сайта. Несколько строк `server_name` для nginx — один список, и смена записывает их одной строкой | корневой хелпер (`nginx -t`, reload) |
 | `.env` | `XRAY_SNI` (алиас `XRAY_SERVER_NAME`), `HYSTERIA2_SNI` — SNI каждой ссылки; **хост подписки — это `HYSTERIA2_SNI`** (`bot/bundles.py`), отдельной настройки нет; `XRAY_PUBLIC_HOST` / `HYSTERIA2_HOST`, когда это имена под старым доменом (IPv4 не трогается) | корневой хелпер (сначала бэкап; после зелёного verify бот и endpoint подписок перезапускаются) |
 | A-записи бота | `dns_records` (W1): запись имени под старым доменом получает пару под новым (та же цель; origin relay остаётся `fallback_origin` и становится новым), `proxied=false`, TTL 60 | бот |
 | failover-набор | `failover_names`: имя под старым доменом получает пару в наборе (A-запись → main) — набор не владение, запись старого имени никогда не удаляется | бот |

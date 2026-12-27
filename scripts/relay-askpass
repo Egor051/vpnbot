@@ -1,0 +1,12 @@
+#!/bin/sh
+# The bot's SSH_ASKPASS for the one login by the hoster's password (services/relay_setup_ssh.py,
+# docs/relay.md «The bot installs a relay»): prints the password file once and deletes it.
+# Only ssh's own question for a password gets an answer: never a host key question, never the
+# passphrase of a key.
+case "$1" in
+  *"'s password: ") ;;
+  *) exit 1 ;;
+esac
+[ -n "$VPN_RELAY_ASKPASS" ] && [ -f "$VPN_RELAY_ASKPASS" ] || exit 1
+cat -- "$VPN_RELAY_ASKPASS"
+rm -f -- "$VPN_RELAY_ASKPASS"

@@ -246,7 +246,7 @@ def test_apt_failing_fails_the_run_and_nothing_is_rolled_back(host: PkgWizardHos
 def test_the_launcher_knows_the_mode_and_its_scope(host: PkgWizardHost) -> None:
     assert host.launcher("launch", "--mode", "packages", "--run", "11", "--phase", "plan").returncode == 0
     (call,) = host.calls_of("systemd-run")
-    assert call.endswith("--phase plan --param check=0 --param choice= --param owner=none --param repair=0 --param risk= --param scope=security")
+    assert call.endswith("--phase plan --param check=0 --param choice= --param owner=none --param remove= --param repair=0 --param risk= --param scope=security")
     refused = host.launcher("launch", "--mode", "packages", "--run", "12", "--phase", "plan", "--param", "scope=dist-upgrade")
     assert refused.returncode == 2
 
@@ -276,6 +276,36 @@ def test_repair_is_planned_and_done(host: PkgWizardHost) -> None:
     running = [line for line in shown_steps(events) if line.endswith(" run")]
     assert running[:3] == ["pkg_preflight run", "pkg_repair run", "pkg_update run"], "the list never goes back"
     assert not (host.bin.parent / "dpkg-audit").exists()
+
+
+def test_packages_to_remove_are_a_question_of_their_own(host: PkgWizardHost) -> None:
+    """The plan lists them and stops; the run started from its button plans their removal and does it."""
+    host.put("fix-sim", fk.FIX_REMOVE)
+    events = run_phase(host, 35, "packages", "plan", "scope=all", "repair=1")
+    plan = event(events, "plan")
+    assert outcome(events) == "failed" and plan["blocked"] is True
+    (key,) = [k for _level, k, _text in items(events) if k.startswith("fix_remove:")]
+    assert "it would remove 2 package(s):" in plan["text"] and "🟢 needs-third 2.0-1" in plan["text"]
+    agreed = f"remove={key.partition(':')[2]}"
+    events = run_phase(host, 36, "packages", "plan", "scope=all", "repair=1", agreed)
+    plan = event(events, "plan")
+    assert outcome(events) == "planned" and plan["blocked"] is False and plan["noop"] is False
+    assert "it removes 2 package(s), as you confirmed:" in plan["text"] and keyed(events)["apt"] == ["yellow"]
+    events = run_phase(host, 37, "packages", "execute", "scope=all", "repair=1", agreed)
+    assert outcome(events) == "succeeded" and "needs-third, thirdparty" in {k: text for _l, k, text in items(events)}["removed"]
+
+
+def test_a_list_that_changed_since_the_plan_is_asked_anew(host: PkgWizardHost) -> None:
+    host.put("fix-sim", fk.FIX_REMOVE)
+    events = run_phase(host, 38, "packages", "execute", "scope=all", "repair=1", "remove=0123456789abcdef")
+    assert outcome(events) == "failed" and [k for _l, k, _t in items(events) if k.startswith("fix_remove:")]
+    assert not (host.bin.parent / "fix-argv").exists()
+
+
+def test_what_apt_cannot_solve_blocks_the_plan(host: PkgWizardHost) -> None:
+    host.put("fix-sim", fk.FIX_NO_WAY)
+    events = run_phase(host, 39, "packages", "plan", "scope=all", "repair=1")
+    assert outcome(events) == "failed" and keyed(events)["fix_failed"] == ["red"] and "apt" not in keyed(events), "said once"
 
 
 # ── who installs the security updates ─────────────────────────────────────────

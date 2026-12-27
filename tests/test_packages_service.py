@@ -199,9 +199,9 @@ class Relays:
         return True
 
     async def packages_upgrade(self, actor: int | None, relay_id: int, scope: str, *, repair: bool = False,
-                               risk: str = "") -> dict[str, Any]:
+                               remove: str = "", risk: str = "") -> dict[str, Any]:
         self.risks.append(risk)
-        self.calls.append(f"upgrade {relay_id} {scope} {actor}" + (" repair" if repair else ""))
+        self.calls.append(f"upgrade {relay_id} {scope} {actor}" + (" repair" if repair else "") + (f" remove {remove}" if remove else ""))
         answer = self.upgrade.get(relay_id, STARTED)
         if isinstance(answer, Exception):
             raise answer

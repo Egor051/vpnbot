@@ -190,11 +190,22 @@ def test_the_plan_says_what_breaks(host: CoreHost) -> None:
     assert f"public {PUB} → " in text
 
 
-def test_a_config_whose_key_is_not_envs_is_refused(host: CoreHost) -> None:
-    host.write("/opt/vpn-service/.env", host.env_text().replace(PUB, PUB2), 0o600)
-    events = run_phase(host, 38, "reality", "plan", "key=1", "sid=1")
+def test_a_new_key_repairs_a_pair_that_does_not_match(host: CoreHost) -> None:
+    """.env's public key is not the config's: a shortId alone is refused, a new pair ends it — and a
+    failure puts back exactly what was there."""
+    broken = host.env_text().replace(PUB, PUB2)
+    host.write("/opt/vpn-service/.env", broken, 0o600)
+    events = run_phase(host, 38, "reality", "plan", "key=0", "sid=1")
     assert outcome(events) == "failed"
-    assert "does not belong to XRAY_REALITY_PUBLIC_KEY" in next(e for e in events if e["event"] == "plan")["text"]
+    assert "rotate the key" in next(e for e in events if e["event"] == "plan")["text"]
+    host.set("xray-test-rc", "1")
+    assert outcome(_rotate(host, 44, "key=1", "sid=0")) == "rolled_back"
+    assert host.reality()["privateKey"] == PRIV and host.env_text() == broken
+    host.set("xray-test-rc", "0")
+    events = _rotate(host, 45, "key=1", "sid=0")
+    assert outcome(events) == "succeeded", events
+    public = _public_of(host.reality()["privateKey"])
+    assert public not in (PUB, PUB2) and f"XRAY_REALITY_PUBLIC_KEY={public}\n" in host.env_text()
 
 
 # --------------------------------------------------------------------------- #

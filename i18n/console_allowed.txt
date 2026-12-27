@@ -49,7 +49,12 @@ relay_sshd_override_agent_old | старый агент не умеет убир
 relay_sshd_override_manual | старый агент не умеет убирать файл, а обновление останавливается на нём же
 svc_checkout_cannot_deploy_release_no_deploy | код relay старше обновления из бота, нужен один запуск вручную
 
+# Настройки, которые делал не бот: что в них верно, знает только их автор.
+svc_reality_inbounds_do_not_share_one | второй вход REALITY со своим ключом: какой верный, бот не знает
+svc_vhost_link_out_of_nginx | настройки сайта лежат вне /etc/nginx, бот туда не пишет
+
 # Установщика в боте нет.
+relay_ssh_no_client | ssh ставит установщик main, и он есть в любом Ubuntu Server
 warp_err_awg_quick_missing | AmneziaWG бот не ставит
 svc_bot_cannot_install_configuration_restored_fa | протокол, который бот не ставит (AWG, MTProto)
 
@@ -58,6 +63,7 @@ module_uninstall_section_packages | заголовок раздела плана
 relay_sshd_override_step | название шага, который выполняет агент
 svc_apt_get_update | название шага, который выполняет хелпер
 svc_dpkg_configure_a | название шага, который выполняет хелпер
+svc_apt_get_fix_broken | название шага, который выполняет хелпер
 
 [долг]
 # PR-5: «🔧 Починить» в самопроверке.
@@ -95,24 +101,6 @@ say_hint_timeout | PR-9: бот сам проверяет, откуда адре
 say_hint_no_route | PR-9: бот сам проверяет, откуда адрес доступен
 relay_check_failed_pairing | PR-9: бот сам проверяет, кто до кого достучался
 
-# PR-10: вход на новый relay и остатки «исправьте вручную».
-relay_ssh_no_client | PR-10: предпроверка перед входом на relay
-say_hint_apt_conflict | PR-10: «🩹 Доделать» разбирает и конфликт пакетов
-svc_upgrade_unit_ended_without_verdict_journalct | PR-10: причина и лог в боте
-svc_security_updates_not_back | PR-10: повтор кнопкой
-svc_netplan_static | PR-10: кнопка правит netplan
-svc_netplan_holds_as_static_address_next | PR-10: кнопка правит netplan
-svc_not_host_has_not_brought_new | PR-10: кнопка правит netplan или ответ, что нужна панель хостера
-svc_config_json_kept_but_env_has | PR-10: недостающие ключи .env
-svc_privatekey_config_json_does_not_belong | PR-10: ключи REALITY в config.json и .env
-svc_reality_inbounds_do_not_share_one | PR-10: ключи REALITY в config.json и .env
-svc_server_name_directives_vhost_edit_hand | PR-10: несколько server_name у сайта
-svc_vhost_link_out_of_nginx | PR-10: имя сайта nginx
-svc_other_vhost_keeps_old_names | PR-10: имя сайта nginx
-svc_host_files_still_name_not_changed | PR-10: старые адреса в известных конфигах
-svc_ufw_rule_line_carry_not_changed | PR-10: старые адреса в известных конфигах
-
 # PR-11: остаток.
 module_uninstall_helper_timeout | PR-11: ход и лог удаления протокола в боте
 module_uninstall_report_rollback | PR-11: откат удаления протокола кнопкой
-svc_xray_old_private_key_not_journaled | PR-11: возврат config.json из копии кнопкой
