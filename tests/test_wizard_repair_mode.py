@@ -694,3 +694,85 @@ def test_a_plan_changes_nothing_and_execute_needs_one(host: RepairHost) -> None:
     assert host.changed_units() == []
     assert host.start(6, "plan", "unit_start", "xray.service", origin=3).returncode == 0
     assert host.changed_units() == [] and next(e["of"] for e in host.events(6) if e["event"] == "origin") == 3
+
+
+# ── the amneziawg kernel module ──────────────────────────────────────────────
+OLD, NEW = "6.8.0-48-generic", "6.8.0-51-generic"
+DKMS = r'''
+case "$1" in
+  status) cat "$SD/dkms" 2>/dev/null ;;
+  autoinstall) [ -f "$SD/dkms-fails" ] && { echo "Error! Bad return status for module build"; exit 10; }
+               [ -d "$MODULES/$3/build" ] || { echo "no headers for $3"; exit 1; }
+               echo "amneziawg/1.0.0, $3, x86_64: installed" >> "$SD/dkms" ;;
+esac
+'''
+
+
+class ModuleHost(RepairHost):
+    """AmneziaWG in use: the server runs OLD, the next reboot boots NEW."""
+
+    def __init__(self, tmp: Path, *, built: tuple[str, ...] = (OLD,), headers: tuple[str, ...] = (OLD, NEW), loaded: bool = True) -> None:
+        super().__init__(tmp)
+        for path, text in {"/etc/amnezia/amneziawg/awg0.conf": "[Interface]\n", f"/boot/vmlinuz-{OLD}": "", f"/boot/vmlinuz-{NEW}": ""}.items():
+            self.file(path).parent.mkdir(parents=True, exist_ok=True)
+            self.file(path).write_text(text, encoding="utf-8")
+        modules, module = self.file("/lib/modules"), self.file("/sys/module/amneziawg")
+        for kernel in (OLD, NEW):
+            (modules / kernel).mkdir(parents=True)
+        for kernel in headers:
+            (modules / kernel / "build").mkdir()
+        module.parent.mkdir(parents=True, exist_ok=True)
+        if loaded:
+            module.mkdir()
+        self.say("dkms", "".join(f"amneziawg/1.0.0, {kernel}, x86_64: installed\n" for kernel in built))
+        self.stub("uname", f"echo {OLD}\n")
+        self.stub("dkms", f'MODULES="{modules}"\n' + DKMS)
+        self.stub("modprobe", f'[ -f "$SD/modprobe-fails" ] && {{ echo "modprobe: FATAL: Module amneziawg not found"; exit 1; }}; mkdir -p "{module}"\n')
+        self.stub("apt-get", f'[ -f "$SD/apt-fails" ] && {{ echo "E: Unable to locate package"; exit 100; }}\n'
+                             f'k="${{@: -1}}"; mkdir -p "{modules}/${{k#linux-headers-}}/build"\n')
+
+
+def test_a_module_missing_for_the_next_kernel_is_built_before_the_reboot(tmp_path: Path) -> None:
+    host = ModuleHost(tmp_path, headers=(OLD,))
+    found = host.selfcheck()["module"]
+    assert found["level"] == "yellow" and NEW in found["text"] and found["fix"] == ["awg_module"]
+    assert host.repair("awg_module").returncode == 0, host.said()
+    assert host.outcome() == "succeeded" and host.items()["module"]["level"] == "green"
+    plan = next(e["text"] for e in host.events(5) if e["event"] == "plan")
+    assert f"linux-headers-{NEW}" in plan and "awg0" not in plan
+    assert [c.split()[-1] for c in host.calls_of("apt-get")] == [f"linux-headers-{NEW}"]
+    assert not host.calls_of("modprobe") and not host.changed_units(), "the loaded module and the tunnel are left alone"
+
+
+def test_a_module_that_is_not_loaded_comes_back_with_awg0(tmp_path: Path) -> None:
+    host = ModuleHost(tmp_path, built=(), loaded=False)
+    host.say("enabled-awg-quick@awg0.service", "enabled\n")
+    host.say("state-awg-quick@awg0.service", "failed\n")
+    host.fail("awg-quick@awg0.service")
+    found = host.selfcheck()["module"]
+    assert found["level"] == "red" and found["fix"] == ["awg_module"]
+    assert host.repair("awg_module").returncode == 0, host.said()
+    assert host.file("/sys/module/amneziawg").is_dir()
+    assert host.changed_units() == ["systemctl start awg-quick@awg0.service"], "WARP is not raised past its routes"
+
+
+@pytest.mark.parametrize(("flag", "words"), [
+    ("dkms-fails", "Bad return status"), ("apt-fails", "Unable to locate package"), ("modprobe-fails", "not found"),
+])
+def test_a_module_that_does_not_build_says_why(tmp_path: Path, flag: str, words: str) -> None:
+    host = ModuleHost(tmp_path, built=(), headers=(OLD,), loaded=False)
+    host.say(flag, "")
+    assert host.repair("awg_module").returncode != 0
+    assert words in host.said() and not host.changed_units()
+
+
+def test_the_module_is_not_built_without_need_or_without_dkms(tmp_path: Path) -> None:
+    host = ModuleHost(tmp_path, built=(OLD, NEW))
+    assert host.selfcheck()["module"]["level"] == "green"
+    assert host.start(5, "plan", "awg_module").returncode != 0 and "loaded already" in host.said()
+    host.stub("dkms", "exit 127\n")
+    assert host.start(6, "plan", "awg_module").returncode != 0 and "dkms does not answer" in host.said(6)
+
+
+def test_a_server_without_amneziawg_hears_nothing_of_the_module(tmp_path: Path) -> None:
+    assert "module" not in RepairHost(tmp_path).selfcheck()

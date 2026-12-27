@@ -120,6 +120,8 @@ def screen_keyboard(status: CertStatus | None) -> InlineKeyboardMarkup:
             rows.append(_row(t("btn_cert_wild", name=status.missing_wildcard), "cert:wild"))
         rows.append(_row(t("btn_cert_issue"), "cert:issue"))
         if status.adopted:
+            if status.written_over:  # another domain of acme.sh writes over the bot's files: the plan names it
+                rows.append(_row(t("btn_cert_adopt"), "cert:go:adopt"))
             rows.append(_row(t("btn_cert_renew"), "cert:go:renew"))
             if status.out_of_sync:
                 rows.append(_row(t("btn_cert_deploy"), "cert:go:deploy"))

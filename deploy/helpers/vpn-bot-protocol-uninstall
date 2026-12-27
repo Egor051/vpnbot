@@ -29,6 +29,10 @@
 #   9  .env: <PROTO>_ENABLED=false where the protocol has that flag — exactly one
 #      line changed or appended, owner and mode kept
 #   10 marker /etc/vpn-bot/uninstalled/<proto> (JSON: ts, sha256, backup)
+# From step 3 until step 10, or until a rollback that put everything back, the backup's
+# name is also in <proto>.pending beside it: a removal that was cut off leaves it there.
+# «↩️ Вернуть» of the bot (scripts/wizard/vpn-bot-wizard-protoback) puts back the archive
+# the marker or this file names.
 # A repeated apply on a removed protocol is "nothing to do" and exits 0.
 #
 # PLAN HASH. The sha256 covers what the apply DECIDES — which units, unit files,
@@ -964,8 +968,32 @@ step_backup() {
 	mv -f -- "$tmp" "$(hp "$ARCHIVE")" || { fail_step backup "cannot move the archive into place"; return 1; }
 	ARCHIVE_SHA="$(sha256sum -- "$(hp "$ARCHIVE")" | awk '{print $1}')"
 	log "backup ${ARCHIVE} (${#members[@]} members, sha256 ${ARCHIVE_SHA}) verified"
+	pending_write || { fail_step backup "cannot write ${BACKUP_DIR}/${PROTO}.pending"; return 1; }
 	return 0
 }
+
+# --- the archive a way back takes ----------------------------------------------
+# A removal that did not end keeps the name of ITS archive: the one a second attempt
+# makes holds only what the first one left.
+RETURN_ARCHIVE=""; RETURN_SHA=""
+pending_write() {
+	local f line
+	f="$(hp "${BACKUP_DIR}/${PROTO}.pending")"
+	RETURN_ARCHIVE="$ARCHIVE"; RETURN_SHA="$ARCHIVE_SHA"
+	if [[ -f "$f" && ! -L "$f" ]]; then
+		line="$(head -c 4096 -- "$f")"
+		if [[ "$line" =~ \"backup\":\"(${BACKUP_DIR}/${PROTO}-[0-9TZ]+\.tar\.gz)\" ]] && [[ -f "$(hp "${BASH_REMATCH[1]}")" ]]; then
+			local kept="${BASH_REMATCH[1]}"
+			if [[ "$line" =~ \"backup_sha256\":\"([0-9a-f]{64})\" ]]; then
+				RETURN_ARCHIVE="$kept"; RETURN_SHA="${BASH_REMATCH[1]}"
+				return 0
+			fi
+		fi
+	fi
+	{ jobj protocol "$(jstr "$PROTO")" backup "$(jstr "$RETURN_ARCHIVE")" backup_sha256 "$(jstr "$RETURN_SHA")" >"${f}.new" \
+		&& chmod 0600 -- "${f}.new" && mv -f -- "${f}.new" "$f"; }
+}
+pending_clear() { rm -f -- "$(hp "${BACKUP_DIR}/${PROTO}.pending")"; }
 
 # --- step 4: units -------------------------------------------------------------
 hy2_mark_value() {   # MARK / HYUID as the installed helper defines them
@@ -1172,7 +1200,7 @@ step_marker() {
 	{ mkdir -p -- "$d" && chmod 0755 -- "$d"; } || { fail_step marker "cannot create $MARKER_DIR"; return 1; }
 	tmp="$(mktemp -- "$d/.${PROTO}.XXXXXX")" || { fail_step marker "mktemp in $MARKER_DIR failed"; return 1; }
 	jobj protocol "$(jstr "$PROTO")" ts "$(jstr "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" sha256 "$(jstr "$PLAN_SHA")" \
-		backup "$(jstr "$ARCHIVE")" backup_sha256 "$(jstr "${ARCHIVE_SHA:-}")" helper_version "$(jnum "$HELPER_VERSION")" >"$tmp"
+		backup "$(jstr "$RETURN_ARCHIVE")" backup_sha256 "$(jstr "$RETURN_SHA")" helper_version "$(jnum "$HELPER_VERSION")" >"$tmp"
 	printf '\n' >>"$tmp"
 	{ chmod 0644 -- "$tmp" && mv -f -- "$tmp" "$f"; } || { rm -f -- "$tmp"; fail_step marker "cannot write $MARKER_DIR/$PROTO"; return 1; }
 	MARKER_WRITTEN=1
@@ -1232,6 +1260,7 @@ rollback() {
 	if ((${#RB_ERRORS[@]} > 0)); then
 		log "ROLLBACK INCOMPLETE: ${RB_ERRORS[*]}"
 	else
+		[[ "$RETURN_ARCHIVE" == "$ARCHIVE" ]] && pending_clear
 		log "rollback complete"
 	fi
 }
@@ -1312,6 +1341,7 @@ cmd_apply() {
 	done
 	IN_MUTATION=0
 	trap - INT TERM HUP
+	pending_clear
 	log "apply finished: ${#REMOVED[@]} removed, ${#ABSENT[@]} already absent, ${#SKIPPED[@]} skipped; backup ${ARCHIVE}"
 	report_json 1 0
 	exit 0

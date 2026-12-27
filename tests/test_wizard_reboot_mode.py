@@ -146,7 +146,7 @@ def test_the_gate_blocks_when_dkms_has_no_module_for_the_kernel_grub_boots(host:
     dkms = _items(events)["dkms"]
     assert dkms["level"] == "red"
     assert f"NOT installed for {NEW}" in dkms["text"] and f"{OLD}: installed" in dkms["text"]
-    assert f"dkms autoinstall -k {NEW}" in dkms["text"]
+    assert NEW in dkms["text"] and "«🔧 Build the AmneziaWG module»" in dkms["text"]
     assert "BLOCKED" in [e for e in events if e["event"] == "plan"][-1]["text"]
 
 

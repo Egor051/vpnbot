@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Protocol
 
 from models.dto import WizardRun
+from repositories.protocol_modules import PROTOCOL_NAMES
 from services.errors import InvalidOperation, ServiceError
 from services.ufw import UfwApplier
 from services.wizard import WizardService
@@ -31,6 +32,10 @@ from services.wizard_modes import MODES
 logger = logging.getLogger(__name__)
 
 MODE = "protocol"
+# «↩️ Вернуть» (docs/protocol-uninstall.md): the backup of a removal goes back.
+BACK_MODE = "protoback"
+# A removal that did not end leaves the name of its backup here (deploy/helpers/vpn-bot-protocol-uninstall).
+PENDING = "var/backups/vpn-bot/uninstall/{name}.pending"
 # The protocols the helper installs (its PROTOCOLS == the mode's `proto` choices).
 INSTALLABLE: tuple[str, ...] = MODES[MODE].params["proto"].choices
 # A protocol is "installed" when ALL its probes exist, "partial" when some do
@@ -84,6 +89,7 @@ class ProtocolInstallService:
         self.root = root
         if wizard is not None:
             wizard.register_after_success(MODE, self.after_success)
+            wizard.register_after_success(BACK_MODE, self.after_success)
 
     def host_state(self, name: str) -> str:
         if self.registry.is_uninstalled(name):
@@ -109,6 +115,30 @@ class ProtocolInstallService:
     def missing(self) -> frozenset[str]:
         """Every installable protocol that is not on the host — the panel offers them."""
         return frozenset(name for name in INSTALLABLE if self.installable(name))
+
+    def returnable(self) -> frozenset[str]:
+        """What «↩️ Вернуть» is offered for: a protocol whose marker names its backup, or whose
+        removal did not end. A bot that is not root does not see the latter, but the report of the
+        removal says it too."""
+        if self.root is None:
+            return frozenset()
+        marker = getattr(self.registry, "marker", None)
+        found = {name for name in PROTOCOL_NAMES if callable(marker) and getattr(marker(name), "backup", None)}
+        for name in PROTOCOL_NAMES:
+            try:
+                if (self.root / PENDING.format(name=name)).is_file():
+                    found.add(name)
+            except OSError:
+                continue
+        return frozenset(found)
+
+    async def start_back(self, actor: int, name: str, *, chat_id: int | None, message_id: int | None) -> WizardRun:
+        """A run of the ``protoback`` mode: its plan first, nothing changes yet. The helper checks
+        the backup itself and refuses when there is none."""
+        await self.users.require_superadmin(actor)
+        if self.wizard is None:
+            raise ServiceError("мастер не подключён", key="wizard_unavailable")
+        return await self.wizard.start(actor, BACK_MODE, {"proto": name}, chat_id=chat_id, message_id=message_id)
 
     async def start(self, actor: int, name: str, *, chat_id: int | None, message_id: int | None) -> WizardRun:
         """A run of the ``protocol`` mode: its plan first. SUPERADMIN; TOTP is the handler's."""

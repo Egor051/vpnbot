@@ -50,7 +50,7 @@ from adapters.privileged_helpers import PrivilegedHelperRunner
 from adapters.shell_runner import COMMAND_NOT_FOUND_RETURNCODE, TIMEOUT_RETURNCODE, ShellRunner
 from config.settings import Settings
 from models.enums import AuditEntityType, ProxyAccessType, VpnKeyType
-from repositories.protocol_modules import PROTOCOL_NAMES, ProtocolModulesRepository
+from repositories.protocol_modules import PROTOCOL_DISPLAY, PROTOCOL_NAMES, ProtocolModulesRepository
 from services.backend_health import BackendHealth, BackendType
 from services.errors import InvalidOperation
 from services.ufw import UfwApplier
@@ -563,11 +563,6 @@ class ProtocolUninstallService:
         result = await self._runner.run(
             self._helper_path, args, timeout=timeout, max_output_chars=HELPER_OUTPUT_LIMIT
         )
-        if result.returncode == TIMEOUT_RETURNCODE:
-            raise UninstallError(
-                "Хелпер удаления не ответил вовремя — проверьте /var/log/vpn-bot-uninstall.log на сервере.",
-                key="module_uninstall_helper_timeout",
-            )
         if result.returncode == COMMAND_NOT_FOUND_RETURNCODE:
             raise UninstallError(
                 f"Хелпер удаления не найден: {self._helper_path}", key="module_uninstall_helper_missing",
@@ -580,10 +575,12 @@ class ProtocolUninstallService:
         if not isinstance(data, dict):
             data = {}
         if not data:
+            # Cut off (the time ran out, no memory) or broken: only an apply can have changed the server.
+            said = "timed out" if result.returncode == TIMEOUT_RETURNCODE else result.stderr[-300:].strip()
             raise UninstallError(
-                f"Хелпер удаления завершился с кодом {result.returncode} без ответа: {result.stderr[-300:]}",
-                key="module_uninstall_helper_failed",
-                params={"code": result.returncode, "detail": result.stderr[-300:]},
+                f"Хелпер удаления ({args[0]}) завершился с кодом {result.returncode} без ответа: {said}",
+                key="module_uninstall_helper_timeout" if args[0] == "apply" else "module_uninstall_helper_failed",
+                params={"label": PROTOCOL_DISPLAY.get(args[1], args[1]), "source": f"exit {result.returncode}: {said}"},
             )
         return result.returncode, data
 

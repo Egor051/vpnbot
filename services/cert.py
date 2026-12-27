@@ -89,6 +89,11 @@ class CertStatus:
         return [p for p in self.raw.get("problems", []) if isinstance(p, dict)]
 
     @property
+    def written_over(self) -> bool:
+        """Another acme.sh domain copies its certificate over the bot's: adopting takes that away."""
+        return any(p.get("key") == "writer" for p in self.problems)
+
+    @property
     def acme(self) -> dict[str, Any]:
         value = self.raw.get("acme")
         return value if isinstance(value, dict) else {}

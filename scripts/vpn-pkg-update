@@ -1271,7 +1271,7 @@ def kernel_facts(host: Host) -> dict[str, Any]:
     facts["dkms"] = state or "none"
     blocked = bool(facts["new"]) and state != "installed"
     facts["reboot_blocked"] = blocked
-    facts["why"] = (phrase("amneziawg_not_installed_dkms_after_reboot", "amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; `dkms autoinstall -k {newest}` first",
+    facts["why"] = (phrase("amneziawg_not_installed_dkms_after_reboot", "amneziawg is not installed by dkms for {newest} ({dkms}) — after a reboot into it awg0 and WARP would not come back; «🩺 Self-check» → «🔧 Build the AmneziaWG module» repairs it",
                            newest=newest, dkms=state or phrase("nothing_built", "nothing built"))
                     if blocked else "")
     return facts

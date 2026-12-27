@@ -62,7 +62,7 @@ WIZARD = "w"  # «🧙 Мастер настройки»
 OPS = "o"  # «🛠 Обслуживание»
 PACKAGES = "p"  # the packages
 SECURITY = "s"  # «🔒 Кто ставит security»
-PANEL = "a"  # the admin panel itself (its shortcut row)
+PANEL = "a"  # the admin panel itself (its shortcut row, «🛰 Relay»)
 DASHBOARD = "d"  # «📈 Дашборд»
 RELAYS = "r"  # the list of relays
 CARD = "c"  # a relay's card
@@ -98,7 +98,7 @@ class Section:
 # «🧹 Убрать чужую настройку входа».
 RELAY = Section(
     ("admin:relays", "admin:relay:", "admin:rpair:", "admin:ft", "admin:fb", "admin:rf", "rhard:", "rsov:"),
-    {ROUTING: "admin:grp:infra", WIZARD: "wiz:menu"})
+    {ROUTING: "admin:grp:infra", WIZARD: "wiz:menu", PANEL: "admin:panel"})
 # «🖥 Серверы»: opened from «🔗 All-in-One», from the relay list, or — one server — from its card
 # (that way back is the card's own id, bot/keyboards/servers.py). WIZARD alone: a button from
 # before the relay list was an entry of its own.

@@ -483,7 +483,7 @@ DRIFT_CODES = (
     "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
 )
 # «🔧 Починить»: what the repair mode can do.
-REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir")
+REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir", "awg_module")
 MODES: dict[str, Mode] = {
     "selfcheck": Mode(
         helper="vpn-bot-wizard-selfcheck",
@@ -638,6 +638,14 @@ MODES: dict[str, Mode] = {
         params={"code": Param("enum", "config_xray", choices=DRIFT_CODES), "path": Param("path", ""),
                 "origin": Param("int", "0", maximum=2_000_000_000)},
         timeouts={"plan": 600, "apply": 900, "verify": 1200, "rollback": 900},
+    ),
+    # «↩️ Вернуть» (docs/protocol-uninstall.md): the backup of a removal goes back to the server.
+    "protoback": Mode(
+        helper="vpn-bot-wizard-protoback",
+        read_only=False,
+        params={"proto": Param("enum", "xray", choices=("xray", "awg", "socks5", "mtproto", "hysteria2"))},
+        # verify: the certificate's helper waits up to 15 minutes while a certificate is renewed.
+        timeouts={"plan": 300, "apply": 2400, "verify": 1200, "rollback": 1800},
     ),
     # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report, then that
     # item's own check. The helper decides whose a unit is; `unit` is the failed one it names.
@@ -1654,8 +1662,17 @@ def ask_bot(ctx: Ctx, what: str, *, timeout: float, **fields: Any) -> dict[str, 
 # --------------------------------------------------------------------------- #
 # Backups before a change
 # --------------------------------------------------------------------------- #
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def backup_paths(run_id: int, paths: Sequence[str], log: RunLog | None = None) -> Path:
-    """tar.gz of every existing path (+ MANIFEST.json with sha256 of each file)."""
+    """tar.gz of every existing path (+ MANIFEST.json with sha256 of each file). Written to the disk
+    as it goes: a file may be larger than the memory."""
     target_dir = backup_dir(run_id)
     fence(target_dir)
     target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1668,22 +1685,32 @@ def backup_paths(run_id: int, paths: Sequence[str], log: RunLog | None = None) -
         archive = target_dir / f"backup-{stamp}~{n:02d}.tar.gz"
         n += 1
     manifest: dict[str, Any] = {"run": run_id, "created": iso_now(), "files": {}, "missing": []}
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for raw in paths:
-            src = host_path(raw)
-            if not src.exists() and not src.is_symlink():
-                manifest["missing"].append(raw)
-                continue
-            tar.add(str(src), arcname=raw.lstrip("/"), recursive=True)
-            if src.is_file() and not src.is_symlink():
-                manifest["files"][raw] = hashlib.sha256(src.read_bytes()).hexdigest()
-        data = json.dumps(manifest, sort_keys=True, indent=1).encode()
-        info = tarfile.TarInfo("MANIFEST.json")
-        info.size = len(data)
-        info.mtime = int(time.time())
-        tar.addfile(info, io.BytesIO(data))
-    write_private(archive, buf.getvalue(), mode=0o600)
+    fd, tmp = tempfile.mkstemp(dir=str(target_dir), prefix=f".{archive.name}.")   # 0600
+    try:
+        with os.fdopen(fd, "wb") as out:
+            with tarfile.open(fileobj=out, mode="w:gz") as tar:
+                for raw in paths:
+                    src = host_path(raw)
+                    if not src.exists() and not src.is_symlink():
+                        manifest["missing"].append(raw)
+                        continue
+                    tar.add(str(src), arcname=raw.lstrip("/"), recursive=True)
+                    if src.is_file() and not src.is_symlink():
+                        manifest["files"][raw] = file_sha256(src)
+                data = json.dumps(manifest, sort_keys=True, indent=1).encode()
+                info = tarfile.TarInfo("MANIFEST.json")
+                info.size = len(data)
+                info.mtime = int(time.time())
+                tar.addfile(info, io.BytesIO(data))
+            out.flush()
+            os.fsync(out.fileno())
+        if os.geteuid() == 0 and not SELFTEST:
+            os.chown(tmp, 0, bot_gid())
+        os.replace(tmp, archive)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
     if log is not None:
         log.write(f"backup {archive}: {len(manifest['files'])} file(s), missing {manifest['missing']}")
     Status(run_id).emit("backup", path=str(archive), files=len(manifest["files"]))

@@ -96,6 +96,7 @@ mask) fail mask "$1" && exit 1; put "$1" premask_load "$(get "$1" load)"; put "$
   ln -sfn /dev/null "$ROOTFS/etc/systemd/system/$1"; exit 0 ;;
 unmask) rm -f "$ROOTFS/etc/systemd/system/$1"; put "$1" load "$(get "$1" premask_load)"; put "$1" filestate disabled; exit 0 ;;
 reset-failed) exit 0 ;;
+try-restart) fail try-restart "$1" && exit 1; exit 0 ;;
 esac
 exit 0
 """
@@ -165,6 +166,7 @@ purge)
   rm -f "$f"; exit 0 ;;
 install)
   [[ -f "$ST/fail_apt_install" ]] && exit 100
+  [[ -f "$ST/half_apt_install" ]] && { echo "iF|$ver" > "$f"; exit 100; }
   echo "ii|$ver" > "$f"
   while IFS= read -r p; do
     [[ -e "$ROOTFS$p" ]] && continue   # --force-confold keeps an existing conffile

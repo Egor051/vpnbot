@@ -203,7 +203,8 @@ def uninstall_report_text(report: UninstallReport) -> str:
     elif report.rolled_back and not report.rollback_errors:
         lines = [t("module_uninstall_failed_rolled_back", label=label, step=h(_step(report.failed_step)))]
     elif report.rolled_back:
-        lines = [t("module_uninstall_failed_rollback_incomplete", label=label, step=h(_step(report.failed_step)))]
+        lines = [t("module_uninstall_failed_rollback_incomplete", label=label, step=h(_step(report.failed_step))),
+                 t("module_uninstall_back_now", label=label)]
     else:
         lines = [t("module_uninstall_failed_nothing_changed", label=label,
                    step=h(_step(report.failed_step or "backup")))]
@@ -225,6 +226,6 @@ def uninstall_report_text(report: UninstallReport) -> str:
         lines += ["", t(key, summary=h(say(report.firewall)))]
     if report.backup:
         lines += ["", t("module_uninstall_report_backup", path=h(report.backup))]
-    if report.rollback_command and (report.ok or report.rollback_errors):
-        lines.append(t("module_uninstall_report_rollback", command=h(report.rollback_command)))
+        if report.ok:
+            lines.append(t("module_uninstall_report_back", label=label))
     return _fit(lines)

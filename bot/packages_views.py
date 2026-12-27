@@ -256,6 +256,8 @@ def host_keyboard(host: HostPackages | None, target: str, page: int = 0) -> Inli
     rows += scope_rows(f"pkg:go:{target}:", by_label=by_label, selected=host.selected if host is not None else None)
     if host is not None and host.packages:
         rows.append(_row(t("btn_packages_ai"), f"pkg:ai:{target}"))
+    if target == "main" and host is not None and host.reboot_blocked:  # «🔧 Собрать модуль AmneziaWG» is there
+        rows.append(_row(t("wizard_mode_selfcheck"), "wiz:start:selfcheck"))
     if target == "main" and host is not None and host.reboot_required:
         rows.append(_row(t("btn_packages_reboot"), "wiz:start:reboot"))
     rows.append(_row(t("btn_packages_back"), "pkg:menu"))

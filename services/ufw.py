@@ -309,15 +309,16 @@ class UfwDeadmanMonitor:
                 "Эта смена политики UFW уже не ждёт подтверждения.", key="ufw_confirm_stale"
             )
         if self._runner is None:
-            raise UfwConfirmError("Нет исполнителя для vpn-bot-ufw-apply.", key="ufw_confirm_failed")
+            raise UfwConfirmError("Нет исполнителя для vpn-bot-ufw-apply.", key="ufw_confirm_failed", params={"source": ""})
         result = await self._runner.run(
             self._helper,
             ["confirm", "--since", str(armed_at), "--admin", str(admin_id)],
             timeout=CONFIRM_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
-            logger.warning("UFW confirm refused (rc %s): %s", result.returncode, (result.stderr or result.stdout).strip())
-            raise UfwConfirmError("vpn-bot-ufw-apply не принял подтверждение.", key="ufw_confirm_failed")
+            said = (result.stderr or result.stdout).strip()
+            logger.warning("UFW confirm refused (rc %s): %s", result.returncode, said)
+            raise UfwConfirmError("vpn-bot-ufw-apply не принял подтверждение.", key="ufw_confirm_failed", params={"source": said})
         return result.stdout.strip()
 
 

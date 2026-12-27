@@ -9,6 +9,7 @@ and the repair was done in the console.
 - [What it looks like](#what-it-looks-like)
 - [What each button repairs](#what-each-button-repairs)
 - [Failed services](#failed-services)
+- [The AmneziaWG module](#the-amneziawg-module)
 - [What the bot does not do](#what-the-bot-does-not-do)
 - [How it works](#how-it-works)
 
@@ -35,6 +36,7 @@ programs: both repairs are safe and, when both are needed, go with one button.
 | `warp` (the split routes) | «📡 Восстановить split-маршруты» | the table is filled from the saved list, or emptied when the split is off; the bot does it itself | not needed |
 | `disk` | «🧹 Освободить место» | a list with sizes, then: the systemd journal over 100 MiB (only while the server itself finds the space short), apt's downloaded packages, copies of the Xray and AWG configurations over the limit, the wizard's backups of configurations before the last 20 runs | none: the plan says so |
 | `root_dir` | «🔧 Исправить права каталога /» | `/` is `0755 root:root` again, then the bot's failed services start | not needed |
+| `module` | «🔧 Собрать модуль AmneziaWG» | the amneziawg kernel module is built (dkms) for the running kernel and for the newest one installed; missing kernel headers are installed from their package; a module that is not loaded is loaded and awg0 starts. No reboot | not needed |
 | `legacy_env` | «🧹 Убрать старые строки из .env» | a run of «⚙️ Параметры»: the file is checked, saved, replaced, the bot restarts ([parameters.md](parameters.md)) | the previous `.env` |
 | `netplan`, the old address in it | «🌐 Исправить адрес в netplan» | a run of «🌐 Смена IP»: the address and the gateway that work now are written for the next boot, the network is not touched ([ip-change.md](ip-change.md#a-static-netplan)) | the previous `/etc/netplan` |
 | `cert*` | «🔐 Сертификат и DNS» | opens the screen | — |
@@ -59,6 +61,16 @@ Whose a service is, the server decides, not the bot:
 `even-day-reboot.service` is never started: it reboots the server the moment it starts. Only its timer can be
 managed. The journal lines reach the report without secrets.
 
+## The AmneziaWG module
+
+AmneziaWG and WARP run on a kernel module that dkms builds anew for every kernel. The item `module` is red when the
+module is not loaded (neither works), and yellow when there is none for the newest kernel installed: after a reboot into
+it they would not come up. So «🔁 Безопасный ребут» and the scheduled reboots stay out of such a kernel until the module
+is built. It can be built ahead, on the running server: the tunnels are not touched.
+
+The build takes a few minutes. If it fails, the message has the cause and nothing was restarted. This button does not
+raise WARP: that has its own, together with the routes. A module that was not set up through dkms is not built.
+
 ## What the bot does not do
 
 - No `awg-quick up` for `out-warp`: without the routes the tunnel would take the server's own traffic, SSH with it.
@@ -71,7 +83,7 @@ managed. The journal lines reach the report without secrets.
 
 The wizard's mode `repair` (`vpn-bot-wizard-repair`) has the parameters `action`, of the fixed list
 `REPAIR_ACTIONS` — `unit_start`, `unit_reset`, `perms`, `helpers`, `safe`, `ufw`, `warp_routes`, `warp_split`,
-`disk`, `root_dir`; `unit`, the name of a systemd unit; `origin`, the run whose report the button stood under.
+`disk`, `root_dir`, `awg_module`; `unit`, the name of a systemd unit; `origin`, the run whose report the button stood under.
 
 The self-check writes into the event `item` what repairs it (`fix`) and, for the failed services, whose each is and
 the last lines of its journal (`units`). The bot shows buttons by these fields only (`services/repair.py`) and takes

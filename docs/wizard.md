@@ -11,6 +11,17 @@ The admin panel has two new sections, both **SUPERADMIN only**:
 
 ## What the bot can and cannot do
 
+What is done from the bot, what the [rescue bot](rescue-bot.md) does, and what stays in the console and why is one
+page: [zero-cli.md](zero-cli.md). In short, the console is left with the first install of the server, a server without
+a network or SSH, the TOTP reset and the secrets of `.env`.
+
+What the bot cannot do, on purpose:
+
+- run a command or a script sent in Telegram, not even for a superadmin with a TOTP code;
+- repair everything with one button, update servers or accept a difference without your tap;
+- reset TOTP or show a secret;
+- switch on a server that does not answer: that is the hoster's panel.
+
 The bot never runs a command it was given and has no "shell" button. A mode is a fixed
 set of helpers in [`scripts/wizard/`](../scripts/wizard/), installed to
 `/usr/local/sbin` by `deploy.sh` (`OUT_OF_REPO_HELPERS`, policy `required`) and, on a
@@ -41,7 +52,8 @@ the rest of a failed install):
 | `vpn-bot-wizard-packages` | Mode «📦 Пакеты ОС» (the main server's OS packages, by their risk labels: a fresh check and the pre-checks in the plan, apt noninteractive with the changed conffiles kept, the services on old libraries restarted, the report; no rollback — apt has none; the engine is `/usr/local/sbin/vpn-pkg-update`, [packages.md](packages.md)) |
 | `vpn-bot-wizard-settings` | Mode «⚙️ Параметры» (the chosen parameters of `.env` and nothing else of it: checked by the real `load_settings` before the disk, an atomic replacement, the services' environment files, the restart of what reads them, verify by the bot's polling, rollback, [parameters.md](parameters.md)) |
 | `vpn-bot-wizard-drift` | Mode «🔧 Привести к репозиторию» (one difference that stopped an update: the files and the tools of the target commit, a backup, a check, the restart, the rollback; for SSH your own login within 10 minutes, [drift.md](drift.md)) |
-| `vpn-bot-wizard-repair` | Mode «🔧 Починить» (one action of a fixed list for one item of the self-check's report, then that item's check: a failed unit, permissions, helpers, the firewall, WARP, disk space, [repair.md](repair.md)) |
+| `vpn-bot-wizard-repair` | Mode «🔧 Починить» (one action of a fixed list for one item of the self-check's report, then that item's check: a failed unit, permissions, helpers, the firewall, WARP, disk space, the AmneziaWG module, [repair.md](repair.md)) |
+| `vpn-bot-wizard-protoback` | Mode «↩️ Return of a protocol» (a protocol the bot removed from the server comes back from the backup of its removal: files, packages, accounts, services; if it does not come up, all of it goes again, [protocol-uninstall.md](protocol-uninstall.md#bringing-a-protocol-back)) |
 | `vpn-bot-wizard-subscription` | Mode «🔗 All-in-One subscription» (the subscription endpoint on or off: its name, certificate, port, unit, firewall and a TLS handshake, [subscription.md](subscription.md#switching-it-on-and-off-from-the-bot)) |
 | `vpn-bot-totp-reset` | The emergency TOTP reset (root CLI, never called by the bot); also takes the secret away from the [rescue bot](rescue-bot.md) |
 
@@ -153,6 +165,7 @@ yellow ones ([repair.md](repair.md)):
 |---|---|---|
 | `root_dir` — `/` itself is `0755 root:root` | anything else: every service that does not run as root is down | — |
 | `listeners` — `vpn-bot-ufw-apply listeners` | a public TCP listener the firewall set neither allows nor declares closed | no verdict / helper missing |
+| `module` — only while AmneziaWG is used: its kernel module | not loaded | none for the newest kernel installed: a reboot into it would leave awg0 and WARP down |
 | `warp` — only when WARP is deployed (`WARP_CONFIG_PATH`, default `/etc/amnezia/out-warp.conf`, or `warp-routes` enabled); see [below](#the-warp-items-intent-against-fact) | WARP turned on but `out-warp` has no fwmark table; full tunnel without its default route | the split routes in table T do not match the intent |
 | `warp:rule` — only while AWG is installed | no `ip rule from <AWG_NETWORK> lookup T` (selective / full tunnel) | the same with split off (harmless until it is turned on) |
 | `warp:clients_nat` — only while AWG is installed and split is not off | no MASQUERADE/SNAT on `out-warp` for the client subnet: AWG clients leave into WARP without SNAT | nat table unreadable |
@@ -528,7 +541,7 @@ in a window), the level of the notifications and the relays: [packages.md](packa
 
 The mode `settings` (helper `vpn-bot-wizard-settings`): parameters `changes` (`KEY:value;KEY:-`, a text as its code
 points; the keys, kinds and limits are the table `SETTINGS` of `vpn-bot-wizard-lib`) and `base` (the start of the sha256
-of the `.env` the bot showed). No button in the wizard's menu: «🛠 Обслуживание → ⚙️ Параметры» starts it, and
+of the `.env` the bot showed). No button in the wizard's menu: «🛡 Админ-панель → ⚙️ Параметры» starts it, and
 «⚙️ Модули протоколов» for a protocol its `*_ENABLED` flag switches off. Dangerous: TOTP (`wizard_settings`). The steps
 and the screens: [parameters.md](parameters.md).
 
@@ -743,7 +756,7 @@ actions (rotations) register in `DANGEROUS_ACTIONS`
 
 ### The inventory
 
-`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_setup`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_repair`, `rescue_change`, `relay_watch`, `fleet_update`, `wizard_subscription`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
+`DANGEROUS_ACTIONS` (`bot/totp_gate.py`) has these keys: `protocol_uninstall`, `protocol_disable`, `wizard_dump`, `wizard_update`, `relay_edit`, `relay_delete`, `relay_delete_keys`, `relay_pair`, `relay_connect`, `relay_setup`, `relay_update`, `relay_rollback`, `relay_apply`, `relay_detach`, `relay_uninstall`, `relay_ssh_port`, `relay_harden`, `relay_sshd_override`, `backend_unknown_remove`, `relay_ssh_key`, `relay_reboot`, `fallback_proxy_notice`, `fallback_switch`, `fallback_origin`, `fallback_token`, `fallback_settings`, `relay_failover`, `wizard_cert`, `wizard_protocol`, `wizard_site`, `wizard_ipchange`, `links_to_name`, `ipc_notice`, `wizard_settings`, `wizard_drift`, `drift_keep`, `wizard_repair`, `wizard_protoback`, `rescue_change`, `relay_watch`, `fleet_update`, `wizard_subscription`, `wizard_domain`, `domain_finish`, `domain_notice`, `wizard_backup`, `wizard_restore`, `wizard_rollback`, `wizard_reality`, `reality_notice`, `wizard_compromise`, `compromise_notice`, `wizard_core`, `wizard_packages`, `packages_relay`, `packages_settings`, `packages_security`, `wizard_reboot`, `first_setup`, `dns_token`, `dns_record`, `protocol_enable`, `warp_routes`, `warp_killswitch`, `warp_config`, `warp_split`, `maintenance`, `broadcast`, `user_role`, `user_block`, `bundles_reconcile`, `key_templates_apply`, `server_rules`, `server_close`, `routing`, `ssh_port_confirm`, `ufw_confirm`.
 
 Every staff handler of `bot/handlers` — one that checks `require_superadmin` or
 `require_moderator_or_admin` — is either gated (it reaches `require_totp`,

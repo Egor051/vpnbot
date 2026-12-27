@@ -1252,8 +1252,8 @@ def step_verify(ctx: Any) -> int:
             steps_event(ctx, states)
             sub_ok, bot_ok = lib.restart_env_readers(ctx)
             states["dom_restart"] = "ok" if sub_ok and bot_ok else "fail"
-            parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if sub_ok else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"))
-                         + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if bot_ok else "; " + phrase("restart_bot_read_env", "restart the bot to read .env")))
+            parts.append((phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if sub_ok else phrase("restart_vpn_bot_subscription_read_env", "vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why"))
+                         + ("; " + phrase("bot_restarts_read_env", "the bot restarts to read .env") if bot_ok else "; " + phrase("restart_bot_read_env", "the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps")))
         else:
             states["dom_restart"] = "skip"
         steps_event(ctx, states)

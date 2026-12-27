@@ -408,7 +408,7 @@ def test_a_new_kernel_without_the_amneziawg_module_blocks_the_reboot(host: PkgHo
                       "dkms": "none", "reboot_blocked": True, "why": kernel["why"],
                       "why_msg": "amneziawg_not_installed_dkms_after_reboot", "why_args": kernel["why_args"]}
     assert kernel["why_args"]["newest"] == "5.15.0-131-generic"
-    assert "dkms autoinstall -k 5.15.0-131-generic" in kernel["why"]
+    assert "for 5.15.0-131-generic" in kernel["why"] and "«🔧 Build the AmneziaWG module»" in kernel["why"]
     host.put("dkms", fk.DKMS_BOTH)
     _, data = host.run("check")
     assert data["kernel"]["dkms"] == "installed" and data["kernel"]["reboot_blocked"] is False
@@ -659,7 +659,7 @@ def test_the_reboot_guard_keeps_the_host_off_a_kernel_without_amneziawg(host: Pk
     assert rc == (1 if skips else 0), data
     assert [r["key"] for r in data["reasons"]] == (["kernel"] if skips else [])
     if skips:
-        assert "dkms autoinstall -k 5.15.0-131-generic" in data["reasons"][0]["text"]
+        assert "for 5.15.0-131-generic" in data["reasons"][0]["text"] and "«🔧 Build the AmneziaWG module»" in data["reasons"][0]["text"]
 
 
 def test_an_upgrade_being_started_holds_the_reboot_for_a_while(host: PkgHost) -> None:

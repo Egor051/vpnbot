@@ -370,16 +370,17 @@ class SshPortMonitor:
                 "Эта миграция SSH-порта уже не ждёт подтверждения.", key="ssh_port_confirm_stale"
             )
         if self._runner is None:
-            raise SshPortConfirmError("Нет исполнителя для vpn-bot-ssh-port.", key="ssh_port_confirm_failed")
+            raise SshPortConfirmError("Нет исполнителя для vpn-bot-ssh-port.", key="ssh_port_confirm_failed", params={"source": ""})
         result = await self._runner.run(
             self._helper,
             ["confirm", "--port", str(port), "--since", str(since), "--admin", str(admin_id)],
             timeout=CONFIRM_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
-            logger.warning("SSH port confirm refused (rc %s): %s", result.returncode, (result.stderr or result.stdout).strip())
+            said = (result.stderr or result.stdout).strip()
+            logger.warning("SSH port confirm refused (rc %s): %s", result.returncode, said)
             raise SshPortConfirmError(
-                "vpn-bot-ssh-port не принял подтверждение.", key="ssh_port_confirm_failed"
+                "vpn-bot-ssh-port не принял подтверждение.", key="ssh_port_confirm_failed", params={"source": said}
             )
         return result.stdout.strip()
 

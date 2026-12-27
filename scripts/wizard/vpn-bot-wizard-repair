@@ -16,6 +16,8 @@ One action of a fixed list for one item of the report, then the check of that it
   warp_split   the split list into the routing table, by the bot's own manager
   disk         systemd's journal, apt's cache, the copies of configurations over the limit
   root_dir     / back to 0755 root:root, then the units it brought down
+  awg_module   the amneziawg kernel module for the running and the newest kernel, by dkms; it is
+               loaded, awg0 starts
 
 Never started here: the periodic reboot's service, and never restarted: ssh, the network, the
 resolver, dbus (PROTECTED) — their way out is a reboot. Which unit is whose is decided by the
@@ -752,6 +754,71 @@ def do_root_dir(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 # The actions: the plan, the work, its way back, the checks shown afterwards, «is it repaired»
 # --------------------------------------------------------------------------- #
+AWG_UNIT = "awg-quick@awg0.service"
+BUILD_TIMEOUT = 540
+
+
+def awg_missing(ctx: Any) -> list[str]:
+    """The kernels the module is needed for and not installed for: the running one, the next one."""
+    states = selfcheck.dkms_states(ctx)
+    if states is None:
+        raise Refused(phrase("repair_awg_no_dkms", "dkms does not answer: the module was not set up from its package, and the bot does not set it up"))
+    rc, out = ctx.run(["uname", "-r"])
+    return [k for k in dict.fromkeys((out.strip() if rc == 0 else "", selfcheck.newest_kernel())) if k and states.get(k) != "installed"]
+
+
+def plan_awg_module(ctx: Any) -> dict[str, Any]:
+    if not selfcheck.awg_used():
+        raise Refused(phrase("amneziawg_not_used_host", "AmneziaWG is not used on this host"))
+    missing, loaded = awg_missing(ctx), hp(selfcheck.AWG_MODULE).exists()
+    if not missing and loaded:
+        raise Refused(phrase("repair_awg_fine", "the module is built and loaded already"))
+    bare = [k for k in missing if not hp(f"/lib/modules/{k}/build").exists()]
+    lines = []
+    if bare:
+        lines.append(phrase("repair_awg_headers", "The kernel headers are installed: {names}", names=", ".join(f"linux-headers-{k}" for k in bare)))
+    if missing:
+        lines.append(phrase("repair_awg_build", "The module is built for: {names}. It takes a few minutes", names=", ".join(missing)))
+    if not loaded:
+        lines.append(phrase("repair_awg_load", "The module is loaded and awg0 starts. The server does not reboot"))
+    return plan_of(lines)
+
+
+def do_awg_module(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> str:
+    why: str
+    for kernel in awg_missing(ctx):
+        if not hp(f"/lib/modules/{kernel}/build").exists():
+            rc, out = ctx.run(["apt-get", "install", "-y", "-q", "-o", "DPkg::Lock::Timeout=300", f"linux-headers-{kernel}"], timeout=BUILD_TIMEOUT,
+                              env={"DEBIAN_FRONTEND": "noninteractive"})
+            if rc != 0:
+                why = phrase("repair_awg_no_headers", "the headers of {kernel} were not installed: {why}", kernel=kernel, why=last_line(out))
+                return why
+        rc, out = ctx.run(["dkms", "autoinstall", "-k", kernel], timeout=BUILD_TIMEOUT)
+        if rc != 0:
+            why = phrase("repair_awg_not_built", "the module was not built for {kernel}: {why}", kernel=kernel, why=last_line(out))
+            return why
+    if hp(selfcheck.AWG_MODULE).exists():
+        return ""
+    rc, out = ctx.run(["modprobe", "amneziawg"])
+    if rc != 0:
+        why = phrase("repair_awg_not_loaded", "the module was not loaded: {why}", why=last_line(out))
+        return why
+    # What fell for want of the module. WARP has its own repair: never without its routes.
+    if systemctl(ctx, "is-enabled", AWG_UNIT)[0] == 0 and not unit_ok(unit_facts(ctx, AWG_UNIT)):
+        return start_unit(ctx, AWG_UNIT)
+    return ""
+
+
+def last_line(out: str) -> str:
+    return next((line.strip() for line in reversed(out.splitlines()) if line.strip()), "")[:300]
+
+
+def awg_module_left(ctx: Any) -> str:
+    missing = awg_missing(ctx)
+    left: str = phrase("repair_awg_left", "there is still no module for {names}", names=", ".join(missing)) if missing else ""
+    return left
+
+
 def nothing_back(ctx: Any, journal: dict[str, Any]) -> None:
     return
 
@@ -812,6 +879,8 @@ ACTIONS: dict[str, Action] = {
     "warp_split": Action(plan_warp_split, do_warp_split, (selfcheck.check_warp,), nothing_left, strict=True),
     "disk": Action(plan_disk, do_disk, (selfcheck.check_disk,), nothing_left),
     "root_dir": Action(plan_root_dir, do_root_dir, (selfcheck.check_root_dir, selfcheck.check_failed_units), nothing_left),
+    "awg_module": Action(plan_awg_module, do_awg_module, (selfcheck.check_awg_module,), awg_module_left, strict=True,
+                         also=(selfcheck.check_failed_units,)),
 }
 
 

@@ -105,7 +105,6 @@ def admin_group_keyboard(group: str) -> InlineKeyboardMarkup:
     elif group == "ops":
         rows = [
             row("btn_maintenance", "admin:maintenance"),
-            row("btn_params", "prm:menu"),
             row("btn_db_backup", nav.enter(nav.OPS, "bkp:menu")),
             row("btn_rescue", "rsc:menu"),
             row("btn_schedule_screen", "sched:menu"),
@@ -198,7 +197,9 @@ def admin_panel_keyboard(
     pending_requests: int = 0,
     pending_trials: int = 0,
 ) -> InlineKeyboardMarkup:
-    """The admin panel: five sections, plus a shortcut row while there is a queue.
+    """The admin panel: five sections, plus a shortcut row while there is a queue. Under them what
+    has screens two levels deep of its own — «🛰 Relay» and «⚙️ Параметры»: from here every screen of
+    theirs is three taps away at most (tests/test_three_taps.py).
 
     The panel used to be eighteen buttons in one column with no order — monitoring,
     people, broadcasts and infrastructure interleaved. Each section now holds at
@@ -225,6 +226,10 @@ def admin_panel_keyboard(
             [InlineKeyboardButton(text=t("btn_group_comms"), callback_data="admin:grp:comms")],
             [InlineKeyboardButton(text=t("btn_group_infra"), callback_data="admin:grp:infra")],
             [InlineKeyboardButton(text=t("btn_group_ops"), callback_data="admin:grp:ops")],
+            [
+                InlineKeyboardButton(text=t("btn_relays"), callback_data=nav.enter(nav.PANEL, "admin:relays")),
+                InlineKeyboardButton(text=t("btn_params"), callback_data="prm:menu"),
+            ],
             [
                 InlineKeyboardButton(text=t("btn_wizard"), callback_data="wiz:menu"),
                 InlineKeyboardButton(text=t("btn_security"), callback_data="sec:menu"),

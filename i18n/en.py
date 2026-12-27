@@ -668,7 +668,7 @@ STRINGS: dict[str, str] = {
     "ssh_port_confirm_stale": "This SSH port migration is not waiting for a confirmation any more.",
     "ssh_port_confirm_title": "🔐 <b>SSH port {port}</b>",
     "ssh_port_confirm_step": "Confirming it and closing the old port",
-    "ssh_port_confirm_failed": "vpn-bot-ssh-port refused the confirmation — the bot's log says why.",
+    "ssh_port_confirm_failed": "The confirmation was not recorded. SSH answers on both the old port and the new one. Press «✅ Confirm» once more.{source}",
     # ── UFW (docs/host-state.md#the-firewall-ufw) ────────────────────────────
     "ufw_deadman_pending": (
         "🧱 <b>UFW: a change waits for a confirmation</b>\n"
@@ -687,12 +687,9 @@ STRINGS: dict[str, str] = {
     "ufw_confirm_stale": "This UFW policy change is not waiting for a confirmation any more.",
     "ufw_confirm_title": "🧱 <b>UFW</b>",
     "ufw_confirm_step": "Confirming the new policy",
-    "ufw_confirm_failed": "vpn-bot-ufw-apply refused the confirmation — the bot's log says why.",
+    "ufw_confirm_failed": "The confirmation was not recorded. Without it the firewall goes back to its former rules by itself when the time is up. Press «✅ Confirm» once more.{source}",
     "module_firewall_ok": "🧱 UFW: {summary}",
-    "module_firewall_failed": (
-        "⚠️ UFW did not converge on the set: {summary}. The protocol is switched; the next deploy catches the "
-        "firewall up (bot.log has the details)."
-    ),
+    "module_firewall_failed": "⚠️ The firewall did not change: {summary}. The protocol is switched, the open ports are as before. «🩺 Self-check» → «🧱 Put the firewall in order» repairs it.",
     "module_uninstall_ufw_by_helper": (
         "• vpn-bot-ufw-apply removes the protocol's rules right after the removal: the marker takes the module "
         "out of the UFW set"
@@ -898,7 +895,7 @@ STRINGS: dict[str, str] = {
     "relay_checks_via_hub": "TCP: {tcp}, UDP: {udp} (the relay's own check, via another relay)",
     "relay_checks_ok": "ok",
     "relay_checks_fail": "FAIL",
-    "relay_check_failed_pairing": "❌ The relay answered, but traffic through it does not reach this server: {checks}.\nNothing was changed. Check the main server's firewall and the relay provider's, then connect again.",
+    "relay_check_failed_pairing": "❌ The relay answered, but traffic through it does not reach this server: {checks}.\nNothing was changed. Most often the hoster keeps the port closed: open it in the panel of the relay's hoster and press «🔌 Connect again».",
     "relay_connect_failed": "❌ Could not connect: {error}\nNothing was changed.",
     "relay_reauth": "The TOTP confirmation expired — start the action again with its button.",
     "relay_check_result": "{icon} {host}: {reason}",
@@ -1582,10 +1579,7 @@ STRINGS: dict[str, str] = {
     "module_uninstall_failed_rolled_back": (
         "❌ Removing <b>{label}</b> failed at step «{step}». The changes on the server were rolled back from the backup."
     ),
-    "module_uninstall_failed_rollback_incomplete": (
-        "🛑 Removing <b>{label}</b> failed at step «{step}», and the rollback did NOT fully succeed — "
-        "check the server by hand."
-    ),
+    "module_uninstall_failed_rollback_incomplete": "🛑 Removing <b>{label}</b> stopped at step «{step}», and not everything went back: the protocol is off, a part of it is on the server, a part is not.",
     "module_uninstall_failed_nothing_changed": (
         "❌ Removing <b>{label}</b> did not start (step «{step}»). Nothing changed on the server."
     ),
@@ -1595,21 +1589,30 @@ STRINGS: dict[str, str] = {
     "module_uninstall_section_errors": "<b>Errors</b>",
     "module_uninstall_section_rollback_errors": "<b>Rollback errors</b>",
     "module_uninstall_report_backup": "Backup: <code>{path}</code>",
-    "module_uninstall_report_rollback": "Manual rollback: <code>{command}</code>",
     "module_uninstall_plan_expired": "The plan is out of date or gone — open it again.",
     "module_uninstall_plan_changed": "The removal plan is out of date: the server changed. The new plan is below — confirm it again.",
-    "module_uninstall_purge_failed": (
-        "{failed} records could not be revoked — the removal from the server did not start. See bot.log."
-    ),
+    "module_uninstall_purge_failed": "The access of these records could not be revoked: {failed}. The removal from the server did not start, the protocol is off, its service runs. Press «🗑 Remove from the server» once more: the bot tries again.",
     "module_uninstall_busy": "A protocol removal is already running.",
     "module_uninstall_blocked": "The plan has blocking findings — the removal is impossible.",
-    "module_uninstall_helper_timeout": (
-        "The removal helper did not answer in time — check /var/log/vpn-bot-uninstall.log on the server."
-    ),
+    "module_uninstall_helper_timeout": "The removal of {label} broke off half-way without an answer: the protocol is off, and a part of it may still be on the server. Open «⚙️ Protocol modules»: «🗑 Remove from the server» brings the removal to its end, «↩️ Bring back» puts everything back.{source}",
+    "module_uninstall_report_back": "Changed your mind? «↩️ Bring back: {label}» under the list of modules puts the protocol back from this backup. The users' keys have to be issued again.",
+    "module_uninstall_back_now": "What to press: «↩️ Bring back: {label}» puts the protocol back from the backup, «🗑 Remove from the server» brings the removal to its end. The other protocols work.",
+    "btn_module_back": "↩️ Bring back: {label}",
+    "wizard_mode_protoback": "↩️ Return of a protocol",
+    "dangerous_wizard_protoback": "bringing a removed protocol back to the server",
+    "install_step_back_files": "The files of the backup",
+    "install_step_back_accounts": "System accounts",
+    "install_step_back_packages": "Packages",
+    "install_step_back_units": "Start of the services",
+    "install_step_back_check": "The check",
+    "back_end_unchanged": "Nothing was changed on the server, the protocol is still removed. If the bot can set it up by itself, «♻️ Reinstall» in «⚙️ Protocol modules» helps.",
+    "back_end_removed": "The protocol is still removed, its backup is kept, everything else works as before the run. Try again in «⚙️ Protocol modules».",
+    "back_end_failed": "The protocol did not come back in full, and what is left over could not be removed. The other protocols are untouched. Run «🩺 Self-check»: it shows what does not work and offers the repair.",
+    "btn_repair_awg_module": "🔧 Build the AmneziaWG module",
     "module_uninstall_helper_missing": "The removal helper is missing: {path}",
-    "module_uninstall_helper_failed": "The removal helper exited with code {code} and no answer: {detail}",
+    "module_uninstall_helper_failed": "The bot did not get the plan of removing {label}. Nothing was changed on the server. Press «🗑 Remove from the server» once more.{source}",
     "module_uninstall_helper_refused": "The removal helper refused: {error} {detail}",
-    "module_enable_blocked_uninstalled": "The protocol was removed from the server; it has to be reinstalled.",
+    "module_enable_blocked_uninstalled": "The protocol was removed from the server. In «⚙️ Protocol modules», «↩️ Bring back» returns it from the backup; «♻️ Reinstall» sets it up anew, if the bot can.",
     "backend_uninstalled_blocked": "{label} was removed from the server: no operations until it is reinstalled.",
     "backend_degraded_blocked": "{label} operations are temporarily unavailable: {reason}. The bot checks by itself, the next attempt is at {at}.",
     "backend_degraded_blocked_soon": "{label} operations are temporarily unavailable: {reason}. The bot checks by itself, the next attempt is in a few minutes.",
@@ -1856,12 +1859,7 @@ STRINGS: dict[str, str] = {
         "The out-warp interface is up, but the routes were not installed — masking is not active"
     ),
     "warp_err_install_failed": "Could not install the WARP config",
-    "warp_alert_down_observer": (
-        "🔴 <b>WARP tunnel unreachable</b>\n"
-        "The monitor gets no answer from the tunnel. The routes are managed by systemd "
-        "(<code>warp-routes.service</code>) — check "
-        "<code>awg-quick@out-warp</code>."
-    ),
+    "warp_alert_down_observer": "🔴 <b>The WARP tunnel does not answer</b>\nNow: the routes are in place, the server keeps them, but no traffic passes through WARP.\n«🩺 Self-check» shows the cause and the button «📡 Bring WARP up again».",
     "warp_alert_down_killswitch": (
         "🔴 <b>WARP tunnel unreachable</b>\n"
         "Kill-switch is on — traffic is blocked (it does not leave directly with the real IP)."
@@ -1869,19 +1867,9 @@ STRINGS: dict[str, str] = {
     "warp_alert_down_direct": "🔴 <b>WARP tunnel unreachable</b>\nRoutes removed — traffic goes direct.",
     "warp_alert_recovered_observer": "🟢 <b>WARP tunnel recovered</b>\nThe tunnel answers again.",
     "warp_alert_recovered_routes": "🟢 <b>WARP tunnel recovered</b>\nRoutes restored.",
-    "warp_alert_degraded": (
-        "🟠 <b>WARP tunnel degraded</b>\n"
-        "Probe loss ≈ {loss}%. The routes are untouched — this is only a "
-        "warning; check <code>awg-quick@out-warp</code>."
-    ),
+    "warp_alert_degraded": "🟠 <b>The WARP tunnel loses packets</b>\nProbes lost: about {loss}%. The tunnel and the routes work, this is only a warning. If it does not pass, run «🩺 Self-check».",
     "warp_alert_degraded_cleared": "🟢 <b>WARP tunnel healthy</b>\nThe degradation is over.",
-    "warp_alert_routes_missing": (
-        "🔴 <b>WARP routing rules are gone</b>\n"
-        "The tunnel is alive, but <code>ip rule from &lt;src&gt;</code> are missing — "
-        "client traffic bypasses WARP. systemd owns the rules "
-        "(<code>warp-routes-reassert.timer</code> re-applies them) — check "
-        "<code>systemd-networkd</code> and the <code>10-keep-foreign-rules.conf</code> drop-in."
-    ),
+    "warp_alert_routes_missing": "🔴 <b>WARP's routing rules are gone</b>\nNow: the tunnel works, but the clients' traffic goes past WARP. The server sets the rules again by itself every few minutes.\nIf they do not come back, «🩺 Self-check» shows the button «📡 Bring WARP up again».",
     "warp_alert_routes_restored": (
         "🟢 <b>WARP routing rules restored</b>\n"
         "The source rules are back — client traffic is masked again."
@@ -2271,10 +2259,8 @@ STRINGS: dict[str, str] = {
     "err_mtproto_managed_off": "Personal MTProto secrets are not set up on this server.",
     "err_mtproto_in_progress": "The MTProto access is already being created or revoked. Wait a minute.",
     "err_mtproto_no_unique_secret": "Could not create a unique MTProto secret. Try again.",
-    "err_protocol_rights_off": "The rights check of the protocols is not wired. Restart the bot.",
-    "err_protocol_cleanup_off": (
-        "The protocol cannot be switched off safely: revoking the access on the server is not wired. Restart the bot."
-    ),
+    "err_protocol_rights_off": "The bot could not check the rights and changed nothing. The fault is the bot's own, not the server's: «🔄 Restart the bot» in the rescue bot helps.",
+    "err_protocol_cleanup_off": "The protocol was not switched off: the bot cannot revoke the access on the server now. The fault is the bot's own, the protocol works as before. «🔄 Restart the bot» in the rescue bot helps.",
     "err_proxy_already_deleted": "Proxy access #{access_id} is already deleted.",
     "err_proxy_already_inactive": "Proxy access #{access_id} is already inactive, revoked or deleted.",
     "err_proxy_already_revoked": "Proxy access #{access_id} is already revoked or deleted.",

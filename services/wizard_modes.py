@@ -62,7 +62,8 @@ DRIFT_CODES = (
     "ssh_config", "host_beaten", "host_mismatch", "dirty_tree", "branch_held",
 )
 # «🔧 Починить»: what the repair mode can do.
-REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir")
+REPAIR_ACTIONS = ("unit_start", "unit_reset", "perms", "helpers", "safe", "ufw", "warp_routes", "warp_split", "disk", "root_dir",
+                  "awg_module")
 
 
 def ipv4_ok(raw: str) -> bool:
@@ -251,6 +252,17 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         params={"action": ParamSpec("enum", "on", choices=("on", "off"))},
+        menu=False,
+    ),
+    # «↩️ Вернуть» (docs/protocol-uninstall.md): a removed protocol from the backup of its removal.
+    # Started from «⚙️ Модули протоколов», not from the menu.
+    "protoback": WizardMode(
+        key="protoback",
+        helper="vpn-bot-wizard-protoback",
+        read_only=False,
+        dangerous=True,
+        needs_confirmation=True,
+        params={"proto": ParamSpec("enum", "xray", choices=("xray", "awg", "socks5", "mtproto", "hysteria2"))},
         menu=False,
     ),
     # «🔧 Починить» (docs/repair.md): one action for one item of a self-check's report. Started

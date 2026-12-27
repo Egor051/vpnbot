@@ -983,9 +983,9 @@ def restart_readers(ctx: Any) -> str:
     sub_ok, bot_ok = lib.restart_env_readers(ctx)
     return "; ".join([
         phrase("subscription_endpoint_restarted", "the subscription endpoint restarted") if sub_ok
-        else phrase("restart_vpn_bot_subscription_read_env", "restart vpn-bot-subscription to read .env"),
+        else phrase("restart_vpn_bot_subscription_read_env", "vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why"),
         phrase("bot_restarts_read_env", "the bot restarts to read .env") if bot_ok
-        else phrase("restart_bot_read_env", "restart the bot to read .env"),
+        else phrase("restart_bot_read_env", "the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps"),
     ])
 
 

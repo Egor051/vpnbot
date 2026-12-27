@@ -1,0 +1,616 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-wizard-protoback — «↩️ Вернуть»: a protocol the bot removed comes back as it was
+(docs/protocol-uninstall.md).
+
+`vpn-bot-protocol-uninstall apply` puts everything it takes away into one archive first, and names
+it in the protocol's marker. A removal that was cut off, or whose own rollback did not finish,
+leaves the name in `<proto>.pending` beside the archives. This mode puts that archive back:
+
+  plan      which archive (its name, owner and sha256 are checked), what of it is missing on the
+            server, which packages, accounts and services return. Nothing changes
+  apply     the files, but of .env only the protocol's own switch: the rest of the file has moved
+            on since; the accounts with their old ids; the packages; the services as they were
+  verify    every service that ran before the removal runs again. Then the marker goes, Hysteria2
+            gets the certificate of today (its own copy was not renewed meanwhile), and the bot and
+            the subscription endpoint restart to see the protocol
+  rollback  what apply brought goes again: the protocol stays removed, the archive stays
+
+The keys and accesses of the users were revoked before the removal: they do not come back.
+
+TEST SEAM: the lib's (VPN_BOT_WIZARD_SELFTEST=1 under VPN_BOT_WIZARD_ROOT, stub commands).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import stat
+import sys
+import tarfile
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+def _load_lib() -> ModuleType:
+    path = Path(__file__).resolve().parent / "vpn-bot-wizard-lib"
+    st = os.stat(path, follow_symlinks=False)
+    if os.geteuid() == 0 and os.environ.get("VPN_BOT_WIZARD_SELFTEST") != "1" and (st.st_uid != 0 or st.st_mode & 0o022):
+        sys.exit(f"{Path(__file__).name}: {path} must be root-owned and not group/other-writable")
+    loader = importlib.machinery.SourceFileLoader("vpn_bot_wizard_lib", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+lib = _load_lib()
+phrase = lib.phrase  # a phrase with its code (vpn-bot-wizard-lib)
+MODE = "protoback"
+PLAN_ARTIFACT = "protoback-plan.json"
+JOURNAL_ARTIFACT = "protoback-journal.json"
+STEPS = ("back_files", "back_accounts", "back_packages", "back_units", "back_check")
+MARKER_DIR = "/etc/vpn-bot/uninstalled"
+BACKUP_DIR = "/var/backups/vpn-bot/uninstall"
+META = "vpn-bot-uninstall-meta"
+ENV_FILE = f"{lib.APP_DIR}/.env"
+# The switch of a protocol in .env (the manifest of vpn-bot-protocol-uninstall).
+SWITCHES = {"socks5": "SOCKS5_ENABLED", "mtproto": "MTPROTO_ENABLED", "hysteria2": "HYSTERIA2_ENABLED"}
+CERT_HELPER = "/usr/local/sbin/vpn-bot-cert"
+# It waits up to 900 s for a renewal that runs; what is left of the phase is for the services.
+CERT_TIMEOUT = lib.mode_of(MODE).budget("verify") - 180
+HY2_CERT, HY2_UNIT = "/etc/hysteria/cert.pem", "hysteria-server.service"
+# == scripts/vpn-bot-protocol-install apt_install
+POLICY_RC_D = "/usr/sbin/policy-rc.d"
+POLICY_RC_D_BODY = b"#!/bin/sh\n# vpn-bot-wizard-protoback: no service starts while a package is installed\nexit 101\n"
+MAX_META = 1 << 20
+MAX_RECORD = 64 << 10
+MAX_MEMBERS = 20_000
+MAX_SHOWN = 12
+APT_TIMEOUT = 900
+FAST = bool(lib.SELFTEST)
+UNIT_WAIT = 1.0 if FAST else 45.0
+POLL = 0.05 if FAST else 1.0
+
+_NAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+_PKG_RE = re.compile(r"[a-z0-9][a-z0-9.+-]{0,100}")
+_VERSION_RE = re.compile(r"[A-Za-z0-9.+:~-]{1,100}")
+_UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._:-]{0,120}\.(?:service|timer|socket|path)")
+
+
+class Refused(Exception):
+    """The plan cannot be made, or it is not true any more. args[0] is the phrase."""
+
+
+def hp(path: str) -> Path:
+    found: Path = lib.host_path(path)
+    return found
+
+
+def save(ctx: Any, name: str, data: dict[str, Any]) -> None:
+    lib.write_private(lib.artifact_path(ctx.run_id, name), json.dumps(data, sort_keys=True).encode())
+
+
+def load(ctx: Any, name: str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(lib.artifact_path(ctx.run_id, name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+# --------------------------------------------------------------------------- #
+# The archive
+# --------------------------------------------------------------------------- #
+def record_path(proto: str) -> str:
+    """What names the archive: a removal that did not end, or the marker of one that did."""
+    for path in (f"{BACKUP_DIR}/{proto}.pending", f"{MARKER_DIR}/{proto}"):
+        found = hp(path)
+        if found.is_file() and not found.is_symlink():
+            return path
+    raise Refused(phrase("back_not_removed", "the bot did not remove this protocol: there is nothing to bring back"))
+
+
+def archive_of(proto: str) -> tuple[str, str, str]:
+    """(the record, the archive, its sha256), all checked."""
+    record = record_path(proto)
+    try:
+        with hp(record).open("rb") as fh:
+            data = json.loads(fh.read(MAX_RECORD))
+        backup, wanted = str(data["backup"]), str(data["backup_sha256"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Refused(phrase("back_no_archive", "the removal left no record of its backup")) from None
+    if not re.fullmatch(re.escape(f"{BACKUP_DIR}/{proto}-") + r"\d{8}T\d{6}Z\.tar\.gz", backup) or not re.fullmatch(r"[0-9a-f]{64}", wanted):
+        raise Refused(phrase("back_no_archive", "the removal left no record of its backup"))
+    try:
+        st = os.lstat(hp(backup))
+    except OSError:
+        raise Refused(phrase("back_archive_gone", "the backup {path} is not there any more", path=backup)) from None
+    if not stat.S_ISREG(st.st_mode) or (not lib.SELFTEST and (st.st_uid != 0 or st.st_mode & 0o022)):
+        raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
+    if lib.file_sha256(hp(backup)) != wanted:
+        raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
+    return record, backup, wanted
+
+
+def is_env(name: str) -> bool:
+    return f"/{name}" == ENV_FILE
+
+
+def read_archive(backup: str) -> tuple[dict[str, str], list[tarfile.TarInfo], str]:
+    """(the removal's notes by name, the members that go back, .env of that day). One pass."""
+    notes: dict[str, str] = {}
+    members: list[tarfile.TarInfo] = []
+    env = ""
+    with tarfile.open(hp(backup), mode="r:gz") as tar:
+        for member in tar:
+            path = Path(member.name)
+            if path.is_absolute() or ".." in path.parts or len(members) >= MAX_MEMBERS:
+                raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
+            if path.parts[:1] == (META,) or is_env(member.name):
+                if member.isfile() and (source := tar.extractfile(member)) is not None:
+                    text = source.read(MAX_META).decode("utf-8", errors="replace")
+                    if is_env(member.name):
+                        env = text
+                    else:
+                        notes[path.name] = text
+                continue
+            members.append(member)
+    return notes, members, env
+
+
+def switch_then(text: str, key: str) -> str | None:
+    """The value .env gave *key* on the day of the removal; None: the file did not have it."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+\Z", text)
+    mine = [(first, end) for name, first, end in lib.env_blocks(lines) if name == key]
+    if not mine:
+        return None
+    value = "".join(lines[mine[-1][0]:mine[-1][1]]).partition("=")[2].partition("#")[0].strip().strip("'\"")
+    return value if re.fullmatch(r"[A-Za-z0-9]{1,8}", value) else "true"
+
+
+# --------------------------------------------------------------------------- #
+# The plan
+# --------------------------------------------------------------------------- #
+def same(member: tarfile.TarInfo) -> bool:
+    """What is there now is this member already."""
+    try:
+        st = os.lstat(hp(f"/{member.name}"))
+    except OSError:
+        return False
+    if member.isdir():
+        return stat.S_ISDIR(st.st_mode)
+    if member.issym():
+        return stat.S_ISLNK(st.st_mode) and os.readlink(hp(f"/{member.name}")) == member.linkname
+    return stat.S_ISREG(st.st_mode) and st.st_size == member.size and int(st.st_mtime) == int(member.mtime)
+
+
+def stays(member: tarfile.TarInfo) -> bool:
+    """A log that is there: a service has written to it since, it may be large, and nothing needs the
+    old one instead."""
+    return member.name.startswith("var/log/") and not member.isdir() and os.path.lexists(hp(f"/{member.name}"))
+
+
+def account(ctx: Any, db: str, key: str) -> str:
+    rc, out = ctx.run(["getent", db, key], timeout=30)
+    return str(out).splitlines()[0] if rc == 0 and out.strip() else ""
+
+
+def package_state(ctx: Any, name: str) -> str:
+    """dpkg's: "ii" — installed; "iU", "iF", "iH" … — it stopped half way; "" — none of it is there."""
+    rc, out = ctx.run(["dpkg-query", "-W", "-f=${db:Status-Abbrev}", name], timeout=30)
+    state = str(out).strip()
+    return state if rc == 0 and state[1:2] != "n" else ""
+
+
+def package_there(ctx: Any, name: str) -> bool:
+    return package_state(ctx, name) == "ii"
+
+
+def rows(notes: dict[str, Any], key: str) -> list[dict[str, str]]:
+    found = notes.get(key)
+    return [{str(k): str(v) for k, v in row.items()} for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
+def make_plan(ctx: Any) -> dict[str, Any]:
+    proto = ctx.params["proto"]
+    record, backup, digest = archive_of(proto)
+    try:
+        notes, members, env_then = read_archive(backup)
+        told = json.loads(notes.get("plan.json", ""))
+    except (OSError, ValueError, tarfile.TarError):
+        raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup)) from None
+    if not isinstance(told, dict) or told.get("protocol") != proto:
+        raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=backup))
+    # One that was off had nothing done to it, but its package may switch it on.
+    units = [row for row in rows(told, "units")
+             if _UNIT_RE.fullmatch(row.get("unit", "")) and (row.get("actions") or row.get("load") == "loaded")]
+    accounts = []
+    for line in notes.get("getent-passwd.txt", "").splitlines():
+        parts = line.split(":")
+        if len(parts) == 7 and _NAME_RE.fullmatch(parts[0]) and parts[2].isdigit() and parts[3].isdigit() and int(parts[2]) > 0:
+            accounts.append(parts[0])
+    packages = [[row["name"], row.get("version", "")] for row in rows(told, "packages")
+                if row.get("state") == "purge" and _PKG_RE.fullmatch(row.get("name", ""))]
+    key = SWITCHES.get(proto, "")
+    return {
+        "proto": proto, "record": record, "backup": backup, "sha256": digest,
+        "files": [m.name for m in members if not m.isdir() and not same(m) and not stays(m)],
+        "accounts": [name for name in accounts if not account(ctx, "passwd", name)],
+        "packages": [row for row in packages if not package_there(ctx, row[0])],
+        "units": [{"unit": row["unit"], "active": row.get("active") == "active", "enabled": row.get("file_state", "").startswith("enabled"),
+                   "masked": " mask " in f" {row.get('actions', '')} "} for row in units],
+        "key": key, "value": switch_then(env_then, key) if key else None,
+        # MTProxy with one secret for everybody (services/mtproto.py): its removal revoked nobody's.
+        "shared": proto == "mtproto" and (switch_then(env_then, "MTPROTO_MODE") or "").lower() != "managed",
+    }
+
+
+def short(names: list[str]) -> str:
+    more = f" (+{len(names) - MAX_SHOWN})" if len(names) > MAX_SHOWN else ""
+    return ", ".join(names[:MAX_SHOWN]) + more
+
+
+def step_plan(ctx: Any) -> int:
+    try:
+        plan = make_plan(ctx)
+    except Refused as exc:
+        ctx.event("result", text=phrase("drift_refused", "{why}. Nothing was changed", why=exc.args[0]), verdict="refused")
+        return 1
+    save(ctx, PLAN_ARTIFACT, plan)
+    running = [row["unit"] for row in plan["units"] if row["active"]]
+    # The time in the archive's name is UTC, as everywhere on the server.
+    day = plan["backup"].rsplit("-", 1)[1]
+    lines = [phrase("back_plan_from", "From the backup of the removal, {day} UTC:", day=f"{day[:4]}-{day[4:6]}-{day[6:8]} {day[9:11]}:{day[11:13]}"),
+             phrase("back_plan_files", "  files: {count}", count=len(plan["files"]))]
+    if plan["packages"]:
+        lines.append(phrase("back_plan_packages", "  packages are installed: {names}", names=short([row[0] for row in plan["packages"]])))
+    if plan["accounts"]:
+        lines.append(phrase("back_plan_accounts", "  system accounts: {names}", names=short(plan["accounts"])))
+    if running:
+        lines.append(phrase("back_plan_units", "  services start: {names}", names=short(running)))
+    if plan["key"]:
+        lines.append(phrase("back_plan_env", "  .env: {key} as it was, the rest of the file stays", key=plan["key"]))
+    lines += ["", phrase("back_plan_keys", "The keys of the users do not come back: they were revoked before the removal. Issue them again."),
+              *([phrase("back_plan_shared", "⚠️ MTProxy comes back with the same secret, one for everybody (MTPROTO_MODE=static): whoever kept "
+                        "the old link gets in again, a user whose access was revoked too. Only another secret shuts them out, in MTProxy's own "
+                        "settings and in MTPROTO_SECRET. The bot does not change it.")] if plan["shared"] else []),
+              phrase("back_plan_restart", "The bot restarts at the end, for about a minute.")]
+    ctx.event("steps", steps=dict.fromkeys(STEPS, "wait"), order=list(STEPS))
+    ctx.event("plan", text="\n".join(lines), noop=False)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# The work
+# --------------------------------------------------------------------------- #
+def systemctl(ctx: Any, *args: str, timeout: int = 120) -> tuple[int, str]:
+    rc, out = ctx.run(["systemctl", *args], timeout=timeout)
+    return int(rc), str(out)
+
+
+def show(ctx: Any, unit: str, prop: str) -> str:
+    rc, out = systemctl(ctx, "show", "-p", prop, "--value", "--", unit, timeout=30)
+    return out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
+
+
+def must(result: tuple[int, str], text: Any) -> None:
+    rc, out = result
+    if rc != 0:
+        last = next((line for line in reversed(out.splitlines()) if line.strip()), "")
+        raise Refused(phrase("back_step_failed", "{what}: {why}", what=text, why=last[:300] or f"exit {rc}"))
+
+
+def put_files(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    _, members, _ = read_archive(plan["backup"])
+    logs = [m.name for m in members if stays(m)]
+    members = [m for m in members if m.name not in set(logs)]
+    fresh = [m.name for m in members if not os.path.lexists(hp(f"/{m.name}"))]
+    changed = [f"/{m.name}" for m in members if m.isfile() and m.name not in set(fresh) and not same(m)]
+    journal["fresh"] = fresh
+    if changed:
+        journal["backup"] = str(lib.backup_paths(ctx.run_id, changed, log=ctx.log))
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    must(ctx.run(["tar", "-xzf", str(hp(plan["backup"])), "-C", str(hp("/")), "--numeric-owner", "--preserve-permissions", "--xattrs", "--acls",
+                  "--no-overwrite-dir", "--anchored", "--no-wildcards", *(f"--exclude={name}" for name in (META, ENV_FILE.lstrip("/"), *logs))], timeout=600),
+         phrase("back_what_files", "the files did not come back"))
+
+
+def put_accounts(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    notes, _, _ = read_archive(plan["backup"])
+    groups = {parts[2]: parts[0] for line in notes.get("getent-group.txt", "").splitlines() if len(parts := line.split(":")) >= 3}
+    hashes = {parts[0]: parts[1] for line in notes.get("getent-shadow.txt", "").splitlines() if len(parts := line.split(":")) >= 2}
+    for line in notes.get("getent-passwd.txt", "").splitlines():
+        name, _, uid, gid, gecos, home, shell = (line.split(":") + [""] * 7)[:7]
+        if name not in plan["accounts"] or account(ctx, "passwd", name):
+            continue
+        what = phrase("back_what_account", "the account {name} did not come back", name=name)
+        if (taken := account(ctx, "passwd", uid)):
+            raise Refused(phrase("back_step_failed", "{what}: {why}", what=what, why=phrase("back_uid_taken", "its number belongs to {name} now",
+                                                                                            name=taken.split(":")[0])))
+        if not account(ctx, "group", gid) and _NAME_RE.fullmatch(groups.get(gid, "")):
+            must(ctx.run(["groupadd", "-g", gid, "--", groups[gid]]), what)
+        must(ctx.run(["useradd", "-u", uid, "-g", gid, "-c", gecos, "-d", home, "-M", "-s", shell, "--", name]), what)
+        journal.setdefault("accounts", []).append(name)
+        save(ctx, JOURNAL_ARTIFACT, journal)
+        hashed = hashes.get(name, "")
+        if hashed and not hashed.startswith(("!", "*")):
+            # The hash is a secret: through stdin, not argv, and past the log.
+            rc, _ = lib.run_cmd(["chpasswd", "-e"], stdin_text=f"{name}:{hashed}\n")
+            if rc != 0:
+                raise Refused(what)
+
+
+@contextlib.contextmanager
+def nothing_starts(ctx: Any, journal: dict[str, Any]) -> Iterator[None]:
+    """While a package is installed: which of its services run is what the backup says (put_units)."""
+    policy = hp(POLICY_RC_D)
+    if os.path.lexists(policy) or not policy.parent.is_dir():
+        yield
+        return
+    journal["policy"] = True
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    lib.write_private(policy, POLICY_RC_D_BODY, 0o755)
+    try:
+        yield
+    finally:
+        drop_policy()
+
+
+def drop_policy() -> None:
+    with contextlib.suppress(OSError):
+        if hp(POLICY_RC_D).read_bytes() == POLICY_RC_D_BODY:
+            hp(POLICY_RC_D).unlink()
+
+
+def put_packages(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    if plan["packages"]:
+        with nothing_starts(ctx, journal):
+            install_packages(ctx, plan, journal)
+
+
+def install_packages(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    for name, version in plan["packages"]:
+        if package_there(ctx, name):
+            continue
+        # What a failed install leaves is taken away again too.
+        journal.setdefault("packages", []).append(name)
+        save(ctx, JOURNAL_ARTIFACT, journal)
+        wanted = [f"{name}={version}"] if _VERSION_RE.fullmatch(version) else []
+        done: tuple[int, str] = (1, "")
+        for spec in (*wanted, name):  # that version may be gone from the archive of Ubuntu
+            done = ctx.run(["apt-get", "install", "-y", "-q", "-o", "Dpkg::Options::=--force-confold", "-o", "DPkg::Lock::Timeout=600", spec],
+                           timeout=APT_TIMEOUT, env={"DEBIAN_FRONTEND": "noninteractive"})
+            if done[0] == 0:
+                break
+        must(done, phrase("back_what_package", "the package {name} was not installed", name=name))
+
+
+def put_units(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    must(systemctl(ctx, "daemon-reload"), "daemon-reload")
+    for row in plan["units"]:
+        unit = row["unit"]
+        what = phrase("repair_unit_down", "{unit} did not start", unit=unit)
+        if row["enabled"] and not show(ctx, unit, "UnitFileState").startswith("enabled"):
+            journal.setdefault("enabled", []).append(unit)
+            save(ctx, JOURNAL_ARTIFACT, journal)
+            must(systemctl(ctx, "enable", "--", unit), what)
+        elif journal.get("packages") and not row["enabled"] and show(ctx, unit, "UnitFileState").startswith("enabled"):
+            must(systemctl(ctx, "disable", "--", unit), phrase("back_unit_off", "{unit} did not go off, as it was", unit=unit))
+    for row in plan["units"]:
+        unit = row["unit"]
+        if journal.get("packages") and not row["active"] and show(ctx, unit, "ActiveState") == "active":
+            must(systemctl(ctx, "stop", "--", unit), phrase("back_unit_off", "{unit} did not go off, as it was", unit=unit))
+        if row["active"] and show(ctx, unit, "ActiveState") != "active":
+            journal.setdefault("started", []).append(unit)
+            save(ctx, JOURNAL_ARTIFACT, journal)
+            must(systemctl(ctx, "start", "--", unit), phrase("repair_unit_down", "{unit} did not start", unit=unit))
+
+
+def unmask(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    """Before the files: a mask is a link in the place of a unit's own file."""
+    for row in plan["units"]:
+        if row["masked"] and show(ctx, row["unit"], "LoadState") == "masked":
+            journal.setdefault("unmasked", []).append(row["unit"])
+            save(ctx, JOURNAL_ARTIFACT, journal)
+            must(systemctl(ctx, "unmask", "--", row["unit"]), phrase("repair_unit_down", "{unit} did not start", unit=row["unit"]))
+
+
+def write_switch(key: str, value: str | None) -> None:
+    path = hp(ENV_FILE)
+    text = lib.read_env_file(path).decode("utf-8", errors="surrogateescape")
+    changed = lib.edit_env(text, {key: value})
+    if changed != text:
+        lib.replace_file(path, changed.encode("utf-8", errors="surrogateescape"))
+
+
+def put_switch(ctx: Any, plan: dict[str, Any], journal: dict[str, Any]) -> None:
+    if not plan["key"]:
+        return
+    now = switch_then(lib.read_env_file(hp(ENV_FILE)).decode("utf-8", errors="replace"), plan["key"])
+    if now != plan["value"]:
+        journal["env"] = [plan["key"], now]
+        save(ctx, JOURNAL_ARTIFACT, journal)
+        write_switch(plan["key"], plan["value"])
+
+
+def planned(ctx: Any) -> dict[str, Any]:
+    plan = load(ctx, PLAN_ARTIFACT)
+    if plan is None or plan.get("proto") != ctx.params["proto"]:
+        raise lib.WizardError(phrase("no_plan_run_plan_first_2", "no plan of this run: plan it first"))
+    return plan
+
+
+def step_apply(ctx: Any) -> int:
+    plan = planned(ctx)
+    states = dict.fromkeys(STEPS, "wait")
+    journal: dict[str, Any] = {"started": []}
+    save(ctx, JOURNAL_ARTIFACT, journal)
+
+    def files(*args: Any) -> None:
+        unmask(*args)
+        put_files(*args)
+
+    def units(*args: Any) -> None:
+        put_switch(*args)
+        put_units(*args)
+
+    work = {"back_files": files, "back_accounts": put_accounts, "back_packages": put_packages, "back_units": units}
+    step = STEPS[0]
+    try:
+        # Between the plan and the confirmation the archive could have been replaced.
+        if archive_of(plan["proto"])[1:] != (plan["backup"], plan["sha256"]):
+            raise Refused(phrase("back_archive_changed", "the backup {path} is not as the removal left it", path=plan["backup"]))
+        for step, do in work.items():
+            states[step] = "run"
+            ctx.event("steps", steps=dict(states), order=list(STEPS))
+            do(ctx, plan, journal)
+            states[step] = "ok"
+    except (Refused, OSError, lib.WizardError, tarfile.TarError) as exc:
+        states[step] = "fail"
+        ctx.event("steps", steps=dict(states), order=list(STEPS))
+        ctx.event("result", text=exc.args[0] if isinstance(exc, (Refused, lib.WizardError)) else str(exc), verdict="failed")
+        return 1
+    ctx.event("steps", steps=dict(states), order=list(STEPS))
+    ctx.event("result", text=phrase("repair_applied", "done; checking"), verdict="ok")
+    return 0
+
+
+def drop_records(ctx: Any, plan: dict[str, Any]) -> None:
+    """The removal is over. What names its backup is kept for the way back until this run ends."""
+    paths = [path for path in (f"{MARKER_DIR}/{plan['proto']}", f"{BACKUP_DIR}/{plan['proto']}.pending") if os.path.lexists(hp(path))]
+    journal = load(ctx, JOURNAL_ARTIFACT) or {}
+    journal["records"] = {}
+    for path in paths:
+        with hp(path).open("rb") as fh:
+            journal["records"][path] = [fh.read(MAX_RECORD).decode("utf-8", errors="replace"), stat.S_IMODE(os.fstat(fh.fileno()).st_mode)]
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    for path in paths:
+        hp(path).unlink()
+
+
+def put_records(journal: dict[str, Any]) -> None:
+    for path, (text, mode) in journal.get("records", {}).items():
+        if not os.path.lexists(hp(path)):
+            lib.write_private(hp(path), text.encode(), mode)
+
+
+def certificate_of_today(ctx: Any, plan: dict[str, Any]) -> bool:
+    """Hysteria2 reads a copy of its own, and nobody renewed it while the protocol was away: the
+    certificate's helper leaves a removed reader out, so this comes after the marker. False: what it
+    serves now is no good to a client, whatever the reason."""
+    if plan["proto"] != "hysteria2" or not hp(HY2_CERT).is_file():
+        return True
+    # It lays the bot's own certificate out where it differs, and restarts the service then.
+    ctx.run(["vpn-bot-cert" if lib.SELFTEST else CERT_HELPER, "deploy", "--json"], timeout=CERT_TIMEOUT)
+    rc, _ = ctx.run(["openssl", "x509", "-noout", "-checkend", "0", "-in", str(hp(HY2_CERT))], timeout=30)
+    valid = int(rc) == 0
+    if any(row["unit"] == HY2_UNIT and row["active"] for row in plan["units"]):
+        return valid and show(ctx, HY2_UNIT, "ActiveState") == "active"
+    if show(ctx, HY2_UNIT, "ActiveState") == "active":
+        systemctl(ctx, "stop", "--", HY2_UNIT)   # it was off, and its restart has started it
+    return valid
+
+
+def step_verify(ctx: Any) -> int:
+    plan = planned(ctx)
+    states: dict[str, str] = {**dict.fromkeys(STEPS, "ok"), "back_check": "run"}
+    ctx.event("steps", steps=dict(states), order=list(STEPS))
+    waiting = [row["unit"] for row in plan["units"] if row["active"]]
+    deadline = time.monotonic() + UNIT_WAIT
+    while (waiting := [unit for unit in waiting if show(ctx, unit, "ActiveState") != "active"]) and time.monotonic() < deadline:
+        time.sleep(POLL)
+    if waiting:
+        states["back_check"] = "fail"
+        ctx.event("steps", steps=dict(states), order=list(STEPS))
+        ctx.event("result", text=phrase("back_units_down", "these services do not run: {names}", names=short(waiting)), verdict="failed")
+        return 1
+    drop_records(ctx, plan)
+    fresh = certificate_of_today(ctx, plan)
+    states["back_check"] = "ok"
+    ctx.event("steps", steps=dict(states), order=list(STEPS))
+    # The running bot still holds the protocol for removed: the new process looks anew. It reports
+    # this run, switches the protocol on and lets the firewall follow (services/protocol_install.py).
+    subscription, bot = lib.restart_env_readers(ctx)
+    text = phrase("back_done", "The protocol is back and its services run. Issue the users their keys again")
+    if not fresh:
+        text += "\n" + phrase("back_cert_expired", "Hysteria2 has no valid certificate, clients do not connect to it: "
+                              "«🔐 Certificate and DNS» → «📦 Lay it out again» helps and shows why")
+    if not subscription:
+        text += "\n" + phrase("restart_vpn_bot_subscription_read_env",
+                              "vpn-bot-subscription did not restart and still has the old settings: «🩺 Self-check» shows why")
+    if not bot:
+        text += "\n" + phrase("restart_bot_read_env",
+                              "the bot did not restart and still has the old settings: «🔄 Restart the bot» in the rescue bot helps")
+    ctx.event("result", text=text, verdict="ok")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# The way back
+# --------------------------------------------------------------------------- #
+def step_rollback(ctx: Any) -> int:
+    journal = load(ctx, JOURNAL_ARTIFACT)
+    if journal is None or journal.get("rolled_back"):
+        ctx.event("result", text=phrase("nothing_roll_back_host", "nothing to roll back on this host") if journal is None
+                  else phrase("already_rolled_back", "already rolled back"), verdict="ok")
+        return 0
+    left: list[str] = []
+    if journal.get("policy"):   # a run that was killed in the middle of apt
+        drop_policy()
+    # First: with them the return can be tried again, whatever else of this fails.
+    try:
+        put_records(journal)
+    except (OSError, lib.WizardError) as exc:
+        left.append(str(exc))
+
+    def tried(result: tuple[int, str], text: Any) -> None:
+        if result[0] != 0:
+            left.append(str(text))
+
+    for unit in reversed(journal.get("started", [])):
+        tried(systemctl(ctx, "stop", "--", unit), unit)
+    for unit in journal.get("enabled", []):
+        tried(systemctl(ctx, "disable", "--", unit), unit)
+    for name in journal.get("packages", []):
+        if package_state(ctx, name):   # one that stopped half way goes as well
+            tried(ctx.run(["apt-get", "purge", "-y", "-q", "-o", "DPkg::Lock::Timeout=600", name], timeout=APT_TIMEOUT,
+                          env={"DEBIAN_FRONTEND": "noninteractive"}), name)
+    for name in journal.get("accounts", []):
+        tried(ctx.run(["userdel", "--", name]), name)
+    try:
+        if journal.get("backup"):
+            lib.restore_backup(Path(journal["backup"]), log=ctx.log)
+        if journal.get("env"):
+            write_switch(*journal["env"])
+    except (OSError, lib.WizardError, tarfile.TarError) as exc:
+        left.append(str(exc))
+    for name in reversed(journal.get("fresh", [])):
+        path = hp(f"/{name}")
+        with contextlib.suppress(OSError):  # a directory somebody else has files in stays
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                path.unlink(missing_ok=True)
+    for unit in journal.get("unmasked", []):
+        tried(systemctl(ctx, "mask", "--", unit), unit)
+    tried(systemctl(ctx, "daemon-reload"), "daemon-reload")
+    if left:
+        ctx.event("result", text=phrase("back_rollback_left", "not everything went back: {names}", names=short(left)), verdict="failed")
+        return 1
+    journal["rolled_back"] = True
+    save(ctx, JOURNAL_ARTIFACT, journal)
+    ctx.event("result", text=phrase("back_rolled_back", "the protocol stays removed, as before; its backup is kept"), verdict="ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(lib.contract_main(MODE, {"plan": step_plan, "apply": step_apply, "verify": step_verify, "rollback": step_rollback}, sys.argv[1:]))

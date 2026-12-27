@@ -69,8 +69,11 @@ def _not_installed(services: Services) -> frozenset[str]:
     return install.missing() if install is not None else frozenset()
 
 
-def _panel_markup(services: Services, modules: list[ProtocolModule]) -> InlineKeyboardMarkup:
-    return modules_panel_keyboard(modules, _uninstalled(services), _env_off(services), _not_installed(services))
+def _panel_markup(services: Services, modules: list[ProtocolModule], *, unfinished: frozenset[str] = frozenset()) -> InlineKeyboardMarkup:
+    """*unfinished*: a removal that has just stopped half-way, by its own report."""
+    install = getattr(services, "protocol_install", None)
+    back = install.returnable() if install is not None else frozenset()
+    return modules_panel_keyboard(modules, _uninstalled(services), _env_off(services), _not_installed(services), back | unfinished)
 
 
 @router.callback_query(F.data == "admin:modules")
@@ -414,7 +417,8 @@ async def admin_module_uninstall_exec(callback: CallbackQuery, services: Service
         await safe_edit_message_text(
             callback.message,
             service_error_text(exc),
-            reply_markup=_panel_markup(services, modules),
+            reply_markup=_panel_markup(
+                services, modules, unfinished=frozenset({name}) if exc.key == "module_uninstall_helper_timeout" else frozenset()),
         )
         return
     except Exception:
@@ -430,7 +434,7 @@ async def admin_module_uninstall_exec(callback: CallbackQuery, services: Service
     await safe_edit_message_text(
         callback.message,
         uninstall_report_text(report),
-        reply_markup=_panel_markup(services, modules),
+        reply_markup=_panel_markup(services, modules, unfinished=frozenset({name}) if report.rollback_errors else frozenset()),
     )
 
 
@@ -465,6 +469,39 @@ async def admin_module_install(callback: CallbackQuery, services: Services, stat
             return
         async with wizard.exclusive():
             run = await install.start(
+                callback.from_user.id, name, chat_id=callback.message.chat.id, message_id=callback.message.message_id
+            )
+            await safe_callback_answer(callback, t("wizard_started", id=run.id))
+            text, markup = run_view(run, await wizard.snapshot(run.id))
+            await safe_edit_message_text(callback.message, text, reply_markup=markup)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^admin:module:back:[a-z0-9]+$"))
+async def admin_module_back(callback: CallbackQuery, services: Services) -> None:
+    """«↩️ Вернуть»: the plan of putting a removed protocol back from its backup. «✅ Применить»
+    under it is dangerous (wizard_protoback)."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None or callback.data is None:
+        await safe_callback_answer(callback)
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        name = callback.data.split(":")[-1]
+        install, wizard = getattr(services, "protocol_install", None), services.wizard
+        if name not in PROTOCOL_NAMES or install is None or wizard is None:
+            await safe_callback_answer(callback)
+            return
+        active = await wizard.active()
+        if active is not None:
+            await safe_callback_answer(
+                callback, t("wizard_already_running", id=active.id, mode=mode_title(active.mode)), show_alert=True
+            )
+            return
+        async with wizard.exclusive():
+            run = await install.start_back(
                 callback.from_user.id, name, chat_id=callback.message.chat.id, message_id=callback.message.message_id
             )
             await safe_callback_answer(callback, t("wizard_started", id=run.id))

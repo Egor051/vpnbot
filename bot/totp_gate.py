@@ -145,6 +145,8 @@ DANGEROUS_ACTIONS: dict[str, str] = {
     "drift_keep": "dangerous_drift_keep",
     # «🔧 Починить» (bot/handlers/admin_repair.py): «✅ Применить» under the plan of a repair.
     "wizard_repair": "dangerous_wizard_repair",
+    # «↩️ Вернуть» a removed protocol (docs/protocol-uninstall.md).
+    "wizard_protoback": "dangerous_wizard_protoback",
     # «🛟 Бот-спасатель» (bot/handlers/admin_rescue.py): whose bot may restart this one and roll
     # it back — the token, and switching it off.
     "rescue_change": "dangerous_rescue_change",
