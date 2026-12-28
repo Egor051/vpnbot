@@ -1,6 +1,7 @@
 import logging
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import aiosqlite
@@ -23,6 +24,15 @@ ACTIVE_LABEL = "hy2_aaaaaaaaaaaaaaaa"
 ACTIVE_SECRET = "a" * 48
 REVOKED_LABEL = "hy2_bbbbbbbbbbbbbbbb"
 REVOKED_SECRET = "b" * 48
+
+
+def _wait_for_sqlite_workers() -> None:
+    """Join aiosqlite's worker threads. A connect that FAILS tells its worker to stop and does
+    not wait for it: the worker then answers a loop the test has closed already, and pytest
+    shows «Event loop is closed» on whichever test runs next."""
+    for thread in threading.enumerate():
+        if "_connection_worker_thread" in thread.name:
+            thread.join(5)
 
 
 async def _seed_db(tmp_path: Path) -> Database:
@@ -568,6 +578,7 @@ async def test_store_without_a_connection_and_without_the_file_fails_closed_and_
         assert not db.path.exists(), "a read-only open must never create the database"
     finally:
         await store.close()
+        _wait_for_sqlite_workers()
 
 
 async def test_store_keeps_reading_an_unlinked_database_the_bot_still_writes(tmp_path: Path) -> None:
