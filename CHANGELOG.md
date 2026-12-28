@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The rare «Event loop is closed» next to a test of `hy2_auth` came from the test before it (tests only).
+- The tests no longer depend on which of them ran before: the umask and the environment are put back after every one, and
+  the network guard fails a run whose access was made in a worker of pytest-xdist (tests only).
 
 ## [3.8.2](https://github.com/Egor051/vpnbot/releases/tag/v3.8.2) — 2026-12-27
 
