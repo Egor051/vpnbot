@@ -109,8 +109,11 @@ on a real ubuntu-24.04 VM: install.sh of the commit under test (A); a deploy of 
 refuses to start breaks in the health poll and deploy.sh rolls back — the tree, the venv and the bot
 are A's again, the bot stays up and answers, the database is the same; then B without the break
 (DEPLOY OK) and «↩️ Откатить версию» through the wizard's launcher back to A, the database kept.
-B carries only a handful of the tests: Phase 1 runs in full, its pytest on those, and the drill fails
-when Phase 1 counts 200 or more. The whole suite is the job `tests`.
+B carries only a handful of the tests: Phase 1 runs in full, its pytest on those (origin is a directory, not GitHub, so
+CI has no verdict), and the drill fails when Phase 1 counts 200 or more. The whole suite is the job `tests`. The last
+phase plays GitHub on loopback (`tests/e2e/mock_github_api.py`): while «CI runs», the deploy of C stops with
+`ci_pending`; once it is «green», the suite is skipped, the smoke and the migration of a copy of the database run,
+DEPLOY OK. Both are timed on one CPU there.
 
 Some GitHub-hosted runners carry `/etc/systemd/resolved.conf.d/90-egress-proxy.conf` from their own
 egress-proxy setup; its `DNS=` beats the repo's `10-vpn-bot.conf`, and Phase 1 rightly reports it

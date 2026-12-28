@@ -21,9 +21,12 @@ and about how long it takes:
 
 - a relay — as long as its last real update, by its `update.json`;
 - the main server — as long as the last «⬆️ Обновить бота» that succeeded;
-- a server without a history — as long as the slowest of the others; 45 minutes when none is known.
+- a server without a history — as long as the slowest of the others; 15 minutes when none is known.
 
-Every server runs all the tests, tens of minutes on 1 vCPU, so the whole run takes hours. The VPN works meanwhile, but
+The tests of the new version have passed in CI on GitHub, and a server does not repeat them
+([deployment.md](deployment.md#cis-verdict-instead-of-the-suite)). When GitHub does not answer, the server runs them
+itself: more than 40 minutes on 1 vCPU, and the run drags on. When CI still runs for the version, the update of the very
+first server stops and changes nothing: repeat it when CI is over. The VPN works meanwhile, but
 for the short restart of the services at the end of each server's update.
 
 When a new release comes out while the plan is being read, nothing starts: the bot asks to open the plan again. When

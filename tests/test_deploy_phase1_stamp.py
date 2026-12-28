@@ -6,10 +6,10 @@ python3-venv was never installed there (install.sh's relay mode did not install 
 built and installs python3.X-venv for THIS python3 (apt-get, noninteractive), or stops
 with the command to run — reason=no_venv, before anything changed.
 
-A3 — on a one-vCPU relay the pytest gate takes ~13 minutes and `CHECK=1` + the deploy
-ran it twice. A fully green PHASE1_ONLY run writes the stamp (sha, constraints, python,
-role, time; atomically, 0600); a real deploy of the same within PHASE1_STAMP_TTL skips
-the gate and says on which stamp; FORCE_TESTS=1 always runs it.
+A3 — `CHECK=1` + the deploy asked for the tests twice. A fully green PHASE1_ONLY run (the
+suite here, or CI's verdict and the smoke) writes the stamp (sha, constraints, python, role,
+time; atomically, 0600); a real deploy of the same within PHASE1_STAMP_TTL skips the gate and
+says on which stamp; FORCE_TESTS=1 always runs it.
 
 Driven through the DEPLOY_SELFTEST=1 seam; every path is under tmp_path.
 """
@@ -135,7 +135,7 @@ def test_no_apt_get_stops_with_the_package_name(tmp_path: Path, venv_host: tuple
 
 def test_the_test_venv_is_built_only_after_the_check() -> None:
     text = DEPLOY_SH.read_text(encoding="utf-8")
-    body = text[text.index("run_checkout_tests() {"):]
+    body = text[text.index("test_venv_ensure() {"):]
     body = body[: body.index("\n}\n")]
     assert body.index("ensure_python_venv") < body.index('python3 -m venv "$TEST_VENV"')
 

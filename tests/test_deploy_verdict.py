@@ -264,7 +264,8 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
     "relay_fetch_target": ("preflight", "fetch"),
     "relay_handover": ("preflight", "fetch"),
     "ensure_python_venv": ("no_venv", "tests"),
-    "run_checkout_tests": ("no_venv", "tests"),
+    "test_venv_ensure": ("no_venv", "tests"),
+    "run_checkout_tests": ("tests", "tests"),
     "phase1_pytest": ("tests", "tests"),
     "phase1_oom_die": ("tests_oom", "tests"),    # pytest went over its memory limit
     "managed_host_phase1": ("checks", "checks"),
@@ -284,7 +285,6 @@ _EXPECTED_BY_FUNCTION: dict[str | None, tuple[str, str]] = {
 _EXPECTED_BY_TEXT: tuple[tuple[str | None, str, tuple[str, str]], ...] = (
     (None, "cannot create a temporary file", ("checks", "checks")),   # the backend config check
     ("relay_fetch_target", "git fetch failed", ("fetch", "fetch")),
-    ("run_checkout_tests", "Phase 1 gate:", ("tests", "tests")),
     ("relay_phase2", "the unit set is not known", ("checks", "checks")),  # before `step backup`
     ("version_rollback_phase1", "cannot read the unit from the backup", ("checks", "checks")),
     ("version_rollback_phase1", "a model switch is not a rollback", ("checks", "checks")),

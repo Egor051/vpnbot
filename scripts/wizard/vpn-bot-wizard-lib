@@ -500,8 +500,9 @@ MODES: dict[str, Mode] = {
         helper="vpn-bot-wizard-update",
         read_only=False,
         params={"force": Param("bool", "0"), "accept": Param("accept", "")},
-        # plan = CHECK=1 redeploy (Phase 1 runs the test suite), apply = the deploy: NO total
-        # limit. On a 1 vCPU host a deploy with its tests runs well over 40 minutes (a relay,
+        # plan = CHECK=1 redeploy (Phase 1: CI's verdict and a smoke, or the test suite), apply =
+        # the deploy: NO total limit. On a 1 vCPU host a deploy that runs the tests (no verdict of
+        # CI) takes well over 40 minutes (a relay,
         # he2, 2026-12-16: a 43-minute limit ran out at test 7909 of 8167 while the deploy went
         # on and finished); a limit only reported a slow deploy as failed. A HUNG deploy is told
         # by its silence: the helper stops waiting when it prints nothing for

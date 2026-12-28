@@ -24,6 +24,12 @@
 #   4. «↩️ Откатить версию» through the wizard's launcher, as the bot runs it: the list
 #      (plan, archive="") shows that backup, A, the DB kept; the plan of it; apply →
 #      succeeded: the tree on A, the bot running A, the DB the same.
+#   5. CI's verdict: up to here origin is a directory, so nobody asks GitHub and B's tests run on
+#      this host. Now origin is Egor051/vpnbot on github.com (its fetch goes to the drill origin
+#      through core.sshCommand) and api.github.com is a server of this script on loopback
+#      (tests/e2e/mock_github_api.py). For C = B + an empty commit CI still runs: the deploy stops
+#      with ci_pending and changes nothing. Then CI is green: the suite is skipped, the smoke and
+#      the migration of a copy of the live database run, DEPLOY OK. Both are timed on one CPU.
 
 set -Eeuo pipefail
 
@@ -41,6 +47,9 @@ WIZARD=/usr/local/sbin/vpn-bot-wizard
 STATE=/var/lib/vpn-bot-wizard
 WORK=/var/tmp/rollback-drill   # kept for the job's diagnostics on failure
 MOCK_PID=""
+GITHUB="${WORK}/github"        # the mock of GitHub's API: its pair, its answer, what it was asked
+GITHUB_IP=127.0.0.77           # nothing of the runner's own listens there (its proxy: 127.0.0.2)
+GITHUB_PID=""
 
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'E2E FAILURE: %s\n' "$*" >&2; exit 1; }
@@ -52,6 +61,12 @@ SUDOERS_STASH="${WORK}/sudoers.d"
 RESOLVED_STASH="${WORK}/resolved.conf.d"
 cleanup() {
   [[ -n "$MOCK_PID" ]] && kill "$MOCK_PID" 2>/dev/null || true
+  [[ -n "$GITHUB_PID" ]] && kill "$GITHUB_PID" 2>/dev/null || true
+  sed -i "/^${GITHUB_IP} /d" /etc/hosts || true
+  if [[ -e /usr/local/share/ca-certificates/vpnbot-drill-ca.crt ]]; then
+    rm -f /usr/local/share/ca-certificates/vpnbot-drill-ca.crt
+    update-ca-certificates --fresh >/dev/null 2>&1 || true
+  fi
   # The runner's own sudo grants back (the job's later steps use sudo).
   if [[ -d "$SUDOERS_STASH" ]]; then
     cp -a "$SUDOERS_STASH"/. /etc/sudoers.d/ 2>/dev/null || true
@@ -258,6 +273,8 @@ rc="$(redeploy deploy)"
 tail -n 30 "${WORK}/deploy.out"
 [[ "$rc" == 0 ]] || fail "the deploy of B failed (exit ${rc})"
 grep -q '===== DEPLOY OK =====' "${WORK}/deploy.out" || fail "no DEPLOY OK"
+grep -q 'origin is not a repository on github.com: CI has no verdict' "${WORK}/check.out" \
+  || fail "B's tests ran here for another reason than the origin"
 [[ "$(head_sha)" == "$B" ]] || fail "the tree is not at B"
 assert_bot_stays_up
 backup="$(sed -nE 's/^  backup +: (.*)$/\1/p' "${WORK}/deploy.out" | tail -n1)"
@@ -297,5 +314,81 @@ assert_bot_stays_up
 [[ "$(db_rows)" == "${schema_before} ${users_before}" ]] || fail "the DB changed: $(db_rows), was ${schema_before} ${users_before}"
 inject "$USER_ID" "/start"
 wait_delivered
+
+# --------------------------------------------------------------------------- #
+step "5. CI's verdict: origin on github.com, GitHub's API played on ${GITHUB_IP}"
+git -C "${WORK}/src" -c user.name=drill -c user.email=drill@example.invalid commit -q --allow-empty -m "rollback drill: a commit CI has tested"
+git -C "${WORK}/src" push -q origin main
+C="$(git -C "${WORK}/src" rev-parse HEAD)"
+install -d -m 0700 "$GITHUB"
+github() { python3 "${REPO_ROOT}/tests/e2e/mock_github_api.py" "$@"; }
+github pki "$GITHUB"
+printf '%s api.github.com\n' "$GITHUB_IP" >>/etc/hosts
+github say "$GITHUB" "$C" in_progress
+python3 "${REPO_ROOT}/tests/e2e/mock_github_api.py" serve "$GITHUB" "$GITHUB_IP" >"${WORK}/github.log" 2>&1 &
+GITHUB_PID=$!
+printf '#!/bin/bash\n# git runs: <this> git@github.com "git-upload-pack ..."\nexec git-upload-pack %q\n' "$ORIGIN" >"${WORK}/ssh"
+chmod 0755 "${WORK}/ssh"
+git -C "$APP_DIR" config core.sshCommand "${WORK}/ssh"
+git -C "$APP_DIR" config ssh.variant simple
+git -C "$APP_DIR" remote set-url origin git@github.com:Egor051/vpnbot.git
+for _ in $(seq 1 50); do
+  [[ -n "$(ss -Hltn "src ${GITHUB_IP}:443")" ]] && break
+  sleep 0.2
+done
+
+step "5a. CI still runs for C: the deploy stops and changes nothing"
+invocation="$(systemctl show -p InvocationID --value vpn-bot.service)"
+rc="$(redeploy pending)"
+tail -n 12 "${WORK}/pending.out"
+[[ "$rc" != 0 ]] || fail "a deploy went on while CI still runs"
+grep -qxF '[deploy:result failed step=tests reason=ci_pending]' "${WORK}/pending.out" || fail "the result line does not say ci_pending"
+grep -qF '[deploy:stop ci_pending] {"file":"https://github.com/Egor051/vpnbot/actions/runs/4242"' "${WORK}/pending.out" \
+  || fail "no stop line with the link to the run"
+[[ "$(head_sha)" == "$A" ]] || fail "the tree moved"
+[[ "$(systemctl show -p InvocationID --value vpn-bot.service)" == "$invocation" ]] || fail "the bot was restarted"
+
+step "5b. CI is green for C: no suite, the smoke, the migration of a copy, DEPLOY OK"
+github say "$GITHUB" "$C" completed success
+read -r schema_before users_before <<<"$(db_rows)"
+rc="$(redeploy green)"
+grep -E '^\[deploy:(step|skip|warn|result)|smoke: |database: |^  (tests|database) +:' "${WORK}/green.out" || true
+tail -n 30 "${WORK}/green.out"
+[[ "$rc" == 0 ]] || fail "the deploy of C failed (exit ${rc})"
+grep -q '===== DEPLOY OK =====' "${WORK}/green.out" || fail "no DEPLOY OK"
+grep -qxF "[deploy:skip tests] CI green: run 4242, commit ${C:0:12}" "${WORK}/green.out" || fail "the tests were not skipped on CI's word"
+if grep -q '\[deploy:tests total=' "${WORK}/green.out"; then fail "the tests of C ran on this host"; fi
+grep -qE 'smoke: OK in [0-9]+ s — [0-9]+ modules load' "${WORK}/green.out" || fail "the smoke did not run"
+grep -qE 'database: the new version migrates a copy of it: schema ([0-9]+) -> \1, integrity ok' "${WORK}/green.out" \
+  || fail "the migration of a copy of the database did not run"
+[[ "$(head_sha)" == "$C" ]] || fail "the tree is not at C"
+assert_bot_stays_up
+[[ "$(db_rows)" == "${schema_before} ${users_before}" ]] || fail "the DB changed: $(db_rows), was ${schema_before} ${users_before}"
+[[ "$(grep -c "head_sha=${C}&" "${GITHUB}/asked")" == 2 ]] || { cat "${GITHUB}/asked"; fail "GitHub was not asked once per deploy"; }
+left="$(find /var/lib/vpn-bot-deploy -maxdepth 1 -name '.db-check.*')"
+[[ -z "$left" ]] || fail "a copy of the live database is left: ${left}"
+inject "$USER_ID" "/start"
+wait_delivered
+
+step "5c. how long both take on one CPU, from a checkout without a single .pyc"
+git clone -q "$ORIGIN" "${WORK}/fresh"
+sqlite3 "$APP_DIR/data/vpn.db" ".backup '${WORK}/copy.db'"
+taskset -c 0 python3 - /var/lib/vpn-bot-deploy/.venv-test/bin/python "${WORK}/fresh" "${WORK}/copy.db" <<'PY' || fail "too slow for a host with one CPU"
+import resource
+import subprocess
+import sys
+import time
+
+python, checkout, copy = sys.argv[1:]
+env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+# The smaller one first: the peak of RUSAGE_CHILDREN is the greatest child's.
+for name, script, args in (("migration", "db-migration-check.py", [checkout, copy]), ("smoke", "phase1-smoke.py", ["imports", checkout])):
+    began = time.monotonic()
+    said = subprocess.run([python, "-I", f"{checkout}/deploy/{script}", *args], cwd=checkout, env=env, check=True,
+                          stdout=subprocess.PIPE, text=True).stdout.splitlines()[-1]
+    took, peak = time.monotonic() - began, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+    print(f"one CPU: {name} {took:.1f} s, peak {peak} MB: {said}")
+    assert took < 120, name
+PY
 
 step "ALL ROLLBACK DRILL CHECKS PASSED"

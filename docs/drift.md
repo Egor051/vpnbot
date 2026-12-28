@@ -119,6 +119,8 @@ the last 50). There is no «for ever».
 | `repo_file`, `unit_invalid`, `unit_hardening` | an error of the version itself | — |
 | `rollback_archive`, `rollback_refused` | a rollback | — |
 | `relay_release`, `relay_ruleset`, `relay_backup` | a relay | — |
+| `ci_pending`, `ci_failed` | [CI](deployment.md#cis-verdict-instead-of-the-suite) still runs for this commit; failed. `file` is the link to the run, `repo` the failed jobs | — |
+| `smoke`, `db_migration` | the new version [does not load here; does not migrate a copy of the database](deployment.md#the-smoke-and-the-migration-of-a-copy) | — |
 | `other` | a code the bot does not know | — |
 
 The hash is of the difference itself: the same difference, the same hash. A new stop in `deploy.sh` goes through

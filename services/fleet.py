@@ -55,8 +55,9 @@ UPDATE_MODE = "update"
 NOTICE_EVERY_SECONDS = 6 * 3600
 RUN_TTL = 24 * 3600
 SERVERS_MAX = 64
-# Nothing is known of a server's earlier updates: about as long as the tests take on 1 vCPU.
-DEFAULT_MINUTES = 45
+# Nothing is known of a server's earlier updates: about as long as one takes on 1 vCPU when CI is
+# green for the version. Without CI's verdict the tests run on the server, for 40 minutes and more.
+DEFAULT_MINUTES = 15
 # Quicker than this it was no update («already at vX»).
 SHORTEST_UPDATE = 120
 TRAFFIC_TRIES = 6

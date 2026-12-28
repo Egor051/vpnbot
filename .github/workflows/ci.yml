@@ -479,8 +479,10 @@ jobs:
     # A's again, the bot stays up and answers, the DB is the same. Then the deploy of B
     # without the break (DEPLOY OK) and «↩️ Откатить версию» through the wizard's launcher,
     # as the bot runs it: the list, the plan, apply — back on A, the DB kept. B carries a
-    # handful of the tests: the whole suite is the job `tests`. Every phase is a hard
-    # assertion in tests/e2e/run_rollback_drill_e2e.sh.
+    # handful of the tests: the whole suite is the job `tests`. Last, GitHub's API is played
+    # on loopback: a deploy stops while CI runs, and skips the suite once it is green — the
+    # smoke and the migration of a copy of the database run instead, timed on one CPU. Every
+    # phase is a hard assertion in tests/e2e/run_rollback_drill_e2e.sh.
     name: Rollback drill end-to-end (ubuntu-24.04, systemd, deploy.sh, mock Bot API)
     runs-on: ubuntu-24.04
     needs: [already-tested]
@@ -532,7 +534,7 @@ jobs:
           sudo journalctl -u vpn-bot.service -n 200 --no-pager || true
           sudo tail -n 200 /opt/vpn-service/logs/bot.log || true
           # The drill's outputs are root's (0700): the glob is expanded as root.
-          sudo bash -c 'for f in /var/tmp/rollback-drill/*.out /var/log/vpn-bot-wizard/*.log; do echo "== $f"; tail -n 400 "$f"; done' || true
+          sudo bash -c 'for f in /var/tmp/rollback-drill/*.out /var/tmp/rollback-drill/github.log /var/log/vpn-bot-wizard/*.log; do echo "== $f"; tail -n 400 "$f"; done' || true
           sudo journalctl -u 'vpn-bot-wizard-*' -u vpn-bot-deploy -n 300 --no-pager || true
 
   phase1-oom-e2e:

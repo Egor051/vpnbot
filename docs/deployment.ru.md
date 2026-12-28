@@ -375,8 +375,9 @@ Xray REALITY.
 
 ## `deploy.sh`: тестовый гейт, отметка Phase 1 и маркеры шагов
 
-Обе роли гоняют в Phase 1 один и тот же гейт — ruff, compileall и весь pytest ревизии, которую
-деплоят, в test venv под `/var/lib/vpn-bot-deploy/` (никогда не в prod venv).
+Обе роли не ставят ревизию, которая не прошла тесты. Обычно это [вердикт CI](#вердикт-ci-вместо-набора-тестов); если
+его нет, Phase 1 сама гоняет ruff, compileall и весь pytest этой ревизии в test venv под
+`/var/lib/vpn-bot-deploy/` (никогда не в prod venv).
 Оба venv собираются с проверкой хэшей из `constraints-hashed.txt` (`pip install --require-hashes`,
 как в `install.sh`): test venv — в Phase 1, prod venv — в Phase 2 и при откате версии. Только
 цель отката старше 2026-11-15, в которой нет `constraints-hashed.txt`, ставится по
@@ -395,7 +396,7 @@ apt install python3.12-venv»): `scripts/install.sh --relay` никогда не
 список пакетов relay был `git ca-certificates curl nftables`; режим main-сервера ставил всегда).
 Теперь:
 
-- до сборки test venv `deploy.sh` проверяет `python3 -m ensurepip --version`; если его нет — ставит
+- до сборки test venv (на relay он нужен только для полного набора) `deploy.sh` проверяет `python3 -m ensurepip --version`; если его нет — ставит
   `python3.X-venv` для найденного `python3` (`apt-get -y`, `DEBIAN_FRONTEND=noninteractive`, один
   `apt-get update` и повтор, если индекс пакетов его не знает) и проверяет снова — и в `CHECK=1`
   тоже: без него гейт не запустить, а в самом деплое ещё ничего не изменено. Если поставить не
@@ -403,12 +404,60 @@ apt install python3.12-venv»): `scripts/install.sh --relay` никогда не
   python3.12-venv`), `reason=no_venv`;
 - `install.sh --relay` ставит `python3-venv` вместе с остальными пакетами relay.
 
+### Вердикт CI вместо набора тестов
+
+Весь набор GitHub уже прогнал на том самом коммите, который ставит сервер; на 1 vCPU его повтор идёт больше
+40 минут (he2, 2026-12-16). Поэтому Phase 1 спрашивает по порядку: [отметка](#отметка-phase-1), вердикт CI, и
+только без них — полный набор. Вопрос задаёт `deploy/ci-verdict.py` под `python3 -I`: `GET
+/repos/<owner>/<repo>/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=<sha>` без токена, 15 секунд,
+не больше двух попыток, не больше 1 МБ, без редиректов. Подходит только прогон с полным sha коммита, `event=push`,
+`head_branch=main` и `head_repository` этого же репозитория; из нескольких — с наибольшим `run_number`.
+
+| Вердикт CI | Что делает деплой |
+|---|---|
+| прошёл | набор пропущен, вместо него [smoke](#smoke-и-миграция-копии-базы): `[deploy:skip tests] CI green: run <id>, commit <sha12>` |
+| ещё идёт | стоп `ci_pending`, ничего не изменено. В боте — ссылка на прогон и «🔄 Проверить ещё раз» |
+| упал только `Dependency Audit` | как «прошёл», с `WARN` и `[deploy:warn ci_audit]`: уязвимость в закреплённой зависимости от выбора версии не зависит |
+| упало что-то ещё | стоп `ci_failed`: до трёх имён джобов и ссылка на прогон |
+| нет прогона, `cancelled`, `timed_out` и прочее; нет сети, лимит API, битый ответ; `origin` не на github.com | полный набор здесь, как раньше; строка `tests: the whole suite runs on this host — …` говорит почему |
+
+- Репозиторий берётся из `git remote get-url origin`. Адреса API в настройках нет: подменить GitHub на сервере нечем.
+- Вердикт спрашивается до сборки test venv, поэтому стоп приходит сразу.
+- Красный `Dependency Audit` принимается, только если в том же прогоне прошли тесты (или джоб `already-tested` нашёл
+  это дерево уже проверенным). Имена джобов упавшего прогона не прочитались — считается, что упали тесты.
+- В `CHECK=1` оба стопа — находки: остальные проверки доходят до конца.
+- `FORCE_TESTS=1` вердикт не спрашивает и гоняет набор всегда.
+
+### Smoke и миграция копии базы
+
+CI работает на другой машине. То, чего он знать не может, проверяет сам сервер, в шаге `checks`, до любых
+изменений; каждый процесс Python идёт с пустым окружением и под [лимитом памяти тестов](#лимит-памяти-тестов-phase-1).
+
+**Smoke** (`deploy/phase1-smoke.py`) — только когда набор пропущен по вердикту CI. На основном сервере: compileall
+рантайм-пакетов и импорт всех их модулей, `main` и `init_db` в одном процессе. На relay рантайм бота не работает,
+поэтому там нет ни venv, ни PyPI: `bash -n` для bash-хелперов роли relay и компиляция python-хелперов системным
+`python3 -I`. Провал — стоп `smoke`, `reason=checks`.
+
+**Миграция копии живой базы** (`deploy/db-migration-check.py`) — только основной сервер, в каждой Phase 1, каким бы
+путём ни прошли тесты; [откат версии](#путь-назад-rollback_archive-rollback_list-deploy_rollback) её не запускает.
+Копия `vpn.db` (`sqlite3 .backup`, файл 0600 в каталоге 0700 под `/var/lib/vpn-bot-deploy`, перед ней проверяется
+свободное место) проходит `Database.connect()` и `bootstrap()` нового кода; затем версия схемы — та, что нужна коду,
+`PRAGMA integrity_check` — ok, `foreign_key_check` не находит новых нарушений. Каталог удаляется при любом выходе,
+живая база, её `-wal`, `-shm` и их владелец не меняются. Провал — стоп `db_migration`: в тексте ошибка SQLite и место
+в коде, данных из таблиц нет. Так сломанная миграция находится, пока бот ещё работает: v33 (#269) прошла Phase 1 и
+упала уже после его остановки.
+
+Один test venv служит обоим путям. Его `.constraints-stamp` помнит состав: `runtime` (только
+`constraints-hashed.txt`) хватает для smoke и миграции, `full` (и `constraints-dev-hashed.txt`) — ещё и для набора.
+Из `runtime` он достраивается, когда нужен набор.
+
 ### Отметка Phase 1
 
-На relay с одним vCPU гейт идёт больше 40 минут (he2, 2026-12-16; ~13, когда отметку вводили), а рекомендованный порядок гонял его дважды: `CHECK=1`,
-потом деплой. Прогон `CHECK=1`, в котором **прошли тесты**, пишет `/var/lib/vpn-bot-deploy/phase1-ok`
-(root, 0600, атомарно) — и тогда, когда другая проверка остановила бы деплой: отметка ручается за тесты, а
-расхождение сервера с репозиторием их результата не меняет ([drift.ru.md](drift.ru.md)):
+Рекомендованный порядок — `CHECK=1`, потом деплой. Прогон `CHECK=1`, в котором **прошли тесты**, пишет
+`/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, атомарно). Отметка ручается за одно из двух: «CI зелёный и smoke
+прошёл» или «набор прошёл здесь». Без неё деплой сразу после проверки спросил бы GitHub ещё раз и, если тот как раз
+недоступен, неожиданно начал бы прогон на 40 минут. Пишется она и тогда, когда другая проверка остановила бы деплой:
+расхождение сервера с репозиторием результата тестов не меняет ([drift.ru.md](drift.ru.md)):
 
 ```
 version=1
@@ -416,22 +465,24 @@ sha=<проверенный коммит>
 constraints=<sha256 constraints-hashed.txt + constraints-dev-hashed.txt>
 python=<версия python3>
 role=<main|relay>
+audit=red            # только если в CI красный Dependency Audit: деплой повторит предупреждение
 at=<epoch>
 ```
 
 Настоящий деплой того же коммита, constraints, `python3` и роли в пределах `PHASE1_STAMP_TTL`
-секунд (по умолчанию 7200) пропускает ruff / compileall / pytest и пишет, на какую отметку опёрся:
+секунд (по умолчанию 7200) не спрашивает CI, не гоняет ни набор, ни smoke и пишет, на какую отметку опёрся:
 
 ```
 [deploy:skip tests] Phase 1 stamp: commit 61f291aeda88, role relay, written 2026-11-18 10:02:11 UTC (4 min ago)
 [deploy] tests: SKIPPED — the Phase 1 stamp /var/lib/vpn-bot-deploy/phase1-ok vouches for them (…); FORCE_TESTS=1 runs them anyway
 ```
 
-Все остальные гейты Phase 1 идут заново, как всегда: отметка ручается за тесты и только за них.
+Все остальные гейты Phase 1, и миграция копии базы тоже, идут заново, как всегда: отметка ручается за тесты и
+только за них.
 Отметка, которая не обычный файл root с режимом 0600, игнорируется с `WARN`. `FORCE_TESTS=1`
 гоняет тесты всегда; `PHASE1_STAMP_TTL=0` выключает отметку. `CHECK=1` сам на отметку не опирается, если не
 попросить: `PHASE1_REUSE_STAMP=1` (так делает «⬆️ Обновить бота», чтобы повторная проверка после
-исправления не шла ещё 40 минут). Все три ручки пробрасывает `redeploy.sh`:
+исправления не начинала тесты заново). Все три ручки пробрасывает `redeploy.sh`:
 
 ```bash
 sudo FORCE_TESTS=1 bash scripts/redeploy.sh
@@ -520,7 +571,7 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   result 'oom-kill'»): тогда бот пишет «деплой убит нехваткой памяти (OOM)» вместо «шаг
   неизвестен» (`reason=oom_killed`, собственная причина ожидающего, как `timeout` и `stalled`).
 - **Без общего лимита ожидания.** «⬆️ Обновить бота» (`CHECK=1` плана и apply) и «⬆️ Обновить
-  агент» ждут деплой, сколько он идёт: на этих хостах с 1 vCPU один Phase 1 идёт больше 40 минут, а
+  агент» ждут деплой, сколько он идёт: на этих хостах с 1 vCPU Phase 1 с полным набором идёт больше 40 минут, а
   общий лимит лишь объявлял медленный деплой упавшим, хотя тот шёл дальше (he2, 2026-12-16: 2580 с
   агента relay кончились на тесте 7909 из 8167). Ожидание прекращается, когда деплой 30 минут
   ничего не выводит (`DEPLOY_QUIET_LIMIT` / `UPDATE_QUIET_LIMIT`: pytest печатает символ на каждый
@@ -537,9 +588,9 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 | Строка | Когда |
 |---|---|
 | `[deploy:step <i>/<n> <name>]` | начался шаг: `preflight`, `fetch`, `tests`, `checks`, `backup`, `install`, `restart`, `verify` (`CHECK=1`: первые четыре) |
-| `[deploy:skip <name>] <why>` | шаг пропущен (тесты — по отметке) |
+| `[deploy:skip <name>] <why>` | шаг пропущен (тесты — по отметке или по [вердикту CI](#вердикт-ci-вместо-набора-тестов): `CI green: run <id>, commit <sha12>`) |
 | `[deploy:tests total=<N>]` | сколько тестов собрал гейт (`pytest --collect-only`): читающие считают символы результатов pytest против этого числа — «N/M» и проценты в боте |
-| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1); `conntrack_missing`: [failover.ru.md](failover.ru.md#на-relay-vpn-relay-failover)) |
+| `[deploy:warn <code>] <text>` | находка успешного деплоя (`upstream_preexisting`: [relay.ru.md](relay.ru.md#что-делает-scriptsredeploysh-на-relay); `flaky_tests`: [выше](#нестабильные-тесты-в-phase-1); `tests_unlimited`: [выше](#лимит-памяти-тестов-phase-1); `ci_audit`: [выше](#вердикт-ci-вместо-набора-тестов); `conntrack_missing`: [failover.ru.md](failover.ru.md#на-relay-vpn-relay-failover)) |
 | `[deploy:stop <code>] <JSON>` | остановка до любых изменений: код, файл, хэш расхождения, что на сервере и в репозитории, без секретов; `CHECK=1` печатает все сразу ([коды](drift.ru.md#коды-остановок)) |
 | `[deploy:diff <code> <hash>] <файл>` … `[deploy:diff end]` | полное расхождение этой остановки, строки с `\| ` в начале |
 | `[deploy:result ok]` / `[deploy:result noop]` | зелёный / нечего деплоить |
@@ -549,7 +600,8 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 потому что хост не резолвит имена / достаёт слишком мало сетей — [проверка сети](relay.ru.md#если-у-relay-не-работает-сеть);
 перед этим fetch трижды повторяется при сетевой ошибке), `preflight` (предусловие до
 тестов), `no_venv` (нет ensurepip / test venv не собрать), `tests`, `tests_oom` (pytest превысил
-[лимит памяти](#лимит-памяти-тестов-phase-1)), `checks` (гейт Phase 1),
+[лимит памяти](#лимит-памяти-тестов-phase-1)), `ci_pending` / `ci_failed` ([CI](#вердикт-ci-вместо-набора-тестов) ещё
+идёт / не прошёл), `checks` (гейт Phase 1), `db_migration` ([копия базы](#smoke-и-миграция-копии-базы) не обновилась),
 `upstream` (relay: после рестарта upstream перестал отвечать), `rolled_back`, `failed`. Handover
 relay запускает `deploy.sh` целевой ревизии, и шаги начинаются заново: читающий берёт последнюю
 строку шага как текущую.

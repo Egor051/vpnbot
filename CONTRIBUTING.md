@@ -1,8 +1,8 @@
 # Contributing
 
-**Read [CLAUDE.md](CLAUDE.md) first.** The production hosts are 1 vCPU / ~1 GB RAM, and
-`scripts/deploy.sh` runs this whole test suite on them, in one process, next to the live
-services: CLAUDE.md has the memory rules for runtime code and tests, the peak-RSS budget and
+**Read [CLAUDE.md](CLAUDE.md) first.** The production hosts are 1 vCPU / ~1 GB RAM.
+`scripts/deploy.sh` takes CI's verdict for the commit; without one it runs this whole test suite on
+them, in one process, next to the live services: CLAUDE.md has the memory rules for runtime code and tests, the peak-RSS budget and
 `make test-rss`, the command that checks it (CI runs it before every release).
 
 ## Development Environment
@@ -166,7 +166,7 @@ quotes the peak before and after (CLAUDE.md «Бюджет и проверка»
 When adding a feature, add or update tests in `tests/`. Name files after the
 feature area, e.g. `test_<area>.py`.
 
-**No network from a test.** `scripts/deploy.sh` runs this suite on the production
+**No network from a test.** Without a verdict of CI `scripts/deploy.sh` runs this suite on the production
 host, so a test must never reach a real address and never depend on what happens
 to listen on `127.0.0.1` there. The autouse guard in `tests/conftest.py` records
 every connection or datagram to a non-loopback address and every DNS lookup but
@@ -203,9 +203,13 @@ order; `make test-rss` is the peak-memory gate of the `phase1-rss` job.
 - **A push to main** skips every heavy job when the pull request's run has passed on the very same
   tree: the first job, `already-tested`, compares the trees (`scripts/ci_plan.py`) and says in its log
   what it decided and why. Another tree, a squash merge, no answer from GitHub or any other doubt is a
-  full run.
+  full run. **The servers rely on this run**: a deploy of the commit asks for it instead of repeating the
+  suite ([docs/deployment.md](docs/deployment.md#cis-verdict-instead-of-the-suite)). While it runs a deploy
+  stops, when it is red too. `deploy/ci-verdict.py` knows the workflow's file and three of its jobs by name
+  (`Dependency Audit`, `Is this tree already tested?`, `Tests Python …`); `tests/test_ci_verdict.py` fails
+  when one is renamed.
 - **`dependency-audit`** runs always and nothing waits for it. A new advisory makes that job, and with it
-  the run, red while the tests still show their own result. A release needs a green run on main
+  the run, red while the tests still show their own result; a deploy goes on with a warning. A release needs a green run on main
   (`scripts/release.py`), so it waits until the advisory is dealt with.
 
 ## Code Standards

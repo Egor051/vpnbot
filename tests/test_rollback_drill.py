@@ -9,12 +9,19 @@ handful, and that is sound only while all of this holds:
    runs no tests, so A's whole suite never runs either;
 3. what B keeps runs by itself, without the files that are gone;
 4. the drill counts what Phase 1 ran, so a B with the whole suite fails it.
+
+Its last phase is the one place where the real deploy.sh asks "GitHub" and believes it: the API is
+played on loopback by tests/e2e/mock_github_api.py, held here to what deploy/ci-verdict.py reads.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY_SH = ROOT / "scripts" / "deploy.sh"
@@ -83,3 +90,35 @@ def test_the_drill_counts_the_tests_phase1_ran() -> None:
     assert "\nB_TESTS_MAX=200\n" in text
     check, count = text.index("redeploy check CHECK=1"), text.index("(( total > 0 && total < B_TESTS_MAX ))")
     assert text.index("ls-files -z -- 'tests/test_*.py'") < check < count < text.index('redeploy drill)"')
+
+
+def _load(path: Path, name: str) -> ModuleType:
+    spec = spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_first_deploys_get_no_verdict_and_the_last_one_a_green_one() -> None:
+    text = DRILL.read_text(encoding="utf-8")
+    assert "\nORIGIN=/var/tmp/rollback-drill-origin.git\n" in text and 'remote set-url origin "$ORIGIN"' in text
+    check, github = text.index("redeploy check CHECK=1"), text.index("remote set-url origin git@github.com:Egor051/vpnbot.git")
+    pending, green = text.index('rc="$(redeploy pending)"'), text.index('rc="$(redeploy green)"')
+    assert check < text.index('rc="$(redeploy deploy)"') < github < pending < green
+    assert "origin is not a repository on github.com: CI has no verdict" in text[check:github]
+    assert "FORCE_TESTS" not in text and "DEPLOY_SELFTEST" not in text, "the deploy is a real one"
+    after = text[green:]
+    for proof in ("DEPLOY OK", "CI green: run 4242, commit ${C:0:12}", r"\[deploy:tests total=", "smoke: OK in", "taskset -c 0"):
+        assert proof in after, proof
+
+
+def test_the_played_github_answers_as_the_real_one_is_read(tmp_path: Path) -> None:
+    mock = _load(ROOT / "tests" / "e2e" / "mock_github_api.py", "mock_github_api_drill")
+    tool = _load(ROOT / "deploy" / "ci-verdict.py", "ci_verdict_drill")
+    assert (f"https://{mock.NAME}", mock.RUNS.rsplit("/", 2)[1]) == (tool.API, tool.WORKFLOW)
+    for status, conclusion in (("in_progress", None), ("completed", "success")):
+        mock.say(tmp_path, "a" * 40, status, conclusion)
+        run = tool.pick_run(json.loads((tmp_path / "runs.json").read_text(encoding="utf-8")), mock.REPO, "a" * 40)
+        assert run is not None and (run["id"], run["status"], run["conclusion"]) == (4242, status, conclusion)
