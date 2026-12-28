@@ -26,6 +26,7 @@ import pytest
 from aiohttp import ClientResponse, web
 from aiohttp.test_utils import TestClient, TestServer
 from aiohttp.typedefs import Handler
+from conftest import wait_for_sqlite_workers
 
 from adapters.clock import ClockProvider
 from bot import rate_limit as rate_limit_module
@@ -1676,6 +1677,7 @@ async def test_a_missing_database_without_a_connection_is_an_infra_failure_not_a
         assert not harness.db.path.exists(), "a read-only open must never create the database"
     finally:
         await store.close()
+        wait_for_sqlite_workers()
 
 
 async def test_closing_the_read_only_store_runs_no_wal_checkpoint(tmp_path: Path) -> None:

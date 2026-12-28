@@ -764,6 +764,15 @@ def _cheap_scrypt(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
 TEST_SQLITE_SYNCHRONOUS = "NORMAL"
 
 
+def wait_for_sqlite_workers() -> None:
+    """Join aiosqlite's worker threads. A connect that FAILS tells its worker to stop and does
+    not wait for it: the worker then answers a loop the test has closed already, and pytest
+    shows «Event loop is closed» on whichever test runs next."""
+    for thread in threading.enumerate():
+        if "_connection_worker_thread" in thread.name:
+            thread.join(5)
+
+
 @pytest.fixture(autouse=True)
 def _relaxed_sqlite_sync(monkeypatch: pytest.MonkeyPatch) -> None:
     from db.database import Database
