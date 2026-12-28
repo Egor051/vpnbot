@@ -294,7 +294,8 @@ A thin wrapper around the one supported redeploy path, `scripts/redeploy.sh`:
 
 * **plan** — `git fetch origin main`; the commits `HEAD..origin/main`, the
   `CURRENT_SCHEMA_VERSION` of both and the live schema; then `CHECK=1 redeploy.sh`
-  (deploy.sh `PHASE1_ONLY=1`: the whole read-only Phase 1, the test suite included).
+  (deploy.sh `PHASE1_ONLY=1`: the whole read-only Phase 1 — [CI's verdict](deployment.md#cis-verdict-instead-of-the-suite)
+  or the test suite, the migration of a copy of the database, the other gates).
   `HEAD` already **is** `origin/main` (full SHAs — deploy.sh's own test): nothing to do,
   the run ends there. A checkout *ahead* of `origin/main` (a local commit) is not a no-op:
   the plan warns that the deploy resets the checkout and those commits are gone.
@@ -322,7 +323,7 @@ edits the same message on, then closes it with the result (✅, or ❌ with the 
 
 A failure — of the plan's `CHECK=1` or of the deploy — shows **its cause**, not just «failed»:
 the reason deploy.sh reported in its [result line](deployment.md#step-and-result-markers)
-(another deploy runs, `git fetch`, no ensurepip / test venv, the tests, a Phase 1 gate, a
+(another deploy runs, `git fetch`, CI still running or red, no ensurepip / test venv, the tests, a Phase 1 gate, a
 Phase 2 step that was rolled back, …) in plain words, the step it stopped in, the lines of the
 deploy log that tell it and the log's path on the server (`/root/deploy-<ts>.log`). The
 helper's events carry `reason`, `fail_step`, `excerpt` and `deploy_log`; the classifier is the
@@ -337,12 +338,12 @@ operator reads it. Parameter `force` (`0`/`1`) is `FORCE=1`. Parameter `accept` 
 the differences the owner chose to leave: the deploy gets their `ALLOW_*` knobs and `DRIFT_ACCEPTED`, which keeps
 the knobs from opening anything else.
 
-**The check would stop a deploy.** A `CHECK=1` with findings fails the plan (`reason=checks`, `stops` with every
-item, the artifact `differences.txt`), apply is never reached. The message turns into «⚠️ Что разошлось» with its
+**The check would stop a deploy.** A `CHECK=1` with findings fails the plan (`reason=checks`, or `ci_pending`,
+`ci_failed`, `db_migration` when CI or the migration of a copy of the database stopped it first; `stops` with every item, the artifact `differences.txt`), apply is never reached. The message turns into «⚠️ Что разошлось» with its
 buttons: [drift.md](drift.md).
 
-**No total limit.** plan and apply have none (`MODES["update"]`: `None`): on a 1 vCPU host the
-suite alone runs over 40 minutes, more as it grows. The helper stops waiting for `redeploy.sh`
+**No total limit.** plan and apply have none (`MODES["update"]`: `None`): without a
+verdict of CI the suite runs over 40 minutes on a 1 vCPU host, more as it grows. The helper stops waiting for `redeploy.sh`
 only when it prints nothing for `DEPLOY_QUIET_LIMIT` (30 minutes) — the failure's reason is then
 `stalled` («деплой слишком долго ничего не выводил — похоже, завис»), with the step and the last
 lines, and the deploy itself is left running ([deployment.md](deployment.md#the-memory-limit-of-the-phase-1-tests)).

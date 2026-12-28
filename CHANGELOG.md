@@ -6,8 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **An update tries the new version on a copy of the database before it stops the bot** (main server). The copy goes
+  through the new code's start: the migration, `integrity_check`, the references. When it fails, the update stops with
+  `db_migration`, nothing is changed and the live database is not touched. Every update and every check does it.
+
 ### Changed
 
+- **An update no longer repeats the tests that CI has passed.** For a commit with a green run on GitHub a server skips
+  the suite (more than 40 minutes on 1 vCPU) and only checks that the new version loads there: the bot's modules on the
+  main server, the helpers on a relay, which needs neither the test venv nor PyPI any more. While CI still runs the update
+  stops with a link and a button to repeat, when CI has failed it names the jobs; nothing is changed in both cases. A
+  vulnerability published for a dependency is a warning, not a stop. Without an answer from GitHub, and with
+  `FORCE_TESTS=1`, the server runs the whole suite as before
+  ([docs/deployment.md](docs/deployment.md#cis-verdict-instead-of-the-suite)). The first update to this version already
+  works this way; a relay whose agent is older does not know the new reasons, the bot tells them from its text.
 - **CI runs the whole test suite once per pull request instead of three times** (CI only; the bot and a deploy are as
   they were). The jobs `tests` and `tests-host-like` are one: coverage, four workers (pytest-xdist), the deploy host's
   interfaces and ports, a detached worktree. The build of the rollback drill carries a handful of the tests, and the

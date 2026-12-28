@@ -116,6 +116,8 @@ dead-man (30 минут): оборвалось посередине — всё �
 | `repo_file`, `unit_invalid`, `unit_hardening` | ошибка самой версии | — |
 | `rollback_archive`, `rollback_refused` | откат | — |
 | `relay_release`, `relay_ruleset`, `relay_backup` | relay | — |
+| `ci_pending`, `ci_failed` | [CI](deployment.ru.md#вердикт-ci-вместо-набора-тестов) для этого коммита ещё идёт; не прошёл. `file` — ссылка на прогон, `repo` — упавшие джобы | — |
+| `smoke`, `db_migration` | новая версия [не загружается здесь; не обновляет копию базы](deployment.ru.md#smoke-и-миграция-копии-базы) | — |
 | `other` | код, которого бот не знает | — |
 
 Хэш считается от самого расхождения: то же расхождение — тот же хэш. Новую остановку в `deploy.sh` пишут через

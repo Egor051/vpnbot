@@ -386,8 +386,9 @@ the list).
 
 ## `deploy.sh`: the test gate, the Phase 1 stamp and the step markers
 
-Both roles run the same gate in Phase 1 — ruff, compileall and the whole pytest suite of the
-revision being deployed, in a test venv under `/var/lib/vpn-bot-deploy/` (never the prod venv).
+Neither role installs a revision whose tests did not pass. Usually [CI's verdict](#cis-verdict-instead-of-the-suite)
+says so; without one, Phase 1 itself runs ruff, compileall and the whole pytest suite of that revision, in a test venv
+under `/var/lib/vpn-bot-deploy/` (never the prod venv).
 Both venvs are built hash-checked from `constraints-hashed.txt` (`pip install --require-hashes`,
 like `install.sh`): the test venv in Phase 1, the prod venv in Phase 2 and in a version rollback.
 Only a rollback target from before 2026-11-15, which has no `constraints-hashed.txt`, falls back to
@@ -406,7 +407,7 @@ install python3.12-venv»): `scripts/install.sh --relay` never installed `python
 package list was `git ca-certificates curl nftables`; the main server's mode has always installed
 it). Now:
 
-- before the test venv is built, `deploy.sh` checks `python3 -m ensurepip --version`; when it is
+- before the test venv is built (a relay needs one for the whole suite only), `deploy.sh` checks `python3 -m ensurepip --version`; when it is
   missing it installs `python3.X-venv` for the `python3` it found (`apt-get -y`,
   `DEBIAN_FRONTEND=noninteractive`, one `apt-get update` and a retry when the package index does
   not know it) and checks again — `CHECK=1` included: the gate cannot run without it and nothing of
@@ -414,13 +415,63 @@ it). Now:
   command to run (`apt install python3.12-venv`), `reason=no_venv`;
 - `install.sh --relay` installs `python3-venv` with the rest of the relay's packages.
 
+### CI's verdict instead of the suite
+
+GitHub has already run the whole suite on the very commit a server installs; repeating it on one vCPU takes over 40
+minutes (he2, 2026-12-16). So Phase 1 asks in this order: [the stamp](#the-phase-1-stamp), CI's verdict, and only
+without them the whole suite. `deploy/ci-verdict.py` asks, under `python3 -I`: `GET
+/repos/<owner>/<repo>/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=<sha>`, no token, 15 seconds, two
+tries at most, 1 MB at most, no redirects. Only a run with the commit's full sha, `event=push`, `head_branch=main` and
+the same repository as its `head_repository` counts; of several, the one with the greatest `run_number`.
+
+| CI's verdict | What the deploy does |
+|---|---|
+| passed | the suite is skipped, [the smoke](#the-smoke-and-the-migration-of-a-copy) runs instead: `[deploy:skip tests] CI green: run <id>, commit <sha12>` |
+| still running | stop `ci_pending`, nothing changed. The bot shows the link to the run and «🔄 Проверить ещё раз» |
+| only `Dependency Audit` failed | as «passed», with a `WARN` and `[deploy:warn ci_audit]`: an advisory about a pinned package is not about this version |
+| anything else failed | stop `ci_failed`: up to three job names and the link to the run |
+| no run, `cancelled`, `timed_out` and the rest; no network, the API's limit, a broken answer; `origin` not on github.com | the whole suite here, as before; the line `tests: the whole suite runs on this host — …` says why |
+
+- The repository is that of `git remote get-url origin`. There is no setting for the API's address: nothing on a server
+  can put another GitHub in its place.
+- The verdict is asked before the test venv is built, so a stop comes at once.
+- A red `Dependency Audit` is accepted only when the tests passed in the same run (or its job `already-tested` found
+  this tree tested before). When the jobs of a failed run cannot be read, the tests count as failed.
+- In `CHECK=1` both stops are findings: the other gates run to the end.
+- `FORCE_TESTS=1` does not ask and always runs the suite.
+
+### The smoke and the migration of a copy
+
+CI runs on another machine. What it cannot know, the server checks itself, in the step `checks`, before any change;
+every Python process gets an empty environment and [the memory limit of the tests](#the-memory-limit-of-the-phase-1-tests).
+
+**The smoke** (`deploy/phase1-smoke.py`) runs only when CI's verdict took the suite's place. On the main server:
+compileall of the runtime packages, and all their modules, `main` and `init_db` imported in one process. A relay runs
+nothing of the bot, so there it needs neither a venv nor PyPI: `bash -n` for the bash helpers of the relay role, and the
+Python ones compiled by the system's `python3 -I`. A failure is the stop `smoke`, `reason=checks`.
+
+**The migration of a copy of the live database** (`deploy/db-migration-check.py`) runs on the main server only, in every
+Phase 1, whatever way the tests passed; [a version rollback](#the-way-back-rollback_archive-rollback_list-deploy_rollback)
+does not run it. A copy of `vpn.db` (`sqlite3 .backup`, a 0600 file in a 0700 directory under
+`/var/lib/vpn-bot-deploy`, the free space checked first) goes through the new code's `Database.connect()` and
+`bootstrap()`; then the schema version is the one the code needs, `PRAGMA integrity_check` is ok and
+`foreign_key_check` finds nothing new. The directory goes on every way out; the live database, its `-wal`, `-shm` and
+their owner stay as they were. A failure is the stop `db_migration`: its text has SQLite's error and the place in the
+code, no data from the tables. A broken migration is found while the bot still runs: v33 (#269) passed Phase 1 and failed
+after the bot had been stopped.
+
+One test venv serves both ways. Its `.constraints-stamp` remembers the composition: `runtime` (`constraints-hashed.txt`
+only) is enough for the smoke and the migration, `full` (`constraints-dev-hashed.txt` too) for the suite as well. A
+`runtime` one is completed when the suite is needed.
+
 ### The Phase 1 stamp
 
-On a relay with one vCPU the gate takes over 40 minutes (he2, 2026-12-16; ~13 when the stamp came in), and the recommended flow ran it twice:
-`CHECK=1`, then the deploy. A `CHECK=1` run whose **tests passed** writes
-`/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, written atomically) — also when another gate would stop a
-deploy: the stamp vouches for the tests, and a server that differs from the repository does not change their
-result ([drift.md](drift.md)):
+The recommended flow is `CHECK=1`, then the deploy. A `CHECK=1` run whose **tests passed** writes
+`/var/lib/vpn-bot-deploy/phase1-ok` (root, 0600, written atomically). The stamp vouches for one of two things: «CI is
+green and the smoke passed» or «the suite passed here». Without it the deploy right after the check would ask GitHub
+again and, were GitHub away just then, start 40 minutes of tests nobody expects. It is written also when another gate
+would stop a deploy: a server that differs from the repository does not change the result of the tests
+([drift.md](drift.md)):
 
 ```
 version=1
@@ -428,22 +479,24 @@ sha=<the commit tested>
 constraints=<sha256 of constraints-hashed.txt + constraints-dev-hashed.txt>
 python=<python3 version>
 role=<main|relay>
+audit=red            # only when CI's Dependency Audit is red: the deploy repeats the warning
 at=<epoch>
 ```
 
 A real deploy of the same commit, constraints, `python3` and role within `PHASE1_STAMP_TTL`
-seconds (default 7200) skips ruff / compileall / pytest and says on which stamp:
+seconds (default 7200) neither asks CI nor runs the suite or the smoke, and says on which stamp:
 
 ```
 [deploy:skip tests] Phase 1 stamp: commit 61f291aeda88, role relay, written 2026-11-18 10:02:11 UTC (4 min ago)
 [deploy] tests: SKIPPED — the Phase 1 stamp /var/lib/vpn-bot-deploy/phase1-ok vouches for them (…); FORCE_TESTS=1 runs them anyway
 ```
 
-Every other Phase 1 gate runs again as always — the stamp vouches for the tests and nothing else.
+Every other Phase 1 gate, the migration of a copy of the database included, runs again as always — the stamp vouches for
+the tests and nothing else.
 A stamp that is not a regular file of root with mode 0600 is ignored with a `WARN`.
 `FORCE_TESTS=1` always runs the tests; `PHASE1_STAMP_TTL=0` disables the stamp. `CHECK=1` itself relies on
 the stamp only when asked to: `PHASE1_REUSE_STAMP=1` («⬆️ Обновить бота» does, so that checking again after a
-fix does not take another 40 minutes). All three are forwarded by `redeploy.sh`:
+fix does not start the tests anew). All three are forwarded by `redeploy.sh`:
 
 ```bash
 sudo FORCE_TESTS=1 bash scripts/redeploy.sh
@@ -532,7 +585,7 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   'oom-kill'»): the bot then says «деплой убит нехваткой памяти (OOM)» instead of «шаг
   неизвестен» (`reason=oom_killed`, the waiter's own, like `timeout` and `stalled`).
 - **No total limit on the wait.** «⬆️ Обновить бота» (plan's `CHECK=1` and apply) and «⬆️ Обновить
-  агент» wait for the deploy for as long as it runs: on these 1 vCPU hosts Phase 1 alone runs over
+  агент» wait for the deploy for as long as it runs: on these 1 vCPU hosts Phase 1 with the whole suite runs over
   40 minutes, and a total limit only reported a slow deploy as failed while it went on (he2,
   2026-12-16: the relay agent's 2580 s ran out at test 7909 of 8167). The wait stops when the
   deploy prints nothing for 30 minutes (`DEPLOY_QUIET_LIMIT` / `UPDATE_QUIET_LIMIT`: pytest prints a
@@ -549,9 +602,9 @@ before every release and when `deploy.sh` changes).
 | Line | When |
 |---|---|
 | `[deploy:step <i>/<n> <name>]` | a step begins: `preflight`, `fetch`, `tests`, `checks`, `backup`, `install`, `restart`, `verify` (`CHECK=1`: the first four) |
-| `[deploy:skip <name>] <why>` | a step is skipped (the tests, on a stamp) |
+| `[deploy:skip <name>] <why>` | a step is skipped (the tests, on a stamp or on [CI's verdict](#cis-verdict-instead-of-the-suite): `CI green: run <id>, commit <sha12>`) |
 | `[deploy:tests total=<N>]` | the tests the gate collected (`pytest --collect-only`): the readers count pytest's result characters against it — «N/M» and the percentage in the bot |
-| `[deploy:warn <code>] <text>` | a finding of a deploy that succeeded (`upstream_preexisting`: [relay.md](relay.md#what-scriptsredeploysh-does-on-a-relay); `flaky_tests`: [above](#flaky-tests-in-phase-1); `tests_unlimited`: [above](#the-memory-limit-of-the-phase-1-tests); `conntrack_missing`: [failover.md](failover.md#on-the-relay-vpn-relay-failover)) |
+| `[deploy:warn <code>] <text>` | a finding of a deploy that succeeded (`upstream_preexisting`: [relay.md](relay.md#what-scriptsredeploysh-does-on-a-relay); `flaky_tests`: [above](#flaky-tests-in-phase-1); `tests_unlimited`: [above](#the-memory-limit-of-the-phase-1-tests); `ci_audit`: [above](#cis-verdict-instead-of-the-suite); `conntrack_missing`: [failover.md](failover.md#on-the-relay-vpn-relay-failover)) |
 | `[deploy:stop <code>] <JSON>` | a stop before any change: the code, the file, the hash of the difference, what the server and the repository have, without secrets; `CHECK=1` prints all of them ([the codes](drift.md#the-stop-codes)) |
 | `[deploy:diff <code> <hash>] <file>` … `[deploy:diff end]` | the whole difference of that stop, its lines begin with `\| ` |
 | `[deploy:result ok]` / `[deploy:result noop]` | green / nothing to deploy |
@@ -561,8 +614,9 @@ before every release and when `deploy.sh` changes).
 because the host resolves no names / reaches too few networks — [the network check](relay.md#when-the-relays-network-is-broken);
 a fetch is tried 3 times on a network error first), `preflight` (a precondition
 before the tests), `no_venv` (no ensurepip / the test venv cannot be built), `tests`, `tests_oom`
-(pytest went over [its memory limit](#the-memory-limit-of-the-phase-1-tests)), `checks` (a
-Phase 1 gate), `upstream` (a relay: the upstream stopped answering after the restart), `rolled_back`,
+(pytest went over [its memory limit](#the-memory-limit-of-the-phase-1-tests)), `ci_pending` / `ci_failed`
+([CI](#cis-verdict-instead-of-the-suite) still runs / failed), `checks` (a Phase 1 gate), `db_migration`
+([a copy of the database](#the-smoke-and-the-migration-of-a-copy) did not migrate), `upstream` (a relay: the upstream stopped answering after the restart), `rolled_back`,
 `failed`. A relay's handover starts the target's own `deploy.sh`, so the steps begin again: a reader
 takes the last step line as the current one.
 

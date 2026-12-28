@@ -163,7 +163,7 @@ config/                    # Environment parsing and validation (settings.py)
 utils/                     # Formatting, logging, secret redaction, QR, TOTP
 deploy/                    # systemd units, sudoers, root helpers (deploy/helpers/), nginx, relay and host files
 scripts/                   # install.sh, redeploy.sh → deploy.sh, root helpers (vpn-bot-*, wizard/), WARP helpers
-tests/                     # Regression and hardening tests (deploy.sh Phase 1 runs all of them)
+tests/                     # Regression and hardening tests (CI runs all of them; deploy.sh does when CI has no verdict)
 docs/                      # Guides, as bilingual pairs (<name>.md + <name>.ru.md)
 data/                      # The SQLite database's directory (/opt/vpn-service/data); ignored by git
 ```
@@ -301,8 +301,9 @@ still runs its own copy; run `origin/main`'s by hand once
 
 > **Mandatory first step on a new host — `CHECK=1` (`PHASE1_ONLY=1`).** Before the
 > *first* real deploy on any host, run the wrapper once in inspection mode. It
-> executes the entire read-only Phase 1 (guards, lock, fetch, preconditions, ruff /
-> compileall / pytest in an isolated worktree, model detection, pre-flight
+> executes the entire read-only Phase 1 (guards, lock, fetch, preconditions, CI's verdict for the
+> commit — or ruff / compileall / pytest in an isolated worktree when it has none —, the migration of a
+> copy of the live database, model detection, pre-flight
 > matrix, model-switch gate, unit + sudoers asserts, unit-drift + helper-drift
 > scan, `UNIT_SET` classification, and pre-state snapshot), prints a full report,
 > and exits `0` **without entering Phase 2** — no `systemctl stop`, no
@@ -329,9 +330,10 @@ still runs its own copy; run `origin/main`'s by hand once
 > `awg show <iface> fwmark` and the `ip rule from $WARP_SRC` check) so the
 > rollback path is verified **before** a rollback ever needs it.
 
-It is a no-op when the checkout already matches `origin/main` (`FORCE=1` overrides). It runs
-ruff/compileall/pytest in an isolated worktree *before* touching production, detects the
-privilege model (api-root vs helper-nonroot) and refuses a unit↔`.env` mismatch with **zero
+It is a no-op when the checkout already matches `origin/main` (`FORCE=1` overrides). *Before* touching
+production it takes CI's verdict for the commit, or runs ruff/compileall/pytest itself in an isolated worktree when CI
+has none ([docs/deployment.md](docs/deployment.md#cis-verdict-instead-of-the-suite)), migrates a copy of the live
+database, detects the privilege model (api-root vs helper-nonroot) and refuses a unit↔`.env` mismatch with **zero
 downtime**, backs up the DB and control-plane configs, and on any failed assertion rolls
 back code, venv, DB, configs, and the unit — leaving the bot running. It also reinstalls any
 out-of-repo `/usr/local/sbin` helper (e.g. `vpn-bot-warp-routes`) whose installed copy has
