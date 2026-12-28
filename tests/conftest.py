@@ -604,8 +604,22 @@ SESSION_NETWORK_GUARD = NetworkGuard()
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    # pytest-xdist: a worker's exit status is not the run's. Hand the record to the controller.
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["network_violations"] = [
+            [v.call, v.target, str(v.port), v.thread, v.stack] for v in SESSION_NETWORK_GUARD.violations
+        ]
+        return
     if SESSION_NETWORK_GUARD.violations and exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: object | None) -> None:
+    """xdist's controller: what the session guard of a worker recorded fails the run here."""
+    for record in getattr(node, "workeroutput", {}).get("network_violations", []):
+        SESSION_NETWORK_GUARD.violations.append(NetworkViolation(*record))
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
