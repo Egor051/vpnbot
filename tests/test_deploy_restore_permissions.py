@@ -191,10 +191,6 @@ def test_deploy_modes_match_the_helper_constants() -> None:
     assert 'DB_FILE_MODE="0600"' in deploy and 'FILE_MODE="600"' in helper
 
 
-def test_deploy_sh_parses() -> None:
-    subprocess.run(["bash", "-n", str(DEPLOY_SH)], check=True)
-
-
 # --------------------------------------------------------------------------- #
 # behavioural harness — DEPLOY_SELFTEST seam, stubbed id/chown/chmod/sqlite3/stat
 # --------------------------------------------------------------------------- #

@@ -479,7 +479,7 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 - **Числа.** Виртуальной памяти у хоста ~3 GB (961 MiB RAM + 2 GB swap), прод занимает ~1.2 GB;
   тестам — до 640M + 512M = 1.15 GB. Пик здорового полного прогона ~430–450 MB, а бюджет CI
   (`PYTEST_RSS_BUDGET_MB` = 550 в Makefile, `make test-rss`, см. [CLAUDE.md](../CLAUDE.md)) ниже
-  этого потолка: растущий тест останавливается в CI раньше, чем доходит до деплоя. Оба лимита —
+  этого потолка: растущий тест останавливается в CI до релиза. Оба лимита —
   knobs, их пробрасывает `redeploy.sh`: `PHASE1_TEST_MEMORY_MAX` (по умолчанию `640M`),
   `PHASE1_TEST_SWAP_MAX` (по умолчанию `512M`; `0` — тестам без swap); не размер → значение по
   умолчанию и `WARN`.
@@ -527,7 +527,8 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   тест, у каждого теста свой лимит), — `reason=stalled`, сам деплой не останавливается
   (`systemctl status vpn-bot-deploy`).
 
-Настоящие ядро и systemd — в CI: `tests/e2e/run_phase1_oom_e2e.sh` (джоба `phase1-oom-e2e`).
+Настоящие ядро и systemd — в CI: `tests/e2e/run_phase1_oom_e2e.sh` (джоба `phase1-oom-e2e`, перед
+каждым релизом и при изменении `deploy.sh`).
 
 ### Маркеры шагов и результата
 

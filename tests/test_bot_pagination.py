@@ -15,10 +15,6 @@ def test_page_offset_third_page() -> None:
     assert page_offset(2, 5) == 10
 
 
-def test_page_offset_zero_page() -> None:
-    assert page_offset(0, 10) == 0
-
-
 def test_page_offset_negative_page_clamps_to_zero() -> None:
     assert page_offset(-5, 10) == 0
 

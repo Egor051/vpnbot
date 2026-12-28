@@ -2,8 +2,9 @@
 
 Phase 1 runs the whole suite in ONE process, as root, on the 1 vCPU / ~1 GB production
 host. A test that builds 20 MiB into a parametrize argument took that process to 2160 MB
-and the kernel's global OOM killer to the host. CI's tests-host-like job therefore runs
-the suite under this gate (`make test-rss`), which fails when the peak RSS is over
+and the kernel's global OOM killer to the host. CI's phase1-rss job therefore runs the
+suite under this gate (`make test-rss`) before every release and whenever what the peak
+depends on changes (scripts/ci_plan.py); it fails when the peak RSS is over
 PYTEST_RSS_BUDGET_MB — kept in ONE place, the Makefile.
 
 Pinned here:

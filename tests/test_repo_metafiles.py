@@ -82,6 +82,68 @@ def test_ci_runs_the_gates_through_the_makefile() -> None:
         assert target in check.group(1).split(), f"`make check` does not run {target}"
 
 
+def _jobs() -> dict[str, str]:
+    """ci.yml's jobs, the text of each."""
+    text = CI.read_text(encoding="utf-8")
+    parts = re.split(r"^  ([a-z0-9-]+):\n", text[text.index("\njobs:\n") + len("\njobs:\n"):], flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def _job(name: str) -> str:
+    return _jobs()[name]
+
+
+NOT_TESTED = "!cancelled() && needs.already-tested.outputs.tested != 'true'"
+LIMITS = f"{NOT_TESTED} && needs.already-tested.outputs.limits != 'false'"
+
+
+def _condition(job: str) -> str | None:
+    """The job's own `if:` (a step's is indented deeper)."""
+    found = re.findall(r"^    if: (?:\$\{\{ )?(.+?)(?: \}\})?$", job, re.M)
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def test_every_heavy_job_is_left_out_only_when_the_tree_is_tested() -> None:
+    """A broken first job has no outputs: `!= 'true'` and `!= 'false'` run everything then, and
+    `!cancelled()` runs it although a job it needs has failed."""
+    jobs = _jobs()
+    assert {"already-tested", "dependency-audit", "tests", "phase1-rss", "restore-e2e"} <= set(jobs)
+    for name, job in jobs.items():
+        needs = re.findall(r"^    needs: \[(.+)\]$", job, re.M)
+        if name in {"already-tested", "dependency-audit"}:
+            assert needs == [] and _condition(job) is None, name
+        elif name == "restore-e2e":  # its input is setup-e2e's backup: no backup, no job
+            assert needs == ["setup-e2e"]
+            assert _condition(job) == "!cancelled() && needs.setup-e2e.result == 'success'"
+        else:
+            assert needs == ["already-tested"], name
+            assert _condition(job) == (LIMITS if name in {"phase1-rss", "phase1-oom-e2e"} else NOT_TESTED), name
+
+
+def test_the_first_job_can_only_read_and_never_decides_the_result() -> None:
+    job = _job("already-tested")
+    assert "\n    continue-on-error: true\n" in job
+    assert "\n    permissions:\n      contents: read\n      actions: read" in job and ": write" not in job
+    assert "fetch-depth: 2\n" in job, "HEAD^2 and its tree"
+    assert "python3 scripts/ci_plan.py\n" in job
+    for output in ("tested", "limits"):
+        assert f"      {output}: ${{{{ steps.plan.outputs.{output} }}}}\n" in job
+    # What the push after the merge looks for: scripts/ci_plan.py ARTIFACT.
+    record = job[job.index("      - name: Keep the tree"):]
+    assert "        if: github.event_name == 'pull_request'\n" in record
+    assert "          name: tested-tree-${{ steps.plan.outputs.tree }}\n" in record
+    assert 'ARTIFACT = "tested-tree-"\n' in (ROOT / "scripts" / "ci_plan.py").read_text(encoding="utf-8")
+
+
+def test_an_ordinary_pull_request_runs_the_whole_suite_once() -> None:
+    """The second full run, in one process, is phase1-rss's: only when scripts/ci_plan.py asks."""
+    full = {
+        name: re.findall(r"^(?!\s*#).*(?:python -m pytest\b|make test(?:-rss)?$).*", job, re.M) for name, job in _jobs().items()
+    }
+    assert {name: len(runs) for name, runs in full.items() if runs} == {"tests": 1, "phase1-rss": 1}
+
+
 def test_coverage_floors_are_the_same_in_ci_and_the_makefile() -> None:
     makefile = MAKEFILE.read_text(encoding="utf-8")
     workflow = CI.read_text(encoding="utf-8")
@@ -92,6 +154,8 @@ def test_coverage_floors_are_the_same_in_ci_and_the_makefile() -> None:
     total_make = re.findall(r"--cov-fail-under=(\d+)", makefile)
     total_ci = re.findall(r"--cov-fail-under=(\d+)", workflow)
     assert total_make and set(total_make) == set(total_ci), (total_make, total_ci)
+    workers = re.search(r"^PYTEST_WORKERS = (-n .+)$", makefile, re.M)
+    assert workers and f" {workers.group(1)}\n" in _job("tests"), "`make test` runs the suite as CI does"
 
 
 def _lint_venv_recipe() -> str:

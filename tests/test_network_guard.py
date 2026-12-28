@@ -17,7 +17,8 @@ test on teardown. What is pinned here:
 * the system's network clients (ssh, curl, ping, ...) are not started — a stub
   of the same name is;
 * outside any test (collection, a module fixture) the session guard records the
-  access and the run fails.
+  access and the run fails — also when the access was made in a worker of pytest-xdist
+  (CI's `tests` job), whose own exit status nobody reads.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import importlib.util
+import re
 import socket
 import subprocess
 import sys
@@ -272,8 +275,13 @@ def test_a_stub_named_like_a_network_client_runs(guard: NetworkGuard, tmp_path: 
     assert guard.violations == []
 
 
-def test_network_outside_any_test_fails_the_run(tmp_path: Path) -> None:
-    """End to end, in a child pytest wearing the suite's hooks: a lookup at import
+@pytest.mark.parametrize("workers", [
+    pytest.param([], id="one-process"),
+    pytest.param(["-n", "2"], id="xdist", marks=pytest.mark.skipif(
+        importlib.util.find_spec("xdist") is None, reason="pytest-xdist is not installed here")),
+])
+def test_network_outside_any_test_fails_the_run(tmp_path: Path, workers: list[str]) -> None:
+    """End to end, in a child pytest wearing the suite's hooks: a datagram at import
     time and a connect in a module-scoped fixture pass every test, and fail the run.
     Both target TEST-NET-1 (no DNS involved): a regression sends one datagram and
     one SYN into the void."""
@@ -291,6 +299,7 @@ def test_network_outside_any_test_fails_the_run(tmp_path: Path) -> None:
             pytest_configure = _suite.pytest_configure
             pytest_unconfigure = _suite.pytest_unconfigure
             pytest_sessionfinish = _suite.pytest_sessionfinish
+            pytest_testnodedown = _suite.pytest_testnodedown
             pytest_terminal_summary = _suite.pytest_terminal_summary
             """
         ),
@@ -323,7 +332,7 @@ def test_network_outside_any_test_fails_the_run(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     proc = subprocess.run(  # noqa: S603 — this interpreter, fixed arguments
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *workers, str(tmp_path)],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -334,5 +343,6 @@ def test_network_outside_any_test_fails_the_run(tmp_path: Path) -> None:
     assert proc.returncode == 1, out
     assert "1 passed" in out, out
     assert "network outside loopback, outside any test" in out, out
-    assert "sendto('192.0.2.2', port=443)" in out, out
-    assert "connect('192.0.2.1', port=9)" in out, out
+    # A worker hands the port over as text.
+    assert re.search(r"sendto\('192\.0\.2\.2', port='?443'?\)", out), out
+    assert re.search(r"connect\('192\.0\.2\.1', port='?9'?\)", out), out

@@ -14,7 +14,7 @@ HOST_CHECK_STATE and every registry path point under tmp_path.
 3. Phase 2: BEATEN / MISMATCH -> rollback_now; LATENT / WARN -> reported; the state
    file is written, fenced under MH_SELFTEST_ROOT in the selftest.
 4. Both reports carry the rows; the flow calls the gates where the spec puts them.
-5. There is no new ALLOW_* knob; the CI host-like job runs the whole suite.
+5. There is no new ALLOW_* knob; CI runs the whole suite in the host's environment.
 """
 
 from __future__ import annotations
@@ -389,17 +389,44 @@ def test_no_allow_knob_was_added() -> None:
     assert "ALLOW_" not in "".join(ln for ln in text.splitlines() if "host_invariants" in ln or "HOST_CHECK" in ln)
 
 
-def test_the_host_like_ci_job_runs_the_whole_suite_from_a_worktree() -> None:
-    """The host-like job runs pytest as deploy.sh Phase 1 does, and from where it does.
-
-    The whole suite (no path, no -k filter), `-p no:cacheprovider`, in a detached
-    `git worktree` — its .git is a FILE, so code that reads .git as a directory fails
-    in CI before merge instead of on the host.
-    """
+def _ci_job(name: str) -> str:
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = ci[ci.index("  tests-host-like:"):]
+    job = ci[ci.index(f"  {name}:\n"):]
     next_job = re.search(r"\n  [A-Za-z0-9_-]+:\n", job)
-    job = job[: next_job.start()] if next_job else job
+    return job[: next_job.start()] if next_job else job
+
+
+def test_ci_runs_the_whole_suite_from_a_worktree_in_the_hosts_environment() -> None:
+    """Every pull request runs the whole suite (no path, no -k filter) with the host's
+    interfaces and ports (tests/e2e/host_like_env.sh), in a detached `git worktree` as
+    deploy.sh Phase 1 does — its .git is a FILE, so code that reads .git as a directory fails
+    in CI before merge instead of on the host."""
+    job = _ci_job("tests")
+    env = job.index("        run: bash tests/e2e/host_like_env.sh\n")
+    worktree = job.index('          git worktree add --detach "$RUNNER_TEMP/worktree" HEAD\n'
+                         '          test -f "$RUNNER_TEMP/worktree/.git"\n')
+    suite = job.index("        working-directory: ${{ runner.temp }}/worktree\n        run: python -m pytest ")
+    assert env < suite and worktree < suite
+    command = job[job.index("run: python -m pytest ", suite):].split("\n", 1)[0]
+    assert command == ("run: python -m pytest --cov=. --cov-report=term-missing --cov-fail-under=71 -rs "
+                       "-p no:cacheprovider -n 4 --dist worksteal"), "no path or -k filter"
+    # The floors read the .coverage that run has left in the worktree.
+    floors = re.findall(r"^( +.*)\n +run: python -m coverage report ", job, re.M)
+    assert floors and set(floors) == {"        working-directory: ${{ runner.temp }}/worktree"}
+
+
+def test_the_host_like_environment_is_the_hosts() -> None:
+    text = (ROOT / "tests/e2e/host_like_env.sh").read_text(encoding="utf-8")
+    assert "for iface in out-warp awg0; do\n" in text and 'ip link add "$iface" type dummy' in text
+    assert 'test -r "/sys/class/net/${iface}/statistics/rx_bytes"' in text
+    assert 'tests/host_like_ports.py --ready-file "$READY"' in text
+    assert "quic_probe(\"127.0.0.1\", 443)" in text, "the probe gets the host's answer, or the job stops"
+
+
+def test_the_phase1_job_of_ci_runs_phase1s_own_command() -> None:
+    """phase1-rss: one process, as deploy.sh Phase 1 on a server, and from where it does."""
+    job = _ci_job("phase1-rss")
+    assert "        run: bash tests/e2e/host_like_env.sh\n" in job
     run = job[job.index('        run: |\n          WT="'):]
     assert run.startswith(
         "        run: |\n"
@@ -416,6 +443,9 @@ def test_the_host_like_ci_job_runs_the_whole_suite_from_a_worktree() -> None:
     deploy = DEPLOY_SH.read_text(encoding="utf-8")
     assert 'git worktree add --detach "$WT" "$DEPLOY_TARGET"' in deploy
     assert 'DEPLOY_TARGET="origin/main"' in deploy, "the main server tests origin/main (a relay: its target)"
+    assert not re.findall(r"^(?!\s*#).*-m pytest\b.*(?: -n\b| --dist\b).*", deploy, re.M), (
+        "pytest-xdist is in the test venv for CI alone: one CPU, and the memory limit is one process's"
+    )
     # The same invocation, plus the plugin that only RECORDS the failed node ids for the
     # one re-run (docs/deployment.md#flaky-tests-in-phase-1): no path, no -k on the full run.
     assert '"${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )' in deploy

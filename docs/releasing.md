@@ -61,7 +61,8 @@ Other PRs may be merged: the release is made of the commit CI tested, not of `ma
 
 ### 4. Check the release
 
-Wait for CI on `main`, then for the `Release` run on the
+Wait for CI on `main` (about a minute when the merge has the tree the PR's CI passed on, a full run
+otherwise), then for the `Release` run on the
 [workflow's page](https://github.com/Egor051/vpnbot/actions/workflows/release.yml). Make sure the tag is on the
 merge commit of the release PR, the release is marked latest and has two files:
 

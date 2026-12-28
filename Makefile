@@ -2,7 +2,7 @@
 
 # Mirror the checks run in CI (.github/workflows/ci.yml) so `make check` locally
 # matches what the pipeline enforces.
-MYPY_PATHS = bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ subscription_server/ warp/ main.py init_db.py deploy/service-env.py deploy/drift-report.py scripts/release.py scripts/service_phrases.py
+MYPY_PATHS = bot/ services/ adapters/ config/ models/ utils/ repositories/ db/ hy2_auth/ subscription_server/ warp/ main.py init_db.py deploy/service-env.py deploy/drift-report.py scripts/release.py scripts/ci_plan.py scripts/service_phrases.py
 
 # The root helpers written in Python have no .py extension, so neither `ruff
 # check .` nor MYPY_PATHS reached them. The one list of them is
@@ -88,8 +88,12 @@ FLOOR_WARP         = 89
 FLOOR_SERVICES     = 83
 FLOOR_ADAPTERS     = 76
 
+# As in CI's job `tests`: four worker processes (pytest-xdist). On a machine with less than
+# ~2 GB free: `make test PYTEST_WORKERS=` — one process, the same result, slower.
+PYTEST_WORKERS = -n 4 --dist worksteal
+
 test:
-	python -m pytest --cov=. --cov-report=term-missing --cov-fail-under=71 -rs
+	python -m pytest --cov=. --cov-report=term-missing --cov-fail-under=71 -rs $(PYTEST_WORKERS)
 	python -m coverage report --include='repositories/*' --fail-under=$(FLOOR_REPOSITORIES) > /dev/null
 	python -m coverage report --include='warp/*' --fail-under=$(FLOOR_WARP) > /dev/null
 	python -m coverage report --include='services/*' --fail-under=$(FLOOR_SERVICES) > /dev/null
@@ -98,7 +102,7 @@ test:
 # Peak RSS budget (MB = kbytes / 1024, as the gate prints it) of deploy.sh Phase 1's pytest — the ONE place it lives
 # (CLAUDE.md «Бюджет и проверка»). Phase 1 runs the WHOLE suite in one process, as
 # root, on a 1 vCPU / ~1 GB host next to the live production services; CI's
-# tests-host-like job runs `make test-rss`, and so does anyone measuring locally.
+# phase1-rss job runs `make test-rss`, and so does anyone measuring locally.
 # Measured: 432 MB peak on f276748, 451 MB on 777d07e (7203 passed); the budget is that plus headroom.
 # Raise it only for growth that is justified, with the peak BEFORE and AFTER in the
 # PR. The command after `--` is deploy.sh Phase 1's, verbatim (no xdist, no path).

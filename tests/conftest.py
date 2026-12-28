@@ -359,6 +359,28 @@ _ISOLATED_ENV_PREFIXES: tuple[str, ...] = (
 
 
 @pytest.fixture(autouse=True)
+def _isolate_process_state() -> Generator[None, None, None]:
+    """Put the process's umask and environment back after every test.
+
+    vpn-bot-rescue and vpn-relay-watch start with ``os.umask(0o077)``, and ``load_settings``
+    with a path loads that .env into ``os.environ``: a test that calls either left it to every
+    test after it (a directory made with mode 0755 came out 0700). One process always runs the
+    tests in the same order and never showed it; CI's workers take them in an order of their
+    own, a different one each time."""
+    umask = os.umask(0o022)
+    os.umask(umask)
+    environ = dict(os.environ)
+    yield
+    os.umask(umask)
+    for key in os.environ.keys() | environ.keys():
+        if key != "PYTEST_CURRENT_TEST" and os.environ.get(key) != environ.get(key):
+            if key in environ:
+                os.environ[key] = environ[key]
+            else:
+                del os.environ[key]
+
+
+@pytest.fixture(autouse=True)
 def _isolate_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Settings construction deterministic and host-independent.
 
@@ -582,8 +604,22 @@ SESSION_NETWORK_GUARD = NetworkGuard()
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    # pytest-xdist: a worker's exit status is not the run's. Hand the record to the controller.
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["network_violations"] = [
+            [v.call, v.target, str(v.port), v.thread, v.stack] for v in SESSION_NETWORK_GUARD.violations
+        ]
+        return
     if SESSION_NETWORK_GUARD.violations and exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: object | None) -> None:
+    """xdist's controller: what the session guard of a worker recorded fails the run here."""
+    for record in getattr(node, "workeroutput", {}).get("network_violations", []):
+        SESSION_NETWORK_GUARD.violations.append(NetworkViolation(*record))
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
@@ -726,6 +762,15 @@ def _cheap_scrypt(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
 # the function object — and the bootstrap-template fingerprint below — is unchanged.
 # --------------------------------------------------------------------------- #
 TEST_SQLITE_SYNCHRONOUS = "NORMAL"
+
+
+def wait_for_sqlite_workers() -> None:
+    """Join aiosqlite's worker threads. A connect that FAILS tells its worker to stop and does
+    not wait for it: the worker then answers a loop the test has closed already, and pytest
+    shows «Event loop is closed» on whichever test runs next."""
+    for thread in threading.enumerate():
+        if "_connection_worker_thread" in thread.name:
+            thread.join(5)
 
 
 @pytest.fixture(autouse=True)

@@ -491,8 +491,8 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
 - **The numbers.** The host has ~3 GB of virtual memory (961 MiB RAM + 2 GB swap), production
   holds ~1.2 GB of it; the tests get up to 640M + 512M = 1.15 GB. A healthy full run peaks at
   ~430–450 MB, and CI's budget (`PYTEST_RSS_BUDGET_MB` = 550 in the Makefile, `make test-rss`, see
-  [CLAUDE.md](../CLAUDE.md)) is below this ceiling, so a test that grows is stopped in CI before it
-  reaches a deploy. Both limits are knobs, forwarded by `redeploy.sh`: `PHASE1_TEST_MEMORY_MAX`
+  [CLAUDE.md](../CLAUDE.md)) is below this ceiling, so a test that grows is stopped in CI before a
+  release. Both limits are knobs, forwarded by `redeploy.sh`: `PHASE1_TEST_MEMORY_MAX`
   (default `640M`), `PHASE1_TEST_SWAP_MAX` (default `512M`; `0` = no swap for the tests); a value
   that is not a size falls back to the default with a `WARN`.
 - **First to the OOM killer.** pytest runs at `oom_score_adj` 1000 (with the limit and without):
@@ -539,7 +539,8 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   character per test, and every test has its own limit) — `reason=stalled`, the deploy itself left
   running (`systemctl status vpn-bot-deploy`).
 
-The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `phase1-oom-e2e`).
+The real kernel and systemd run in CI: `tests/e2e/run_phase1_oom_e2e.sh` (job `phase1-oom-e2e`,
+before every release and when `deploy.sh` changes).
 
 ### Step and result markers
 

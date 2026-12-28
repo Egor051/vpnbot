@@ -6,6 +6,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from conftest import wait_for_sqlite_workers
 
 import hy2_auth.store as store_mod
 from db.database import Database
@@ -568,6 +569,7 @@ async def test_store_without_a_connection_and_without_the_file_fails_closed_and_
         assert not db.path.exists(), "a read-only open must never create the database"
     finally:
         await store.close()
+        wait_for_sqlite_workers()
 
 
 async def test_store_keeps_reading_an_unlinked_database_the_bot_still_writes(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a command (deploy.sh Phase 1's pytest) and fail when its peak RSS is over budget.
 
-    make test-rss        # CI's tests-host-like job and CLAUDE.md «Бюджет и проверка»
+    make test-rss        # CI's phase1-rss job and CLAUDE.md «Бюджет и проверка»
 
 which runs, from the Makefile (PYTEST_RSS_BUDGET_MB there is the ONE place the budget
 lives):
