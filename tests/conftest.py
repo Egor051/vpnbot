@@ -359,6 +359,28 @@ _ISOLATED_ENV_PREFIXES: tuple[str, ...] = (
 
 
 @pytest.fixture(autouse=True)
+def _isolate_process_state() -> Generator[None, None, None]:
+    """Put the process's umask and environment back after every test.
+
+    vpn-bot-rescue and vpn-relay-watch start with ``os.umask(0o077)``, and ``load_settings``
+    with a path loads that .env into ``os.environ``: a test that calls either left it to every
+    test after it (a directory made with mode 0755 came out 0700). One process always runs the
+    tests in the same order and never showed it; CI's workers take them in an order of their
+    own, a different one each time."""
+    umask = os.umask(0o022)
+    os.umask(umask)
+    environ = dict(os.environ)
+    yield
+    os.umask(umask)
+    for key in os.environ.keys() | environ.keys():
+        if key != "PYTEST_CURRENT_TEST" and os.environ.get(key) != environ.get(key):
+            if key in environ:
+                os.environ[key] = environ[key]
+            else:
+                del os.environ[key]
+
+
+@pytest.fixture(autouse=True)
 def _isolate_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Settings construction deterministic and host-independent.
 
