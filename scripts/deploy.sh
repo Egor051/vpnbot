@@ -7244,18 +7244,20 @@ run_checkout_tests() {
     || die "Phase 1 gate: ruff check failed on ${DEPLOY_TARGET_LABEL} (above) — nothing was changed"
   ( cd "$WT" && "${TEST_VENV}/bin/python" -m compileall -q . ) \
     || die "Phase 1 gate: compileall failed on ${DEPLOY_TARGET_LABEL} (above) — nothing was changed"
-  # INVARIANT: this test phase is DETERMINISTIC and reproduces CI 1:1, so Phase 1
-  # is a real gate — a flaky pass here would silently green-light a broken deploy.
+  # INVARIANT: this test phase is DETERMINISTIC — the whole suite, in one process, in one
+  # order — so Phase 1 is a real gate: a flaky pass here would silently green-light a broken
+  # deploy. CI runs this very command in its job phase1-rss (`make test-rss`), before every
+  # release; its job `tests` runs the same suite on every pull request, on four workers.
   #   * `-p no:cacheprovider`: never read/write a .pytest_cache. From this detached
   #     worktree pytest's rootdir/cache could resolve under $APP_DIR (/opt/vpn-service),
   #     which is not writable from the worktree; a cold first run would then diverge
   #     from warm reruns (the historical warp-split flake). Disabling the cache makes
   #     the FIRST run in a fresh worktree identical to every later run.
-  #   * Collection order matches CI by construction: same rootdir-relative paths
-  #     (testpaths=["tests"] in pyproject.toml), no pytest-xdist (no parallelism) and
-  #     no pytest-randomly (no shuffle) in constraints-dev-hashed.txt. If either
-  #     plugin is ever added it MUST go to BOTH this phase and .github/workflows/ci.yml
-  #     with a pinned seed, or the two stop reproducing each other.
+  #   * The order is the collection's: the same rootdir-relative paths (testpaths=["tests"]
+  #     in pyproject.toml) and no pytest-randomly in constraints-dev-hashed.txt.
+  #   * pytest-xdist IS in constraints-dev-hashed.txt, for CI's job `tests` alone. Without -n
+  #     it does nothing, and this phase never passes -n: the host has one CPU and its memory
+  #     limit is sized for ONE pytest process (phase1_limited).
   #   * pytest-timeout IS in constraints-dev-hashed.txt (per-test ceilings, see
   #     pyproject.toml). It neither reorders nor parallelises collection, so the
   #     invariant above holds; what it buys HERE is that a hung test fails this gate

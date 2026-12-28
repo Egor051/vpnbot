@@ -10,10 +10,13 @@
 # The code under test (A) is installed by scripts/install.sh; the host then follows a
 # drill origin (a bare repository whose main is A). B = A + a break that fires only while
 # /etc/vpn-bot/rollback-drill-break exists, in main.py's __main__ block (no test imports
-# it, so Phase 1's gate passes on B). The runner's own state that a server never has is put
+# it, so Phase 1's gate passes on B), minus nearly every tests/test_*.py: the whole suite is
+# the CI job `tests`, the drill needs Phase 1's own path — the worktree, the venv, ruff,
+# compileall, pytest in its scope, the stamp — and no gate but pytest reads those files
+# (tests/test_rollback_drill.py). The runner's own state that a server never has is put
 # aside first and back at exit: its passwordless sudo, and the resolved drop-in some runners
 # carry (tests/e2e/runner_resolved.sh). Phases, each one a hard assertion:
-#   1. CHECK=1 of B: the whole read-only Phase 1, its tests on B — the stamp the deploys use.
+#   1. CHECK=1 of B: the whole read-only Phase 1, B's tests — the stamp the deploys use.
 #   2. THE DRILL: the marker set, the deploy of B breaks in the health poll (the bot does
 #      not stay up) → deploy.sh rolls back: ROLLBACK REPORT, the result line, the tree on A
 #      (local main), the bot back on A — active, staying up, answering —, the DB the same.
@@ -175,8 +178,19 @@ git -C "$APP_DIR" checkout -q -B main origin/main
 dirty="$(git -C "$APP_DIR" status --porcelain)"
 [[ -z "$dirty" ]] || fail "the installed checkout is not clean: ${dirty}"
 
-step "B: A + a break that fires only while ${MARKER} exists"
+# What B keeps of tests/test_*.py: the guard of the very block the break goes into, and the
+# suite of the stamp, which sources deploy.sh — here under the environment of a real deploy.
+B_TESTS=(test_optimize_guard.py test_deploy_phase1_stamp.py)
+B_TESTS_MAX=200
+
+step "B: A + a break that fires only while ${MARKER} exists, with ${#B_TESTS[@]} of the test files"
 git clone -q -b main "$ORIGIN" "${WORK}/src"
+for name in "${B_TESTS[@]}"; do
+  [[ -f "${WORK}/src/tests/${name}" ]] || fail "tests/${name} is gone — B needs another test in its place"
+done
+git -C "${WORK}/src" ls-files -z -- 'tests/test_*.py' \
+  | grep -zvxF "$(printf 'tests/%s\n' "${B_TESTS[@]}")" \
+  | xargs -0 git -C "${WORK}/src" rm -q --
 python3 - "${WORK}/src/main.py" <<'PY'
 import sys
 from pathlib import Path
@@ -206,6 +220,11 @@ if [[ "$rc" != 0 ]] || ! grep -q 'Phase 1 stamp written' "${WORK}/check.out"; th
   fail "Phase 1 was not fully green: no stamp"
 fi
 [[ "$(head_sha)" == "$A" ]] || fail "CHECK=1 moved the tree"
+total="$(sed -nE 's/^\[deploy:tests total=([0-9]+)\]$/\1/p' "${WORK}/check.out" | tail -n1)"
+[[ -n "$total" ]] || fail "CHECK=1 of B named no number of tests"
+(( total > 0 && total < B_TESTS_MAX )) \
+  || fail "Phase 1 ran ${total} tests of B, not a handful (1..$((B_TESTS_MAX - 1)))"
+echo "Phase 1 ran ${total} tests of B"
 
 # --------------------------------------------------------------------------- #
 step "2. THE DRILL: the deploy of B breaks in the health poll and rolls back to A"
@@ -266,6 +285,12 @@ tail -n 5 "${STATE}/900002.status"
 [[ "$(grep '"event": "finished"' "${STATE}/900002.status" | tail -n1 | grep -o '"outcome": "[a-z_]*"')" == '"outcome": "succeeded"' ]] \
   || { tail -n 80 /var/log/vpn-bot-wizard/900002.log; fail "the wizard's rollback did not succeed"; }
 grep -q 'ROLLBACK OK' /var/log/vpn-bot-wizard/900002.log || fail "the run's log has no ROLLBACK OK"
+# deploy.sh's own words (version_rollback_phase1): A's whole suite is not run for a way back.
+grep -qF '[deploy:skip tests] a version rollback goes back to a revision this host ran' /var/log/vpn-bot-wizard/900002.log \
+  || fail "the rollback does not say that it skips the tests"
+if grep -qF '[deploy:tests total=' /var/log/vpn-bot-wizard/900002.log; then
+  fail "the rollback ran the tests of A"
+fi
 [[ "$(head_sha)" == "$A" ]] || fail "the tree is at $(head_sha), not A, after the wizard's rollback"
 on_main || fail "the tree is not on local main after the wizard's rollback"
 assert_bot_stays_up

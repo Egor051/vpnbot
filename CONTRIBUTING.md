@@ -3,7 +3,7 @@
 **Read [CLAUDE.md](CLAUDE.md) first.** The production hosts are 1 vCPU / ~1 GB RAM, and
 `scripts/deploy.sh` runs this whole test suite on them, in one process, next to the live
 services: CLAUDE.md has the memory rules for runtime code and tests, the peak-RSS budget and
-`make test-rss`, the command that checks it (CI runs it too).
+`make test-rss`, the command that checks it (CI runs it before every release).
 
 ## Development Environment
 
@@ -148,14 +148,19 @@ ratchet: when a PR raises a layer's coverage, raise its floor to the new CI valu
 minus one. Tests live in `tests/` and do not require a live VPN server — all
 system-level calls are mocked.
 
-**Peak memory.** The `tests-host-like` CI job runs the suite as deploy.sh Phase 1 does,
+`make test` is the same run as CI's: coverage on four worker processes (pytest-xdist, `-n 4
+--dist worksteal`). `make test PYTEST_WORKERS=` runs it in one process. deploy.sh Phase 1 never
+uses workers, so a test must pass both ways.
+
+**Peak memory.** The `phase1-rss` CI job runs the suite as deploy.sh Phase 1 does, in one process,
 under a peak-RSS budget (`PYTEST_RSS_BUDGET_MB` in the Makefile, the one place it lives):
 
 ```bash
 make test-rss
 ```
 
-It prints the peak and the budget and fails over it. A PR that noticeably changes memory
+It prints the peak and the budget and fails over it. In CI it is not on every PR (see
+[What CI Runs](#what-ci-runs)), so run it yourself after adding heavy tests or fixtures. A PR that noticeably changes memory
 quotes the peak before and after (CLAUDE.md «Бюджет и проверка»).
 
 When adding a feature, add or update tests in `tests/`. Name files after the
@@ -169,9 +174,9 @@ every connection or datagram to a non-loopback address and every DNS lookup but
 instead (e.g. both `relay_health.tls_probe` and `relay_health.udp_relay_probe`
 when a test builds the relay health monitor), and use the reserved names in test
 data — `*.example.net` (RFC 2606) and the TEST-NET ranges `192.0.2.0/24`,
-`198.51.100.0/24`, `203.0.113.0/24` — never a real host of the project. The
-`tests-host-like` CI job holds the production host's ports on loopback
-(`tests/host_like_ports.py`) so a test that relies on a free port fails there.
+`198.51.100.0/24`, `203.0.113.0/24` — never a real host of the project. CI holds the
+production host's ports on loopback (`tests/e2e/host_like_env.sh`,
+`tests/host_like_ports.py`) so a test that relies on a free port fails there.
 
 ## All Local Gates at Once
 
@@ -182,7 +187,26 @@ make test-rss
 
 `make check` runs `lint`, `compile`, `typecheck`, `typecheck-scripts`, `shellcheck`, `test`
 (pytest with ≥ 71% coverage, then the per-layer floors) and `audit` and `audit-dev`, in that
-order; `make test-rss` is the peak-memory gate of the `tests-host-like` job.
+order; `make test-rss` is the peak-memory gate of the `phase1-rss` job.
+
+## What CI Runs
+
+`.github/workflows/ci.yml`:
+
+- **A pull request** runs the whole suite once, in the job `tests`: the static checks, then pytest
+  with coverage on four workers, with the deploy host's interfaces and ports, from a detached
+  worktree. The end-to-end jobs run next to it on machines of their own.
+- **`phase1-rss` and `phase1-oom-e2e`** (the memory of Phase 1's pytest, a second full run) come
+  with a pull request from `release/*`, a run by hand (Actions → CI → Run workflow), a change of
+  `tests/conftest.py`, `scripts/deploy.sh`, `scripts/pytest_rss_gate.py` or a constraints file, and
+  any commit whose version has no tag yet. No release goes out without them.
+- **A push to main** skips every heavy job when the pull request's run has passed on the very same
+  tree: the first job, `already-tested`, compares the trees (`scripts/ci_plan.py`) and says in its log
+  what it decided and why. Another tree, a squash merge, no answer from GitHub or any other doubt is a
+  full run.
+- **`dependency-audit`** runs always and nothing waits for it. A new advisory makes that job, and with it
+  the run, red while the tests still show their own result. A release needs a green run on main
+  (`scripts/release.py`), so it waits until the advisory is dealt with.
 
 ## Code Standards
 
@@ -337,7 +361,8 @@ When adding features, observe these requirements:
 4. A reviewer will check security implications, code clarity, test coverage, and
    adherence to project conventions.
 5. Address review comments.
-6. PRs are squash-merged to keep `main` history clean. A release PR is merged with a merge
-   commit and becomes a release by itself: [docs/releasing.md](docs/releasing.md).
+6. PRs are merged with a merge commit: that is how CI on main recognises a tree it has tested.
+   A squash merge is tested again in full. A release PR becomes a release by itself:
+   [docs/releasing.md](docs/releasing.md).
 
 Do not force-push to `main`. Keep feature branches focused on a single change.

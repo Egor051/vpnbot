@@ -1,4 +1,4 @@
-"""tests/host_like_ports.py — the CI job's stand-in for the deploy host's listeners.
+"""tests/host_like_ports.py — the CI jobs' stand-in for the deploy host's listeners.
 
 Only ephemeral loopback ports here: the suite itself runs on the deploy host,
 where the real ports are taken (and 443 is privileged).
@@ -71,7 +71,7 @@ async def test_the_tcp_listener_answers_http_with_503_and_closes_the_rest() -> N
 def test_every_port_env_example_defaults_to_is_occupied() -> None:
     """.env.example is what a deploy host is set up from: each service port it names
     (``*_PORT=<n>``, ``*_LISTEN=127.0.0.1:<n>``, ``*_SERVER=127.0.0.1:<n>`` — the
-    xray stats API) is held in the host-like job."""
+    xray stats API) is held in CI (tests/e2e/host_like_env.sh)."""
     named: dict[str, int] = {}
     for line in (ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
         match = re.fullmatch(r"([A-Z0-9_]+_(?:PORT|LISTEN|SERVER))=(?:127\.0\.0\.1:)?(\d+)", line.strip())

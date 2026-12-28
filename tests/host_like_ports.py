@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Occupy, on loopback, the ports the production host has in use.
 
-The CI half of the host-leak guard (the ``tests-host-like`` job). deploy.sh Phase 1
+The CI half of the host-leak guard (tests/e2e/host_like_env.sh: the jobs ``tests`` and ``phase1-rss``). deploy.sh Phase 1
 runs the suite on the box, where hysteria-server answers QUIC on 443/udp and xray,
 hy2_auth, the subscription endpoint, the stats APIs and sshd hold their TCP ports.
 On a CI runner every one of them is free — so a test that passes only because

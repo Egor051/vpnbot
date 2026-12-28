@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **CI runs the whole test suite once per pull request instead of three times** (CI only; the bot and a deploy are as
+  they were). The jobs `tests` and `tests-host-like` are one: coverage, four workers (pytest-xdist), the deploy host's
+  interfaces and ports, a detached worktree. The build of the rollback drill carries a handful of the tests, and the
+  drill fails when Phase 1 counts 200 or more. The one-process run under the memory budget (`phase1-rss`) and
+  `phase1-oom-e2e` come before every release and when a file they depend on changes.
+- **A push to main does not repeat the pull request's run on the same tree** (CI only). The first job, `already-tested`,
+  looks for a green run that says it tested this very tree (`scripts/ci_plan.py`); any doubt is a full run. A release
+  goes out minutes after its pull request is merged.
+- **A new advisory no longer cancels the tests** (CI only): nothing waits for `dependency-audit`.
+
+### Fixed
+
+- The rare «Event loop is closed» next to a test of `hy2_auth` came from the test before it (tests only).
+
 ## [3.8.2](https://github.com/Egor051/vpnbot/releases/tag/v3.8.2) — 2026-12-27
 
 ### Fixed
