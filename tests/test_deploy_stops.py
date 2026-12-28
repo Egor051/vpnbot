@@ -47,7 +47,7 @@ def _codes() -> tuple[str, ...]:
 # --------------------------------------------------------------------------- #
 # Functions whose plain `die` needs no code: the reason tells it all (the fetch, the test venv,
 # the tests, the lock), the code runs after the change began, or it is a test fence.
-_REASON_TELLS = {"fetch_origin_main", "ensure_python_venv", "run_checkout_tests", "phase1_oom_die", "phase1_pytest",
+_REASON_TELLS = {"fetch_origin_main", "ensure_python_venv", "test_venv_ensure", "run_checkout_tests", "phase1_oom_die", "phase1_pytest",
                  "relay_fetch_target"}
 _AFTER_THE_CHANGE = {"resolve_expected_schema", "verify_schema_migration"}
 _PRINTED_BEFORE = {"phase1_stop_end", "refuse_dirty_tree"}   # their stop lines are out already

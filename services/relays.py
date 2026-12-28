@@ -175,8 +175,9 @@ KeyDeleter = Callable[[int, int], Awaitable[None]]
 
 PROTOCOL = 1
 DEFAULT_SSH_PORT = 22
-# `update` / `rollback` run a whole relay deploy, its pytest gate included, in the agent's
-# transient unit — on a 1 vCPU relay well over 40 minutes, and more as the suite grows. The
+# `update` / `rollback` run a whole relay deploy in the agent's transient unit — minutes when CI is
+# green for the release, and well over 40 on a 1 vCPU relay when it has no verdict: the relay then
+# runs the test suite itself. The
 # call has NO total limit (None): the agent ends it — with the deploy's result, or with
 # «stalled» when the deploy printed nothing for its quiet limit (UPDATE_QUIET_LIMIT in
 # scripts/vpn-relay-agent; an older agent with its own total limit) — and a connection

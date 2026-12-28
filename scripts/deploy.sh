@@ -46,7 +46,7 @@
 #          Phase 1: fetch origin/main and the tags, pick the target — DEPLOY_REF,
 #          default the newest release tag, forward only (relay_resolve_target) — and
 #          hand over to the target's own deploy.sh (relay_handover); the same
-#          ruff/compileall/pytest gate on the target,
+#          test gate on the target (CI's verdict, else ruff/compileall/pytest),
 #          `vpn-relay-apply check --dry-run` from the checkout (the ruleset renders
 #          from .env) — no main-only check. Phase 2: backup (live table ip
 #          vpnrelay and table inet vpnrelay_input, the relay's helpers, units, sysctl
@@ -83,8 +83,9 @@
 # in the Configuration block only relocate files and are covered there.
 #
 #   PHASE1_ONLY=1
-#     What:   Run the ENTIRE read-only Phase 1 (guards, lock, fetch, ruff /
-#             compileall / pytest in an isolated worktree, model detection,
+#     What:   Run the ENTIRE read-only Phase 1 (guards, lock, fetch, the test gate
+#             — CI's verdict and a smoke, or the whole suite in an isolated
+#             worktree —, the migration of a copy of the database, model detection,
 #             pre-flight matrix, unit-drift + helper-drift scan, the host-file
 #             scan (MANAGED_HOST_FILES + files nothing accounts for), UNIT_SET
 #             snapshot, WARP rollback-path facts), print the full report, and
@@ -338,9 +339,10 @@ ROLLBACK_ARCHIVE="${ROLLBACK_ARCHIVE:-}"
 ROLLBACK_LIST="${ROLLBACK_LIST:-0}"
 DEPLOY_ROLLBACK="${DEPLOY_ROLLBACK:-0}"
 # The Phase 1 stamp (run_checkout_tests, docs/deployment.md «The Phase 1 stamp»): a
-# PHASE1_ONLY run whose tests passed writes it; a real deploy of the same commit,
-# constraints, python and role within PHASE1_STAMP_TTL seconds skips the test gate —
-# and so does a PHASE1_ONLY run with PHASE1_REUSE_STAMP=1. FORCE_TESTS=1 always runs it.
+# PHASE1_ONLY run whose test gate passed writes it; a real deploy of the same commit,
+# constraints, python and role within PHASE1_STAMP_TTL seconds skips the gate — and so does
+# a PHASE1_ONLY run with PHASE1_REUSE_STAMP=1. FORCE_TESTS=1 asks neither the stamp nor CI
+# and always runs the whole suite here.
 # Test fence: under DEPLOY_SELFTEST=1 an unset path never exists (the suite runs as
 # root on the host, next to the real stamp); a suite sets its own.
 FORCE_TESTS="${FORCE_TESTS:-0}"
@@ -363,6 +365,12 @@ case "${DEPLOY_SELFTEST:-0}" in
      PHASE1_PROC_CGROUP="${PHASE1_PROC_CGROUP:-/nonexistent/vpn-bot-selftest/proc-self-cgroup}" ;;
   *) PHASE1_CGROUP_ROOT=/sys/fs/cgroup
      PHASE1_PROC_CGROUP=/proc/self/cgroup ;;
+esac
+# Where db_migration_phase1 keeps the copy of the live database it migrates: a directory of
+# its own per run, 0700, gone at the end of it. The same fence.
+case "${DEPLOY_SELFTEST:-0}" in
+  1) DB_CHECK_ROOT="${DB_CHECK_ROOT:-/nonexistent/vpn-bot-selftest/db-check}" ;;
+  *) DB_CHECK_ROOT=/var/lib/vpn-bot-deploy ;;
 esac
 
 ENV_FILE="${ENV_FILE:-${APP_DIR}/.env}"
@@ -1228,11 +1236,12 @@ die()  { printf '[deploy][FAIL] %s\n' "$*" >&2; deploy_stop_of_die "$*" >&2; dep
 # --------------------------------------------------------------------------- #
 # Machine-readable lines, never translated, one per event:
 #   [deploy:step <i>/<n> <name>]                         a step begins
-#   [deploy:skip <name>] <why>                           a step is skipped (tests: a stamp)
+#   [deploy:skip <name>] <why>                           a step is skipped (tests: a stamp, or
+#                                                        «CI green: run <id>, commit <sha12>»)
 #   [deploy:tests total=<N>]                             the tests the gate collected
 #   [deploy:warn <code>] <text>                          DEPLOY OK with a finding to show
 #                                                        (upstream_preexisting, flaky_tests,
-#                                                        tests_unlimited)
+#                                                        tests_unlimited, ci_audit)
 #   [deploy:stop <code>] {"file","hash","text",…}        what stopped it (below)
 #   [deploy:result ok|noop]                              green / nothing to deploy
 #   [deploy:result failed step=<name> reason=<class>]    why it stopped
@@ -1253,12 +1262,16 @@ DEPLOY_PHASE1_STEPS=4
 #               hoster's network is down (vpn-relay-netcheck)
 #   preflight   a precondition before the tests       no_venv   no ensurepip / test venv
 #   tests       ruff / compileall / pytest failed     checks    a Phase 1 gate stopped it
+#               (they ran here: there was no verdict            (the smoke among them)
+#               of CI)
 #   tests_oom   pytest went over its memory limit and was killed in its own cgroup
 #               (phase1_oom_die: no re-run; the limit, the peak, the test that ran)
+#   ci_pending  CI still runs for this commit         ci_failed CI is red for this commit
+#   db_migration  the new version does not migrate a copy of the live database
 #   upstream    relay: the upstream stopped answering after the restart (rolled back)
 #   rolled_back a Phase 2 step failed, rolled back    failed    anything else
 # shellcheck disable=SC2034  # read by the tests and the readers' parity check, not here
-DEPLOY_FAIL_REASONS=(busy fetch dns egress preflight no_venv tests tests_oom checks upstream rolled_back failed)
+DEPLOY_FAIL_REASONS=(busy fetch dns egress preflight no_venv tests tests_oom ci_pending ci_failed checks db_migration upstream rolled_back failed)
 DEPLOY_STEP=""
 # Set right before a die/rollback_now whose cause the step alone does not tell.
 DEPLOY_FAIL_REASON=""
@@ -1289,6 +1302,7 @@ deploy_warn_marker() { printf '[deploy:warn %s] %s\n' "$1" "$2"; }
 #           hash, a changed one another (DRIFT_ACCEPTED below)
 #     text  one line for a person, English, without secrets
 #     host / repo  up to three lines each: what is on the host, what the repo has
+#           (ci_pending, ci_failed: `file` is the link to the run, `repo` the failed jobs)
 # and, for a file that differs, its whole diff (without secrets):
 #   [deploy:diff <code> <hash>] <file>
 #   | <a line of the diff>
@@ -1306,7 +1320,8 @@ DEPLOY_STOP_CODES=(
   config_xray config_awg config_hysteria config_unreadable
   host_file host_mask host_file_legacy ssh_config ssh_port
   host_check host_beaten host_mismatch host_latent host_effect ufw_plan ufw_listener
-  rollback_archive rollback_refused relay_release relay_ruleset relay_backup other
+  rollback_archive rollback_refused relay_release relay_ruleset relay_backup
+  ci_pending ci_failed smoke db_migration other
 )
 DEPLOY_STOPS=0       # stop lines printed so far
 DRIFT_HASH=""; DRIFT_HOST="[]"; DRIFT_REPO="[]"; DRIFT_DIFF=""   # drift_sides' answer
@@ -1470,6 +1485,7 @@ fi
 # --------------------------------------------------------------------------- #
 WT=""
 STAGE=""
+DB_CHECK_DIR=""   # db_migration_phase1's copy of the live database, while it exists
 LOCK_FD=""
 ARCHIVE=""
 PREV_SHA=""
@@ -1567,6 +1583,16 @@ declare -a PROTO_LABEL=() PROTO_GATE=() PROTO_ON=() PROTO_UNIT=()
 # --------------------------------------------------------------------------- #
 # EXIT cleanup (worktree, stage, venv-snapshot safety net)
 # --------------------------------------------------------------------------- #
+# The copy of the live database holds every key of it: it never outlives the run. Twice: a
+# process of the check that a signal has not reached yet may still write into the directory.
+db_check_remove() {
+  if [[ -n "$DB_CHECK_DIR" && -d "$DB_CHECK_DIR" ]]; then
+    rm -rf "$DB_CHECK_DIR" 2>/dev/null || { sleep 1; rm -rf "$DB_CHECK_DIR"; } \
+      || warn "could not remove ${DB_CHECK_DIR} (a copy of the database) — the next deploy does"
+  fi
+  DB_CHECK_DIR=""
+  return 0
+}
 cleanup() {
   local rc=$?
   set +e
@@ -1583,6 +1609,7 @@ cleanup() {
   git worktree prune >/dev/null 2>&1
   [[ -n "$STAGE" && -d "$STAGE" ]] && rm -rf "$STAGE"
   if [[ -n "${MH_CAND_DIR:-}" && -d "${MH_CAND_DIR:-}" ]]; then rm -rf "$MH_CAND_DIR"; fi
+  db_check_remove
   # Always 0. A function called with an ERR trap set gets that trap back when it
   # returns, whatever it did to it inside — so a disarm() run from inside a function
   # (relay_phase2) leaves the rollback trap armed, and a non-zero return from this
@@ -6695,7 +6722,7 @@ DEPLOY_BRANCH="main"
 # pointed at right after the fetch; a relay sets both in relay_resolve_target.
 # DEPLOY_SHA, never the moving ref, is what Phase 2 checks out: origin/main moves with
 # ANY later `git fetch origin main` in this checkout — the wizard's «plan», a CHECK=1
-# redeploy.sh (it fetches before it can see this run's lock) — and the ~15 minutes of
+# redeploy.sh (it fetches before it can see this run's lock) — and the whole of
 # Phase 1 used to be a window in which Phase 2 would deploy a commit nobody tested.
 DEPLOY_TARGET="origin/main"
 DEPLOY_TARGET_LABEL="origin/main"
@@ -7094,23 +7121,27 @@ ensure_python_venv() {
 }
 
 # --------------------------------------------------------------------------- #
-# The Phase 1 stamp — a real deploy of a commit an inspection just tested skips the tests
+# The Phase 1 stamp — a real deploy of a commit an inspection just passed skips the gate
 # --------------------------------------------------------------------------- #
-# On a relay with one vCPU the gate takes ~13 minutes, and the recommended flow runs it
-# twice: `CHECK=1 redeploy` (PHASE1_ONLY), then the deploy. A PHASE1_ONLY run whose
-# tests passed — whatever its other gates reported: a real deploy runs those again —
-# writes PHASE1_STAMP (root, 0600, written atomically):
-#   version=1 · sha=<the commit tested> · constraints=<constraints_stamp> ·
-#   python=<python3 version> · role=<main|relay> · at=<epoch>
-# A real deploy (not PHASE1_ONLY, not FORCE_TESTS=1) whose commit, constraints, python
-# and role are the stamp's, within PHASE1_STAMP_TTL seconds (default 7200), skips ruff /
-# compileall / pytest and says which stamp it relied on ([deploy:skip tests] + a log
-# line). Every OTHER Phase 1 gate runs again as always: the stamp vouches for the tests
-# and nothing else. A stamp not owned by this deploy's uid, not 0600, or a symlink is
-# ignored with a WARN. A relay deploying a release older than this block runs that
-# release's deploy.sh (relay_handover), which knows no stamp: it tests, as before.
-TESTS_RAN=0          # this run ran the gate and it passed
-PHASE1_STAMP_USED="" # what the gate was skipped on (the log line, DEPLOY OK)
+# The recommended flow runs Phase 1 twice: `CHECK=1 redeploy` (PHASE1_ONLY), then the deploy.
+# A PHASE1_ONLY run whose test gate passed — whatever its other gates reported: a real deploy
+# runs those again — writes PHASE1_STAMP (root, 0600, written atomically):
+#   version=1 · sha=<the commit> · constraints=<constraints_stamp> ·
+#   python=<python3 version> · role=<main|relay> · [audit=red ·] at=<epoch>
+# It vouches for ONE of two things: «CI is green for this commit and the smoke passed on this
+# host» (run_checkout_tests + phase1_smoke), or «the whole suite passed here». The first is not
+# asked again on purpose: GitHub may stop answering between the check and the deploy, and the
+# deploy its owner has just confirmed would start 40 minutes of tests instead.
+# A real deploy (not PHASE1_ONLY, not FORCE_TESTS=1) whose commit, constraints, python and role
+# are the stamp's, within PHASE1_STAMP_TTL seconds (default 7200), skips the gate and says which
+# stamp it relied on ([deploy:skip tests] + a log line). Every OTHER Phase 1 gate runs again as
+# always, the migration of a copy of the database among them. audit=red: CI's Dependency Audit
+# was red, and the deploy that relies on the stamp says so too. A stamp not owned by this
+# deploy's uid, not 0600, or a symlink is ignored with a WARN. A relay deploying a release older
+# than this block runs that release's deploy.sh (relay_handover), which knows no stamp.
+TESTS_RAN=0          # the gate passed in this run: the suite here, or CI + the smoke
+PHASE1_STAMP_USED="" # what the gate was skipped on (the log line, the report)
+PHASE1_TESTS_LINE="not reached"   # one report line: how the gate went
 declare -a PHASE1_WOULD_STOP=()   # what a real deploy stops on that PHASE1_ONLY reported
 
 # PHASE1_ONLY: a gate a real deploy would stop on was reported instead ($1: what).
@@ -7148,7 +7179,7 @@ phase1_stamp_usable() {
   have="$(cat "$PHASE1_STAMP" 2>/dev/null)" || return 1
   want="$(phase1_stamp_fields)" || return 1
   at="$(sed -n 's/^at=\([0-9]\{1,12\}\)$/\1/p' <<< "$have")"
-  if [[ -z "$at" || "$(grep -v '^at=' <<< "$have")" != "$want" ]]; then
+  if [[ -z "$at" || "$(grep -vE '^(at=|audit=red$)' <<< "$have")" != "$want" ]]; then
     log "tests: the Phase 1 stamp ${PHASE1_STAMP} is for another commit, constraints, python or role — running them"
     return 1
   fi
@@ -7159,17 +7190,19 @@ phase1_stamp_usable() {
     return 1
   fi
   sha="$(sed -n 's/^sha=//p' <<< "$have")"
+  if [[ $'\n'"$have"$'\n' == *$'\naudit=red\n'* ]]; then CI_AUDIT_RED=1; fi
   PHASE1_STAMP_USED="commit ${sha:0:12}, role ${NODE_ROLE:-main}, written $(date -u -d "@${at}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || printf '@%s' "$at") ($(( age / 60 )) min ago)"
   return 0
 }
 
-# PHASE1_ONLY, at its very end: the stamp, when Phase 1 was fully green. Never fatal.
+# PHASE1_ONLY, at its very end: the stamp, when the test gate passed. Never fatal.
 phase1_stamp_write() {
-  local fields dir tmp
+  local fields dir tmp audit=""
   [[ "$PHASE1_ONLY" == "1" && "$TESTS_RAN" == "1" ]] || return 0
   if (( ${#PHASE1_WOULD_STOP[@]} > 0 )); then
     log "Phase 1: a real deploy would stop on: ${PHASE1_WOULD_STOP[*]} — the stamp vouches for the tests only"
   fi
+  (( CI_AUDIT_RED == 0 )) || audit=$'audit=red\n'
   if ! fields="$(phase1_stamp_fields)"; then
     warn "Phase 1 stamp: the fields cannot be read — not written (the deploy runs the tests again)"
     return 0
@@ -7179,7 +7212,7 @@ phase1_stamp_write() {
     warn "Phase 1 stamp: cannot create a file in ${dir} — not written (the deploy runs the tests again)"
     return 0
   fi
-  if chmod 0600 "$tmp" && printf '%s\nat=%s\n' "$fields" "$(date +%s)" > "$tmp" && mv -f "$tmp" "$PHASE1_STAMP"; then
+  if chmod 0600 "$tmp" && printf '%s\n%sat=%s\n' "$fields" "$audit" "$(date +%s)" > "$tmp" && mv -f "$tmp" "$PHASE1_STAMP"; then
     log "Phase 1 stamp written: ${PHASE1_STAMP} — a real deploy of $(sed -n 's/^sha=//p' <<< "$fields" | cut -c1-12) within $(( PHASE1_STAMP_TTL / 60 )) min skips the tests (FORCE_TESTS=1 runs them)"
   else
     rm -f "$tmp"
@@ -7188,28 +7221,147 @@ phase1_stamp_write() {
   return 0
 }
 
-# Tests in an isolated worktree + a separate test venv (never the prod venv).
-# Sets WT (global: the EXIT trap removes it). Shared by both host roles: a relay
-# runs the SAME gate on the checkout it is about to deploy — DEPLOY_TARGET, which is
-# origin/main on the main server and the relay's target (relay_resolve_target).
-# A usable Phase 1 stamp skips the gate (above); every failure here dies with
-# reason=tests or reason=no_venv (the result line).
-run_checkout_tests() {
-  local want_stamp have_stamp
-  WT="$(mktemp -d)"
-  git worktree add --detach "$WT" "$DEPLOY_TARGET" >/dev/null
-  log "worktree at ${WT} (${DEPLOY_TARGET_LABEL} ${TAG})"
+# --------------------------------------------------------------------------- #
+# CI's verdict (docs/deployment.md «CI's verdict instead of the suite»)
+# --------------------------------------------------------------------------- #
+# GitHub has run the whole suite on the very commit this host is about to deploy, on four
+# workers; here it takes 40 minutes and more on one vCPU next to production. So Phase 1 asks
+# CI first (deploy/ci-verdict.py: one public request, no token, every field checked):
+#   green    success                          -> the suite is skipped, phase1_smoke runs
+#   audit    only the Dependency Audit is red -> as green, with a WARN and [deploy:warn ci_audit]
+#   pending  still running                    -> stop ci_pending
+#   failed   anything else is red             -> stop ci_failed: the jobs and the link
+#   none     no run, cancelled, no network, the API's limit, an answer that does not check out,
+#            origin not on github.com         -> the whole suite here, as before (CI_WHY says why)
+# The order is stamp, verdict, suite; FORCE_TESTS=1 asks neither. The repository is origin's own,
+# never a setting: a checkout whose origin is a copy on a disk or another host gets no verdict.
+CI_QUERY_TIMEOUT=90  # seconds for the whole tool: two answers, two tries of 15 s each
+CI_VERDICT=""        # green | audit | pending | failed | none
+CI_REPO=""           # <owner>/<repo>
+CI_SHA=""            # the commit asked about
+CI_RUN=""            # the run's id
+CI_WHY=""            # none: why the suite runs here
+declare -a CI_JOBS=()   # failed: up to three job names
+CI_JOBS_MORE=0          # … and how many more
+CI_AUDIT_RED=0          # the Dependency Audit of the accepted run is red
+SMOKE_DUE=0             # the suite was skipped on CI's word: phase1_smoke must run
 
-  if phase1_stamp_usable; then
-    step_skip tests "Phase 1 stamp: ${PHASE1_STAMP_USED}"
-    log "tests: SKIPPED — the Phase 1 stamp ${PHASE1_STAMP} vouches for them (${PHASE1_STAMP_USED}); FORCE_TESTS=1 runs them anyway"
+# origin's <owner>/<repo> on github.com; 1 for any other address (never printed: it may hold a token).
+ci_repo() {
+  local url path
+  url="$(git remote get-url origin 2>/dev/null)" || return 1
+  if [[ "$url" =~ ^https://([^/@[:space:]]+@)?github\.com/([^[:space:]]+)$ ]]; then path="${BASH_REMATCH[2]}"
+  elif [[ "$url" =~ ^(ssh://)?git@github\.com[:/]([^[:space:]]+)$ ]]; then path="${BASH_REMATCH[2]}"
+  else return 1; fi
+  path="${path%/}"; path="${path%.git}"
+  [[ "$path" =~ ^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$ && "${path#*/}" != "." && "${path#*/}" != ".." ]] || return 1
+  printf '%s' "$path"
+}
+
+# The one place that reaches GitHub's API: $1 <owner>/<repo>, $2 the commit. The suites of
+# DEPLOY_SELFTEST replace it with an answer of their own; without that they get none.
+ci_query() {
+  case "${DEPLOY_SELFTEST:-0}" in 1) echo "why=DEPLOY_SELFTEST: GitHub is not asked"; return 0 ;; esac
+  timeout -k 5 "$CI_QUERY_TIMEOUT" python3 -I "$WT/deploy/ci-verdict.py" "$1" "$2"
+}
+
+# Sets CI_VERDICT and what belongs to it. Never fatal: whatever goes wrong here is «none».
+ci_verdict() {
+  local out rc=0 key value said=""
+  CI_VERDICT=none; CI_RUN=""; CI_WHY=""; CI_JOBS=(); CI_JOBS_MORE=0
+  if [[ "$FORCE_TESTS" == "1" ]]; then CI_WHY="FORCE_TESTS=1"; return 0; fi
+  if ! CI_REPO="$(ci_repo)"; then CI_WHY="origin is not a repository on github.com: CI has no verdict"; return 0; fi
+  if ! CI_SHA="$(git -C "$WT" rev-parse HEAD 2>/dev/null)" || [[ ! "$CI_SHA" =~ ^[0-9a-f]{40,64}$ ]]; then
+    CI_WHY="the commit of the checkout cannot be read"; return 0
+  fi
+  # A relay going back to a release of before this block (DEPLOY_ROLLBACK=1).
+  if [[ ! -f "$WT/deploy/ci-verdict.py" || ! -f "$WT/deploy/phase1-smoke.py" ]]; then
+    CI_WHY="the checkout has no deploy/ci-verdict.py (an older release)"; return 0
+  fi
+  log "tests: asking GitHub what CI says about ${CI_SHA:0:12} (${CI_REPO})"
+  out="$(ci_query "$CI_REPO" "$CI_SHA" 2>/dev/null)" || rc=$?
+  while IFS='=' read -r key value; do
+    case "$key" in
+      verdict) said="$value" ;;
+      run)     if [[ "$value" =~ ^[1-9][0-9]{0,17}$ ]]; then CI_RUN="$value"; fi ;;
+      job)     if (( ${#CI_JOBS[@]} < 3 )); then CI_JOBS+=("${value:0:120}"); fi ;;
+      more)    if [[ "$value" =~ ^[1-9][0-9]{0,3}$ ]]; then CI_JOBS_MORE="$value"; fi ;;
+      why)     CI_WHY="${value:0:200}" ;;
+    esac
+  done <<< "$out"
+  case "$said" in
+    green|audit|pending|failed)
+      if (( rc == 0 )) && [[ -n "$CI_RUN" ]]; then CI_VERDICT="$said"; return 0; fi ;;
+  esac
+  if (( rc != 0 )); then CI_WHY="the question to GitHub did not finish (exit ${rc})"; fi
+  [[ -n "$CI_WHY" ]] || CI_WHY="GitHub's answer has no verdict"
+}
+
+ci_run_url() { printf 'https://github.com/%s/actions/runs/%s' "$CI_REPO" "$CI_RUN"; }
+
+# WARN + marker: the deploy goes on, its owner learns about it (also when it relies on a stamp).
+ci_audit_warn() {
+  warn "CI: the job Dependency Audit is red for this commit — a published vulnerability in a pinned package; everything else passed, the deploy goes on"
+  deploy_warn_marker ci_audit "Dependency Audit is red for this commit${CI_RUN:+: $(ci_run_url)}"
+}
+
+# green | audit: the suite is skipped. The smoke that stands in for it is a gate of the checks.
+ci_accept() {
+  step_skip tests "CI green: run ${CI_RUN}, commit ${CI_SHA:0:12}"
+  log "tests: SKIPPED — CI has passed them on this commit: $(ci_run_url); a short check on this host follows (FORCE_TESTS=1 runs the suite here)"
+  if [[ "$CI_VERDICT" == "audit" ]]; then CI_AUDIT_RED=1; ci_audit_warn; fi
+  SMOKE_DUE=1
+  PHASE1_TESTS_LINE="CI green (run ${CI_RUN}), the smoke has not passed"
+  # A relay runs nothing of the bot: no venv, no PyPI.
+  [[ "${NODE_ROLE:-main}" == "relay" ]] || test_venv_ensure runtime
+}
+
+# pending | failed: a deploy stops; an inspection says so and goes on to the other gates.
+ci_refuse() {
+  local url job names="" json=""
+  url="$(ci_run_url)"
+  if [[ "$CI_VERDICT" == "pending" ]]; then
+    DEPLOY_FAIL_REASON=ci_pending
+    phase1_stop ci_pending "$url" "CI still runs for commit ${CI_SHA:0:12} (${url}) — nothing was changed; repeat the update when it is over"
+  else
+    for job in ${CI_JOBS[@]+"${CI_JOBS[@]}"}; do
+      names+="${names:+, }${job}"
+      json+="${json:+, }$(json_str "$job" 120)"
+    done
+    if (( CI_JOBS_MORE > 0 )); then names+=" and ${CI_JOBS_MORE} more"; json="${json%\"} (+${CI_JOBS_MORE})\""; fi
+    DEPLOY_FAIL_REASON=ci_failed
+    phase1_stop ci_failed "$url" "CI failed for commit ${CI_SHA:0:12} (${url}) — nothing was changed. Failed jobs: ${names:-GitHub did not name them}" "" "[]" "[${json}]"
+  fi
+  DEPLOY_FAIL_REASON=""
+  step_skip tests "CI ${CI_VERDICT}: run ${CI_RUN}, commit ${CI_SHA:0:12} — not run here"
+  PHASE1_TESTS_LINE="not passed — CI ${CI_VERDICT} (run ${CI_RUN})"
+}
+
+# --------------------------------------------------------------------------- #
+# The test venv (never the prod venv)
+# --------------------------------------------------------------------------- #
+# One venv, two compositions, and its .constraints-stamp names both the pins and the composition:
+#   «<constraints_stamp> runtime»  constraints-hashed.txt — the smoke, the migration check
+#   «<constraints_stamp> full»     and constraints-dev-hashed.txt — the suite
+# `full` has all that `runtime` has and serves both; `runtime` is completed for the suite, not
+# built anew. A stamp without a composition is from a deploy.sh that built nothing but `full`;
+# such a deploy.sh compares the whole line, so it never takes a `runtime` venv for its own.
+test_venv_ensure() {   # $1: runtime | full
+  local need="$1" want_stamp have
+  want_stamp="$(constraints_stamp "$WT")"
+  have="$(cat "${TEST_VENV}/.constraints-stamp" 2>/dev/null || true)"
+  [[ "$have" != "$want_stamp" ]] || have="${want_stamp} full"
+  [[ -x "${TEST_VENV}/bin/python" ]] || have=""
+  if [[ "$have" == "${want_stamp} full" || "$have" == "${want_stamp} ${need}" ]]; then
+    log "reusing test venv ${TEST_VENV} (${have#* })"
     return 0
   fi
-
-  want_stamp="$(constraints_stamp "$WT")"
-  have_stamp="$(cat "${TEST_VENV}/.constraints-stamp" 2>/dev/null || true)"
-  if [[ ! -x "${TEST_VENV}/bin/python" || "$have_stamp" != "$want_stamp" ]]; then
-    log "building test venv ${TEST_VENV} (constraints changed or venv absent)"
+  if [[ "$have" == "${want_stamp} runtime" ]]; then
+    log "completing test venv ${TEST_VENV} (runtime -> full)"
+    rm -f "${TEST_VENV}/.constraints-stamp"
+    DEPLOY_FAIL_REASON=no_venv
+  else
+    log "building test venv ${TEST_VENV} (${need}; constraints changed or venv absent)"
     ensure_python_venv
     rm -rf "$TEST_VENV"
     install -d "$(dirname "$TEST_VENV")"
@@ -7220,13 +7372,40 @@ run_checkout_tests() {
       || die "the test venv's pip cannot upgrade itself (above: PyPI unreachable?) — nothing was changed"
     "${TEST_VENV}/bin/pip" install --require-hashes -r "$WT/constraints-hashed.txt" \
       || die "pip install -r constraints-hashed.txt into the test venv failed (above: PyPI unreachable?) — nothing was changed"
+  fi
+  if [[ "$need" == "full" ]]; then
     "${TEST_VENV}/bin/pip" install --require-hashes -r "$WT/constraints-dev-hashed.txt" \
       || die "pip install -r constraints-dev-hashed.txt into the test venv failed (above: PyPI unreachable?) — nothing was changed"
-    DEPLOY_FAIL_REASON=""
-    printf '%s' "$want_stamp" > "${TEST_VENV}/.constraints-stamp"
-  else
-    log "reusing test venv ${TEST_VENV}"
   fi
+  DEPLOY_FAIL_REASON=""
+  printf '%s %s' "$want_stamp" "$need" > "${TEST_VENV}/.constraints-stamp"
+}
+
+# The test gate of both host roles, on the checkout that is about to be deployed —
+# DEPLOY_TARGET, which is origin/main on the main server and the relay's target
+# (relay_resolve_target). Sets WT (global: the EXIT trap removes it). In this order: a usable
+# Phase 1 stamp, CI's verdict (above), the whole suite in the isolated worktree with the test
+# venv. A failure of the suite dies with reason=tests or reason=no_venv (the result line).
+run_checkout_tests() {
+  WT="$(mktemp -d)"
+  git worktree add --detach "$WT" "$DEPLOY_TARGET" >/dev/null
+  log "worktree at ${WT} (${DEPLOY_TARGET_LABEL} ${TAG})"
+
+  if phase1_stamp_usable; then
+    step_skip tests "Phase 1 stamp: ${PHASE1_STAMP_USED}"
+    log "tests: SKIPPED — the Phase 1 stamp ${PHASE1_STAMP} vouches for them (${PHASE1_STAMP_USED}); FORCE_TESTS=1 runs them anyway"
+    PHASE1_TESTS_LINE="Phase 1 stamp (${PHASE1_STAMP_USED})"
+    (( CI_AUDIT_RED == 0 )) || ci_audit_warn
+    return 0
+  fi
+
+  ci_verdict
+  case "$CI_VERDICT" in
+    green|audit)    ci_accept; return 0 ;;
+    pending|failed) ci_refuse; return 0 ;;
+  esac
+  log "tests: the whole suite runs on this host — ${CI_WHY}"
+  test_venv_ensure full
 
   log "running ruff / compileall / pytest against ${DEPLOY_TARGET_LABEL}"
   # This is the one ruff call site that does NOT go through `make lint`/.venv-lint,
@@ -7276,6 +7455,7 @@ run_checkout_tests() {
   phase1_pytest "$total"
   DEPLOY_FAIL_REASON=""
   TESTS_RAN=1
+  PHASE1_TESTS_LINE="the whole suite passed here (${CI_WHY})"
 }
 
 # --------------------------------------------------------------------------- #
@@ -7600,6 +7780,146 @@ phase1_pytest() {   # $1: the collected total ("" when unknown)
   warn "  failed in the full run, PASSED when only they were run again — the deploy goes on."
   warn "  Fix them: DEPLOY OK repeats this, and the bot shows it with the result."
   warn "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+}
+
+# --------------------------------------------------------------------------- #
+# What CI cannot know: the smoke and the migration of a copy of the live database
+# --------------------------------------------------------------------------- #
+# Both are gates of the step `checks`: a deploy stops before any change, PHASE1_ONLY reports
+# and goes on (phase1_stop).
+PHASE1_PY_OUT=""    # phase1_python: the last line of the output
+DB_MIGRATION_LINE="not checked"   # one report line
+
+# A Python process of a gate below: in $WT, under the memory limit of the tests, isolated (-I)
+# and with an empty environment — no knob of this deploy, no .env, no secret reaches it.
+# $1 the interpreter, then its arguments. Sets PHASE1_PY_OUT to the last line it printed, or to
+# why it printed none.
+phase1_python() {
+  local python="$1" dir out rc=0
+  shift
+  phase1_mem_probe   # here, not in the $(…) below: the verdict must stay
+  dir="$(mktemp -d)"
+  out="$(cd "$WT" && phase1_limited "${dir}/state" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+           "$python" -I "$@")" || rc=$?
+  PHASE1_PY_OUT="$(printf '%s\n' "$out" | tail -n 1)"
+  if phase1_oom_seen "${dir}/state"; then
+    rc=137
+    PHASE1_PY_OUT="it went over its memory limit (MemoryMax=${PHASE1_TEST_MEMORY_MAX} MemorySwapMax=${PHASE1_TEST_SWAP_MAX})"
+  elif [[ -z "$PHASE1_PY_OUT" ]]; then
+    PHASE1_PY_OUT="it ended without an answer (exit ${rc})"
+  fi
+  rm -rf "$dir"
+  return "$rc"
+}
+
+# The smoke (deploy/phase1-smoke.py): instead of the suite, when CI is green for the commit.
+#   main   the runtime packages compile and all their modules import on this host. Its TLS probe
+#          (ssl + certifi) is not repeated here: Phase 1 has it for the live venv and Phase 2 for
+#          the new dependencies (venv_ssl_probe, assert_venv_ssl).
+#   relay  the helpers of the relay role parse: bash -n, or the system's python3. The bot does
+#          not run there, so neither a venv nor PyPI is needed.
+phase1_smoke() {
+  local entry src role shebang started=$SECONDS broken=""
+  local -a python_files=()
+  (( SMOKE_DUE )) || return 0
+  SMOKE_DUE=0
+  if [[ "${NODE_ROLE:-main}" == "relay" ]]; then
+    for entry in "${OUT_OF_REPO_HELPERS[@]}"; do
+      IFS='|' read -r src _ _ role _ <<< "$entry"
+      [[ "$role" == "relay" && -f "$WT/$src" ]] || continue
+      IFS= read -r shebang < "$WT/$src" || true
+      case "$shebang" in
+        '#!'*python3*) python_files+=("$src") ;;
+        *) bash -n "$WT/$src" || broken+="${broken:+, }${src}" ;;
+      esac
+    done
+    if [[ -n "$broken" ]]; then
+      PHASE1_PY_OUT="bash does not parse ${broken}"
+    else
+      phase1_python "$(command -v python3)" "$WT/deploy/phase1-smoke.py" compile "$WT" "${python_files[@]}" || broken=python
+    fi
+  else
+    phase1_python "${TEST_VENV}/bin/python" "$WT/deploy/phase1-smoke.py" imports "$WT" || broken=python
+  fi
+  if [[ -n "$broken" ]]; then
+    phase1_stop smoke "" "CI is green, but the new version does not load on this host — nothing was changed: ${PHASE1_PY_OUT}"
+    return 0
+  fi
+  TESTS_RAN=1
+  PHASE1_TESTS_LINE="CI green (run ${CI_RUN}), the smoke passed here"
+  log "smoke: OK in $(( SECONDS - started )) s — ${PHASE1_PY_OUT}"
+}
+
+# The state of the live database's files, one line each: «<uid>:<gid> <mode>» or «absent».
+db_files_state() {
+  local suffix
+  for suffix in "" -wal -shm; do stat -c '%u:%g %a' "${DB_PATH}${suffix}" 2>/dev/null || echo absent; done
+}
+
+# The files of the live database are as they were ($1: db_files_state of before). SQLite gives a
+# sidecar the owner of the database, whoever creates it; a root-owned one stops both readers
+# («Shared-WAL DB ownership» above), so this looks, and puts it right if it ever is not so.
+db_files_keep() {
+  local suffix was now main=""
+  while IFS= read -r was <&3 && IFS= read -r now <&4; do
+    main="${main:-$was}"
+    [[ "$was" != "absent" ]] || was="$main"   # the bot opened the database meanwhile
+    if [[ "$now" != "absent" && "$now" != "$was" ]]; then
+      warn "database: the owner or the mode of ${DB_PATH} or a sidecar changed during the check (${was} -> ${now}) — putting it back"
+      fix_db_perms || true
+      return 0
+    fi
+  done 3<<< "$1" 4<<< "$(db_files_state)"
+}
+
+# Main only: the new code migrates a COPY of the live database before anything is stopped
+# (deploy/db-migration-check.py: connect() + bootstrap() of the checkout, the schema version,
+# integrity_check, foreign_key_check). Whatever way the tests passed, stamp included: no suite
+# has this host's rows. (v33 of #269 passed Phase 1 and failed on the live data, with the bot
+# already stopped.) A version rollback does not come here: it goes back to code that ran.
+db_migration_phase1() {
+  local copy size need have before said rc=0
+  if [[ ! -f "$DB_PATH" ]]; then
+    DB_MIGRATION_LINE="not checked — no database at ${DB_PATH}"
+    log "database: no file at ${DB_PATH} — nothing to migrate, the check is skipped"
+    return 0
+  fi
+  test_venv_ensure runtime
+  install -d "$DB_CHECK_ROOT"
+  rm -rf "${DB_CHECK_ROOT}"/.db-check.*   # of a run that was killed; this one holds the lock
+  # The copy, its WAL and the tables a migration rebuilds.
+  size="$( { du -cb "$DB_PATH" "${DB_PATH}-wal" 2>/dev/null || true; } | awk 'END {print $1}')"
+  need=$(( 3 * size + 67108864 ))
+  have="$(fs_avail_bytes "$DB_CHECK_ROOT")"
+  if (( have < need )); then
+    DB_MIGRATION_LINE="not checked — no space in ${DB_CHECK_ROOT}"
+    phase1_stop disk_space "$DB_CHECK_ROOT" "insufficient space in ${DB_CHECK_ROOT} for a copy of the database: need >$((need/1048576))MiB, have $((have/1048576))MiB — nothing was changed"
+    return 0
+  fi
+  DB_CHECK_DIR="$(mktemp -d "${DB_CHECK_ROOT}/.db-check.XXXXXX")"   # 0700
+  copy="${DB_CHECK_DIR}/vpn.db"
+  before="$(db_files_state)"
+  if ( umask 077; sqlite3 -cmd ".timeout ${SQLITE_BUSY_TIMEOUT_MS}" "$DB_PATH" ".backup '${copy}'" ) >/dev/null 2>&1 \
+     && [[ -f "$copy" ]] && chmod "$DB_FILE_MODE" "$copy"; then
+    # Its stderr is the bot's own logging, and that may quote rows: it stays out of the log.
+    phase1_mem_probe
+    phase1_python "${TEST_VENV}/bin/python" "$WT/deploy/db-migration-check.py" "$WT" "$copy" 2>/dev/null || rc=$?
+    said="$PHASE1_PY_OUT"
+  else
+    rc=1; said="sqlite3 .backup cannot read it"
+  fi
+  db_check_remove
+  db_files_keep "$before"
+  if (( rc == 0 )) && [[ "$said" =~ ^ok\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    DB_MIGRATION_LINE="the new version migrates a copy of it: schema ${BASH_REMATCH[1]} -> ${BASH_REMATCH[2]}, integrity ok"
+    log "database: ${DB_MIGRATION_LINE}"
+    return 0
+  fi
+  said="${said#failed }"
+  DB_MIGRATION_LINE="FAILED on a copy — ${said}"
+  DEPLOY_FAIL_REASON=db_migration
+  phase1_stop db_migration "$DB_PATH" "the new version does not migrate a copy of the live database — nothing was changed: ${said}"
+  DEPLOY_FAIL_REASON=""
 }
 
 # =========================================================================== #
@@ -8203,6 +8523,7 @@ relay_phase1_report() {
     no)  printf '  personal keys     : NONE (only command= lines) — key-only login NOT installed, the SSH port NOT moved\n' ;;
     *)   printf '  personal keys     : not asked (a release rollback leaves the host files as they are)\n' ;;
   esac
+  printf '  tests             : %s\n' "$PHASE1_TESTS_LINE"
   printf '  %s\n' "$(phase1_mem_report_line)"
   printf '  %s\n' "$(mtproxy_run_user_report_line)"
   printf '  not on this host  : vpn-bot, vpn-bot-subscription, hy2_auth, the DB, Xray, AmneziaWG,\n'
@@ -8748,6 +9069,7 @@ relay_deploy() {
   step tests
   run_checkout_tests
   step checks
+  phase1_smoke
   relay_phase1
 
   if [[ "$PHASE1_ONLY" == "1" ]]; then
@@ -8943,10 +9265,13 @@ LOG_DIR="$(env_val LOG_DIR)"; [[ -n "$LOG_DIR" ]] || LOG_DIR="/opt/vpn-service/l
 [[ -n "$(ls -A "$LOG_DIR" 2>/dev/null)" ]] || STOP="log_dir ${LOG_DIR}" die "LOG_DIR ${LOG_DIR} is empty — no bot.log to scan; refusing to deploy blind"
 BOT_LOG="${LOG_DIR}/bot.log"
 
-# Tests in an isolated worktree + a separate test venv (never the prod venv) ---
+# The test gate: CI's verdict and a smoke, or the suite in an isolated worktree --
 step tests
 run_checkout_tests
 step checks
+phase1_smoke
+# The new code migrates a COPY of the live database -----------------------------
+db_migration_phase1
 
 # Model detection -----------------------------------------------------------
 INCOMING_USER="$(unit_val "$WT/deploy/vpn-bot.service" User)"; [[ -n "$INCOMING_USER" ]] || INCOMING_USER="root"
@@ -9268,7 +9593,9 @@ phase1_report() {
   [[ "$head_sha" == "$TAG" ]] && uptodate=" (already up to date)"
   printf '  checkout          : %s -> origin/main %s%s\n' "$head_sha" "$TAG" "$uptodate"
   printf '  %s\n' "$(branch_report_line)"
+  printf '  tests             : %s\n' "$PHASE1_TESTS_LINE"
   printf '  %s\n' "$(phase1_mem_report_line)"
+  printf '  database          : %s\n' "$DB_MIGRATION_LINE"
   printf '  ssl/certifi       : live venv (current deps): %s\n' "${SSL_PROBE_PRE:-<not probed>}"
   printf '                      Phase 2 probes the NEW deps right after pip install, before vpn-bot starts;\n'
   printf '                      a failure rolls back (.venv <- .venv.prev, tree -> PREV_SHA)\n'

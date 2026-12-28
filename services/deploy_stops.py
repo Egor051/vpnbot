@@ -29,8 +29,13 @@ DEPLOY_STOP_CODES: tuple[str, ...] = (
     "nonroot_setup", "unit_invalid", "unit_hardening", "sudoers", "unit_drift", "hy2_auth_unit", "config_xray",
     "config_awg", "config_hysteria", "config_unreadable", "host_file", "host_mask", "host_file_legacy", "ssh_config",
     "ssh_port", "host_check", "host_beaten", "host_mismatch", "host_latent", "host_effect", "ufw_plan", "ufw_listener",
-    "rollback_archive", "rollback_refused", "relay_release", "relay_ruleset", "relay_backup", "other",
+    "rollback_archive", "rollback_refused", "relay_release", "relay_ruleset", "relay_backup",
+    "ci_pending", "ci_failed", "smoke", "db_migration", "other",
 )
+# What GitHub's CI said about the commit: `file` is the link to the run, `repo` the jobs that failed.
+CI_CODES: frozenset[str] = frozenset({"ci_pending", "ci_failed"})
+# About the new version itself: nothing on the server differs, and there is nothing to put right on it.
+VERSION_CODES: frozenset[str] = CI_CODES | {"smoke", "db_migration"}
 # What deploy.sh has a knob for: KEEP_KNOBS of scripts/wizard/vpn-bot-wizard-update.
 KEEPABLE: frozenset[str] = frozenset({"config_xray", "config_awg", "config_hysteria", "unit_drift", "host_file_legacy"})
 # The findings of the host invariants check (scripts/vpn-bot-host-check).
@@ -50,6 +55,7 @@ KEPT_MAX = 50
 
 _FILE = re.compile(r"[^\x00-\x1f\x7f]{1,300}")
 _HASH = re.compile(r"[0-9a-f]{16}")
+_RUN_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/actions/runs/[1-9][0-9]{0,17}")
 _FIX_PATH = re.compile(r"/[A-Za-z0-9._@:+/-]{1,250}")  # the drift mode's `path` parameter
 
 
@@ -85,6 +91,11 @@ class DeployStop:
     @property
     def keepable(self) -> bool:
         return bool(self.hash) and self.code in KEEPABLE
+
+    @property
+    def run_url(self) -> str:
+        """The link to CI's run, "" when *file* is not one."""
+        return self.file if self.code in CI_CODES and _RUN_URL.fullmatch(self.file) else ""
 
     @property
     def accept(self) -> str:

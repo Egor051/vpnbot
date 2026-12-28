@@ -9,7 +9,7 @@ operator would and reads its verdict.
   plan      git fetch origin main; what would change: the commits HEAD..origin/main,
             CURRENT_SCHEMA_VERSION of HEAD and of origin/main and the live
             schema_version; then `CHECK=1 redeploy.sh` (deploy.sh PHASE1_ONLY=1: the
-            whole read-only Phase 1, tests included). HEAD already at origin/main
+            whole read-only Phase 1: CI's verdict or the tests, then the gates). HEAD already at origin/main
             and force=0: a no-op plan, the CHECK is skipped. What a real deploy would stop on
             (the [deploy:stop …] lines, deploy.sh «Stops») fails the plan: nothing changed,
             the `plan` event carries the `stops`, the differences go into an artifact.
@@ -95,6 +95,12 @@ KEEP_KNOBS = {
     "config_hysteria": "ALLOW_BACKEND_CONFIG_DRIFT",
     "unit_drift": "ALLOW_UNIT_DRIFT", "host_file_legacy": "ALLOW_UNIT_DRIFT",
 }
+# The stops of an inspection that have a reason and a step of their own (deploy.sh sets them itself
+# when a real deploy stops there); any other one is «checks».
+STOP_REASONS = {
+    "ci_pending": ("ci_pending", "tests"), "ci_failed": ("ci_failed", "tests"),
+    "db_migration": ("db_migration", "checks"),
+}
 # How long a plan's green tests are relied on by the next look at the same commit (deploy.sh
 # PHASE1_STAMP_TTL): the owner fixes what differs in between, which may take an evening.
 STAMP_TTL = 6 * 3600
@@ -120,8 +126,8 @@ _SCHEMA_RE = re.compile(r"^CURRENT_SCHEMA_VERSION\s*=\s*(\d+)", re.MULTILINE)
 # waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
 # it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
-    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
-    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "ci_pending", "ci_failed",
+    "checks", "db_migration", "upstream", "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
@@ -651,7 +657,8 @@ def step_plan(ctx: Any) -> int:
         lines.append(phrase("check_deploy_sh_phase_1_ok", "CHECK (deploy.sh Phase 1): OK — the full report is in the run log"))
     elif rc == 0 and verdict["stops"]:
         lines.append(phrase("check_deploy_sh_phase_1_stops", "CHECK (deploy.sh Phase 1): a deploy would stop here — findings: {n}", n=len(verdict["stops"])))
-        cause = {**_failure_fields(verdict, "checks"), "fail_step": "checks"}
+        reason, step = STOP_REASONS.get(verdict["stops"][0]["code"], ("checks", "checks"))
+        cause = {**_failure_fields(verdict, reason), "fail_step": step}
         save_differences(ctx, out)
     else:
         save_differences(ctx, out)

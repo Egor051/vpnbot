@@ -43,8 +43,8 @@ from services.deploy_stops import DeployStop, stops_from
 # — the same tuple as DEPLOY_REASONS of that block (tests/test_deploy_verdict.py pins all
 # three).
 DEPLOY_REASONS: tuple[str, ...] = (
-    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
-    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "ci_pending", "ci_failed",
+    "checks", "db_migration", "upstream", "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 # deploy.sh's DEPLOY_STEPS, in order.
 DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backup", "install", "restart", "verify")
@@ -54,18 +54,24 @@ DEPLOY_STEPS: tuple[str, ...] = ("preflight", "fetch", "tests", "checks", "backu
 # the test venv of the tests step; upstream: the relay's verify after the restart). A
 # rollback without its step is read as the verify after the restart, where a relay's
 # rollbacks happen. tests_oom: pytest went over its memory limit in the tests step.
+# ci_pending / ci_failed: CI's verdict, asked in the tests step; db_migration: the new version does
+# not migrate a copy of the live database, a gate of the checks.
 # dns / egress: a fetch that failed — or a relay's update refused before it — because the
 # host resolves no names / reaches too few networks (scripts/vpn-relay-netcheck).
 # "failed", "timeout", "oom_killed" and "stalled" say nothing about the step.
 REASON_STEPS: dict[str, str] = {
     "busy": "preflight", "preflight": "preflight", "fetch": "fetch", "dns": "fetch", "egress": "fetch",
-    "no_venv": "tests", "tests": "tests",
-    "tests_oom": "tests", "checks": "checks", "upstream": "verify", "rolled_back": "verify",
+    "no_venv": "tests", "tests": "tests", "tests_oom": "tests", "ci_pending": "tests", "ci_failed": "tests",
+    "checks": "checks", "db_migration": "checks", "upstream": "verify", "rolled_back": "verify",
 }
 # What a result's TEXT says the reason is (a caller older than the markers), first match
 # wins: the same readings as the DEPLOY VERDICT block's _dv_guess, on deploy.sh's own
 # words as an older agent forwards them (its one line drops the «[deploy][FAIL]» prefix).
 TEXT_REASONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # First: the rest of these messages is not deploy.sh's (names of CI's jobs, SQLite's words).
+    (re.compile(r"CI still runs for commit "), "ci_pending"),
+    (re.compile(r"CI failed for commit "), "ci_failed"),
+    (re.compile(r"does not migrate a copy of the live database"), "db_migration"),
     (re.compile(r"did not finish within"), "timeout"),
     (re.compile(r"Failed with result 'oom-kill'|Result=oom-kill|was killed for lack of memory"), "oom_killed"),
     (re.compile(r"another deploy already holds"), "busy"),
@@ -90,6 +96,11 @@ _DNS_TEXT = re.compile(r"Could not resolve host")
 # EVERY «nothing was changed» message of scripts/deploy.sh and pins it to its step here.
 _NOTHING_CHANGED = re.compile(r"nothing was changed", re.IGNORECASE)
 TEXT_STEPS: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    # What CI says, then the two gates that stand beside its verdict (first: see TEXT_REASONS)
+    (re.compile(r"CI still runs for commit "), "ci_pending", "tests"),
+    (re.compile(r"CI failed for commit "), "ci_failed", "tests"),
+    (re.compile(r"the new version does not load on this host"), "checks", "checks"),
+    (re.compile(r"does not migrate a copy of the live database"), "db_migration", "checks"),
     # preflight: the host role and DEPLOY_REF (before the lock and the fetch)
     (re.compile(r"\bNODE_ROLE\b|DEPLOY_REF=\S* applies to a relay only|DEPLOY_ROLLBACK=1 applies to a relay only"
                 r"|ROLLBACK_ARCHIVE / ROLLBACK_LIST apply to the main server only|DRIFT_ACCEPTED is not a list"),
@@ -367,6 +378,9 @@ def deploy_failure_from(
         reason = reason or text_reason
     if not reason:
         reason = reason_from_text(text) or default
+    if reason == "failed":
+        # A caller older than a reason of deploy.sh hands «failed» for it; the text still tells.
+        reason = step_from_text(text)[0] or reason
     if reason == "fetch" and _DNS_TEXT.search(text):
         reason = "dns"
     if not step:

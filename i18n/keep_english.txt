@@ -167,6 +167,7 @@ inbound
 wildcard
 commit
 API
+CI
 URL
 QR
 ID

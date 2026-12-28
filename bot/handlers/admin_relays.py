@@ -89,6 +89,7 @@ from config.validators import format_ipv4_networks, ipv4_address
 from i18n import t
 from models.dto import Relay, RelayPairing
 from services.deploy_result import DEPLOY_STEPS, deploy_warnings_from
+from services.deploy_stops import VERSION_CODES
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.fleet import DETAIL_MAX, RelayEnd, Tell
 from services.relay_access import AccessReport
@@ -1354,12 +1355,12 @@ def _done_steps(view: ProgressMessage, poller: UpdatePoller, update: dict[str, A
 
 
 async def _failed_notice(services: Services, view: ProgressMessage, poller: UpdatePoller, relay: Relay,
-                         exc: RelayUpdateFailed) -> tuple[str, bool, list[list[InlineKeyboardButton]]]:
+                         exc: RelayUpdateFailed, *, rollback: bool = False) -> tuple[str, bool, list[list[InlineKeyboardButton]]]:
     shown = _close_failed(view, poller, exc.failure.step)
     notice = t("relay_agent_update_failed_cause") + "\n" + deploy_failure_text(exc.failure)
     rows: list[list[InlineKeyboardButton]] = []
     paths = exc.failure.sshd_overrides
-    if exc.failure.stops and not paths:
+    if not paths and any(stop.code not in VERSION_CODES for stop in exc.failure.stops):
         notice += "\n\n" + t("stops_relay_note")
     if paths:
         monitor = getattr(services, "sshd_override", None)
@@ -1368,6 +1369,9 @@ async def _failed_notice(services: Services, view: ProgressMessage, poller: Upda
         manual = _override_manual(relay, paths)
         notice += "\n\n" + (manual or t("relay_sshd_override_hint"))
         rows = _override_rows(relay, paths)
+    if exc.failure.reason == "ci_pending":
+        # Nothing is wrong: the tests of the release still run on GitHub.
+        rows = [*rows, [nav.button(t("btn_drift_again"), f"admin:relay:{relay.id}:ag:{'rb' if rollback else 'up'}")]]
     if exc.failure.log:
         rows = [*rows, *_update_log_keyboard(relay.id).inline_keyboard]
     return notice, shown, rows
@@ -1412,7 +1416,7 @@ async def _run_update(
                                     started_at=exc.started_at, confirmed=confirmed or poller.run_seen is not None,
                                     cause=exc.cause, previous=previous)
     except RelayUpdateFailed as exc:
-        notice, shown, rows = await _failed_notice(services, view, poller, relay, exc)
+        notice, shown, rows = await _failed_notice(services, view, poller, relay, exc, rollback=rollback)
     except ServiceError as exc:
         if _stopping(services):
             raise asyncio.CancelledError from exc  # the bot's own stop cut it: no ❌
@@ -1530,7 +1534,7 @@ async def _follow_deploy(
     except NotFound:
         return None
     except RelayUpdateFailed as exc:
-        notice, shown, rows = await _failed_notice(services, view, poller, relay, exc)
+        notice, shown, rows = await _failed_notice(services, view, poller, relay, exc, rollback=rollback)
         notice += "\n" + t("relay_update_followed")
     if poller.end.state == "failed":
         poller.end = RelayEnd("failed", detail=notice)

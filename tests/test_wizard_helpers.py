@@ -994,6 +994,22 @@ def test_update_plan_hands_on_everything_that_stops_a_deploy(host: Host) -> None
     assert _env_lines(host) == ["env: ACCEPTED= UNIT= CONF= REUSE=1"]
 
 
+@pytest.mark.parametrize(("code", "reason", "step"), [
+    ("ci_pending", "ci_pending", "tests"),
+    ("ci_failed", "ci_failed", "tests"),
+    ("db_migration", "db_migration", "checks"),
+    ("smoke", "checks", "checks"),
+])
+def test_update_plan_names_what_the_new_version_stops_on(host: Host, code: str, reason: str, step: str) -> None:
+    """CI's verdict and the two gates beside it have a reason (and a step) of their own."""
+    _git_stub(host)
+    host.stub("bash", STOPPED.replace("echo '[deploy:stop unit_drift]", f"echo '[deploy:stop {code}]", 1))
+    assert host.launcher("run", "--mode", "update", "--run", "27", "--phase", "plan").returncode == 1
+    [plan] = [e for e in host.events(27) if e["event"] == "plan"]
+    assert (plan["reason"], plan["fail_step"]) == (reason, step)
+    assert [s["code"] for s in plan["stops"]] == [code, "ssh_config"]
+
+
 @pytest.mark.parametrize(
     ("accept", "env"),
     [

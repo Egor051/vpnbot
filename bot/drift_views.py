@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import resolve_locale, t
 from models.dto import WizardRun
-from services.deploy_stops import DeployStop
+from services.deploy_stops import CI_CODES, VERSION_CODES, DeployStop
 from services.drift import accepted
 from services.host_check import HostCheckReport
 from services.service_text import shown_length, with_source
@@ -41,11 +41,20 @@ def _side(title: str, lines: Sequence[str]) -> list[str]:
     return [t(title), *(code(_cut(line)) for line in lines[:MAX_LINES])] if lines else []
 
 
+def _ci_lines(stop: DeployStop) -> list[str]:
+    """The jobs that failed and the link to the run."""
+    lines = [t("stop_ci_jobs", jobs=h(", ".join(stop.repo)))] if stop.repo else []
+    return [*lines, f'<a href="{h(stop.run_url)}">{h(t("stop_ci_link"))}</a>'] if stop.run_url else lines
+
+
 def item_lines(number: int, stop: DeployStop, *, choices: bool, kept: Mapping[str, str]) -> list[str]:
     lines = [f"<b>{number}. {t(f'stop_{stop.code}')}</b>"]
-    if stop.file:
-        lines.append(code(stop.file))
-    lines += _side("drift_on_host", stop.host) + _side("drift_in_repo", stop.repo)
+    if stop.code in CI_CODES:
+        lines += _ci_lines(stop)
+    else:
+        if stop.file:
+            lines.append(code(stop.file))
+        lines += _side("drift_on_host", stop.host) + _side("drift_in_repo", stop.repo)
     if choices and stop.fixable:
         lines.append(t("drift_fix_line", text=t(f"stop_{stop.code}_fix")))
     if choices and stop.keepable:
@@ -94,8 +103,14 @@ def stopped_text(run: WizardRun, snap: StatusSnapshot) -> str:
         hints.append(t("drift_hint_keep"))
     elif any(stop.keepable for stop in stops):
         hints.append(t("drift_hint_keep_later"))
-    return "\n\n".join([t("drift_title", id=run.id), t("drift_count", n=len(stops)),
-                        stops_text(stops, choices=True, kept=snap.kept), "\n".join(hints or [t("drift_hint_none")])])
+    about_version = [stop.code in VERSION_CODES for stop in stops]
+    parts = [t("drift_title", id=run.id)]
+    if not any(about_version):
+        parts.append(t("drift_count", n=len(stops)))
+    parts.append(stops_text(stops, choices=True, kept=snap.kept))
+    if hints or not all(about_version):  # the note of such an item says what to do
+        parts.append("\n".join(hints or [t("drift_hint_none")]))
+    return "\n\n".join(parts)
 
 
 def _name(stop: DeployStop) -> str:

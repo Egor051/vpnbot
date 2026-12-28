@@ -2974,8 +2974,8 @@ def latest_release(listing: str) -> str | None:
 # waiter stopped waiting (the deploy waits of `update`: no total limit — the caller sets
 # it over the "timeout" this function reads from exit 124).
 DEPLOY_REASONS = (
-    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "checks", "upstream",
-    "rolled_back", "failed", "timeout", "oom_killed", "stalled",
+    "busy", "fetch", "dns", "egress", "preflight", "no_venv", "tests", "tests_oom", "ci_pending", "ci_failed",
+    "checks", "db_migration", "upstream", "rolled_back", "failed", "timeout", "oom_killed", "stalled",
 )
 _DV_RESULT = re.compile(
     r"\[deploy:result (?:ok|noop|failed step=(?P<step>[a-z_]{1,32}) reason=(?P<reason>[a-z_]{1,32}))\]"
