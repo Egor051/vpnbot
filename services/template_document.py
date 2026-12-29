@@ -102,7 +102,7 @@ MEMBER_WORDS: dict[str, tuple[str, ...]] = {
     "xray_http_antisib": ("vless-xhttp-antisib", "xhttp-antisib", "xray-http-antisib"),
     "hysteria2": ("hysteria2", "hysteria-2", "hy2"),
 }
-_MEMBER_OF = {word: member for member, words in MEMBER_WORDS.items() for word in words}
+MEMBER_OF = {word: member for member, words in MEMBER_WORDS.items() for word in words}
 _ROUTE_WORDS = {ROUTE_ALL: "all", ROUTE_DIRECT: "direct", ROUTE_RELAYS: "relays", ROUTE_INTERNAL: "internal",
                 ROUTE_EXTERNAL: "external"}
 _FIELDS = ("name", "version", "kind", "order", "visibility", "description", "description_en")
@@ -199,8 +199,13 @@ def _table(rows: Sequence[tuple[str, str, str | None]]) -> list[str]:
     return [f"{a:<{first}} | {b:<{second}} | {c or ''}".rstrip() for a, b, c in rows]
 
 
-def _who_word(visibility: str) -> str:
+def visibility_word(visibility: str) -> str:
     return _word(f"tpl_doc_who_{_VISIBILITY_WORDS[visibility]}")
+
+
+def visibility_words() -> dict[str, str]:
+    """{a word, normalised: who may issue it}."""
+    return _reading("tpl_doc_who_", _VISIBILITY_WORDS)
 
 
 def write_template(
@@ -220,7 +225,7 @@ def write_template(
         *([f"{head['version']}: {template_version(template)}"] if version else []),
         f"{head['kind']}: {_word(f'tpl_doc_kind_{_KIND_WORDS[template.kind]}')}",
         f"{head['order']}: {order_word(template.order)}",
-        f"{head['visibility']}: {_who_word(template.visibility)}",
+        f"{head['visibility']}: {visibility_word(template.visibility)}",
         *_description_lines(head["description"], template.description),
         *_description_lines(head["description_en"], template.description_en),
         "",
@@ -239,7 +244,7 @@ def write_placeholders(items: Sequence[Placeholder]) -> str:
 
 
 def write_singles(singles: Mapping[str, tuple[str, str | None]]) -> str:
-    rows = [(member_word(member), _who_word(singles[member][0]), singles[member][1]) for member in MEMBERS if member in singles]
+    rows = [(member_word(member), visibility_word(singles[member][0]), singles[member][1]) for member in MEMBERS if member in singles]
     return "\n".join([*_comments("tpl_doc_help_singles"),
                       f"{_word('tpl_doc_field_version')}: {singles_version(singles)}", "", *_table(rows)]) + "\n"
 
@@ -254,7 +259,7 @@ class _Reader(Reader):
         """*own*: one of the admin's own type is read too, as it is written: whether there is such a
         type is the save's to say."""
         said = _OWN_RE.match(_norm(value)) if own else None
-        found = own_member(said[1]) if said is not None else _MEMBER_OF.get(re.sub(r"[ _]+", "-", _norm(value)))
+        found = own_member(said[1]) if said is not None else MEMBER_OF.get(re.sub(r"[ _]+", "-", _norm(value)))
         if found is None or not member_ok(found):
             self.wrong(line, "tpl_doc_err_member", value=_shown(value), known=", ".join(member_word(m) for m in MEMBERS))
             return None
@@ -262,7 +267,7 @@ class _Reader(Reader):
 
 
 def _starts_with_member(line: str) -> bool:
-    return _norm(line).partition(" ")[0] in _MEMBER_OF or _norm(line).startswith(OWN_PREFIX)
+    return _norm(line).partition(" ")[0] in MEMBER_OF or _norm(line).startswith(OWN_PREFIX)
 
 
 def _dedent(line: str) -> str:
@@ -273,7 +278,7 @@ def parse_template(text: str) -> tuple[TemplateDoc, list[Problem]]:
     """The document and everything that is wrong with how it is written."""
     fields = _reading("tpl_doc_field_", {name: name for name in _FIELDS})
     kinds = _reading("tpl_doc_kind_", _KIND_WORDS)
-    who = _reading("tpl_doc_who_", _VISIBILITY_WORDS)
+    who = visibility_words()
     orders = _reading("tpl_doc_order_", _ORDER_WORDS)
     routes = _reading("tpl_doc_route_", _ROUTE_WORDS)
     read = _Reader()
@@ -313,7 +318,7 @@ def parse_template(text: str) -> tuple[TemplateDoc, list[Problem]]:
                                            [order_word(o) for o in _ORDER_WORDS])
             elif name == "visibility":
                 values[name] = read.choice(no, _word("tpl_doc_field_visibility"), head[1], who,
-                                           [_who_word(v) for v in _VISIBILITY_WORDS])
+                                           [visibility_word(v) for v in _VISIBILITY_WORDS])
             else:
                 values[name] = head[1]
         elif "|" in body or _starts_with_member(body):
@@ -427,7 +432,7 @@ def parse_placeholders_doc(text: str) -> tuple[SettingsDoc, list[Problem]]:
 
 def parse_singles_doc(text: str) -> tuple[SettingsDoc, list[Problem]]:
     """``ключ | кому доступен | имя``; a key type that is not there stays as it is."""
-    who = _reading("tpl_doc_who_", _VISIBILITY_WORDS)
+    who = visibility_words()
     read = _Reader()
     version: str | None = None
     singles: dict[str, tuple[str, str | None]] = {}
@@ -445,7 +450,7 @@ def parse_singles_doc(text: str) -> tuple[SettingsDoc, list[Problem]]:
             read.wrong(no, "tpl_doc_err_single", value=_shown(body))
             continue
         member = read.member(no, parts[0], own=False)
-        seen = read.choice(no, _word("tpl_doc_field_visibility"), parts[1], who, [_who_word(v) for v in _VISIBILITY_WORDS])
+        seen = read.choice(no, _word("tpl_doc_field_visibility"), parts[1], who, [visibility_word(v) for v in _VISIBILITY_WORDS])
         if member is None or seen is None:
             continue
         if member in lines:
@@ -518,7 +523,7 @@ def template_changes(old: BundleTemplate, new: BundleTemplate) -> list[Change]:
     if old.order != new.order:
         out.append(Change("field", "order", order_word(old.order), order_word(new.order)))
     if old.visibility != new.visibility:
-        out.append(Change("field", "visibility", _who_word(old.visibility), _who_word(new.visibility)))
+        out.append(Change("field", "visibility", visibility_word(old.visibility), visibility_word(new.visibility)))
     if old.description != new.description:
         out.append(Change("field", "description", old.description, new.description))
     if old.description_en != new.description_en:
@@ -560,7 +565,7 @@ def single_changes(
         if was is None or now is None:
             continue
         if was[0] != now[0]:
-            out.append(Change("field", member_word(member), _who_word(was[0]), _who_word(now[0])))
+            out.append(Change("field", member_word(member), visibility_word(was[0]), visibility_word(now[0])))
         if was[1] != now[1]:
             out.append(Change("renamed", member_word(member), was[1] or "", now[1] or ""))
     return out

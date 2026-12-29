@@ -22,7 +22,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   fingerprint, spiderX, the XHTTP mode, padding, POST, `xmux`. They live in the link only: nothing changes on the server,
   and a changed setting reaches a subscription at its next update with no key issued anew. A template asks for one with
   `own:<code>`, next to its base on the same server; the policy of the server asks about the base. `{type}` is the name
-  of the type. The screens to make one come next, so nothing is seen in the bot yet.
+  of the type.
+- **«🔧 Свои типы ключей»** in «🧩 Шаблоны подписок и ключей» (superadmin): make a type, change its settings one by one or
+  as text, copy and delete it. A type somebody has a key of shows «было → стало» first, with how many subscriptions get it
+  at the next update and how many single keys have to be copied anew. What the server decides (address, SNI, keys, path)
+  is shown and not changed.
+- **«📥 Из ссылки или JSON»**: the client's settings of a `vless://` link or of an Xray config become a type. The message is
+  deleted before it is read; the address, the UUID and the keys of the link are kept nowhere.
+- **«🧪 Выдать себе тестовый ключ»** on the card of a type: an ordinary single key for 24 hours, revoked with one button.
+- **Own types in «Создать ключ»**, for the user and for the admin, when the type is for them. A type with a fingerprint of
+  its own is not asked for one; its keys say so on their card, and a change of the subscription's fingerprint says how
+  many keys kept theirs.
 
 ### Changed
 

@@ -7,7 +7,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message, User as TgUser
 
-from bot.availability import current_availability
+from bot.availability import Availability, current_availability
 from bot.container import Services
 from bot.formatters import main_menu_text
 from bot.keyboards.common import back_to_menu, faq_answer_keyboard, faq_keyboard, faq_page_count, main_menu
@@ -27,6 +27,9 @@ from i18n import t
 from models.dto import KeyTrafficStatsView, OwnerTrafficTotals, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
+from services.key_bundles import member_of, member_protocol
+from services.key_titles import own_types
+from services.key_types import OwnType, OwnTypeGone, offered_types
 from services.notices import with_ok
 from services.relay import ServerRefuses, single_routes
 from services.service_text import said_params, say
@@ -107,6 +110,32 @@ def single_key_routes(services: Services, member: str, *, admin: bool) -> tuple[
     if not routes:
         raise ServerRefuses(f"no server issues {member}", key="err_srv_no_routes")
     return None in routes, [relay for relay in snapshot.relays if relay.name in routes]
+
+
+async def own_types_offered(services: Services, user_id: int, available: Availability) -> list[OwnType]:
+    """The admin's own key types (docs/key-types.md) this user may issue a single key of NOW: the type
+    is for them, the protocol of its base is on, and a server gives them such a key."""
+    if not own_types().items:
+        return []
+    admin = await issues_as_staff(services, user_id)
+    return [own for own in offered_types(own_types(), admin=admin)
+            if member_protocol(member_of(own.base)) in available
+            and single_routes(services.relays.snapshot, own.base, admin=admin)]
+
+
+async def require_own_type_offered(services: Services, user_id: int, code: str) -> OwnType:
+    """The type of a button; refused when this user may not issue it now — a stale button too."""
+    offered = await own_types_offered(services, user_id, await current_availability(services))
+    own = next((own for own in offered if own.code == code), None)
+    if own is None:
+        raise OwnTypeGone(code)
+    return own
+
+
+def wizard_parts(own: OwnType) -> dict[str, str]:
+    """What the «Создать ключ» wizards keep about a key of *own*: the parts of its base."""
+    member = member_of(own.base)
+    return {"key_type": member.key_type.value, "transport": member.transport, "xhttp_profile": member.xhttp_profile}
 
 
 def chosen_relay(services: Services, raw_relay_id: str) -> Relay | None:

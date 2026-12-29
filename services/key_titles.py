@@ -20,7 +20,7 @@ from i18n import t
 from models.dto import VpnKey
 from services.key_naming import key_member_name
 from services.key_templates import MEMBERS
-from services.key_types import KeyTypeCatalog, KeyTypes
+from services.key_types import FINGERPRINT, KeyTypeCatalog, KeyTypes
 from services.protocol_availability import Protocol
 
 # The protocols a subscription is described with: a switch of the server, not one key type.
@@ -56,6 +56,18 @@ def key_type_title(key: VpnKey) -> str:
     """:func:`member_title` of an issued key; one of a type that is gone is called by its base."""
     own = own_types().get(key.own_type)
     return own.name if own is not None else member_title(key_member_name(key))
+
+
+def type_fingerprint(key: VpnKey) -> str | None:
+    """The TLS fingerprint the type of an issued key sets for it; None: the key's own one counts."""
+    own = own_types().get(key.own_type)
+    return own.text(FINGERPRINT) if own is not None and own.base == key_member_name(key) else None
+
+
+def type_sets_fingerprint(code: str | None) -> str | None:
+    """:func:`type_fingerprint` of a key that is only being made, by the code of its type."""
+    own = own_types().get(code)
+    return own.text(FINGERPRINT) if own is not None else None
 
 
 def slot_title(name: str) -> str:

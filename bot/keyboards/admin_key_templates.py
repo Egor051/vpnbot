@@ -64,7 +64,8 @@ def route_label(route: str) -> str:
 
 
 def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup:
-    """The list: one row per template (⭐ the default), new, placeholders, single keys, back."""
+    """The list: one row per template (⭐ the default), new, placeholders, single keys, the admin's
+    own key types, back."""
     buttons = [
         [_btn(
             ("⭐ " if row.template.is_default else "") + _short(template_title(row.template))
@@ -76,6 +77,7 @@ def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup
     buttons += [
         [_btn(t("btn_tpl_new"), "tpl:new")],
         [_btn(t("btn_tpl_placeholders"), "tpl:ph"), _btn(t("btn_tpl_singles"), "tpl:sg")],
+        [_btn(t("btn_kt_section"), "kt:menu")],
         [_btn(t("btn_mapp_section"), "mapp:menu")],
         [_btn(t("btn_back"), "admin:aio")],
     ]
@@ -310,11 +312,12 @@ def placeholders_keyboard(items: Sequence[Placeholder]) -> InlineKeyboardMarkup:
 
 
 def singles_keyboard(singles: dict[str, SingleType]) -> InlineKeyboardMarkup:
-    """The single key types, one button each, back."""
+    """The single key types, one button each (one of the admin's own opens its card), back."""
     buttons = [
         [_btn(f"{member_title(m)} · {t(f'tpl_vis_{singles[m].visibility}')}", f"tpl:sgm:{i}")]
         for i, m in enumerate(MEMBERS) if m in singles
     ]
+    buttons += [[_btn(f"🔧 {own.name} · {t(f'tpl_vis_{own.visibility}')}", f"kt:c:{own.code}")] for own in own_types().items]
     buttons.append([_btn(t("btn_tpl_text"), "tpl:txsg")])
     buttons.append([_btn(t("btn_back"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)

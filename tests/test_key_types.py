@@ -642,7 +642,7 @@ async def test_a_type_in_use_is_not_deleted_and_its_code_never_comes_back(types:
     await types.svc.apply(ADMIN, template.id)
     await types.xray.revoke_xray_key(ADMIN, single.id)
     await types.own.delete(ADMIN, own.code)
-    assert types.types.snapshot == KeyTypes() and await types.type_repo.old_name(own.code) == "VLESS Edge"
+    assert types.types.snapshot == KeyTypes()
     # The revoked keys still name it, so another type gets another code; its name is free again.
     assert (await types.type("VLESS Edge")).code == "vless-edge-2"
     revoked = await types.vpn_keys.get_by_id(single.id)

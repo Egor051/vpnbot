@@ -9,9 +9,6 @@ Russian version: [key-types.ru.md](key-types.ru.md).
 **While there are no own types, nothing changes**: subscriptions and keys are served byte for byte as before.
 `tests/test_issued_unchanged.py` checks it: a database made by the code of v3.9.0 is upgraded and serves the same links.
 
-There are no screens in the bot to make a type yet: this is the core (the database, the links, the composition of a
-subscription, the mini app).
-
 ## What a type is
 
 | Field | What it is |
@@ -84,6 +81,81 @@ cannot be read, Xray's defaults count: `auto`, 1,000,000 and 100–1000. The mod
 * with any field of `xmux` set the client puts in none of its own values (6 connections, 600–900 requests, 1800–3000
   seconds), and a field that is not set means «no limit».
 
+## The section «🔧 Свои типы ключей» (Own key types)
+
+Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок и ключей» → «🔧 Свои типы ключей», SUPERADMIN only.
+
+* **The list**: the name, the base, the access, how many active keys.
+* **«➕ Новый тип»**: choose a base and send a name. Or «📥 Из ссылки или JSON», or «📝 Из текста». Only the admins can use
+  a new type.
+* **The card**: every setting with its technical name in brackets; an empty one is shown as usual, with what that means.
+  Below it, «🔒 Задаёт сервер» (set by the server): the address, the port, the SNI, the REALITY key, the shortId, the
+  flow, the path. They are shown and cannot be changed: they must match the server or the key does not connect.
+* **A setting**: a short explanation, buttons where there is a finite choice, else a typed value. «↩️ Обычное» puts it
+  back.
+* «✏️ Название» (the name), «🏷 Имя в клиенте» (the name in the client), «👁» (who may issue himself a key),
+  «📋 Копировать» (a copy), «🗑 Удалить» (the delete).
+
+While nobody has a key of the type, a change is saved at once. When somebody has, the bot shows «was → now» first, and
+how many subscriptions get the change at their next update and how many single keys have to be copied anew. «✅ Сохранить»
+saves it. The access touches nothing that is issued and is saved at once. No TOTP: the server and the rights stay as they
+are.
+
+A button of an old message does not write over somebody else's change: it carries the state of the type it was shown
+with, and is refused when that is another one.
+
+### As text
+
+«📝 Редактировать текстом» sends the type as a message and a `.txt` file, and takes either back:
+
+```
+type: VLESS Edge
+version: 3f9a1c0e
+base: vless-tcp
+access: admins
+name in the client: {flag} {type}
+
+fingerprint: edge
+spiderX:
+```
+
+An empty setting is as usual. A line that is not there leaves its field (in a new type: what the profile of the base
+has). The words are read in Russian and in English, lines with `#` are skipped. All the errors come in one answer with
+their lines. If the type has been changed since, the bot shows the difference with what there is now. The format is
+`services/key_type_document.py`.
+
+### From a link or JSON
+
+«📥 Из ссылки или JSON» takes the client's settings of a ready key: a `vless://…` link or JSON of an Xray config —
+`extra`, `xhttpSettings`, `streamSettings` or a whole outbound. Up to 16 KB, a message or a file. The base is found
+by itself: «Basic» for XHTTP, VLESS TCP for TCP.
+
+The bot shows what was taken, what did not fit (with the reason), what was skipped (the address, the UUID, the SNI, the
+keys, the path and the `flow` are our server's to say) and what is not supported (`downloadSettings`, `headers`, the
+parameters of sessionID, seq, uplink and the obfuscation of the padding: the server would need the same). Only a button
+saves it. On the card of a type that exists only what the source has a say about changes.
+
+**A link is somebody's access.** The message is deleted before it is read. When Telegram does not let the bot delete it,
+the bot asks to do it by hand. The address, the UUID, the keys and the path get into no database, log, audit log or
+answer: of a field that is not taken only its name is left.
+
+### The test key
+
+«🧪 Выдать себе тестовый ключ»: choose a server and get an ordinary single key of the type for 24 hours, with the note
+`Test: <name>`, the link and the QR code. The limits and the policies of the servers are those of every other key.
+«🚫 Отозвать тестовый ключ» ends it at once. Check that the key connects, sites open, a video plays without a break.
+
+## Single keys
+
+Own types stand in «Создать ключ» behind the factory ones, in both wizards — the user's and the admin's —, when the type is
+for this person, the protocol of its base is on and some server issues such a key. The access is checked once more when the
+key is issued: a button of an old message is no way around it. «🔑 Одиночные ключи» shows own types too; they lead to their
+cards.
+
+When the type sets a fingerprint, the wizard does not ask for one, and the card of a key says «Fingerprint is set by the
+type: edge» in place of the button. When the fingerprint of a subscription is changed, the bot says how many keys took it
+and how many kept their own; with nothing to change there is no button.
+
 ## When a change reaches people
 
 The settings come in when a link is built; a key stores only the code of its type. So:
@@ -99,8 +171,9 @@ the name of the type, empty for factory keys. If there was a placeholder `type` 
 
 ## Deleting, and what can go wrong
 
-* A type cannot be deleted while a template or a live key names it. The check and the delete are one operation, and the
-  creation of a key checks the type once more when it is written, so no key is left without its type.
+* A type cannot be deleted while a template or a live key names it: the bot lists where it is, with a button to each. The
+  check and the delete are one operation, and the creation of a key checks the type once more when it is written, so no
+  key is left without its type. The revoked keys of a deleted type open as keys of its base.
 * If a type is not there all the same, or its settings are damaged, the key is served with the settings of the base and
   the log gets a WARNING. The subscription does not break.
 * A template is not saved with a type that is not there.

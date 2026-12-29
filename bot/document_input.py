@@ -25,14 +25,15 @@ def fits_message(text: str) -> bool:
     return _units(text) <= MESSAGE_MAX and len(pre(text)) <= TELEGRAM_TEXT_LIMIT
 
 
-async def read_document(message: Message, bot: Bot) -> tuple[str, list[MessageEntity] | None]:
-    """The text of a message, with its entities, or of its file; :class:`DocumentError` when there
-    is none to read."""
+async def read_document(
+    message: Message, bot: Bot, *, max_bytes: int = FILE_MAX_BYTES,
+) -> tuple[str, list[MessageEntity] | None]:
+    """The text of a message, with its entities, or of its file (up to *max_bytes*);
+    :class:`DocumentError` when there is none to read."""
     document = message.document
     if document is not None:
-        too_large = DocumentError("the file is too large", key="tpl_doc_err_file_size", params={"max": FILE_MAX_BYTES // 1024})
-        if (document.file_size or 0) > FILE_MAX_BYTES:
-            raise too_large
+        if (document.file_size or 0) > max_bytes:
+            raise DocumentError("the file is too large", key="tpl_doc_err_file_size", params={"max": max_bytes // 1024})
         buffer = BytesIO()
         await bot.download(document, destination=buffer)
         return decode(buffer.getvalue()), None

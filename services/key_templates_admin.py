@@ -447,7 +447,7 @@ class KeyTemplateService:
         every = [*problems, *(Problem(error, doc.line_of(place)) for place, error in found)]
         version = template_version(old) if old is not None else ""
         return TemplateDraft(
-            new=new, problems=_by_line(every), old=old, version=version,
+            new=new, problems=by_line(every), old=old, version=version,
             stale=old is not None and _other(doc.version or base, version), subscriptions=in_use,
             renames=bool(not every and in_use and old is not None and await self._presentation_changes(old, new)),
         )
@@ -471,7 +471,7 @@ class KeyTemplateService:
         found = [Problem(error, doc.lines.get(name)) for name, error in await self._placeholder_problems(old, doc.placeholders)]
         version = placeholders_version(old)
         return PlaceholdersDraft(
-            old=old, new=doc.placeholders, problems=_by_line([*problems, *found]), version=version,
+            old=old, new=doc.placeholders, problems=by_line([*problems, *found]), version=version,
             stale=_other(doc.version, version))
 
     async def save_placeholders(self, actor_user_id: int, new: Sequence[Placeholder], *, expected: str) -> None:
@@ -503,7 +503,7 @@ class KeyTemplateService:
             except TemplateError as exc:
                 found.append(Problem(exc, doc.lines.get(member)))
         version = singles_version(old)
-        return SinglesDraft(old=old, new=new, problems=_by_line([*problems, *found]), version=version,
+        return SinglesDraft(old=old, new=new, problems=by_line([*problems, *found]), version=version,
                             stale=_other(doc.version, version))
 
     async def save_singles(self, actor_user_id: int, new: Mapping[str, tuple[str, str | None]], *, expected: str) -> None:
@@ -907,7 +907,7 @@ def _label_prefix(member: str) -> str:
     return "hy2" if member == "hysteria2" else member
 
 
-def _by_line(problems: Iterable[Problem]) -> tuple[Problem, ...]:
+def by_line(problems: Iterable[Problem]) -> tuple[Problem, ...]:
     """In the order of the document, those about the whole of it last."""
     return tuple(sorted(problems, key=lambda p: (p.line is None, p.line or 0)))
 

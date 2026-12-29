@@ -57,6 +57,10 @@ class VpnKeyQueryService:
             raise AccessDenied("Нельзя смотреть чужие ключи", key="err_foreign_keys_view")
         return await self.vpn_keys.count_by_owner(target, exclude_bundled=exclude_bundled)
 
+    async def in_subscription(self, key_id: int) -> bool:
+        """Whether an all-in-one subscription owns this key: it is managed there, not by itself."""
+        return await self.vpn_keys.is_bundle_member(key_id)
+
     async def personal_summary_for_actor(
         self, actor_user_id: int
     ) -> tuple[int, int, int, OwnerTrafficTotals]:

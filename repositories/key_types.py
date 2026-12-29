@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from aiosqlite import Row
 
@@ -35,6 +36,15 @@ def _own_type(row: Row) -> OwnType:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class KeyHolder:
+    """A single key of a type, or (*bundle_id*) a subscription with one."""
+
+    key_id: int
+    owner_user_id: int
+    bundle_id: int | None
+
+
 class KeyTypeRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -54,12 +64,6 @@ class KeyTypeRepository:
         """Those of *codes* no type has now."""
         there = {own.code for own in (await self.snapshot()).items} if codes else set()
         return sorted(set(codes) - there)
-
-    async def old_name(self, code: str) -> str | None:
-        """What a type was called, deleted or not: the card of a revoked key says it."""
-        cursor = await self.db.conn.execute("SELECT name FROM key_types WHERE code = ?", (code,))
-        row = await cursor.fetchone()
-        return str(row["name"]) if row is not None else None
 
     async def create(self, own: OwnType, *, now: str, actor: int) -> None:
         await self.db.conn.execute(
@@ -95,3 +99,12 @@ class KeyTypeRepository:
             f"WHERE own_type IS NOT NULL AND k.{_LIVE} GROUP BY own_type")
         return {str(row["own_type"]): (int(row["keys"]), int(row["single"]), int(row["bundles"]))
                 for row in await cursor.fetchall()}
+
+    async def holders(self, code: str, limit: int) -> list[KeyHolder]:
+        """Where the live keys of a type are, the newest first: single keys, and subscriptions once each."""
+        cursor = await self.db.conn.execute(
+            "SELECT MAX(k.id) AS id, owner_user_id, b.id AS bundle_id FROM vpn_keys k LEFT JOIN key_bundles b ON b.id = k.bundle_id "
+            f"WHERE own_type = ? AND k.{_LIVE} GROUP BY COALESCE(-b.id, k.id) ORDER BY MAX(k.id) DESC LIMIT ?", (code, limit))
+        return [KeyHolder(key_id=int(row["id"]), owner_user_id=int(row["owner_user_id"]),
+                          bundle_id=int(row["bundle_id"]) if row["bundle_id"] is not None else None)
+                for row in await cursor.fetchall()]

@@ -40,7 +40,7 @@ from bot.protocol_texts import bundle_awg_notice
 from config.settings import Settings
 from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, OwnerTrafficTotals, VpnKey
-from models.enums import KeyBundleKind, UserRole, VpnKeyType
+from models.enums import KeyBundleKind, UserRole, VpnKeyStatus, VpnKeyType
 from services.errors import InvalidOperation
 from services.key_bundles import (
     BundleMember,
@@ -49,7 +49,7 @@ from services.key_bundles import (
     member_slot_name,
     served_children,
 )
-from services.key_titles import member_title
+from services.key_titles import member_title, type_fingerprint
 from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.template_text import template_title
@@ -186,9 +186,19 @@ def bundle_has_vless(keys: list[VpnKey]) -> bool:
 
     The fingerprint is a VLESS/REALITY client setting; Hysteria2 has no such knob.
     A bundle provisioned while the Xray module was off therefore has nothing to
-    apply one to, and its screen must not offer the row.
+    apply one to, and its screen must not offer the row. Nor has one whose every VLESS
+    key is of a type that sets the fingerprint itself (docs/key-types.md).
     """
-    return any(key.key_type is VpnKeyType.XRAY for key in keys)
+    return any(key.key_type is VpnKeyType.XRAY and type_fingerprint(key) is None for key in keys)
+
+
+def bundle_fp_updated_text(keys: list[VpnKey], changed: int) -> str:
+    """How many keys of a subscription took the fingerprint chosen for it, and how many keep the one
+    of their type. *changed*: how many the choice was written to, those of a type as well — it
+    counts for them once the type sets none."""
+    kept = sum(key.status is VpnKeyStatus.ACTIVE and type_fingerprint(key) is not None for key in keys)
+    text = t("bundle_fp_updated", count=max(0, changed - kept))
+    return f"{text}\n{t('bundle_fp_kept', count=kept)}" if kept else text
 
 
 # ── cards ─────────────────────────────────────────────────────────────────────
