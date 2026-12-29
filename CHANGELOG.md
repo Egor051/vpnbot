@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The plan of an update no longer promises a wrong time** (docs/fleet-update.md). «⬆️ Обновить все серверы» shows the versions and the
+  order; «около …» of a server and «Всё вместе — около …» are gone, as well as «несколько минут» and «больше 40 минут» of a
+  relay's own «⬆️ Обновить агент». Since v3.9.0 an update takes about a minute when CI is green for the version, and the
+  estimate left out everything under two minutes as no update: it went by an old run of an hour, for a server without a
+  history too. How long an update did take is shown beside every finished server as before.
+- `fleet_run` in `schema_meta` keeps no `minutes` any more. A run that v3.10.0 began is read and finished: the main
+  server is updated in the middle of it.
+
 ## [3.10.0](https://github.com/Egor051/vpnbot/releases/tag/v3.10.0) — 2026-12-29
 
 ### Added

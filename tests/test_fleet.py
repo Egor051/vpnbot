@@ -24,7 +24,7 @@ from bot.fleet_notifier import TelegramFleetScreen
 from bot.fleet_views import go_data, notice_keyboard, notice_text, plan_text, release_notes, run_keyboard, run_text
 from bot.handlers import admin_fleet, admin_relays
 from bot.wizard_notifier import TelegramWizardNotifier
-from i18n import t
+from i18n import t, use_locale
 from services import fleet as fleet_module
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.fleet import FAIL, GONE, META_NOTICE, META_RUN, FleetError, FleetRun, FleetService, RelayEnd, choice_of, code_of
@@ -62,13 +62,11 @@ class Users:
 class Relays:
     def __init__(self) -> None:
         self.versions = {RU1: "v3.6.0", HE2: "v3.6.0", HE3: "v3.6.0"}
-        self.took: dict[int, int] = {}
         self.traffic: dict[int, list[bool | None]] = {}
 
     async def managed_relays(self) -> list[Any]:
         return [SimpleNamespace(id=i, name=name, external=i != RU1, internal=i == RU1, agent=SimpleNamespace(last_status={
             "checkout": {"describe": self.versions[i]},
-            **({"update": {"state": "succeeded", "started_at": 1000, "finished_at": 1000 + self.took[i]}} if i in self.took else {}),
         }, agent_version="22")) for i, name in ((RU1, "ru1"), (HE2, "he2"), (HE3, "he3"))]
 
     async def carrying_relays(self) -> set[int]:
@@ -100,12 +98,8 @@ class Wizard:
             raise NotFound("no run")
         return self.runs[run_id]
 
-    async def history(self, limit: int = 8, offset: int = 0) -> tuple[list[Any], int]:
-        return [r for r in self.runs.values() if not r.active], len(self.runs)
-
     def over(self, run_id: int, state: str = "succeeded", mode: str = "update") -> Any:
-        self.runs[run_id] = wizard_run(id=run_id, mode=mode, state=state, active=False, started_by=ADMIN, message_id=None,
-                                       created_at="2026-12-20T10:00:00+00:00", finished_at="2026-12-20T10:50:00+00:00", reported_at="t")
+        self.runs[run_id] = wizard_run(id=run_id, mode=mode, state=state, active=False, started_by=ADMIN, message_id=None, finished_at="t", reported_at="t")
         return self.runs[run_id]
 
 
@@ -153,6 +147,7 @@ class World:
         self.updated: list[int] = []
         self.ends: dict[int, RelayEnd] = {}
         self.gate: asyncio.Event | None = None
+        self.lasts: dict[int, int] = {}
         self.told: list[tuple[str, list[str]]] = []
         self.root = tmp_path
         (tmp_path / "pyproject.toml").write_text('[project]\nversion = "3.6.0"\n', encoding="utf-8")
@@ -195,6 +190,7 @@ class World:
         await tell("тесты", 120, 800)
         if self.gate is not None:
             await self.gate.wait()
+        self.now += self.lasts.get(relay_id, 0)
         end = self.ends.get(relay_id, RelayEnd("ok", "v3.7.0"))
         if end.state == "ok":
             self.relays.versions[relay_id] = end.release
@@ -247,22 +243,29 @@ def world(tmp_path: Path) -> World:
 # ── the plan ──────────────────────────────────────────────────────────────────
 
 
-async def test_the_plan_names_the_order_the_time_and_what_main_gets_on_top(world: World) -> None:
+async def test_the_plan_names_the_order_and_what_main_gets_on_top(world: World) -> None:
     world.ahead["v3.7.0"] = 4
-    world.relays.versions[RU1], world.relays.took = "v3.7.0", {HE3: 5400, HE2: 60}
+    world.relays.versions[RU1] = "v3.7.0"
     plan = await world.fleet.plan(ADMIN)
     assert [s.name for s in plan.servers] == ["he2", "ru1", "he3", "main"], "abroad and idle, the others, who carries, main"
     assert [s.name for s in plan.due] == ["he2", "he3", "main"], "ru1 has the release"
-    assert [s.minutes for s in plan.due] == [90, 90, 90], "a minute was no update; a server never timed: as the slowest"
     text = plan_text(plan)
     assert t("fleet_plan_ahead", count=4, tag="v3.7.0") in text and "v3.6.0 → v3.7.0+4" in text
-    assert t("fleet_plan_time", time=t("fleet_hours", h=4, m=30)) in text and t("fleet_plan_note") in text
+    assert t("fleet_plan_note") in text
 
 
-async def test_the_time_of_main_comes_from_its_own_updates(world: World) -> None:
-    world.wizard.over(1)
-    [main] = (await world.fleet.plan(ADMIN, {0})).due
-    assert main.minutes == 50
+# A duration, or a word that promises one.
+DURATION = re.compile(r"\d\s*(?:мин|ч\b|min|h\b|hour)|минут|\bчас|около|долго|быстро|minute|hour|\babout\b|\blong\b|quick", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+async def test_the_plan_of_an_update_promises_no_time(world: World, lang: str) -> None:
+    """It takes a minute when CI has spoken for the version and an hour when the server runs the tests itself."""
+    plan = await world.fleet.plan(ADMIN)
+    with use_locale(lang):
+        texts = [plan_text(plan), plan_text(plan, needs_code=True), t("relay_update_plan_note")]
+        assert DURATION.search(t("fleet_minutes", m=1)) and DURATION.search(t("fleet_hours", h=1, m=30)), "the pattern sees a duration"
+    assert len(plan.due) == 4 and [found for text in texts if (found := DURATION.search(text))] == []
 
 
 async def test_main_on_the_head_of_its_branch_is_left_out(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -539,6 +542,52 @@ async def test_the_restart_of_mains_own_update_does_not_lose_the_run(world: Worl
     world.boot()
     await world.main_ends()   # the wizard's report comes from the bot started anew
     assert world.run.state == "done" and world.states() == {"main": "ok"}
+
+
+def _of_v3_10_0(**main: Any) -> str:
+    """``fleet_run`` as v3.10.0 writes it in main's own step: every server has the estimate of that version."""
+    rows = ((HE2, "he2", "ok"), (RU1, "ru1", "ok"), (HE3, "he3", "ok"), (0, "main", "run"))
+    return json.dumps({
+        "actor": ADMIN, "chat_id": ADMIN, "head": "a" * 40, "id": 1_800_000_000, "message_id": 10, "state": "running", "stop_after": False,
+        "tag": "e" * 40, "target": "v3.7.0", "servers": [{
+            "detail": "", "finished": 1_800_000_060 if state == "ok" else None, "id": i, "minutes": 90, "name": name, "now": "v3.6.0",
+            "passed": True if i else None, "started": 1_800_000_000, "state": state, "then": "v3.7.0", "why": "",
+            "wizard_run": None if i else 100, **({} if i else main)} for i, name, state in rows]})
+
+
+async def test_the_new_version_goes_on_with_the_run_that_v3_10_0_began(world: World) -> None:
+    """The main server is updated last, in the middle of the run: its new code reads what the old one wrote."""
+    await world.start({0})   # the wizard's run 100
+    await world.stop()
+    world.store.meta[META_RUN] = _of_v3_10_0()
+    world.boot()
+    assert await world.fleet.busy() and await world.fleet.owns(100)
+    await world.main_ends()
+    assert world.run.state == "done" and world.states() == {"he2": "ok", "ru1": "ok", "he3": "ok", "main": "ok"}
+    assert t("fleet_run_done") in world.shown[-1] and f"he2: v3.7.0 — {t('fleet_minutes', m=1)}" in world.shown[-1]
+    assert "minutes" not in world.store.meta[META_RUN] and world.updated == []
+
+
+async def test_a_run_of_v3_10_0_that_stopped_is_repeated_by_the_new_version(world: World) -> None:
+    stopped = json.loads(_of_v3_10_0(state="fail", why="update", wizard_run=None))
+    world.store.meta[META_RUN] = json.dumps(stopped | {"state": "stopped"})
+    await world.boot().go_on(ADMIN, 1_800_000_000, AT)
+    await world.settle()
+    await world.main_ends()
+    assert world.run.state == "done" and world.states()["main"] == "ok"
+
+
+@pytest.mark.parametrize("servers", [[1], [None], [{"id": 1}], [{"id": 1, "name": "x", "now": "", "then": "", "new": 1}], None],
+                         ids=["a_number", "nothing", "too_little", "unknown", "no_list"])
+def test_a_damaged_run_is_no_run(servers: Any) -> None:
+    assert FleetRun.parse(json.dumps(json.loads(_of_v3_10_0()) | {"servers": servers})) is None
+
+
+async def test_a_finished_server_shows_how_long_it_took(world: World) -> None:
+    world.lasts = {HE2: 65, HE3: 5400}
+    await world.start({HE2, HE3})
+    assert f"✅ he2: v3.7.0 — {t('fleet_minutes', m=1)}" in world.shown[-1]
+    assert f"✅ he3: v3.7.0 — {t('fleet_hours', h=1, m=30)}" in world.shown[-1]
 
 
 async def test_a_run_of_main_reported_before_the_run_here_went_on_is_not_lost(world: World) -> None:

@@ -25,9 +25,8 @@ import json
 import logging
 import time
 import tomllib
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -55,11 +54,6 @@ UPDATE_MODE = "update"
 NOTICE_EVERY_SECONDS = 6 * 3600
 RUN_TTL = 24 * 3600
 SERVERS_MAX = 64
-# Nothing is known of a server's earlier updates: about as long as one takes on 1 vCPU when CI is
-# green for the version. Without CI's verdict the tests run on the server, for 40 minutes and more.
-DEFAULT_MINUTES = 15
-# Quicker than this it was no update («already at vX»).
-SHORTEST_UPDATE = 120
 TRAFFIC_TRIES = 6
 TRAFFIC_INTERVAL = 30.0
 # The wizard may be busy with something of its own (the daily self-check) when main's turn comes.
@@ -104,8 +98,6 @@ class _Wizard(Protocol):
 
     async def get(self, run_id: int) -> WizardRun: ...
 
-    async def history(self, limit: int = 8, offset: int = 0) -> tuple[list[WizardRun], int]: ...
-
 
 class _Packages(Protocol):
     async def busy(self) -> bool: ...
@@ -143,7 +135,6 @@ class Server:
     name: str
     now: str
     then: str
-    minutes: int = DEFAULT_MINUTES
     state: str = WAIT
     started: int | None = None
     finished: int | None = None
@@ -201,7 +192,12 @@ class FleetRun:
             data = json.loads(raw or "null")
             if not isinstance(data, dict):
                 return None
-            return cls(**{**data, "servers": [Server(**one) for one in data["servers"][:SERVERS_MAX]]})
+            servers = [{**one} for one in data["servers"][:SERVERS_MAX]]
+            for one in servers:
+                # An estimate that v3.10.0 and older kept. The main server is updated in the middle of
+                # the run, so the run to go on with may be one that the old version wrote.
+                one.pop("minutes", None)
+            return cls(**{**data, "servers": [Server(**one) for one in servers]})
         except (ValueError, TypeError, KeyError):
             logger.warning("schema_meta %s is damaged: no run of an update of all servers", META_RUN)
             return None
@@ -227,10 +223,6 @@ class Plan:
     def due(self) -> tuple[Server, ...]:
         return tuple(s for s in self.servers if s.state == WAIT)
 
-    @property
-    def minutes(self) -> int:
-        return sum(s.minutes for s in self.due)
-
 
 # Instead of a commit: GitHub answered that there is no such branch or tag.
 GONE = "gone"
@@ -250,21 +242,6 @@ def code_of(head: str, tag: str) -> str:
 def choice_of(ids: Collection[int]) -> str:
     """The servers of a plan, for the data of its button."""
     return hashlib.sha256(",".join(map(str, sorted(ids))).encode()).hexdigest()[:12]
-
-
-def update_minutes(relay: Relay) -> int | None:
-    """How long the relay's last real update took, by its own update.json."""
-    update = (relay.agent.last_status or {}).get("update") if relay.agent is not None else None
-    if not isinstance(update, Mapping):
-        return None
-    past = update.get("past")
-    for run in (update, *(past if isinstance(past, list) else ())):
-        if not isinstance(run, Mapping) or run.get("state") != "succeeded":
-            continue
-        began, ended = run.get("started_at"), run.get("finished_at")
-        if type(began) is int and type(ended) is int and ended - began >= SHORTEST_UPDATE:
-            return max(1, (ended - began) // 60)
-    return None
 
 
 class FleetService:
@@ -326,26 +303,12 @@ class FleetService:
         except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError):
             return "?"
 
-    async def _main_minutes(self) -> int | None:
-        for run in (await self.wizard.history(50))[0]:
-            if run.mode == UPDATE_MODE and run.state == "succeeded" and run.finished_at:
-                try:
-                    took = (datetime.fromisoformat(run.finished_at) - datetime.fromisoformat(run.created_at)).total_seconds()
-                except (ValueError, TypeError):
-                    continue
-                if took >= SHORTEST_UPDATE:
-                    return max(1, int(took // 60))
-        return None
-
     async def servers(self) -> list[Server]:
         """Every server with its version, in the order they are updated in."""
         relays = {relay.id: relay for relay in await self.relays.managed_relays()}
         order = (await safest_first(self.relays, relays))[: SERVERS_MAX - 1]
-        known = {i: update_minutes(relays[i]) for i in order} | {MAIN_ID: await self._main_minutes()}
-        # A server never timed is taken for the slowest of the others.
-        guess = max((m for m in known.values() if m is not None), default=DEFAULT_MINUTES)
-        found = [Server(i, relays[i].name, agent_release(relays[i].agent), "", known[i] or guess) for i in order]
-        return [*found, Server(MAIN_ID, "main", self._main_version(), "", known[MAIN_ID] or guess)]
+        found = [Server(i, relays[i].name, agent_release(relays[i].agent), "") for i in order]
+        return [*found, Server(MAIN_ID, "main", self._main_version(), "")]
 
     async def latest(self, *, fresh: bool = False) -> BotRelease:
         try:
