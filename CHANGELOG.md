@@ -6,13 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.10.1](https://github.com/Egor051/vpnbot/releases/tag/v3.10.1) — 2026-12-29
+
 ### Fixed
 
-- **The plan of an update no longer promises a wrong time** (docs/fleet-update.md). «⬆️ Обновить все серверы» shows the versions and the
-  order; «около …» of a server and «Всё вместе — около …» are gone, as well as «несколько минут» and «больше 40 минут» of a
-  relay's own «⬆️ Обновить агент». Since v3.9.0 an update takes about a minute when CI is green for the version, and the
-  estimate left out everything under two minutes as no update: it went by an old run of an hour, for a server without a
-  history too. How long an update did take is shown beside every finished server as before.
+- **The plan of an update no longer promises a wrong time** (docs/fleet-update.md). «⬆️ Обновить все серверы» shows the
+  versions and the order; «около …» of a server and «Всё вместе — около …» are gone, as well as «несколько минут» and
+  «больше 40 минут» of a relay's own «⬆️ Обновить агент». Since v3.9.0 an update takes about a minute when CI is green
+  for the version, and the estimate left out everything under two minutes as no update: it went by an old run of an
+  hour, for a server without a history too. How long an update did take is shown beside every finished server as before.
 - `fleet_run` in `schema_meta` keeps no `minutes` any more. A run that v3.10.0 began is read and finished: the main
   server is updated in the middle of it.
 
@@ -5424,7 +5426,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
-[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.10.0...HEAD
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.10.1...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0
