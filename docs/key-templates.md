@@ -29,7 +29,7 @@ A template is a name, a description, a **style** (basic / extended), an **order*
 code calls a line of it a member). A line is:
 
 * a key: VLESS TCP, VLESS XHTTP · Basic, VLESS XHTTP · Multi-connection, VLESS XHTTP · Anti-blocking,
-  Hysteria2;
+  Hysteria2 — or [a type of your own](key-types.md) on one of them;
 * the [servers](#the-servers-of-a-key) it is issued on;
 * a **name template**, or none: then the key is named by the style's rule.
 
@@ -148,7 +148,8 @@ vless-xhttp-base  | relays in Russia   |
 
 * The order of the lines is the order of the keys in the client. How the keys on several servers stand is
   `order`: `by server` or `by protocol` ([above](#the-order-of-the-keys)). A line you delete removes the key.
-* Keys: `vless-tcp`, `vless-xhttp-base`, `vless-xhttp-multi`, `vless-xhttp-antisib`, `hysteria2`. The words of
+* Keys: `vless-tcp`, `vless-xhttp-base`, `vless-xhttp-multi`, `vless-xhttp-antisib`, `hysteria2`,
+  [a type of your own](key-types.md) — `own:<code>`. The words of
   before (`vless`, `xhttp-base`, `hy2` and the others) are read as they were.
 * Servers: `all servers`, `direct` (main), `all relays`, `relays in Russia`, `relays abroad`, `relay:<name>`, or
   several with a plus: `direct + relay:ru1`.
@@ -220,6 +221,7 @@ change: `reconcile_email_labels`, the traffic statistics and the anomaly detecto
 | `{mark}` | the key's colour circle (🟢🟡🟠🔴) |
 | `{n}` | the key's number in the subscription (not in a single key) |
 | `{label}` | the key's internal label |
+| `{type}` | the name of the key's [own type](key-types.md), empty for a factory one |
 | your own | «🔤 Плейсхолдеры»: a name and a value (text or emoji), optionally a value of its own per server (`main` or a relay's name) |
 
 Everything is checked **when the template is saved**, never when a key is issued: more than 40
@@ -288,7 +290,7 @@ off, hidden or out of subscriptions (`tests/test_template_servers.py`). Other te
 
 Changes are undone in the bot: «↩️ Вернуть заводской вид» and «🔁 Применить к существующим», an own
 template by its delete with a move. Nothing of this needs a version rollback; one to a release with a
-schema below 55 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
+schema below 56 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
 everything written after it.
 
 ## After the deploy
