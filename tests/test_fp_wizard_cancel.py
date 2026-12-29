@@ -70,9 +70,12 @@ def _key(key_id: int = 42) -> SimpleNamespace:
 
 
 def _services(*, key_id: int = 42, bundle_id: int = 5) -> SimpleNamespace:
-    bundle = SimpleNamespace(id=bundle_id, owner_user_id=100)
+    bundle = SimpleNamespace(id=bundle_id, user_id=100)
     return SimpleNamespace(
-        vpn_keys=SimpleNamespace(get_for_actor=lambda actor, kid: _awaitable(_key(kid))),
+        vpn_keys=SimpleNamespace(
+            get_for_actor=lambda actor, kid: _awaitable(_key(kid)),
+            traffic_summary_for_actor=lambda actor, owner: _awaitable(None),
+        ),
         key_bundle_views=SimpleNamespace(
             get_for_actor=lambda actor, bid: _awaitable(bundle),
             list_keys_for_actor=lambda actor, bid: _awaitable([]),
@@ -169,7 +172,7 @@ def test_cancel_with_a_bundle_target_returns_to_the_bundle_card(monkeypatch) -> 
         monkeypatch.setattr(
             callbacks_mod,
             "bundle_detail_text",
-            lambda bundle, keys, viewer_user_id, available, views=None, relays=None,
+            lambda bundle, keys, viewer_user_id, available, views=None, traffic=None, relays=None,
             template_name=None: (f"BUNDLE-CARD-{bundle.id}"),
             raising=False,
         )

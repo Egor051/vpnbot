@@ -45,6 +45,7 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    owner_traffic_for_screen,
     parse_int_callback,
     profile_from_tg,
     stats_views_for_screen,
@@ -1317,6 +1318,7 @@ async def edit_fp_select(
                 + bundle_detail_text(
                     bundle, keys, viewer_user_id=callback.from_user.id,
                     available=await current_availability(services), views=views,
+                    traffic=await owner_traffic_for_screen(services, callback.from_user.id, bundle.user_id),
                     relays=services.relays.snapshot,
                     template_name=await bundle_template_name(services, bundle),
                 ),

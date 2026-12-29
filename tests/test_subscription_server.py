@@ -37,7 +37,6 @@ from db.database import Database
 from models.dto import RelayAgent, TelegramUserProfile, User, VpnKey
 from models.enums import KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
-from repositories.traffic_scope import ALL_TIME, CURRENT_KEYS
 from repositories.traffic_stats import TrafficStatsRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
@@ -802,7 +801,7 @@ async def test_subscription_headers_are_present_and_truthful(tmp_path: Path) -> 
         await harness.db.close()
 
 
-async def test_measured_traffic_is_summed_across_the_owners_current_keys(tmp_path: Path) -> None:
+async def test_measured_traffic_is_summed_across_the_owners_keys(tmp_path: Path) -> None:
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
     try:
@@ -834,15 +833,12 @@ async def test_the_header_reports_the_same_figure_the_personal_cabinet_shows(tmp
     figures: the cabinet's, the dashboard's, and whatever a VPN client showed
     from this header. All three now come off one scoped query.
 
-    The scope this test pins CHANGED. #285 wired the header to «по текущим
-    ключам» — verifiable from the keys the user still holds — and that turned out
-    to be the wrong question for a client app: the app's counter is read as "what
-    this account has used", so a deleted key made it go DOWN. The header is now
-    the «за всё время» scope (ALL_TIME), i.e. the second line of the cabinet and
-    of the admin card, deleted keys included. With no deleted key in play the two
-    scopes coincide, which is why the arithmetic below is unchanged — the
-    divergence is pinned by
-    ``test_the_header_counts_a_deleted_key_the_cabinets_all_time_line_counts``.
+    #285 summed only the keys the user still holds, and that turned out to be the
+    wrong question for a client app: the app's counter is read as "what this
+    account has used", so a deleted key made it go DOWN. The header is the traffic
+    of all time, deleted keys included — «Трафик за всё время» of the cabinet and of
+    the admin card. No key is deleted here; that case is pinned by
+    ``test_the_header_counts_a_deleted_key_as_the_cabinet_does``.
     """
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
@@ -883,12 +879,12 @@ async def test_the_header_reports_the_same_figure_the_personal_cabinet_shows(tmp
             source="test",
         )
 
-        cabinet = await harness.vpn_keys.sum_traffic_for_owner(OWNER, CURRENT_KEYS)
+        cabinet = await harness.vpn_keys.sum_traffic_for_owner(OWNER)
         userinfo = (await client.get(f"/sub/{harness.token}")).headers["Subscription-Userinfo"]
 
         assert f"upload={cabinet.uploaded_bytes}" in userinfo
         assert f"download={cabinet.downloaded_bytes}" in userinfo
-        # Every current key of the owner, children and standalone alike.
+        # Every key of the owner, children and standalone alike.
         assert cabinet.downloaded_bytes == sum(1_000_000 * (i + 1) for i in range(len(keys))) + 500_000_000
         assert cabinet.uploaded_bytes == sum(7 * (i + 1) for i in range(len(keys))) + 4242
     finally:
@@ -898,13 +894,12 @@ async def test_the_header_reports_the_same_figure_the_personal_cabinet_shows(tmp
 
 
 async def test_a_revoked_key_still_counts_toward_the_header(tmp_path: Path) -> None:
-    """A revoked key is not a deleted key: its bytes stay in every scope.
+    """A revoked key is not a deleted key: its row stays, and its bytes with it.
 
     The endpoint used to sum only ACTIVE children, so revoking one silently
     dropped the bytes it had already moved out of the header while the cabinet
     went on counting them. Traffic that happened does not un-happen. Nothing is
-    archived by a revoke, so «по текущим ключам» and «за всё время» agree here and
-    the figure is the same under either scope.
+    archived by a revoke: the bytes come from the key's own row.
     """
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
@@ -925,7 +920,7 @@ async def test_a_revoked_key_still_counts_toward_the_header(tmp_path: Path) -> N
         )
         await harness.db.commit()
 
-        cabinet = await harness.vpn_keys.sum_traffic_for_owner(OWNER, CURRENT_KEYS)
+        cabinet = await harness.vpn_keys.sum_traffic_for_owner(OWNER)
         assert (cabinet.downloaded_bytes, cabinet.uploaded_bytes) == (900, 90)
 
         userinfo = (await client.get(f"/sub/{harness.token}")).headers["Subscription-Userinfo"]
@@ -937,20 +932,18 @@ async def test_a_revoked_key_still_counts_toward_the_header(tmp_path: Path) -> N
         await harness.db.close()
 
 
-async def test_the_header_counts_a_deleted_key_the_cabinets_all_time_line_counts(tmp_path: Path) -> None:
-    """A DELETED child's bytes must stay in the header — the whole reason the
-    scope moved from «по текущим ключам» to «за всё время».
+async def test_the_header_counts_a_deleted_key_as_the_cabinet_does(tmp_path: Path) -> None:
+    """A DELETED child's bytes must stay in the header.
 
     Deleting a key hard-deletes the row and archives its counters
-    (``hard_delete_with_stats`` → ``deleted_key_traffic_archive``), so under the
-    old scope the number a client app displayed dropped the moment a key was
-    revoked-and-deleted: the app said 900 one refresh and 400 the next, while the
-    cabinet's all-time line still said 900. A counter that goes backwards reads as
-    data loss, not as a smaller scope.
+    (``hard_delete_with_stats`` → ``deleted_key_traffic_archive``), so while the
+    header summed only the keys that exist, the number a client app displayed
+    dropped the moment a key was revoked-and-deleted: the app said 900 one refresh
+    and 400 the next. A counter that goes backwards reads as data loss.
 
     Driven end to end: real deletion path → live read by the endpoint → the header
-    on the wire, compared against BOTH scopes so the assertion states which
-    question the header now answers rather than just quoting a number.
+    on the wire, compared against what the fixture put in and against the figure
+    the bot shows.
     """
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
@@ -977,19 +970,19 @@ async def test_the_header_counts_a_deleted_key_the_cabinets_all_time_line_counts
         await harness.vpn_keys.mark_revoked(doomed.id, ADMIN, "now")
         await harness.vpn_keys.hard_delete_with_stats(doomed.id, "2026-01-02T00:00:00+00:00")
 
-        current = await harness.vpn_keys.sum_traffic_for_owner(OWNER, CURRENT_KEYS)
-        all_time = await harness.vpn_keys.sum_traffic_for_owner(OWNER, ALL_TIME)
-        # The two scopes really do disagree now: that is what this test is about.
-        assert (current.downloaded_bytes, current.uploaded_bytes) == (400, 40)
-        assert (all_time.downloaded_bytes, all_time.uploaded_bytes) == (900, 90)
+        # The row and its counters are really gone; only the survivor's are left.
+        left = await harness.traffic.list_by_key_ids([survivor.id, doomed.id])
+        assert {key_id: (s.downloaded_bytes, s.uploaded_bytes) for key_id, s in left.items()} == {survivor.id: (400, 40)}
+        all_time = await harness.vpn_keys.sum_traffic_for_owner(OWNER)
+        assert (all_time.downloaded_bytes, all_time.uploaded_bytes) == (400 + 500, 40 + 50)
 
         after = (await client.get(f"/sub/{harness.token}")).headers["Subscription-Userinfo"]
         assert f"download={all_time.downloaded_bytes}" in after
         assert f"upload={all_time.uploaded_bytes}" in after
         # The deleted key's 500/50 did NOT vanish, and the counter did not shrink.
         assert "download=400" not in after and "upload=40" not in after
-        # …and the archive is counted ONCE: the vpn_keys row is gone, so the
-        # ALL_TIME guard has nothing to double up, and the header proves it.
+        # …and the archive is counted ONCE: the vpn_keys row is gone, so there is
+        # nothing to double up, and the header proves it.
         assert "download=1400" not in after
         assert "total=" not in after
     finally:
@@ -998,10 +991,9 @@ async def test_the_header_counts_a_deleted_key_the_cabinets_all_time_line_counts
         await harness.db.close()
 
 
-async def test_an_account_with_no_deleted_key_reads_exactly_as_before(tmp_path: Path) -> None:
-    """Regression pin for the scope change: with nothing ever deleted, the two
-    scopes are the same set of rows, so the header's number is byte-for-byte what
-    #285 shipped. Only accounts that have deleted a key see any difference.
+async def test_an_account_with_no_deleted_key_is_the_sum_of_its_keys(tmp_path: Path) -> None:
+    """With nothing ever deleted the figure is exactly the sum of the keys the owner
+    has, byte for byte what #285 shipped.
     """
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
@@ -1017,20 +1009,21 @@ async def test_an_account_with_no_deleted_key_reads_exactly_as_before(tmp_path: 
                 now="2026-01-01T00:00:00+00:00",
                 source="test",
             )
-        # One child revoked as well: a revoke archives nothing, so it must not
-        # split the scopes either.
+        # One child revoked as well: a revoke archives nothing and drops nothing.
         await harness.vpn_keys.mark_revoked(keys[-1].id, ADMIN, "now")
 
-        current = await harness.vpn_keys.sum_traffic_for_owner(OWNER, CURRENT_KEYS)
-        all_time = await harness.vpn_keys.sum_traffic_for_owner(OWNER, ALL_TIME)
-        assert current == all_time, "with no deleted key the scopes must not diverge"
+        own = await harness.traffic.list_by_key_ids([key.id for key in keys])
+        totals = await harness.vpn_keys.sum_traffic_for_owner(OWNER)
+        assert totals.measured_keys == len(own) == len(keys)
+        assert totals.downloaded_bytes == sum(stats.downloaded_bytes for stats in own.values())
+        assert totals.uploaded_bytes == sum(stats.uploaded_bytes for stats in own.values())
 
         userinfo = (await client.get(f"/sub/{harness.token}")).headers["Subscription-Userinfo"]
         # The pre-change expectation, unchanged: 1500+3000+4500+6000+7500 ↓.
         assert "download=22500" in userinfo
         assert "upload=225" in userinfo
-        assert f"download={current.downloaded_bytes}" in userinfo
-        assert f"upload={current.uploaded_bytes}" in userinfo
+        assert f"download={totals.downloaded_bytes}" in userinfo
+        assert f"upload={totals.uploaded_bytes}" in userinfo
         assert "total=" not in userinfo
     finally:
         await client.close()

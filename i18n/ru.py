@@ -1294,7 +1294,9 @@ STRINGS: dict[str, str] = {
         "ссылку можно выдать только после публикации эндпоинта."
     ),
     "bundle_stats_title": "<b>Статистика {title}</b>",
-    "bundle_stats_total": "<b>Всего по подписке</b>",
+    # Under the account's traffic; the second one when that line is not shown.
+    "bundle_stats_total": "<b>Из них через ключи этой подписки</b>",
+    "bundle_stats_total_alone": "<b>Через ключи этой подписки</b>",
     "bundle_stats_by_protocol": "<b>По протоколам</b>",
     "bundle_stats_unavailable": "статистика недоступна",
     "bundle_stats_empty": "В подписке нет ключей.",
@@ -1405,10 +1407,9 @@ STRINGS: dict[str, str] = {
     "field_registered": "Дата регистрации",
     "cabinet_active_keys": "Активные ключи: {total}",
     "cabinet_active_keys_by_protocol": "Активные ключи: {total} ({protocols})",
-    # Two scopes, always both, always labelled — see bot.formatters.owner_traffic_lines.
-    "traffic_scopes_title": "<b>Трафик</b>",
-    "traffic_scope_current": "  По текущим ключам: ↓ {down} · ↑ {up} · всего {total}",
-    "traffic_scope_all_time": "  За всё время (с учётом удалённых ключей): ↓ {down} · ↑ {up} · всего {total}",
+    # The one figure of an account — see bot.formatters.owner_traffic_lines.
+    "traffic_all_time": "Трафик за всё время: {total} (↓ {down} · ↑ {up})",
+    "traffic_all_time_note": "с учётом удалённых ключей",
     "cabinet_proxy_count": "Прокси-доступы: {count}",
     "settings_language_changed": "Язык изменён",
     "settings_notifications_on": "Уведомления об истечении включены",

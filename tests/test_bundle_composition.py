@@ -237,17 +237,18 @@ async def test_the_config_button_hands_out_the_url_only(estate: _Estate, monkeyp
             assert not secret or str(secret) not in text + "".join(sent), f"key #{key.id} handed out"
 
 
-def test_every_card_of_the_bot_is_given_the_servers() -> None:
+def test_every_card_of_the_bot_is_given_the_servers_and_the_owners_traffic() -> None:
     """A screen that shows «Состав» without the snapshot would list the keys of a server the
-    subscription does not show — the bug this file pins."""
+    subscription does not show — the bug this file pins. One without the owner's traffic would
+    show less than the client app does for the same subscription (tests/test_account_traffic.py)."""
     import ast
 
     root = Path(__file__).resolve().parents[1] / "bot"
-    missing = []
+    needed = {"bundle_detail_text": {"relays", "traffic"}, "bundle_created_text": {"relays"}}
+    missing: list[str] = []
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in {"bundle_detail_text", "bundle_created_text"}
-                    and "relays" not in {kw.arg for kw in node.keywords}):
-                missing.append(f"{path.relative_to(root.parent)}:{node.lineno}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in needed:
+                absent = needed[node.func.id] - {kw.arg for kw in node.keywords}
+                missing += [f"{path.relative_to(root.parent)}:{node.lineno} {arg}" for arg in sorted(absent)]
     assert missing == []

@@ -120,13 +120,14 @@ broadcast, a DNS check — looks the same (`bot/progress.py`):
 🔄 installing the packages — 12/46
 ⚪ restarting the services
 
-*** 26%
+***
+26%
 ```
 
 * ✅ done, 🔄 runs (with its counter when there is one), ⚪ waits, ❌ failed, ⏭ skipped; the line under the
   running step is the last thing it said. The result closes the same list.
 * The stars (one to six, over and over) move with time, every 3 s, also while a step says nothing; the
-  percentage stands beside them when it is known. They never make the bot ask the helper or a relay more often.
+  percentage stands on the line below them when it is known. They never make the bot ask the helper or a relay more often.
 * A frame never sends a message: on a 429 the bot waits as long as Telegram asked, without a network the
   frame is skipped. The animation is stopped, and its last frame waited for, **before** the result. After a
   restart of the bot the progress goes on in the same message.

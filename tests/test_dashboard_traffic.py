@@ -102,6 +102,8 @@ def test_top_users_by_traffic_include_archived_and_username_is_deterministic(tmp
 
             top = await dash.top_users_by_traffic(limit=5)
             assert [(u.user_id, u.total_bytes) for u in top] == [(100, 500), (200, 100)]
+            # The very figure each of them sees in their own cabinet.
+            assert [(await repo.sum_traffic_for_owner(u.user_id)).total_bytes for u in top] == [500, 100]
             # Username is resolved deterministically from the users table.
             assert top[0].username == "alice"
             assert top[1].username == "bob"

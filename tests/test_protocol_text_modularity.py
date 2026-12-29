@@ -77,10 +77,9 @@ from i18n import ru as ru_mod
 from i18n import t, use_locale
 from models.dto import (
     KeyBundle,
-    OwnerTrafficSummary,
+    OwnerTrafficTotals,
     ProxyAccessStatsItem,
     ProxyUserStats,
-    TrafficScopeTotals,
     User,
     VpnKey,
 )
@@ -332,6 +331,11 @@ def _member_key(key_id: int, member: BundleMember) -> VpnKey:
     return _key(key_id, member.key_type, member.transport, member.xhttp_profile)
 
 
+class _VpnKeys:
+    async def traffic_summary_for_actor(self, actor_user_id: int, owner_user_id: int | None = None) -> OwnerTrafficTotals:
+        return OwnerTrafficTotals(0, 0)
+
+
 class _BundleViews:
     def __init__(self, keys: list[VpnKey]) -> None:
         self.keys = keys
@@ -398,6 +402,7 @@ def _services(
         relays=relay_services(),
         traffic_stats=_TrafficStats(),
         trial_access=_TrialAccess(),
+        vpn_keys=_VpnKeys(),
         key_bundle_views=_BundleViews([]),
     )
 
@@ -593,9 +598,7 @@ def _render_settings_and_proxy(available: Availability, texts: dict[str, str]) -
     }
     texts["settings:cabinet"] = personal_cabinet_text(
         _user(),
-        traffic=OwnerTrafficSummary(
-            current_keys=TrafficScopeTotals(0, 0), all_time=TrafficScopeTotals(0, 0)
-        ),
+        traffic=OwnerTrafficTotals(0, 0),
         proxy_count=0,
         available=available,
         **counts,
@@ -661,7 +664,7 @@ def test_bundle_and_settings_texts_are_unchanged_with_everything_on(locale: str)
             active_xray=1,
             active_awg=2,
             active_hysteria2=3,
-            traffic=OwnerTrafficSummary(TrafficScopeTotals(0, 0), TrafficScopeTotals(0, 0)),
+            traffic=OwnerTrafficTotals(0, 0),
             proxy_count=0,
             available=FULL_AVAILABILITY,
         )

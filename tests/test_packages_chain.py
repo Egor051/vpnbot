@@ -422,8 +422,8 @@ async def test_between_two_answers_of_the_relay_only_the_stars_move(fake_timer: 
     seen = []
     for _ in range(5):  # 15 s: the service asks the relay once
         await fake_timer.advance(3.0)
-        seen.append(bot.edits[-1][1].rsplit("\n", 1)[1])
-    assert seen == ["** 26%", "*** 26%", "**** 26%", "***** 26%", "****** 26%"]
+        seen.append(bot.edits[-1][1].rsplit("\n\n", 1)[1])
+    assert seen == ["**\n26%", "***\n26%", "****\n26%", "*****\n26%", "******\n26%"]
     assert pictured(bot.edits[-1][1]) == "✅✅✅🔄⚪⚪⚪" and " — 12/46" in bot.edits[-1][1]
     assert {m for m, _ in bot.edits} == {20} and bot.sent == [] and fake_timer.waiting == 1
     await reporter(rep("done", run={"state": "ok"}))

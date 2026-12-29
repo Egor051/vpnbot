@@ -4,10 +4,15 @@ The message is a list of the operation's steps, each with its state:
 
     ⚪ waits · 🔄 runs · ✅ done · ❌ failed · ⏭ skipped
 
-and, under the list for as long as the operation runs, an activity line: stars growing
-1 → 6 and back to 1 («*», «**», … «******», «*»), with the percentage beside them when the
-running step has a measurable progress (pytest: passed of collected; a reconcile: N of M)
-— «*** 42%». The stars move with TIME, once per :data:`PROGRESS_EDIT_INTERVAL_SECONDS`,
+and, under the list for as long as the operation runs, its activity: stars growing
+1 → 6 and back to 1 («*», «**», … «******», «*») and, on the line right below them, the
+percentage when the running step has a measurable progress (pytest: passed of collected; a
+reconcile: N of M)::
+
+    ***
+    42%
+
+The stars move with TIME, once per :data:`PROGRESS_EDIT_INTERVAL_SECONDS`,
 whether or not the operation has anything new to say. The order is always: the plan with
 every step ⚪ and «Подтвердить» (:meth:`ProgressMessage.show_plan`), then, after the
 confirmation, the run (:meth:`ProgressMessage.run`), then the result
@@ -109,7 +114,7 @@ class Step:
     done: int | None = None
     total: int | None = None
     note: str = ""
-    # A progress known as a percentage only (a download): shown beside the stars.
+    # A progress known as a percentage only (a download): shown under the stars.
     share: int | None = None
 
     @property
@@ -122,19 +127,20 @@ class Step:
 
 
 def stars(tick: int) -> str:
-    """The activity line: 1 → 6 stars, then 1 again."""
+    """The line of stars: 1 → 6, then 1 again."""
     return "*" * (tick % MAX_STARS + 1)
 
 
 def activity(steps: Sequence[Step], tick: int) -> str:
-    """The line under the list: the stars, and the running step's percentage when it has one."""
+    """What moves under the list: the stars and, on a line of its own right below them, the
+    running step's percentage when it has one."""
     running = [step.percent for step in steps if step.state == "run"]
     percent = running[-1] if running else None
-    return stars(tick) if percent is None else f"{stars(tick)} {percent}%"
+    return stars(tick) if percent is None else f"{stars(tick)}\n{percent}%"
 
 
 def render_steps(title: str, steps: Sequence[Step], *, tick: int | None = None, footer: str = "") -> str:
-    """The message: *title*, one line per step, the activity line of an operation that runs
+    """The message: *title*, one line per step, the :func:`activity` of an operation that runs
     (*tick* None: none — the plan and the result), then *footer*.
     *title* and *footer* are HTML already; a step's title and note are escaped."""
     lines = [title, ""]

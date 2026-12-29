@@ -16,6 +16,7 @@ These tests pin the four properties that history is only useful with:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -609,16 +610,31 @@ def test_render_full_history_has_no_since_note() -> None:
         text = dashboard_text(snap)
     assert lines == [
         "<b>📊 Трафик</b> (с учётом удалённых ключей)",
-        "  Итого (всё время): <b>3.00 GB</b>  (Xray: 1.00 GB | AWG: 1.00 GB | Hy2: 1.00 GB)",
+        "  Итого (всё время): <b>3.0 GB</b>  (Xray: 1.0 GB | AWG: 1.0 GB | Hy2: 1.0 GB)",
         "  За период:",
         "    1д: 1.00 KB · 7д: 2.00 MB · 30д: 3.00 MB",
         "    90д: 4.00 MB · 180д: 5.00 MB · 365д: 6.00 MB",
         "  Среднее на ключ: 512.00 MB",
         "  Топ-5 за всё время:",
-        "    @user 1.00 GB",
+        "    @user 1.0 GB",
     ]
     assert "\n".join(lines) in text
     assert "данные с" not in text
+
+
+def test_render_terabytes_as_gigabytes_like_the_cabinet_and_the_apps() -> None:
+    gb = 1024**3
+    snap = replace(
+        _snapshot(replace(_windows(HOUR - 48), bytes_by_days=dict.fromkeys(TRAFFIC_WINDOW_DAYS, 2048 * gb))),
+        traffic=TrafficTotals(total_bytes=3072 * gb, xray_bytes=1536 * gb, awg_bytes=1024 * gb, hysteria2_bytes=512 * gb,
+                              avg_per_key_bytes=round(1100.04 * gb)),
+        top_users=[TopUserTraffic(user_id=100, username="user", total_bytes=round(1148.49 * gb))],
+    )
+    with use_locale("ru"):
+        lines = dashboard_traffic_lines(snap)
+    assert "  Итого (всё время): <b>3072.0 GB</b>  (Xray: 1536.0 GB | AWG: 1024.0 GB | Hy2: 512.0 GB)" in lines
+    assert "    1д: 2048.0 GB · 7д: 2048.0 GB · 30д: 2048.0 GB" in lines
+    assert "  Среднее на ключ: 1100.0 GB" in lines and lines[-1] == "    @user 1148.5 GB"
 
 
 def test_render_short_history_names_where_it_starts() -> None:
@@ -649,7 +665,7 @@ def test_render_english() -> None:
         empty = dashboard_traffic_lines(_snapshot(_windows(None)))
     assert short[:6] == [
         "<b>📊 Traffic</b> (including deleted keys)",
-        "  Total (all time): <b>3.00 GB</b>  (Xray: 1.00 GB | AWG: 1.00 GB | Hy2: 1.00 GB)",
+        "  Total (all time): <b>3.0 GB</b>  (Xray: 1.0 GB | AWG: 1.0 GB | Hy2: 1.0 GB)",
         "  By period:",
         "    1d: 1.00 KB · 7d: 2.00 MB · 30d: 3.00 MB",
         "    90d: 4.00 MB · 180d: 5.00 MB · 365d: 6.00 MB",
