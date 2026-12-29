@@ -13,7 +13,7 @@ Russian version: [key-types.ru.md](key-types.ru.md).
 
 | Field | What it is |
 |---|---|
-| code | the name in Latin letters, `^[a-z0-9][a-z0-9-]{0,19}$`. It never changes and is not given out again after a delete: a key remembers its type by it |
+| code | the name in Latin letters, `^[a-z0-9][a-z0-9-]{0,19}$`, but not `new`. It never changes and is not given out again after a delete: a key remembers its type by it |
 | name | up to 32 characters, not a factory one and not another type's |
 | base | one of the five: VLESS TCP, VLESS XHTTP · Basic / Multi-connection / Anti-blocking, Hysteria2. It never changes |
 | settings | below; an empty one means «as usual» |
@@ -86,8 +86,8 @@ cannot be read, Xray's defaults count: `auto`, 1,000,000 and 100–1000. The mod
 Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок и ключей» → «🔧 Свои типы ключей», SUPERADMIN only.
 
 * **The list**: the name, the base, the access, how many active keys.
-* **«➕ Новый тип»**: choose a base and send a name. Or «📥 Из ссылки или JSON», or «📝 Из текста». Only the admins can use
-  a new type.
+* **«➕ Новый тип»**: choose a base and send a name. Or «🧩 В редакторе», «📥 Из ссылки или JSON», «📝 Из текста». Only the
+  admins can use a new type.
 * **The card**: every setting with its technical name in brackets; an empty one is shown as usual, with what that means.
   Below it, «🔒 Задаёт сервер» (set by the server): the address, the port, the SNI, the REALITY key, the shortId, the
   flow, the path. They are shown and cannot be changed: they must match the server or the key does not connect.
@@ -123,6 +123,9 @@ An empty setting is as usual. A line that is not there leaves its field (in a ne
 has). The words are read in Russian and in English, lines with `#` are skipped. All the errors come in one answer with
 their lines. If the type has been changed since, the bot shows the difference with what there is now. The format is
 `services/key_type_document.py`.
+
+«🧩 Редактор» is the same text as a form in a page inside Telegram, with explanations and errors in place; the button is
+there while the page can be opened: [miniapp.md](miniapp.md#the-form-of-a-key-type).
 
 ### From a link or JSON
 

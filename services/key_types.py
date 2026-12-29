@@ -33,6 +33,8 @@ from services.key_templates import MEMBERS, OWN_CODE_MAX, VISIBILITIES, Template
 logger = logging.getLogger(__name__)
 
 TYPES_MAX = 20
+# What the page of the editor calls a type that is not there yet (services/miniapp_state.py): no code.
+NEW_CODE = "new"
 TYPE_NAME_MAX = 32
 # What a stored value may be read as: longer is not one of ours.
 SETTINGS_MAX_CHARS = 4096
@@ -407,7 +409,7 @@ def code_for(name: str, taken: Iterable[str]) -> str:
     is *taken* — by a type that was deleted as well, for its old keys still name it."""
     plain = re.sub(r"[^a-z0-9]+", "-", name.casefold().translate(_TRANSLIT)).strip("-")
     base = plain[:OWN_CODE_MAX].strip("-") or "type"
-    used, code, number = set(taken), base, 2
+    used, code, number = {NEW_CODE, *taken}, base, 2
     while code in used:
         tail = f"-{number}"
         code, number = base[: OWN_CODE_MAX - len(tail)].rstrip("-") + tail, number + 1

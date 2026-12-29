@@ -26,7 +26,18 @@ import pytest
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetFile, SendDocument, SendPhoto
-from aiogram.types import CallbackQuery, Chat, Document, File, Message, Update, User
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    Document,
+    File,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    Update,
+    User,
+    WebAppData,
+)
 from conftest import make_relay
 from test_input_prompt import ChatSession, Phone
 from test_key_bundle_reconcile import ADMIN, OWNER, _Modules, _Users
@@ -35,7 +46,16 @@ from test_relay_subscriptions import _callbacks
 
 from bot.bundles import bundle_fp_updated_text, bundle_has_vless
 from bot.formatters import key_detail_text
-from bot.handlers import admin, admin_key_templates, admin_key_type_sources, admin_key_types, callbacks, key_bundles, keys
+from bot.handlers import (
+    admin,
+    admin_key_templates,
+    admin_key_type_sources,
+    admin_key_types,
+    admin_miniapp,
+    callbacks,
+    key_bundles,
+    keys,
+)
 from bot.key_type_texts import card_text, difference_text, import_text, new_type_text, setting_text, types_text
 from bot.keyboards import admin_key_types as kb
 from bot.keyboards.admin import admin_key_type_keyboard
@@ -57,7 +77,7 @@ from services.vpn_keys import VpnKeyQueryService
 
 pytestmark = pytest.mark.timeout(60)
 LIMIT = 4096
-ROUTERS = (admin_key_templates, admin_key_types, admin_key_type_sources, admin, keys, key_bundles, callbacks)
+ROUTERS = (admin_miniapp, admin_key_templates, admin_key_types, admin_key_type_sources, admin, keys, key_bundles, callbacks)
 
 
 class Session(ChatSession):
@@ -70,6 +90,7 @@ class Session(ChatSession):
         self.photos = 0
         self.upload = b""
         self.undeletable: set[int] = set()
+        self.keyboard: ReplyKeyboardMarkup | None = None  # the ordinary one, with the button of the mini app
 
     async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncIterator[bytes]:
         yield self.upload
@@ -78,6 +99,8 @@ class Session(ChatSession):
         assert len(text) <= LIMIT, len(text)
         message = super()._put(message_id, text, markup)
         assert all(len(data.encode()) <= 64 for data in self.buttons[message_id])
+        if isinstance(markup, ReplyKeyboardMarkup | ReplyKeyboardRemove):
+            self.keyboard = markup if isinstance(markup, ReplyKeyboardMarkup) else None
         return message
 
     async def make_request(self, bot: Bot, method: Any, timeout: Any = None) -> Any:
@@ -118,7 +141,7 @@ class Desk(Phone):
 
         self.services = SimpleNamespace(
             users=users, settings=settings, key_templates=estate.svc, key_types=estate.own, relays=estate.relays,
-            key_bundles=estate.service, xray=estate.xray, hysteria=estate.hysteria, modules=_Modules(), awg=None, geo=None, routing=None, audit=estate.audit,
+            key_bundles=estate.service, xray=estate.xray, hysteria=estate.hysteria, modules=_Modules(), awg=None, geo=None, routing=None, audit=estate.audit, miniapp=None,
             traffic_stats=SimpleNamespace(refresh_views=no_traffic, cached_for_keys=no_traffic),
             vpn_keys=VpnKeyQueryService(vpn_keys=estate.vpn_keys, users=users),  # type: ignore[arg-type]
             key_bundle_views=KeyBundleViewService(bundles=estate.bundle_repo, users=users,  # type: ignore[arg-type]
@@ -160,6 +183,13 @@ class Desk(Phone):
         self.chat.screen[self.chat.last_id] = text
         await self.dp.feed_update(self.bot, Update(update_id=1, message=self._message(
             self.chat.last_id, text=text, **self._from())))
+
+    async def send_from_page(self, text: str) -> None:
+        """``Telegram.WebApp.sendData`` of the page behind the keyboard's button."""
+        self.chat.last_id += 1
+        self.chat.screen[self.chat.last_id] = "data"
+        await self.dp.feed_update(self.bot, Update(update_id=1, message=self._message(
+            self.chat.last_id, web_app_data=WebAppData(data=text, button_text="x"), **self._from())))
 
     async def send_file(self, data: bytes) -> None:
         self.chat.last_id += 1

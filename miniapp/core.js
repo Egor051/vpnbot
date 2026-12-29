@@ -9,12 +9,13 @@
 // miniapp.json: the bot says which one is its own, and gets back only what it can read.
 //   1 (v3.9.0) — no order, no «all servers», no list of servers, the keys under their short words;
 //   2 — all of these;
-//   3 — the key types of the admin's own, `own:<code>`, and the placeholder {type}.
+//   3 — the key types of the admin's own, `own:<code>`, and the placeholder {type};
+//   4 — the form of such a type (keytype.js), `w: 'type'`; a template is as it was.
 
 import { inflateRaw } from './inflate.js';
 
-export const PROTOCOL = 3;
-export const PROTOCOLS = [1, 2, 3];
+export const PROTOCOL = 4;
+export const PROTOCOLS = [1, 2, 3, 4];
 export const SEND_MAX = 4096; // Telegram.WebApp.sendData
 export const NAME_MAX = 40;
 export const MEMBERS_MAX = 40;
@@ -42,14 +43,14 @@ const NAMED = 'servers:';
 export const ORDERS = ['server', 'protocol'];
 export const BUILTIN = ['flag', 'rand', 'proto', 'profile', 'route', 'relay', 'mark', 'n', 'label'];
 const TYPE = 'type'; // protocol 3: the name of the key's own type
-const ACCESS = { approved: 'everybody', admins: 'admins' };
+export const ACCESS = { approved: 'everybody', admins: 'admins' };
 
-const characters = (text) => [...text].length;
+export const characters = (text) => [...text].length;
 export const byteLength = (text) => new TextEncoder().encode(text).length;
 
 // ── the address ─────────────────────────────────────────────────────────────
 
-/** The template in the page's address, `#t=<base64url of raw DEFLATE of JSON>`. Telegram puts its own
+/** What the bot said in the page's address, `#t=<base64url of raw DEFLATE of JSON>`. Telegram puts its own
  * parameters behind it, after `&` or `?`. An Error('empty' | 'damaged' | 'protocol') when it is not there. */
 export function readAddress(hash) {
   const found = /^#t=([A-Za-z0-9_-]+)(?:[&?#]|$)/.exec(hash);
@@ -63,14 +64,22 @@ export function readAddress(hash) {
     throw new Error('damaged');
   }
   if (!said || !PROTOCOLS.includes(said.p)) throw new Error('protocol');
-  return stateOf(said);
+  return said;
 }
 
-/** The compact form of the address → the state the page works with. */
+/** The part of the address every form has: who reads the page and what a name is filled in with. */
+export const surroundings = (said) => ({
+  protocol: said.p,
+  language: said.l === 'en' ? 'en' : 'ru',
+  relays: said.r.map(([name, marker, place, served]) => ({ name, marker, place, served: Boolean(served) })),
+  flag: said.f,
+  placeholders: said.h.map(([name, value, servers]) => ({ name, value, servers: servers || {} })),
+});
+
+/** The compact form of a template → the state its form works with. */
 export function stateOf(said) {
   return {
-    protocol: said.p,
-    language: said.l === 'en' ? 'en' : 'ru',
+    ...surroundings(said),
     id: said.i,
     version: said.v,
     name: said.n,
@@ -80,9 +89,6 @@ export function stateOf(said) {
     description: said.d,
     descriptionEn: said.e,
     members: said.m.map(([member, route, name]) => ({ member, route, name: name || '' })),
-    relays: said.r.map(([name, marker, place, served]) => ({ name, marker, place, served: Boolean(served) })),
-    flag: said.f,
-    placeholders: said.h.map(([name, value, servers]) => ({ name, value, servers: servers || {} })),
     types: (said.t || []).map(([code, name, base, text]) => ({ code, name, base, text })),
     needsMembers: Boolean(said.u),
   };
@@ -109,9 +115,12 @@ function memberWord(state, member) {
   return MEMBERS[member][state.protocol >= 2 ? 'word' : 'old'];
 }
 
-/** What a name may be made of, besides the admin's placeholders — of which one may be called «type» too. */
-export const builtinOf = (state) => (
-  state.protocol >= 3 && !state.placeholders.some((ph) => ph.name === TYPE) ? [...BUILTIN, TYPE] : BUILTIN);
+/** What a name may be made of, besides the admin's placeholders — of which one may be called «type» too.
+ * `single`: a name of single keys as well, which have no number in a list. */
+export function builtinOf(state) {
+  const known = state.single ? BUILTIN.filter((name) => name !== 'n') : BUILTIN;
+  return state.protocol >= 3 && !state.placeholders.some((ph) => ph.name === TYPE) ? [...known, TYPE] : known;
+}
 
 // ── the servers of a key ────────────────────────────────────────────────────
 
@@ -152,6 +161,9 @@ export const orderMatters = (state) => state.members.some((m) => several(m.route
 
 // ── the text back ───────────────────────────────────────────────────────────
 
+/** A name as the bot keeps it: one space between the words. */
+export const oneLine = (text) => text.split(/\s+/).filter(Boolean).join(' ');
+
 function described(head, text) {
   const [first, ...rest] = text.replace(/\r\n?/g, '\n').trim().split('\n');
   return [`${head}: ${first}`.trimEnd(), ...rest.map((line) => (line.trim() ? `  ${line}` : ''))];
@@ -162,7 +174,7 @@ function described(head, text) {
 export function documentOf(state) {
   return [
     `# id: ${state.id}`,
-    `name: ${state.name.split(/\s+/).filter(Boolean).join(' ')}`,
+    `name: ${oneLine(state.name)}`,
     ...(state.version ? [`version: ${state.version}`] : []),
     `style: ${state.kind}`,
     ...(state.protocol >= 2 ? [`order: by ${state.order}`] : []),
@@ -260,7 +272,8 @@ function percentEncoded(text) {
   return size;
 }
 
-function nameProblem(state, m) {
+/** What is wrong with the name of the key `m` on its servers: [code, params], or null. */
+export function nameProblem(state, m) {
   const text = m.name.trim();
   if (!text) return null;
   if (characters(text) > NAME_TEMPLATE_MAX) return ['name_long', { max: NAME_TEMPLATE_MAX }];
@@ -292,7 +305,7 @@ function nameProblem(state, m) {
 export function problemsOf(state) {
   const out = [];
   const wrong = (where, code, params = {}) => out.push({ where, code, params });
-  const name = state.name.split(/\s+/).filter(Boolean).join(' ');
+  const name = oneLine(state.name);
   if (!name || characters(name) > NAME_MAX) wrong('name', 'title', { max: NAME_MAX });
   for (const [where, text] of [['description', state.description], ['descriptionEn', state.descriptionEn]]) {
     // Marks are not counted by the bot, so only a text that is too long even without them is wrong here.

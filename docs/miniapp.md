@@ -1,4 +1,4 @@
-# Mini app: the editor of subscription templates
+# Mini app: the editor of subscription templates and of own key types
 
 Русская версия: [miniapp.ru.md](miniapp.ru.md).
 
@@ -9,6 +9,8 @@ The editor is a page inside Telegram: a list of keys to drag, the key and its se
 placeholders at hand, a preview of the names and errors in place. It is a handy form for the very text that
 «📝 Редактировать текстом» sends ([key-templates.md](key-templates.md#a-template-as-text)). The text and the
 file always work, also while there is no page.
+
+The same page opens the form of an [own key type](key-types.md): see [below](#the-form-of-a-key-type).
 
 ## What to do once
 
@@ -23,8 +25,8 @@ to switch on. GitHub stops scheduled runs of a public repository after 60 days w
 page stays.
 
 The bot checks the address by itself: every half an hour while there is no page, every 6 hours while there is
-one. The address is in the code, nobody types it. «🧩 Редактор» on a template's card and «🧩 В редакторе» in
-«➕ Новый шаблон» are there once
+one. The address is in the code, nobody types it. «🧩 Редактор» on the card of a template and of an own key type,
+and «🧩 В редакторе» in «➕ Новый шаблон» and «➕ Новый тип», are there once
 
 - the address answers over HTTPS with a valid certificate,
 - the page there is this one (`miniapp.json`),
@@ -45,7 +47,25 @@ said on the screen «🧩 Мини-апп».
 4. The keyboard goes when the editor has answered, was closed or cancelled, or a text came instead.
 
 A template that was changed while the editor was open is noticed by its version and said before the save. The bot
-was restarted: the page's answer is still read, it names the template by its number.
+was restarted: the page's answer is still read, it names the template by its number (a key type by its code).
+
+### The form of a key type
+
+«🧩 Редактор» on the card of a type and «🧩 В редакторе» in «➕ Новый тип» open the same page with the form of a type:
+
+- the name, the base (chosen for a new one only), who can use it, the name in the client with a preview;
+- the settings in groups: disguise, transport, connections. Under each of them stands what it does and the limits the
+  server takes; an error is seen at once;
+- «Connections» and «Streams per connection» cannot be set together, so there is a switch in place of two fields;
+- the request size and the pause work in the `packet-up` mode only and are hidden in the others. Hidden values and the
+  other half of the switch are kept while the page is open, but are not sent to the bot;
+- «Paste a link or JSON» reads somebody's link right on the page, by the rules of
+  [«📥 Из ссылки или JSON»](key-types.md#from-a-link-or-json). The field is emptied after that; the address, the UUID and
+  the keys of the link are not sent to the bot;
+- «🔒 Set by the server» has the names of the parameters only, not their values.
+
+What goes back is the text of «📝 Редактировать текстом» with the first line `# type: <code>` (`# type: new` for a new
+one). The bot checks it with the same code and saves it only after «✅ Сохранить».
 
 ### Telegram's limits
 
@@ -55,10 +75,15 @@ was restarted: the page's answer is still read, it names the template by its num
 
 ### What the page gets
 
-The template (its name, descriptions and keys), the names and labels of the relays, the placeholders, the
-server's flag, and the code, the name, the base and the name in the client of each [own key type](key-types.md)
-(not its settings). No tokens, no keys, no addresses of servers, no names of users. An IP address written into a label
-or a placeholder is blanked.
+The names and labels of the relays, the placeholders, the server's flag, and what is open:
+
+- a template — its name, descriptions and keys; the code, the name, the base and the name in the client of each own key
+  type, not its settings;
+- a key type — its fields and settings; the names of the other types; the modes, the request size and the padding the
+  server takes.
+
+No tokens, no keys, no addresses of servers, no names of users. An IP address written into a label or a placeholder is
+blanked.
 
 The page loads nothing from elsewhere but Telegram's official script and sends nothing anywhere: its
 Content-Security-Policy forbids it. The bot has no API it could write to.
@@ -97,10 +122,13 @@ editor's button back. A record you made, or one that was changed since, is left 
 
 ## For the developer
 
-- `miniapp/` is a page without a build or dependencies: `core.js` (the logic), `app.js` (the screen),
-  `inflate.js`, `strings.js`. Tests: `node --test miniapp/tests/core.test.mjs`.
-- `miniapp/tests/samples.json` is read by the page and by the bot (`tests/test_miniapp_state.py`): the names, the
-  errors and the text have to agree.
+- `miniapp/` is a page without a build or dependencies: `core.js` and `keytype.js` (the logic of a template and of a
+  key type), `app.js` and `typeform.js` (their screens), `dom.js` (what both have), `inflate.js`, `strings.js`. A new
+  file goes into `.github/workflows/pages.yml` too. Tests:
+  `node --test miniapp/tests/core.test.mjs miniapp/tests/types.test.mjs`.
+- `miniapp/tests/samples.json` is read by the page and by the bot (`tests/test_miniapp_state.py`,
+  `tests/test_miniapp_types.py`): the names, the settings, the errors, what is read from a link and the text have to
+  agree.
 - When the exchange (`services/miniapp_state.py`) changes, raise `PROTOCOL` there and in `core.js`, and keep in
   `miniapp.json` the numbers the page still understands. The page is published from `main`, the bot is updated
   later. So it speaks each of the numbers there: a bot with an older one is shown no new fields and is sent a text
@@ -110,5 +138,6 @@ editor's button back. A record you made, or one that was changed since, is left 
   |---|---|---|
   | 1 | up to 3.9.0 | — |
   | 2 | after 3.9.0 | the order of the keys, «All servers», a list of servers |
-  | 3 | after 3.9.0 | [the admin's own key types](key-types.md), `{type}` |
+  | 3 | after 3.9.0 | [the admin's own key types](key-types.md) in a template, `{type}` |
+  | 4 | after 3.9.0 | the form of an own key type |
 - The address and the domain's wizard: `services/miniapp.py`; the state is the key `miniapp` of `schema_meta`.

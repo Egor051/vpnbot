@@ -36,6 +36,7 @@ from bot.handlers.common import InvalidCallbackData, answer_callback_error, answ
 from bot.key_type_texts import card_text, difference_text, setting_text, types_text
 from bot.keyboards import admin_key_types as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
+from bot.miniapp import put_away_open
 from i18n import t
 from services.errors import InvalidOperation
 from services.key_templates import MEMBERS, ROUTE_DIRECT, BundleTemplate, TemplateMember
@@ -109,7 +110,8 @@ async def card_screen(svc: KeyTypeService, own: OwnType) -> tuple[str, InlineKey
     if own.name_template is not None:
         sample = BundleTemplate(id=0, name="", kind="extended", members=(TemplateMember(own.member, ROUTE_DIRECT),))
         example = next((name for _slot, name in await svc.templates.preview(sample)), None)
-    return card_text(own, await svc.usage(own.code), svc.settings, example), kb.type_card_keyboard(own)
+    return (card_text(own, await svc.usage(own.code), svc.settings, example),
+            kb.type_card_keyboard(own, editor=await svc.templates.has_editor()))
 
 
 async def _show_setting(message: Message | InaccessibleMessage | None, state: FSMContext, svc: KeyTypeService,
@@ -152,12 +154,13 @@ async def hold(state: FSMContext, new: OwnType, *, expected: str) -> str:
 
 
 async def difference(
-    state: FSMContext, svc: KeyTypeService, old: OwnType, new: OwnType, *, stale: bool = False,
+    state: FSMContext, svc: KeyTypeService, old: OwnType, new: OwnType, *, stale: bool = False, editor: bool = False,
 ) -> tuple[str, InlineKeyboardMarkup]:
-    """The screen «было → стало» of a checked *new*, waiting for «Сохранить»."""
+    """The screen «было → стало» of a checked *new*, waiting for «Сохранить». *editor*: it came from the
+    page of the editor."""
     text = difference_text(new, type_changes(old, new), await svc.usage(old.code), svc.settings,
                            shown=await svc.shown_to_clients(old, new), stale=stale)
-    return text, kb.confirm_keyboard(await hold(state, new, expected=type_version(old)), f"kt:c:{old.code}")
+    return text, kb.confirm_keyboard(await hold(state, new, expected=type_version(old)), f"kt:c:{old.code}", editor=editor)
 
 
 async def propose(
@@ -248,6 +251,7 @@ async def types_menu(callback: CallbackQuery, state: FSMContext, services: Servi
         await drop_type_input(state)
         rows = await svc.overview(callback.from_user.id)
         await safe_callback_answer(callback)
+        await put_away_open(callback.message, state)
         await safe_edit_message_text(callback.message, types_text(rows), reply_markup=kb.types_keyboard(rows))
     except Exception as exc:
         await answer_callback_error(callback, exc)
@@ -262,7 +266,9 @@ async def type_new(callback: CallbackQuery, state: FSMContext, services: Service
             return
         await drop_type_input(state)
         await safe_callback_answer(callback)
-        await safe_edit_message_text(callback.message, t("kt_new_ask"), reply_markup=kb.new_type_keyboard())
+        await put_away_open(callback.message, state)
+        await safe_edit_message_text(callback.message, t("kt_new_ask"),
+                                     reply_markup=kb.new_type_keyboard(editor=await svc.templates.has_editor()))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -337,6 +343,7 @@ async def type_card(callback: CallbackQuery, state: FSMContext, services: Servic
         await drop_type_input(state)
         text, markup = await card_screen(svc, await svc.get(callback.from_user.id, code_of(callback.data, "kt:c:")))
         await safe_callback_answer(callback)
+        await put_away_open(callback.message, state)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)

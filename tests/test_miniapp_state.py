@@ -110,13 +110,13 @@ WRONG: dict[str, tuple[BundleTemplate, list[list[object]]]] = {
 }
 
 
-def names_of(template: BundleTemplate) -> list[str]:
+def names_of(template: BundleTemplate, types: KeyTypes = TYPES) -> list[str]:
     """The names a person sees, by the bot's own rules (KeyTemplateService.preview)."""
     out = []
     for n, slot in enumerate(expand(
             template.members, [r.name for r in RELAYS.for_subscriptions], RELAYS.locations, template.order), start=1):
         marker = next((r.label for r in RELAYS.relays if r.name == slot.relay), "")
-        own, base = TYPES.of(slot.member), TYPES.base(slot.member)
+        own, base = types.of(slot.member), types.base(slot.member)
         assert base is not None
         label = f"{_label_prefix(base)}_{SAMPLE_RAND[:5]}"
         text = slot.name if slot.name is not None or own is None else own.name_template
@@ -234,8 +234,8 @@ def test_the_page_still_speaks_to_a_bot_that_was_not_updated() -> None:
     answered with. The page writes them still (core.test.mjs) — and this bot reads them as well: the
     text may come from an editor that was open while the bot was updated."""
     old = _samples()["old"]
-    assert sorted({case["state"]["p"] for case in old}) == list(range(1, PROTOCOL)) and all("t" not in case["state"] for case in old)
-    assert all(("o" in case["state"]) == (case["state"]["p"] > 1) for case in old)
+    assert sorted({case["state"]["p"] for case in old}) == list(range(1, PROTOCOL))
+    assert all(("o" in case["state"]) == (case["state"]["p"] > 1) and ("t" in case["state"]) == (case["state"]["p"] > 2) for case in old)
     for case in old:
         doc, problems = parse_template(case["text"])
         assert not problems and doc.order == case["state"].get("o")
@@ -253,7 +253,7 @@ def test_the_page_loads_nothing_foreign() -> None:
     page = (MINIAPP / "index.html").read_text(encoding="utf-8")
     assert page.count("https://") == 2 and page.count("https://telegram.org/js/telegram-web-app.js") == 2, "in the policy and in the tag"
     assert "default-src 'none'" in page and "unsafe" not in page and " style=" not in page and "onclick=" not in page
-    for name in ("app.js", "core.js", "inflate.js", "strings.js", "style.css"):
+    for name in ("app.js", "core.js", "dom.js", "inflate.js", "keytype.js", "strings.js", "style.css", "typeform.js"):
         text = (MINIAPP / name).read_text(encoding="utf-8")
         for bad in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "innerHTML", "eval(", "localStorage", "@import", "url("):
             assert bad not in text, f"{name}: {bad}"

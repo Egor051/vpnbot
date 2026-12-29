@@ -42,14 +42,14 @@ jobs:
           persist-credentials: false
 
       - name: Test the page
-        run: node --test miniapp/tests/core.test.mjs
+        run: node --test miniapp/tests/core.test.mjs miniapp/tests/types.test.mjs
 
       - name: Pack the page
         # Only what the page loads: neither its tests nor anything else of the repository.
         run: |
           mkdir site
-          cp miniapp/index.html miniapp/style.css miniapp/app.js miniapp/core.js miniapp/inflate.js \
-            miniapp/strings.js miniapp/miniapp.json site/
+          cp miniapp/index.html miniapp/style.css miniapp/app.js miniapp/core.js miniapp/dom.js miniapp/inflate.js \
+            miniapp/keytype.js miniapp/strings.js miniapp/typeform.js miniapp/miniapp.json site/
 
       - name: See whether Pages are on and the page is out of date
         id: pages

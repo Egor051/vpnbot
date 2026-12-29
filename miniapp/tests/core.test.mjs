@@ -31,7 +31,7 @@ test('the page finds what the bot refuses', () => {
 test('the address is read, whatever Telegram adds behind it', () => {
   const hash = samples.address.slice(samples.address.indexOf('#'));
   for (const tail of ['', '&tgWebAppVersion=9.1&tgWebAppPlatform=ios', '?tgWebAppData=&tgWebAppVersion=9.1', '#tgWebAppData=x']) {
-    assert.deepEqual(readAddress(hash + tail), stateOf(samples.cases[0].state));
+    assert.deepEqual(readAddress(hash + tail), samples.cases[0].state);
   }
   for (const [bad, code] of [['', 'empty'], ['#tgWebAppData=x', 'empty'], ['#t=', 'empty'], ['#t=AAAA', 'damaged'], [hash.slice(0, -9), 'damaged']]) {
     assert.throws(() => readAddress(bad), { message: code }, bad.slice(0, 20));
@@ -41,17 +41,17 @@ test('the address is read, whatever Telegram adds behind it', () => {
 });
 
 test('a bot that was not updated gets the text it can read', () => {
-  assert.deepEqual(samples.old.map(({ state }) => state.p), [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual(samples.old.map(({ state }) => state.p), [1, 1, 1, 2, 2, 2, 3, 3, 3]);
   for (const one of samples.old) {
     const packed = deflateRawSync(JSON.stringify(one.state)).toString('base64url');
-    const state = readAddress(`#t=${packed}`);
+    const state = stateOf(readAddress(`#t=${packed}`));
     assert.equal(state.protocol, one.state.p);
     assert.equal(documentOf(state), one.text, one.title);
     assert.deepEqual(previewOf(state).map(({ name }) => name), one.names, one.title);
     for (let i = 0; i < 12; i += 1) state.members.push(nextMember(state));
     assert.deepEqual(problemsOf(state), []);
     const text = documentOf(state);
-    assert.ok(!text.includes('own:') && !builtinOf(state).includes('type'), text);
+    if (state.protocol < 3) assert.ok(!text.includes('own:') && !builtinOf(state).includes('type'), text);
     if (state.protocol === 1) assert.ok(!text.includes('all servers') && !text.includes('order:') && !text.includes('vless-xhttp') && !text.includes('+'), text);
   }
 });

@@ -11,9 +11,10 @@ from test_fallback_mode import FakeCloudflare
 from adapters.cloudflare_dns import DohAnswer
 from adapters.https_probe import Answer
 from services.miniapp import APP, MARKER, PAGES_HOST
+from services.miniapp_state import PROTOCOL
 
 PAGES_ADDRESS = "198.51.100.10"
-GOOD = json.dumps({"app": APP, "protocols": [1, 2, 3]}).encode()
+GOOD = json.dumps({"app": APP, "protocols": list(range(1, PROTOCOL + 1))}).encode()
 
 
 class Pages:

@@ -50,6 +50,7 @@ from bot.handlers.common import (
 from bot.key_type_texts import import_text, new_type_text
 from bot.keyboards import admin_key_types as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text, send_config_with_qr
+from bot.miniapp import put_away_open
 from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
@@ -123,8 +124,10 @@ async def type_text_new(callback: CallbackQuery, state: FSMContext, services: Se
 
 async def review_type(
     message: Message, state: FSMContext, svc: KeyTypeService, actor: int, text: str, *, code: str | None, version: str, back: str,
+    editor: bool = False,
 ) -> None:
-    """*text* over the type *code* (None: a new one): what is wrong with it, or what it changes."""
+    """*text* over the type *code* (None: a new one): what is wrong with it, or what it changes. *editor*:
+    the page of the editor sent it and can go on with it."""
     draft = await svc.draft(actor, code, text, base=version or None)
     if draft.problems:
         await message.answer(problems_text(draft.problems), reply_markup=kb.cancel_to(back))
@@ -132,12 +135,12 @@ async def review_type(
     if draft.old is None:
         mark = await hold(state, draft.new, expected="")
         input_prompt.accepted()
-        await message.answer(new_type_text(draft.new, svc.settings), reply_markup=kb.confirm_keyboard(mark, back))
+        await message.answer(new_type_text(draft.new, svc.settings), reply_markup=kb.confirm_keyboard(mark, back, editor=editor))
         return
     if not type_changes(draft.old, draft.new):
         await message.answer(t("tpl_doc_same"), reply_markup=kb.cancel_to(back))
         return
-    shown, markup = await difference(state, svc, draft.old, draft.new, stale=draft.stale)
+    shown, markup = await difference(state, svc, draft.old, draft.new, stale=draft.stale, editor=editor)
     # The input stays open: another text gives another difference, until saved or cancelled.
     input_prompt.accepted()
     await message.answer(shown, reply_markup=markup)
@@ -151,6 +154,7 @@ async def type_text_input(message: Message, state: FSMContext, services: Service
         if svc is None or message.from_user is None:
             return
         asked = await asked_type(state)
+        await put_away_open(message, state)
         await state.update_data(**{PENDING: None})  # «Сохранить» under an older difference saves nothing now
         back = str(asked["back"])
         try:
@@ -158,7 +162,8 @@ async def type_text_input(message: Message, state: FSMContext, services: Service
         except DocumentError as exc:
             await message.answer(h(service_error_text(exc)), reply_markup=kb.cancel_to(back))
             return
-        await review_type(message, state, svc, message.from_user.id, text, code=asked["code"], version=str(asked["version"]), back=back)
+        await review_type(message, state, svc, message.from_user.id, text, code=asked["code"], version=str(asked["version"]), back=back,
+                          editor=bool(asked.get("app")))
     except Exception as exc:
         await answer_message_error(message, exc)
 
