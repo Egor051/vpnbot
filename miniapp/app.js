@@ -1,41 +1,19 @@
-// The page of the template editor (docs/miniapp.md). What it knows of a template is in core.js.
-// It writes nothing anywhere: the text goes to the bot through Telegram.WebApp.sendData, and the
-// bot checks it, shows the difference and asks for the confirmation.
+// The page of the editor (docs/miniapp.md): what the bot sent in the address says which form it opens —
+// of a template, here, or of a key type of the admin's own, typeform.js. What the form of a template
+// knows is in core.js, what both are made of in dom.js.
 
 import {
-  ALL, GROUPS, ORDERS, SEND_MAX, builtinOf, byteLength, documentOf, membersOf, namedServers, nextMember, orderMatters, ownType, previewOf,
-  problemsOf, readAddress, routeOf, serversOf,
+  ALL, GROUPS, ORDERS, documentOf, membersOf, namedServers, nextMember, orderMatters, ownType, previewOf, problemsOf, readAddress, routeOf,
+  serversOf, stateOf,
 } from './core.js';
-import { STRINGS } from './strings.js';
+import { make, options, say, sender, speak, telegram, withChips } from './dom.js';
+import { typeStateOf } from './keytype.js';
+import { typeForm } from './typeform.js';
 
 const page = document.getElementById('page');
-const telegram = window.Telegram && window.Telegram.WebApp;
 
-let words = STRINGS[(navigator.language || '').startsWith('ru') ? 'ru' : 'en'];
 let state = null;
-let untouched = '';
-
-const say = (key, params = {}) => Object.entries(params).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), words[key]);
-
-/** An element: its attributes (`on…` — listeners, `text` — its text), then its children. */
-function make(tag, attributes = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    if (value === false || value === null || value === undefined) continue;
-    if (name === 'text') element.textContent = value;
-    else if (name.startsWith('on')) element.addEventListener(name.slice(2), value);
-    else if (name === 'value') element.value = value;
-    else element.setAttribute(name, value === true ? '' : value);
-  }
-  element.append(...children.filter(Boolean));
-  return element;
-}
-
-function options(select, items, chosen) {
-  for (const [value, text] of items) select.append(make('option', { value, text }));
-  select.value = chosen;
-  return select;
-}
+let under = null; // what stands under the form
 
 // ── the fields of the template ──────────────────────────────────────────────
 
@@ -103,26 +81,6 @@ function serverBoxes(member, index) {
   };
   lock();
   return make('div', { class: 'boxes', role: 'group', 'aria-label': `${say('route')}: ${index + 1}` }, ...boxes.map(([, row]) => row));
-}
-
-function placeholders() {
-  const names = { route: 'routeWord' };
-  return [...builtinOf(state).map((name) => [name, say(names[name] || name)]), ...state.placeholders.map((ph) => [ph.name, ph.value || say('own')])];
-}
-
-/** Under the name that is being typed: what can go into it. */
-function chips(input) {
-  const put = (name) => {
-    const text = `{${name}}`;
-    const at = input.selectionStart ?? input.value.length;
-    input.setRangeText(text, at, input.selectionEnd ?? at, 'end');
-    input.dispatchEvent(new Event('input'));
-    input.focus();
-  };
-  return make('div', { class: 'chips' }, make('span', { class: 'hint', text: say('insert') }), ...placeholders().map(([name, about]) => make(
-    // Nothing on mousedown: the field keeps the focus and the phone its keyboard.
-    'button', { type: 'button', class: 'chip', onmousedown: (event) => event.preventDefault(), onclick: () => put(name) },
-    `{${name}} `, make('span', { text: about }))));
 }
 
 function move(from, to) {
@@ -201,16 +159,9 @@ function keyCard(member, index) {
   };
   const icon = (sign, label, act, disabled = false) => make('button', {
     type: 'button', class: 'icon', text: sign, title: say(label), 'aria-label': `${say(label)}: ${index + 1}`, disabled, onclick: act });
-  const name = make('input', {
+  const name = withChips(state, make('input', {
     type: 'text', placeholder: say('keyName'), 'aria-label': `${say('name')}: ${index + 1}`, 'aria-describedby': `problem-${index}`,
-    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', oninput: change('name'),
-    onfocus: () => {
-      if (!item.querySelector('.chips')) name.after(chips(name));
-    },
-    onblur: () => {
-      // A chip that is being pressed keeps the focus here; anything else closes them.
-      item.querySelector('.chips')?.remove();
-    } });
+    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', oninput: change('name') }));
   name.value = member.name;
   const handle = make('button', { type: 'button', class: 'icon handle', text: '⠿', title: say('drag'), 'aria-hidden': 'true', tabindex: '-1' });
   const [servers, boxes] = serversField(member, index);
@@ -249,49 +200,14 @@ function drawKeys() {
 
 const names = make('ol', { class: 'names' });
 const orderNote = make('p', { class: 'hint', hidden: true });
-const size = make('p', { class: 'hint', role: 'status' });
-const whole = make('p', { class: 'problem' });
-const copyButton = make('button', { type: 'button', class: 'wide plain', onclick: copy });
-const sendButton = make('button', { type: 'button', class: 'wide main', onclick: send });
-
-function copy() {
-  const done = () => {
-    copyButton.textContent = say('copied');
-    setTimeout(() => { copyButton.textContent = say('copy'); }, 1500);
-  };
-  const byHand = () => {
-    const area = make('textarea', { readonly: true });
-    area.value = documentOf(state);
-    document.body.append(area);
-    area.select();
-    document.execCommand('copy');
-    area.remove();
-    done();
-  };
-  if (navigator.clipboard) navigator.clipboard.writeText(documentOf(state)).then(done, byHand);
-  else byHand();
-}
-
-function ready() {
-  const text = documentOf(state);
-  return !problemsOf(state).length && text !== untouched && byteLength(text) <= SEND_MAX;
-}
-
-function send() {
-  if (ready() && telegram) telegram.sendData(documentOf(state));
-}
 
 function refresh() {
-  const text = documentOf(state);
-  const bytes = byteLength(text);
   const problems = problemsOf(state);
   for (const [where, line] of problemLines) {
     const found = problems.find((problem) => problem.where === where);
     line.textContent = found ? say(`problem_${found.code}`, found.params) : '';
     document.querySelector(`[aria-describedby="${line.id}"]`)?.setAttribute('aria-invalid', String(Boolean(found)));
   }
-  whole.textContent = problems.filter((problem) => problem.where === null).map((p) => say(`problem_${p.code}`, p.params)).join(' ')
-    || (bytes > SEND_MAX ? say('tooLong', { max: SEND_MAX }) : '');
   orderNote.hidden = state.protocol < 2 || !state.members.length || orderMatters(state);
   const shown = previewOf(state);
   [...list.children].forEach((item, i) => {
@@ -299,18 +215,7 @@ function refresh() {
   });
   names.replaceChildren(...(shown.length ? shown.map(({ name }) => make('li', { text: name || '—' }))
     : [make('p', { class: 'hint', text: say(state.members.length ? 'previewNone' : 'none') })]));
-  size.textContent = say('size', { size: bytes, max: SEND_MAX });
-  copyButton.textContent = say('copy');
-  copyButton.hidden = bytes <= SEND_MAX;
-  const label = problems.length ? say('fix', { count: problems.length }) : text === untouched ? say('same') : say('send');
-  sendButton.textContent = label;
-  sendButton.disabled = !ready();
-  const main = telegram && telegram.MainButton;
-  if (main && main.setParams) main.setParams({ text: label, is_active: ready(), is_visible: true });
-  if (telegram) {
-    if (text === untouched) telegram.disableClosingConfirmation?.();
-    else telegram.enableClosingConfirmation?.();
-  }
+  under.refresh(problems);
 }
 
 // ── the start ───────────────────────────────────────────────────────────────
@@ -319,25 +224,10 @@ function fail(code) {
   page.replaceChildren(make('div', { class: 'failed' }, make('p', { text: say(`error_${code}`) })));
 }
 
-function start() {
-  try {
-    state = readAddress(window.location.hash);
-  } catch (error) {
-    fail(['empty', 'damaged', 'protocol'].includes(error.message) ? error.message : 'damaged');
-    return;
-  }
-  words = STRINGS[state.language];
-  document.documentElement.lang = state.language;
+function templateForm(opened) {
+  state = opened;
   document.title = say('title');
-  if (!telegram) {
-    fail('telegram');
-    return;
-  }
-  untouched = documentOf(state);
-  telegram.ready();
-  telegram.expand();
-  telegram.disableVerticalSwipes?.(); // a drag of a key must not close the page
-  telegram.MainButton?.onClick(send);
+  under = sender(() => documentOf(state), documentOf(state));
   drawKeys();
   orderNote.textContent = say('orderOne');
   page.replaceChildren(...[
@@ -355,10 +245,29 @@ function start() {
       refresh();
       list.lastElementChild.scrollIntoView({ block: 'center' });
     } }),
-    make('h2', { text: say('preview') }), names, whole, size, copyButton,
-    make('p', { class: 'hint', text: say('note') }), telegram.MainButton?.setParams ? null : sendButton,
-  ].filter(Boolean));
+    make('h2', { text: say('preview') }), names, ...under.parts,
+  ]);
   refresh();
+}
+
+function start() {
+  let [form, opened] = [];
+  try {
+    const said = readAddress(window.location.hash);
+    [form, opened] = said.w === 'type' ? [typeForm, typeStateOf(said)] : [templateForm, stateOf(said)];
+  } catch (error) {
+    fail(['empty', 'damaged', 'protocol'].includes(error.message) ? error.message : 'damaged');
+    return;
+  }
+  speak(opened.language);
+  if (!telegram) {
+    fail('telegram');
+    return;
+  }
+  telegram.ready();
+  telegram.expand();
+  telegram.disableVerticalSwipes?.(); // a drag of a key must not close the page
+  form(opened, page);
 }
 
 start();

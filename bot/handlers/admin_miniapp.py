@@ -1,8 +1,9 @@
-"""«🧩 Мини-апп»: the page of the template editor (``tpl:app*``) and its address (``mapp:*``).
+"""«🧩 Мини-апп»: the page of the editor — of a template (``tpl:app*``) or of a key type of the admin's
+own (``kt:app*``) — and its address (``mapp:*``).
 
 docs/miniapp.md. The page only edits a text: what it sends back goes through the same reader, the
-same checks and the same «было → стало» as «📝 Редактировать текстом» (admin_template_text.py), and
-nothing is saved before «Сохранить» there. It is opened by a button of the ordinary keyboard — the
+same checks and the same «было → стало» as «📝 Редактировать текстом» (admin_template_text.py,
+admin_key_type_sources.py), and nothing is saved before «Сохранить» there. It is opened by a button of the ordinary keyboard — the
 only kind Telegram takes ``sendData`` from —, which goes away when the editor answers or is closed.
 
 The address, its check and the wizard of an own domain are services/miniapp.MiniAppService; here are
@@ -14,18 +15,25 @@ Superadmin only, private chat only; every handler checks it itself.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InaccessibleMessage, Message
+from aiogram.fsm.state import State
+from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from bot.container import Services
-from bot.fsm.states import KeyTemplateStates, MiniAppStates
+from bot.fsm.states import KeyTemplateStates, KeyTypeStates, MiniAppStates
 from bot.handlers.admin_key_templates import callback_ints, enter, enter_message, show_card
+from bot.handlers.admin_key_type_sources import review_type
+from bot.handlers.admin_key_types import INPUT as TYPE_INPUT
+from bot.handlers.admin_key_types import PENDING as TYPE_PENDING
+from bot.handlers.admin_key_types import card_screen, code_of, drop_type_input, enter_types, pending_type
 from bot.handlers.admin_template_text import DOC, NEW, PENDING, TEMPLATE, pending_template, review_template
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text, show_callback_error
+from bot.keyboards import admin_key_types as types_kb
 from bot.keyboards import miniapp as kb
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.miniapp import EDITOR_OPEN, dns_text, github_text, leave_text, menu_text, put_away, wizard_screen
@@ -33,10 +41,12 @@ from bot.progress import working
 from bot.totp_gate import require_totp
 from i18n import resolve_locale, t
 from services.errors import InvalidOperation, ServiceError
-from services.key_templates import FACTORY_MEMBERS, BundleTemplate
+from services.key_templates import FACTORY_MEMBERS, MEMBERS, BundleTemplate, TemplateError
 from services.key_templates_admin import KeyTemplateService
+from services.key_types import TYPES_MAX, OwnType
+from services.key_types_admin import KeyTypeService, usual_settings
 from services.miniapp import DNS, LEAVE, WAIT, MiniAppError, MiniAppService, MiniAppState
-from services.miniapp_state import SEND_MAX_BYTES, page_state, template_of
+from services.miniapp_state import SEND_MAX_BYTES, page_state, template_of, type_of, type_state
 from services.notices import with_ok
 from services.template_text import template_title
 from utils.formatting import h
@@ -60,14 +70,13 @@ def _screen(callback: CallbackQuery) -> Message:
 # ── the editor opens ─────────────────────────────────────────────────────────
 
 
-async def _open(
-    callback: CallbackQuery, state: FSMContext, services: Services, svc: KeyTemplateService, template: BundleTemplate, *,
-    version: str | None = None, needs_members: bool = False,
+async def _open_page(
+    callback: CallbackQuery, state: FSMContext, services: Services, page: dict[str, Any], *, title: str, into: State, data: dict[str, Any],
+    cancel: str, refused: InlineKeyboardMarkup,
 ) -> None:
-    """The keyboard with the editor's button; *version*: of the stored template *template* is a draft of."""
+    """The keyboard with the button that opens *page*. What is waited for then is the text of it: *into* and
+    *data* are what the text editor of the same thing keeps, for a text that comes by hand instead."""
     message = _screen(callback)
-    page = page_state(template, services.relays.snapshot, await svc.placeholders(), flag=svc.flag, language=resolve_locale(),
-                      types=svc.types.snapshot, version=version, needs_members=needs_members)
     await safe_callback_answer(callback)
     try:
         url = await _service(services).open_url(callback.from_user.id, page)
@@ -76,13 +85,43 @@ async def _open(
         except TelegramBadRequest:
             raise MiniAppError("Telegram refused the address", key="mapp_err_refused") from None
     except MiniAppError as exc:
-        await show_callback_error(callback, exc, kb.refused_keyboard(template.id))
+        await show_callback_error(callback, exc, refused)
         return
-    await state.set_state(KeyTemplateStates.document)
-    data: dict[str, Any] = {DOC: _doc(template.id), PENDING: None, EDITOR_OPEN: True}
-    await state.update_data(**data)
-    await safe_edit_message_text(message, t("mapp_ask", name=h(template_title(template))),
-                                 reply_markup=kb.editor_cancel_keyboard(template.id))
+    await state.set_state(into)
+    await state.update_data(**{**data, EDITOR_OPEN: True})
+    await safe_edit_message_text(message, t("mapp_ask", name=h(title)), reply_markup=kb.editor_cancel_keyboard(cancel))
+
+
+async def _open(
+    callback: CallbackQuery, state: FSMContext, services: Services, svc: KeyTemplateService, template: BundleTemplate, *,
+    version: str | None = None, needs_members: bool = False,
+) -> None:
+    """The form of a template; *version*: of the stored template *template* is a draft of."""
+    page = page_state(template, services.relays.snapshot, await svc.placeholders(), flag=svc.flag, language=resolve_locale(),
+                      types=svc.types.snapshot, version=version, needs_members=needs_members)
+    doc = _doc(template.id)
+    await _open_page(callback, state, services, page, title=template_title(template), into=KeyTemplateStates.document,
+                     data={DOC: doc, PENDING: None}, cancel=f"tpl:appx:{template.id}",
+                     refused=kb.refused_keyboard(f"tpl:tx:{template.id}" if template.id else "tpl:newt", doc["back"], new=not template.id))
+
+
+async def _open_type(
+    callback: CallbackQuery, state: FSMContext, services: Services, svc: KeyTypeService, own: OwnType, *, version: str | None = None,
+) -> None:
+    """The form of a key type, a new one without a code; *version*: of the stored type *own* is a draft of."""
+    page = type_state(
+        own, services.relays.snapshot, await svc.templates.placeholders(), flag=svc.templates.flag, language=resolve_locale(),
+        types=await svc.types(callback.from_user.id), limits=await svc.limits(), usual_mode=svc.settings.xray_xhttp_mode,
+        usual={base: usual_settings(base) for base in MEMBERS}, version=version)
+    asked = _type_input(own.code or None)
+    await _open_page(callback, state, services, page, title=own.name, into=KeyTypeStates.document,
+                     data={TYPE_INPUT: asked, TYPE_PENDING: None}, cancel=f"kt:appx:{own.code}" if own.code else "kt:appxn",
+                     refused=kb.refused_keyboard(f"kt:tx:{own.code}" if own.code else "kt:nt", asked["back"], new=not own.code))
+
+
+def _type_input(code: str | None) -> dict[str, Any]:
+    """What is edited, for admin_key_type_sources.py. *version*: like in :func:`_doc`."""
+    return {"code": code, "version": "?" if code else "", "back": f"kt:c:{code}" if code else "kt:new", "app": True}
 
 
 def _doc(template_id: int) -> dict[str, Any]:
@@ -128,20 +167,68 @@ async def editor_again(callback: CallbackQuery, state: FSMContext, services: Ser
         await answer_callback_error(callback, exc)
 
 
+@router.callback_query((F.data == "kt:appn") | F.data.regexp(rf"^kt:app:{types_kb.CODE}$"))
+async def type_editor_open(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The form of a key type; ``appn`` — of a new one."""
+    try:
+        svc = await enter_types(callback, services)
+        if svc is None:
+            return
+        actor = callback.from_user.id
+        if callback.data == "kt:appn":
+            if len((await svc.types(actor)).items) >= TYPES_MAX:
+                raise TemplateError("too many key types", key="kt_err_many", params={"max": TYPES_MAX})
+            own = OwnType(code="", name=t("kt_doc_new_name"), base=MEMBERS[0], settings=usual_settings(MEMBERS[0]))
+        else:
+            own = await svc.get(actor, code_of(callback.data, "kt:app:"))
+        await _open_type(callback, state, services, svc, own)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data == "kt:appre")
+async def type_editor_again(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """«Продолжить в редакторе» with what the screen shows."""
+    try:
+        svc = await enter_types(callback, services)
+        if svc is None:
+            return
+        pending: Any = (await state.get_data()).get(TYPE_PENDING)
+        if not isinstance(pending, dict):
+            raise InvalidOperation("nothing to go on with", key="tpl_nothing_pending")
+        own = pending_type(pending["new"])
+        if pending["expected"]:
+            await svc.get(callback.from_user.id, own.code)  # it may have been deleted meanwhile
+            await _open_type(callback, state, services, svc, own, version=str(pending["expected"]))
+        else:
+            await _open_type(callback, state, services, svc, replace(own, code=""))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
 # ── it answers or is closed ──────────────────────────────────────────────────
 
 
 @router.message(F.web_app_data)
 async def editor_data(message: Message, state: FSMContext, services: Services) -> None:
     """What the editor sent, in any state: the bot may have been restarted meanwhile, the text says
-    which template it is. Read and checked like a text of the admin, shown as a difference."""
+    which template or key type it is. Read and checked like a text of the admin, shown as a difference."""
     try:
         svc = await enter_message(message, state, services)
         if svc is None or message.from_user is None or message.web_app_data is None:
             return
         await put_away(message, state, t("mapp_received"))
         text = message.web_app_data.data
-        template_id = template_of(text) if len(text.encode("utf-8", "replace")) <= SEND_MAX_BYTES else None
+        fits = len(text.encode("utf-8", "replace")) <= SEND_MAX_BYTES
+        type_code = type_of(text) if fits else None
+        if type_code is not None and services.key_types is not None:
+            asked = _type_input(type_code or None)
+            await state.set_state(KeyTypeStates.document)
+            await state.update_data(**{TYPE_INPUT: asked, TYPE_PENDING: None})
+            await review_type(message, state, services.key_types, message.from_user.id, text, code=asked["code"], version=asked["version"],
+                              back=asked["back"], editor=True)
+            return
+        template_id = template_of(text) if fits else None
         if template_id is None:
             raise MiniAppError("not from the editor", key="mapp_err_data")
         doc = _doc(template_id)
@@ -160,7 +247,7 @@ async def editor_close(message: Message, state: FSMContext, services: Services) 
         if svc is None:
             return
         await put_away(message, state, t("mapp_closed"))
-        if await state.get_state() == KeyTemplateStates.document.state:
+        if await state.get_state() in (KeyTemplateStates.document.state, KeyTypeStates.document.state):
             await state.set_state(None)
     except Exception as exc:
         await answer_message_error(message, exc)
@@ -181,7 +268,27 @@ async def editor_cancel(callback: CallbackQuery, state: FSMContext, services: Se
         if template_id:
             await show_card(callback.message, svc, callback.from_user.id, template_id)
         else:
-            await safe_edit_message_text(callback.message, t("mapp_closed"), reply_markup=kb.templates_keyboard())
+            await safe_edit_message_text(callback.message, t("mapp_closed"), reply_markup=kb.closed_keyboard("tpl:new"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query((F.data == "kt:appxn") | F.data.regexp(rf"^kt:appx:{types_kb.CODE}$"))
+async def type_editor_cancel(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The same for a key type."""
+    try:
+        svc = await enter_types(callback, services)
+        if svc is None:
+            return
+        await put_away(_screen(callback), state, t("mapp_closed"))
+        await drop_type_input(state)
+        if callback.data == "kt:appxn":
+            await safe_callback_answer(callback)
+            await safe_edit_message_text(callback.message, t("mapp_closed"), reply_markup=kb.closed_keyboard("kt:new"))
+            return
+        text, markup = await card_screen(svc, await svc.get(callback.from_user.id, code_of(callback.data, "kt:appx:")))
+        await safe_callback_answer(callback)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

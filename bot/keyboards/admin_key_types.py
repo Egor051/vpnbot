@@ -42,17 +42,20 @@ def types_keyboard(rows: Sequence[tuple[OwnType, int]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def new_type_keyboard() -> InlineKeyboardMarkup:
-    """What a new type stands on, or what it is read from."""
+def new_type_keyboard(*, editor: bool = False) -> InlineKeyboardMarkup:
+    """What a new type stands on, or what it is read from. *editor*: the page of the editor can be opened."""
     buttons = [[_btn(member_title(member), f"kt:nb:{i}")] for i, member in enumerate(MEMBERS)]
+    if editor:
+        buttons.append([_btn(t("btn_mapp_new"), "kt:appn")])
     buttons.append([_btn(t("btn_kt_import"), "kt:ni")])
     buttons.append([_btn(t("btn_tpl_from_text"), "kt:nt")])
     buttons.append([_btn(t("btn_cancel"), "kt:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def type_card_keyboard(own: OwnType) -> InlineKeyboardMarkup:
-    """The settings two in a row, then everything else about the type."""
+def type_card_keyboard(own: OwnType, *, editor: bool = False) -> InlineKeyboardMarkup:
+    """The settings two in a row, then everything else about the type. *editor*: the page of the
+    editor can be opened."""
     version = type_version(own)
     settings = [_btn(setting_title(name), f"kt:s:{own.code}:{SETTING_NAMES.index(name)}") for name in settings_of(own.base)]
     buttons = [settings[i:i + 2] for i in range(0, len(settings), 2)]
@@ -60,6 +63,7 @@ def type_card_keyboard(own: OwnType) -> InlineKeyboardMarkup:
     buttons += [
         [_btn(t("btn_kt_name"), f"kt:en:{own.code}"), _btn(t("btn_kt_client_name"), f"kt:ec:{own.code}")],
         [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{own.visibility}")), f"kt:vis:{own.code}:{other}:{version}")],
+        *([[_btn(t("btn_mapp_edit"), f"kt:app:{own.code}")]] if editor else []),
         [_btn(t("btn_tpl_text"), f"kt:tx:{own.code}")],
         *([[_btn(t("btn_kt_import"), f"kt:im:{own.code}")]] if settings else []),
         [_btn(t("btn_kt_test"), f"kt:t:{own.code}")],
@@ -94,9 +98,14 @@ def client_name_keyboard(own: OwnType) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def confirm_keyboard(mark: str, back: str) -> InlineKeyboardMarkup:
-    """«Сохранить» under a difference; *mark* is that difference's own."""
-    return InlineKeyboardMarkup(inline_keyboard=[[_btn(t("btn_tpl_confirm_names"), f"kt:ok:{mark}")], [_btn(t("btn_cancel"), back)]])
+def confirm_keyboard(mark: str, back: str, *, editor: bool = False) -> InlineKeyboardMarkup:
+    """«Сохранить» under a difference; *mark* is that difference's own. *editor*: it came from the page of
+    the editor, which can go on with it."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(t("btn_tpl_confirm_names"), f"kt:ok:{mark}")],
+        *([[_btn(t("btn_mapp_reopen"), "kt:appre")]] if editor else []),
+        [_btn(t("btn_cancel"), back)],
+    ])
 
 
 def import_new_keyboard(mark: str) -> InlineKeyboardMarkup:

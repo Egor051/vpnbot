@@ -319,6 +319,9 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     #    written to or deleted from DNS is gated (dns_record) ─────────────────
     "admin_miniapp.editor_open": "view: opens the page of the editor with a template",
     "admin_miniapp.editor_again": "view: opens it with the difference on the screen",
+    "admin_miniapp.type_editor_open": "view: opens the page of the editor with a key type",
+    "admin_miniapp.type_editor_again": "view: opens it with the key type of the difference on the screen",
+    "admin_miniapp.type_editor_cancel": "view: takes the keyboard of the editor away",
     "admin_miniapp.editor_data": "step: the text the page sent, read and shown as a difference; nothing written",
     "admin_miniapp.editor_close": "view: takes the keyboard of the editor away",
     "admin_miniapp.editor_cancel": "view: takes the keyboard of the editor away",

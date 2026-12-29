@@ -3,8 +3,43 @@
   {
    "title": "own names and descriptions",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
     "i": 7,
     "v": "e708aef4",
     "n": "Семья | дом",
@@ -50,41 +85,6 @@
       "никогда"
      ]
     ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
     "t": [
      [
       "vless-edge",
@@ -121,43 +121,8 @@
   {
    "title": "the factory composition",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
-    "i": 2,
-    "v": "78c6d1c4",
-    "n": "Расширенная",
-    "k": "extended",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "all",
-      ""
-     ],
-     [
-      "hysteria2",
-      "all",
-      ""
-     ],
-     [
-      "xray_http_base",
-      "all",
-      ""
-     ],
-     [
-      "xray_http_multi",
-      "all",
-      ""
-     ],
-     [
-      "xray_http_antisib",
-      "all",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -191,6 +156,41 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 2,
+    "v": "78c6d1c4",
+    "n": "Расширенная",
+    "k": "extended",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      ""
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_base",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_antisib",
+      "all",
+      ""
      ]
     ],
     "t": [
@@ -236,43 +236,8 @@
   {
    "title": "all the servers, by protocol",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
-    "i": 8,
-    "v": "9e5b1692",
-    "n": "По протоколам",
-    "k": "basic",
-    "a": "approved",
-    "o": "protocol",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "all",
-      "{proto} {route} {n}"
-     ],
-     [
-      "hysteria2",
-      "all",
-      ""
-     ],
-     [
-      "xray_http_multi",
-      "servers:direct,relay:de,relay:off",
-      "{profile} {n}"
-     ],
-     [
-      "xray_tcp",
-      "relay:ru1",
-      "никогда"
-     ],
-     [
-      "xray_http_base",
-      "relays:internal",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -306,6 +271,41 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 8,
+    "v": "9e5b1692",
+    "n": "По протоколам",
+    "k": "basic",
+    "a": "approved",
+    "o": "protocol",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{proto} {route} {n}"
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "servers:direct,relay:de,relay:off",
+      "{profile} {n}"
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "никогда"
+     ],
+     [
+      "xray_http_base",
+      "relays:internal",
+      ""
      ]
     ],
     "t": [
@@ -345,43 +345,8 @@
   {
    "title": "chosen servers, by server",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
-    "i": 9,
-    "v": "f3062d3c",
-    "n": "Выбранные",
-    "k": "extended",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "servers:direct,relay:de",
-      "{proto} {route} {n}"
-     ],
-     [
-      "xray_tcp",
-      "all",
-      "все {route}"
-     ],
-     [
-      "hysteria2",
-      "servers:direct,relay:de",
-      ""
-     ],
-     [
-      "hysteria2",
-      "all",
-      "{city} {n}"
-     ],
-     [
-      "xray_http_base",
-      "servers:relay:de,relay:ru1",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -415,6 +380,41 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 9,
+    "v": "f3062d3c",
+    "n": "Выбранные",
+    "k": "extended",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:de",
+      "{proto} {route} {n}"
+     ],
+     [
+      "xray_tcp",
+      "all",
+      "все {route}"
+     ],
+     [
+      "hysteria2",
+      "servers:direct,relay:de",
+      ""
+     ],
+     [
+      "hysteria2",
+      "all",
+      "{city} {n}"
+     ],
+     [
+      "xray_http_base",
+      "servers:relay:de,relay:ru1",
+      ""
      ]
     ],
     "t": [
@@ -453,8 +453,43 @@
   {
    "title": "own key types",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
     "i": 10,
     "v": "87baca0f",
     "n": "Свои",
@@ -493,41 +528,6 @@
       "hysteria2",
       "direct",
       "[{type}] {label}"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
      ]
     ],
     "t": [
@@ -569,23 +569,8 @@
   {
    "title": "a new one",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "ru",
-    "i": 0,
-    "v": "",
-    "n": "Новый",
-    "k": "basic",
-    "a": "admins",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "hysteria2",
-      "relays:internal",
-      "#1 {tail}HY"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -619,6 +604,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 0,
+    "v": "",
+    "n": "Новый",
+    "k": "basic",
+    "a": "admins",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "hysteria2",
+      "relays:internal",
+      "#1 {tail}HY"
      ]
     ],
     "t": [
@@ -652,17 +652,8 @@
   {
    "title": "empty",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "9b69c3d4",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [],
     "r": [
      [
       "ru1",
@@ -698,6 +689,15 @@
       {}
      ]
     ],
+    "i": 5,
+    "v": "9b69c3d4",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [],
     "t": [
      [
       "vless-edge",
@@ -730,23 +730,8 @@
   {
    "title": "name",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "cef607ea",
-    "n": "яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -780,6 +765,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "cef607ea",
+    "n": "яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
      ]
     ],
     "t": [
@@ -814,23 +814,8 @@
   {
    "title": "description",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "2c83296d",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "ооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооо",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -864,6 +849,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "2c83296d",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "ооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооо",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
      ]
     ],
     "t": [
@@ -898,28 +898,8 @@
   {
    "title": "twice",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "97a17859",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ],
-     [
-      "xray_tcp",
-      "direct",
-      "x"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -953,6 +933,26 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "97a17859",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "direct",
+      "x"
      ]
     ],
     "t": [
@@ -987,23 +987,8 @@
   {
    "title": "relay",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "c3ac2ead",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "relay:gone",
-      "x"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1037,6 +1022,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "c3ac2ead",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "relay:gone",
+      "x"
      ]
     ],
     "t": [
@@ -1071,23 +1071,8 @@
   {
    "title": "a type that is gone",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "96279e0e",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "own:gone",
-      "direct",
-      ""
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1121,6 +1106,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "96279e0e",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "own:gone",
+      "direct",
+      ""
      ]
     ],
     "t": [
@@ -1155,23 +1155,8 @@
   {
    "title": "a relay of the list",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "d8d21b29",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "servers:direct,relay:gone,relay:ru1",
-      "x"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1205,6 +1190,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "d8d21b29",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:gone,relay:ru1",
+      "x"
      ]
     ],
     "t": [
@@ -1239,23 +1239,8 @@
   {
    "title": "renders empty on main of all",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "4769ddee",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "all",
-      "{relay}"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1289,6 +1274,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "4769ddee",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{relay}"
      ]
     ],
     "t": [
@@ -1323,23 +1323,8 @@
   {
    "title": "renders empty on main of the list",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "abef0cfd",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "servers:direct,relay:ru1",
-      "{relay}"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1373,6 +1358,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "abef0cfd",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:ru1",
+      "{relay}"
      ]
     ],
     "t": [
@@ -1407,23 +1407,8 @@
   {
    "title": "long",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "77951731",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1457,6 +1442,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "77951731",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
      ]
     ],
     "t": [
@@ -1491,23 +1491,8 @@
   {
    "title": "braces",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "c76b2981",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{rand"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1541,6 +1526,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "c76b2981",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{rand"
      ]
     ],
     "t": [
@@ -1575,23 +1575,8 @@
   {
    "title": "unknown",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "14eb5c37",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{nope} x"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1625,6 +1610,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "14eb5c37",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{nope} x"
      ]
     ],
     "t": [
@@ -1659,23 +1659,8 @@
   {
    "title": "rand",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "95edb7d2",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{rand:13}"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1709,6 +1694,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "95edb7d2",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{rand:13}"
      ]
     ],
     "t": [
@@ -1743,23 +1743,8 @@
   {
    "title": "renders empty",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "ab70d43b",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{tail}"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1793,6 +1778,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "ab70d43b",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{tail}"
      ]
     ],
     "t": [
@@ -1827,23 +1827,8 @@
   {
    "title": "renders empty on one server",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "1c606029",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{relay}"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1877,6 +1862,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "1c606029",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{relay}"
      ]
     ],
     "t": [
@@ -1911,23 +1911,8 @@
   {
    "title": "renders long",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "9469de50",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -1961,6 +1946,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "9469de50",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
      ]
     ],
     "t": [
@@ -1995,23 +1995,8 @@
   {
    "title": "too many bytes",
    "state": {
-    "p": 3,
+    "p": 4,
     "l": "en",
-    "i": 5,
-    "v": "490d83cd",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "o": "server",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢"
-     ]
-    ],
     "r": [
      [
       "ru1",
@@ -2045,6 +2030,21 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "i": 5,
+    "v": "490d83cd",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢"
      ]
     ],
     "t": [
@@ -2634,7 +2634,3733 @@
     "xray_http_base_k3x9p_de 🟡"
    ],
    "text": "# id: 9\nname: Выбранные\nversion: f3062d3c\nstyle: extended\norder: by server\naccess: everybody\ndescription ru:\ndescription en:\n\nvless-tcp|direct+relay:de|{proto} {route} {n}\nvless-tcp|all servers|все {route}\nhysteria2|direct+relay:de\nhysteria2|all servers|{city} {n}\nvless-xhttp-base|relay:de+relay:ru1"
+  },
+  {
+   "title": "own names and descriptions",
+   "state": {
+    "p": 3,
+    "l": "ru",
+    "i": 7,
+    "v": "e708aef4",
+    "n": "Семья | дом",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "Для **дома**\n\n# не примечание\nстиль: тоже нет | да",
+    "e": "For the [house](https://example.com/a)",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{flag} Основной {rand}"
+     ],
+     [
+      "hysteria2",
+      "direct",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "{relay}{city} | {proto} {n}"
+     ],
+     [
+      "hysteria2",
+      "relays:external",
+      "{route} {rand:8}{mark}"
+     ],
+     [
+      "xray_http_multi",
+      "relays",
+      "{city} {profile} {label}"
+     ],
+     [
+      "xray_http_base",
+      "relays",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:off",
+      "никогда"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "🇳🇱 Основной k3x9p",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "🇷🇺➜Москва | VLESS 3",
+    "de k3x9p2m7🟢",
+    "Москва multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱",
+    "Амстердам multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_de 🇳🇱"
+   ],
+   "text": "# id: 7\nname: Семья | дом\nversion: e708aef4\nstyle: basic\norder: by server\naccess: everybody\ndescription ru: Для **дома**\n\n  # не примечание\n  стиль: тоже нет | да\ndescription en: For the [house](https://example.com/a)\n\nvless-tcp|direct|{flag} Основной {rand}\nhysteria2|direct\nvless-tcp|relay:ru1|{relay}{city} | {proto} {n}\nhysteria2|relays:external|{route} {rand:8}{mark}\nvless-xhttp-multi|relays|{city} {profile} {label}\nvless-xhttp-base|relays\nvless-tcp|relay:off|никогда"
+  },
+  {
+   "title": "all the servers, by protocol",
+   "state": {
+    "p": 3,
+    "l": "ru",
+    "i": 8,
+    "v": "9e5b1692",
+    "n": "По протоколам",
+    "k": "basic",
+    "a": "approved",
+    "o": "protocol",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{proto} {route} {n}"
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "servers:direct,relay:de,relay:off",
+      "{profile} {n}"
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "никогда"
+     ],
+     [
+      "xray_http_base",
+      "relays:internal",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "VLESS main 1",
+    "VLESS ru1 2",
+    "VLESS de 3",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "hy2_k3x9p_🇷🇺➜🇳🇱(alt.)",
+    "hy2_k3x9p_de 🇳🇱(alt.)",
+    "multi 7",
+    "multi 8",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱"
+   ],
+   "text": "# id: 8\nname: По протоколам\nversion: 9e5b1692\nstyle: basic\norder: by protocol\naccess: everybody\ndescription ru:\ndescription en:\n\nvless-tcp|all servers|{proto} {route} {n}\nhysteria2|all servers\nvless-xhttp-multi|direct+relay:de+relay:off|{profile} {n}\nvless-tcp|relay:ru1|никогда\nvless-xhttp-base|relays:internal"
+  },
+  {
+   "title": "own key types",
+   "state": {
+    "p": 3,
+    "l": "ru",
+    "i": 10,
+    "v": "87baca0f",
+    "n": "Свои",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "own:vless-edge",
+      "all",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "all",
+      ""
+     ],
+     [
+      "own:tihiy",
+      "direct",
+      ""
+     ],
+     [
+      "own:tihiy",
+      "relay:ru1",
+      "{type}: {proto} {profile} {mark} {n}"
+     ],
+     [
+      "own:hy",
+      "servers:direct,relay:de",
+      ""
+     ],
+     [
+      "hysteria2",
+      "direct",
+      "[{type}] {label}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_🇳🇱",
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_🇷🇺➜🇳🇱",
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_de 🇳🇱",
+    "xray_http_antisib_k3x9p_🇳🇱",
+    "Тихий | дом: XHTTP antisib 🔴 8",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "hy2_k3x9p_de 🇳🇱(alt.)",
+    "[] hy2_k3x9p"
+   ],
+   "text": "# id: 10\nname: Свои\nversion: 87baca0f\nstyle: basic\norder: by server\naccess: everybody\ndescription ru:\ndescription en:\n\nown:vless-edge|all servers\nvless-tcp|all servers\nown:tihiy|direct\nown:tihiy|relay:ru1|{type}: {proto} {profile} {mark} {n}\nown:hy|direct+relay:de\nhysteria2|direct|[{type}] {label}"
   }
  ],
- "address": "https://app.example.net/x/#t=bVPBbtNAEP2V1XKBKJCUIrXyvZy4VeKSRNE2XterOra1XkeJjCVaCfVSCYQ4VkXwBYESSNMSfmH9C3wBn8CbNW1d4ODVzM6-NzNvxgVPubfZ5hH3uM55myvubbX5BK7c6m4LGTzBZQzXfrALe1WdVK_ZC2a_2LW9QuQAkT2RqRFsAVukqU4m0oebwM2knkgNxyeGd_YS6FarRtt5q9WP-_E9Zr_bBbM_qpd2ietFdWznuFraRT-uDqsjWJfVicdgre1Xeor31VFdxhzkEuRPE81MKFkvTPJMDu6HxqSZ1-nIqRinkXw0SsYd8QCPx9zr9fhUi9nQjFIqTWk5MjCKIBL7JbNn1SEyrO1nd16wQovYL_mg3ePhLDNSK_G4iXORBqGWkZh5Ot8gTueUxUiZWYmKC8hjkpIV8b-E7mnmySluYhE5dJIbWdYVeNtlMRb6oLzNR00Ox3lk1A2cUHUyShWoiOCR2JPR3ziMTTZh_28jCQLYbhwrqHHuJB8MEHY61l3-en_8Dd_q59kprVB83cAGUfqUxZeMBjW9E6m5cQ7vxLpEH2CmoDzH9wnR0GWjxqiaN1hEWowFVgb10CYWrhQs2aldY34rTG_OS8pihCIt8aQkYuOYJpHMsofS36finj_b2d1lO7XTUODPQhRmlt4MYbOW0ahQuVI-2mX1CuJcNP-KW5FFbFSm9q7lDR3mLW0ySsdyUWuNFXDK5tzrlr8B"
+ "forms": [
+  {
+   "title": "on VLESS TCP",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "vless-edge",
+    "v": "3c28df46",
+    "n": "VLESS Edge",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{flag} {type} {rand:3}{city}",
+    "s": {
+     "fingerprint": "edge",
+     "spiderX": "/a b?q=1"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [
+    "🇳🇱 VLESS Edge k3xАмстердам",
+    "🇳🇱 VLESS Edge k3xМосква",
+    "🇳🇱 VLESS Edge k3xАмстердам"
+   ],
+   "text": "# type: vless-edge\ntype: VLESS Edge\nversion: 3c28df46\nbase: vless-tcp\naccess: admins\nname in the client: {flag} {type} {rand:3}{city}\n\nfingerprint: edge\nspiderX: /a b?q=1"
+  },
+  {
+   "title": "every setting",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "vse",
+    "v": "44f81019",
+    "n": "Все сразу | да",
+    "b": "xray_http_base",
+    "a": "approved",
+    "x": "{relay}{type}: {proto} {profile}",
+    "s": {
+     "fingerprint": "360",
+     "spiderX": "/новости",
+     "mode": "packet-up",
+     "xPaddingBytes": "100-1000",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": "500000-1000000",
+     "scMinPostsIntervalMs": 30,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.cMaxReuseTimes": "64-128",
+     "xmux.hMaxRequestTimes": "600-900",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [
+    "Все сразу | да: XHTTP base",
+    "🇷🇺➜Все сразу | да: XHTTP base",
+    "de Все сразу | да: XHTTP base"
+   ],
+   "text": "# type: vse\ntype: Все сразу | да\nversion: 44f81019\nbase: vless-xhttp-base\naccess: everybody\nname in the client: {relay}{type}: {proto} {profile}\n\nfingerprint: 360\nspiderX: /новости\nmode: packet-up\nxPaddingBytes: 100-1000\nnoGRPCHeader: yes\nscMaxEachPostBytes: 500000-1000000\nscMinPostsIntervalMs: 30\nxmux.maxConnections:\nxmux.maxConcurrency: 16-32\nxmux.cMaxReuseTimes: 64-128\nxmux.hMaxRequestTimes: 600-900\nxmux.hMaxReusableSecs: 1800-3000\nxmux.hKeepAlivePeriod: 0"
+  },
+  {
+   "title": "a copy of a profile",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "multi",
+    "v": "7f3d15b2",
+    "n": "Мульти",
+    "b": "xray_http_multi",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "packet-up",
+     "scMaxEachPostBytes": "800000-1000000",
+     "scMinPostsIntervalMs": "30-50",
+     "xmux.maxConnections": 2,
+     "xmux.cMaxReuseTimes": "64-128",
+     "xmux.hMaxReusableSecs": "180-300"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [],
+   "text": "# type: multi\ntype: Мульти\nversion: 7f3d15b2\nbase: vless-xhttp-multi\naccess: admins\nname in the client:\n\nfingerprint:\nspiderX:\nmode: packet-up\nxPaddingBytes:\nnoGRPCHeader:\nscMaxEachPostBytes: 800000-1000000\nscMinPostsIntervalMs: 30-50\nxmux.maxConnections: 2\nxmux.maxConcurrency:\nxmux.cMaxReuseTimes: 64-128\nxmux.hMaxRequestTimes:\nxmux.hMaxReusableSecs: 180-300\nxmux.hKeepAlivePeriod:"
+  },
+  {
+   "title": "a POST outside packet-up",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "post",
+    "v": "e3a8419c",
+    "n": "Без пакетов",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "scMaxEachPostBytes": 500000,
+     "scMinPostsIntervalMs": "10-30",
+     "xmux.maxConnections": 2
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [],
+   "text": "# type: post\ntype: Без пакетов\nversion: e3a8419c\nbase: vless-xhttp-base\naccess: admins\nname in the client:\n\nfingerprint:\nspiderX:\nmode:\nxPaddingBytes:\nnoGRPCHeader:\nscMaxEachPostBytes:\nscMinPostsIntervalMs:\nxmux.maxConnections: 2\nxmux.maxConcurrency:\nxmux.cMaxReuseTimes:\nxmux.hMaxRequestTimes:\nxmux.hMaxReusableSecs:\nxmux.hKeepAlivePeriod:"
+  },
+  {
+   "title": "a strict server",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "strict",
+    "v": "f79f7802",
+    "n": "Строгий",
+    "b": "xray_http_antisib",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "stream-one",
+     "xPaddingBytes": "200-250"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up"
+     ],
+     500000,
+     200,
+     300
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [],
+   "text": "# type: strict\ntype: Строгий\nversion: f79f7802\nbase: vless-xhttp-antisib\naccess: admins\nname in the client:\n\nfingerprint:\nspiderX:\nmode: stream-one\nxPaddingBytes: 200-250\nnoGRPCHeader:\nscMaxEachPostBytes:\nscMinPostsIntervalMs:\nxmux.maxConnections:\nxmux.maxConcurrency:\nxmux.cMaxReuseTimes:\nxmux.hMaxRequestTimes:\nxmux.hMaxReusableSecs:\nxmux.hKeepAlivePeriod:"
+  },
+  {
+   "title": "on Hysteria2",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "hy",
+    "v": "b2ca84ab",
+    "n": "Второй",
+    "b": "hysteria2",
+    "a": "admins",
+    "x": "{city}{mark} {type}",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [
+    "Амстердам🟢 Второй",
+    "Москва🟢 Второй",
+    "Амстердам🟢 Второй"
+   ],
+   "text": "# type: hy\ntype: Второй\nversion: b2ca84ab\nbase: hysteria2\naccess: admins\nname in the client: {city}{mark} {type}"
+  },
+  {
+   "title": "a new one",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "",
+    "v": "",
+    "n": "Мой тип",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {
+     "xray_http_multi": {
+      "mode": "packet-up",
+      "scMaxEachPostBytes": "800000-1000000",
+      "scMinPostsIntervalMs": "30-50",
+      "xmux.maxConnections": 2,
+      "xmux.cMaxReuseTimes": "64-128",
+      "xmux.hMaxReusableSecs": "180-300"
+     },
+     "xray_http_antisib": {
+      "mode": "stream-one",
+      "xmux.maxConnections": 1,
+      "xmux.cMaxReuseTimes": "64-128"
+     }
+    },
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [],
+   "text": "# type: new\ntype: Мой тип\nbase: vless-tcp\naccess: admins\nname in the client:\n\nfingerprint:\nspiderX:"
+  },
+  {
+   "title": "a new one on a profile",
+   "state": {
+    "p": 4,
+    "l": "ru",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "",
+    "v": "",
+    "n": "Мой мульти",
+    "b": "xray_http_multi",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "packet-up",
+     "scMaxEachPostBytes": "800000-1000000",
+     "scMinPostsIntervalMs": "30-50",
+     "xmux.maxConnections": 2,
+     "xmux.cMaxReuseTimes": "64-128",
+     "xmux.hMaxReusableSecs": "180-300"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {
+     "xray_http_multi": {
+      "mode": "packet-up",
+      "scMaxEachPostBytes": "800000-1000000",
+      "scMinPostsIntervalMs": "30-50",
+      "xmux.maxConnections": 2,
+      "xmux.cMaxReuseTimes": "64-128",
+      "xmux.hMaxReusableSecs": "180-300"
+     },
+     "xray_http_antisib": {
+      "mode": "stream-one",
+      "xmux.maxConnections": 1,
+      "xmux.cMaxReuseTimes": "64-128"
+     }
+    },
+    "t": [
+     "Занято"
+    ]
+   },
+   "names": [],
+   "text": "# type: new\ntype: Мой мульти\nbase: vless-xhttp-multi\naccess: admins\nname in the client:\n\nfingerprint:\nspiderX:\nmode: packet-up\nxPaddingBytes:\nnoGRPCHeader:\nscMaxEachPostBytes: 800000-1000000\nscMinPostsIntervalMs: 30-50\nxmux.maxConnections: 2\nxmux.maxConcurrency:\nxmux.cMaxReuseTimes: 64-128\nxmux.hMaxRequestTimes:\nxmux.hMaxReusableSecs: 180-300\nxmux.hKeepAlivePeriod:"
+  }
+ ],
+ "form_problems": [
+  {
+   "title": "no name",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "506d707a",
+    "n": "  ",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "name",
+     "type_name"
+    ]
+   ]
+  },
+  {
+   "title": "a long name",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "90f4e474",
+    "n": "яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "name",
+     "type_name"
+    ]
+   ]
+  },
+  {
+   "title": "the name of another type",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "37c98bf5",
+    "n": "ЗАНЯТО",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "name",
+     "type_taken"
+    ]
+   ]
+  },
+  {
+   "title": "the name of a factory type",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "0d703d35",
+    "n": "vless xhttp · базовый",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "name",
+     "type_taken"
+    ]
+   ]
+  },
+  {
+   "title": "the word of a factory type",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "67391ca8",
+    "n": "vless-tcp",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "name",
+     "type_taken"
+    ]
+   ]
+  },
+  {
+   "title": "a word",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "a75e88a3",
+    "n": "Один",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "fingerprint": "opera",
+     "mode": "fast"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "fingerprint",
+     "word"
+    ],
+    [
+     "mode",
+     "word"
+    ]
+   ]
+  },
+  {
+   "title": "a path",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "466fb9ab",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "spiderX": "news"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "spiderX",
+     "path"
+    ]
+   ]
+  },
+  {
+   "title": "a long path",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "a9cd8528",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "spiderX": "/яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "spiderX",
+     "path"
+    ]
+   ]
+  },
+  {
+   "title": "numbers",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "eddc7fc7",
+    "n": "Один",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "xPaddingBytes": "много",
+     "xmux.maxConnections": "17",
+     "xmux.cMaxReuseTimes": "30-10",
+     "xmux.hMaxRequestTimes": "0",
+     "xmux.hMaxReusableSecs": "1-2-3",
+     "xmux.hKeepAlivePeriod": "10-20"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "xPaddingBytes",
+     "range"
+    ],
+    [
+     "xmux.maxConnections",
+     "range"
+    ],
+    [
+     "xmux.cMaxReuseTimes",
+     "range"
+    ],
+    [
+     "xmux.hMaxRequestTimes",
+     "range"
+    ],
+    [
+     "xmux.hMaxReusableSecs",
+     "range"
+    ],
+    [
+     "xmux.hKeepAlivePeriod",
+     "number"
+    ]
+   ]
+  },
+  {
+   "title": "a small POST",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "e30f5018",
+    "n": "Один",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "packet-up",
+     "scMaxEachPostBytes": "9999-20000",
+     "scMinPostsIntervalMs": "1001"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "scMaxEachPostBytes",
+     "range"
+    ],
+    [
+     "scMinPostsIntervalMs",
+     "range"
+    ]
+   ]
+  },
+  {
+   "title": "past the server",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "48c80d69",
+    "n": "Один",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "packet-up",
+     "scMaxEachPostBytes": "500000-1000001",
+     "xPaddingBytes": "99-1000"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "scMaxEachPostBytes",
+     "post_server"
+    ],
+    [
+     "xPaddingBytes",
+     "padding_server"
+    ]
+   ]
+  },
+  {
+   "title": "past a strict server",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "7ba013c5",
+    "n": "Один",
+    "b": "xray_http_base",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "mode": "packet-up",
+     "scMaxEachPostBytes": 500001,
+     "xPaddingBytes": "200-301"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up"
+     ],
+     500000,
+     200,
+     300
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "mode",
+     "mode_server"
+    ],
+    [
+     "scMaxEachPostBytes",
+     "post_server"
+    ],
+    [
+     "xPaddingBytes",
+     "padding_server"
+    ]
+   ]
+  },
+  {
+   "title": "a number in the name",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "fe5393f6",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{type} {n}",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "text",
+     "unknown"
+    ]
+   ]
+  },
+  {
+   "title": "an unknown placeholder",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "f7f6449a",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{nope}",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "text",
+     "unknown"
+    ]
+   ]
+  },
+  {
+   "title": "braces in the name",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "93e929fe",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{type",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "text",
+     "braces"
+    ]
+   ]
+  },
+  {
+   "title": "a long name in the client",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "d6aa5478",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{type}xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "text",
+     "renders_long"
+    ]
+   ]
+  },
+  {
+   "title": "an empty name on main",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "107c9ca2",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "{relay}",
+    "s": {},
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "text",
+     "renders_empty"
+    ]
+   ]
+  }
+ ],
+ "imports": [
+  {
+   "title": "a link",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D&flow=xtls-rprx-vision&alpn=h2&weird=1#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "fingerprint": "edge",
+     "spiderX": "/a",
+     "mode": "packet-up",
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid",
+     "type",
+     "path",
+     "flow",
+     "alpn"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField",
+     "weird"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "a link of a strict server",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up"
+    ],
+    500000,
+    200,
+    300
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "fingerprint": "edge",
+     "spiderX": "/a",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid",
+     "type",
+     "path"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ],
+     [
+      "mode",
+      "mode_server"
+     ],
+     [
+      "xPaddingBytes",
+      "padding_server"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "a tcp link",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=tcp&flow=xtls-rprx-vision#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {
+     "fingerprint": "edge",
+     "spiderX": "/a"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid",
+     "type",
+     "flow"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "a link without a type",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&headerType=none#Somebody с пробелом",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {
+     "fingerprint": "edge",
+     "spiderX": "/a"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid",
+     "headerType"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "a link with pluses and broken percents",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=ios&spx=/a+b%zz%D0%BA%ff&fp=#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {
+     "fingerprint": "ios",
+     "spiderX": "/a b%zzк�"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "a link of splithttp without extra",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=splithttp&mode=AUTO#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "fingerprint": "edge",
+     "spiderX": "/a",
+     "mode": "auto"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid",
+     "type"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "an outbound",
+   "text": "{\"tag\": \"Somebody\", \"protocol\": \"vless\", \"settings\": {\"vnext\": [{\"address\": \"secret-host.example.net\", \"port\": 443, \"users\": [{\"id\": \"0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e\", \"flow\": \"x\"}]}]}, \"streamSettings\": {\"network\": \"xhttp\", \"security\": \"reality\", \"realitySettings\": {\"serverName\": \"sni.example.org\", \"publicKey\": \"PUBLICkeyOfSomebody_0123456789\", \"shortId\": \"a1b2c3d4\", \"fingerprint\": \"Firefox\", \"spiderX\": \"/start\", \"password\": \"PUBLICkeyOfSomebody_0123456789\"}, \"xhttpSettings\": {\"host\": \"secret-host.example.net\", \"path\": \"/hidden-path\", \"mode\": \"packet-up\", \"extra\": {\"xPaddingBytes\": \"100-500\", \"noGRPCHeader\": true, \"scMaxEachPostBytes\": 500000, \"scMinPostsIntervalMs\": {\"from\": 10, \"to\": 30}, \"headers\": {\"X-Token\": \"Somebody\"}, \"sessionIDTable\": \"Somebody\", \"downloadSettings\": {\"address\": \"secret-host.example.net\", \"port\": 443}, \"xmux\": {\"maxConcurrency\": \"16-32\", \"maxConnections\": 0, \"cMaxReuseTimes\": 0, \"hMaxReusableSecs\": \"1800-3000\", \"hKeepAlivePeriod\": 0, \"newField\": 1}}}, \"sockopt\": {\"mark\": 1}}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "fingerprint": "firefox",
+     "spiderX": "/start",
+     "mode": "packet-up",
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "tag",
+     "protocol",
+     "address",
+     "port",
+     "id",
+     "flow",
+     "encryption",
+     "host",
+     "path",
+     "network",
+     "security",
+     "serverName",
+     "publicKey",
+     "shortId",
+     "password"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField",
+     "sockopt"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "streamSettings",
+   "text": "{\"network\": \"xhttp\", \"security\": \"reality\", \"realitySettings\": {\"serverName\": \"sni.example.org\", \"publicKey\": \"PUBLICkeyOfSomebody_0123456789\", \"shortId\": \"a1b2c3d4\", \"fingerprint\": \"Firefox\", \"spiderX\": \"/start\", \"password\": \"PUBLICkeyOfSomebody_0123456789\"}, \"xhttpSettings\": {\"host\": \"secret-host.example.net\", \"path\": \"/hidden-path\", \"mode\": \"packet-up\", \"extra\": {\"xPaddingBytes\": \"100-500\", \"noGRPCHeader\": true, \"scMaxEachPostBytes\": 500000, \"scMinPostsIntervalMs\": {\"from\": 10, \"to\": 30}, \"headers\": {\"X-Token\": \"Somebody\"}, \"sessionIDTable\": \"Somebody\", \"downloadSettings\": {\"address\": \"secret-host.example.net\", \"port\": 443}, \"xmux\": {\"maxConcurrency\": \"16-32\", \"maxConnections\": 0, \"cMaxReuseTimes\": 0, \"hMaxReusableSecs\": \"1800-3000\", \"hKeepAlivePeriod\": 0, \"newField\": 1}}}, \"sockopt\": {\"mark\": 1}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "fingerprint": "firefox",
+     "spiderX": "/start",
+     "mode": "packet-up",
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "host",
+     "path",
+     "network",
+     "security",
+     "serverName",
+     "publicKey",
+     "shortId",
+     "password"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField",
+     "sockopt"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "streamSettings of raw",
+   "text": "{\"network\": \"raw\", \"security\": \"reality\", \"realitySettings\": {\"fingerprint\": \"qq\"}, \"rawSettings\": {\"header\": 1}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {
+     "fingerprint": "qq"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "network",
+     "security"
+    ],
+    "unsupported": [
+     "header"
+    ],
+    "refused": []
+   }
+  },
+  {
+   "title": "xhttpSettings under its name",
+   "text": "{\"xhttpSettings\": {\"host\": \"secret-host.example.net\", \"path\": \"/hidden-path\", \"mode\": \"packet-up\", \"extra\": {\"xPaddingBytes\": \"100-500\", \"noGRPCHeader\": true, \"scMaxEachPostBytes\": 500000, \"scMinPostsIntervalMs\": {\"from\": 10, \"to\": 30}, \"headers\": {\"X-Token\": \"Somebody\"}, \"sessionIDTable\": \"Somebody\", \"downloadSettings\": {\"address\": \"secret-host.example.net\", \"port\": 443}, \"xmux\": {\"maxConcurrency\": \"16-32\", \"maxConnections\": 0, \"cMaxReuseTimes\": 0, \"hMaxReusableSecs\": \"1800-3000\", \"hKeepAlivePeriod\": 0, \"newField\": 1}}}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "mode": "packet-up",
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "fingerprint",
+     "spiderX",
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "host",
+     "path",
+     "network"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "xhttpSettings",
+   "text": "\n {\n  \"host\": \"secret-host.example.net\",\n  \"path\": \"/hidden-path\",\n  \"mode\": \"packet-up\",\n  \"extra\": {\n    \"xPaddingBytes\": \"100-500\",\n    \"noGRPCHeader\": true,\n    \"scMaxEachPostBytes\": 500000,\n    \"scMinPostsIntervalMs\": {\n      \"from\": 10,\n      \"to\": 30\n    },\n    \"headers\": {\n      \"X-Token\": \"Somebody\"\n    },\n    \"sessionIDTable\": \"Somebody\",\n    \"downloadSettings\": {\n      \"address\": \"secret-host.example.net\",\n      \"port\": 443\n    },\n    \"xmux\": {\n      \"maxConcurrency\": \"16-32\",\n      \"maxConnections\": 0,\n      \"cMaxReuseTimes\": 0,\n      \"hMaxReusableSecs\": \"1800-3000\",\n      \"hKeepAlivePeriod\": 0,\n      \"newField\": 1\n    }\n  }\n}\n",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "mode": "packet-up",
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "host",
+     "path"
+    ],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "xhttpSettings without extra",
+   "text": "{\"path\": \"/p\", \"xPaddingBytes\": \"200-300\"}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "xPaddingBytes": "200-300"
+    },
+    "states": [
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "path"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "extra beside its fields",
+   "text": "{\"path\": \"/p\", \"xPaddingBytes\": \"200-300\", \"xmux\": {}, \"own\": 1, \"extra\": {\"noGRPCHeader\": true}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "noGRPCHeader": true
+    },
+    "states": [
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "path"
+    ],
+    "unsupported": [
+     "own"
+    ],
+    "refused": []
+   }
+  },
+  {
+   "title": "extra under its name",
+   "text": "{\"extra\": {\"xPaddingBytes\": \"100-500\", \"noGRPCHeader\": true, \"scMaxEachPostBytes\": 500000, \"scMinPostsIntervalMs\": {\"from\": 10, \"to\": 30}, \"headers\": {\"X-Token\": \"Somebody\"}, \"sessionIDTable\": \"Somebody\", \"downloadSettings\": {\"address\": \"secret-host.example.net\", \"port\": 443}, \"xmux\": {\"maxConcurrency\": \"16-32\", \"maxConnections\": 0, \"cMaxReuseTimes\": 0, \"hMaxReusableSecs\": \"1800-3000\", \"hKeepAlivePeriod\": 0, \"newField\": 1}}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "extra",
+   "text": "{\"xPaddingBytes\": \"100-500\", \"noGRPCHeader\": true, \"scMaxEachPostBytes\": 500000, \"scMinPostsIntervalMs\": {\"from\": 10, \"to\": 30}, \"headers\": {\"X-Token\": \"Somebody\"}, \"sessionIDTable\": \"Somebody\", \"downloadSettings\": {\"address\": \"secret-host.example.net\", \"port\": 443}, \"xmux\": {\"maxConcurrency\": \"16-32\", \"maxConnections\": 0, \"cMaxReuseTimes\": 0, \"hMaxReusableSecs\": \"1800-3000\", \"hKeepAlivePeriod\": 0, \"newField\": 1}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "xPaddingBytes": "100-500",
+     "noGRPCHeader": true,
+     "scMaxEachPostBytes": 500000,
+     "xmux.maxConcurrency": "16-32",
+     "xmux.hMaxReusableSecs": "1800-3000",
+     "xmux.hKeepAlivePeriod": 0
+    },
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [
+     "headers",
+     "sessionIDTable",
+     "downloadSettings",
+     "xmux.newField"
+    ],
+    "refused": [
+     [
+      "scMinPostsIntervalMs",
+      "range"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "xmux alone",
+   "text": "{\"xmux\": {\"maxConnections\": \"2-4\", \"maxConcurrency\": 8, \"hMaxRequestTimes\": \"0-0\"}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {
+     "xmux.maxConnections": "2-4"
+    },
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [],
+    "refused": [
+     [
+      "xmux.maxConcurrency",
+      "xmux_both"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "values that do not fit",
+   "text": "{\"mode\": \"fast\", \"extra\": {\"xPaddingBytes\": \"1-5000\", \"scMaxEachPostBytes\": 3000000, \"noGRPCHeader\": \"yes\", \"xmux\": {\"maxConnections\": -1, \"cMaxReuseTimes\": {\"from\": 1}}}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [],
+    "refused": [
+     [
+      "mode",
+      "word"
+     ],
+     [
+      "noGRPCHeader",
+      "flag"
+     ],
+     [
+      "xmux.maxConnections",
+      "range"
+     ],
+     [
+      "xmux.cMaxReuseTimes",
+      "range"
+     ],
+     [
+      "scMaxEachPostBytes",
+      "post_server"
+     ],
+     [
+      "xPaddingBytes",
+      "padding_server"
+     ]
+    ]
+   }
+  },
+  {
+   "title": "every field of a server",
+   "text": "{\"realitySettings\": {\"address\": 1, \"alpn\": 1, \"encryption\": 1, \"flow\": 1, \"headertype\": 1, \"host\": 1, \"id\": 1, \"mldsa65verify\": 1, \"name\": 1, \"network\": 1, \"password\": 1, \"path\": 1, \"pbk\": 1, \"port\": 1, \"pqv\": 1, \"protocol\": 1, \"publickey\": 1, \"security\": 1, \"servername\": 1, \"shortid\": 1, \"show\": 1, \"sid\": 1, \"sni\": 1, \"tag\": 1, \"type\": 1, \"uuid\": 1}, \"network\": \"tcp\"}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {},
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "alpn",
+     "encryption",
+     "flow",
+     "headertype",
+     "host",
+     "id",
+     "mldsa65verify",
+     "name",
+     "network",
+     "password",
+     "path",
+     "pbk",
+     "port",
+     "pqv",
+     "protocol",
+     "publickey",
+     "security",
+     "servername",
+     "shortid",
+     "show",
+     "sid",
+     "sni",
+     "tag",
+     "type",
+     "uuid"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "strange names",
+   "text": "{\"extra\": {\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\": 1, \"а\\u0007б в г\": 1, \"__proto__x\": 2}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+     "абв г",
+     "__proto__x"
+    ],
+    "refused": []
+   }
+  },
+  {
+   "title": "nulls",
+   "text": "{\"extra\": null, \"mode\": null, \"host\": \"\"}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "mode",
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [
+     "host"
+    ],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "another xmux",
+   "text": "{\"xmux\": 1}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [
+     "xmux"
+    ],
+    "refused": []
+   }
+  },
+  {
+   "title": "nothing",
+   "text": "  ",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unknown"
+   }
+  },
+  {
+   "title": "another protocol",
+   "text": "ss://a@b:443",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unknown"
+   }
+  },
+  {
+   "title": "a link of nobody",
+   "text": "vless://host:443?type=tcp",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unreadable"
+   }
+  },
+  {
+   "title": "a broken address",
+   "text": "vless://a@[host:443?type=tcp",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unreadable"
+   }
+  },
+  {
+   "title": "two links",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa#Somebody\nvless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "one"
+   }
+  },
+  {
+   "title": "a space in a link",
+   "text": "vless://a@b:443?type=tcp &fp=edge",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "one"
+   }
+  },
+  {
+   "title": "another transport",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=grpc#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "transport"
+   }
+  },
+  {
+   "title": "another network",
+   "text": "{\"network\": \"ws\"}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "transport"
+   }
+  },
+  {
+   "title": "a broken extra",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&extra=%7B%22a%22#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unreadable"
+   }
+  },
+  {
+   "title": "a deep extra",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&extra=%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A1%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "deep"
+   }
+  },
+  {
+   "title": "as deep as there may be",
+   "text": "{\"extra\":[[[[[[[[[[[]]]]]]]]]]]}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [],
+    "refused": []
+   }
+  },
+  {
+   "title": "brackets in a string",
+   "text": "{\"extra\": {\"headers\": \"{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[{[\\\\\\\"\"}}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_http_base",
+    "settings": {},
+    "states": [
+     "xPaddingBytes",
+     "noGRPCHeader",
+     "scMaxEachPostBytes",
+     "scMinPostsIntervalMs",
+     "xmux.maxConnections",
+     "xmux.maxConcurrency",
+     "xmux.cMaxReuseTimes",
+     "xmux.hMaxRequestTimes",
+     "xmux.hMaxReusableSecs",
+     "xmux.hKeepAlivePeriod"
+    ],
+    "skipped": [],
+    "unsupported": [
+     "headers"
+    ],
+    "refused": []
+   }
+  },
+  {
+   "title": "broken JSON",
+   "text": "{\"extra\": {\"id\": 1}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unreadable"
+   }
+  },
+  {
+   "title": "a list",
+   "text": "[1]",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unknown"
+   }
+  },
+  {
+   "title": "another JSON",
+   "text": "{\"id\": 1}",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unknown"
+   }
+  },
+  {
+   "title": "too many parameters",
+   "text": "vless://a@b:1?p0=1&p1=1&p2=1&p3=1&p4=1&p5=1&p6=1&p7=1&p8=1&p9=1&p10=1&p11=1&p12=1&p13=1&p14=1&p15=1&p16=1&p17=1&p18=1&p19=1&p20=1&p21=1&p22=1&p23=1&p24=1&p25=1&p26=1&p27=1&p28=1&p29=1&p30=1&p31=1&p32=1&p33=1&p34=1&p35=1&p36=1&p37=1&p38=1&p39=1&p40=1&p41=1&p42=1&p43=1&p44=1&p45=1&p46=1&p47=1&p48=1&p49=1&p50=1&p51=1&p52=1&p53=1&p54=1&p55=1&p56=1&p57=1&p58=1&p59=1&p60=1&p61=1&p62=1&p63=1&p64=1",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "error": "unreadable"
+   }
+  },
+  {
+   "title": "as many as there may be",
+   "text": "vless://a@b:1?p0=1&p1=1&p2=1&p3=1&p4=1&p5=1&p6=1&p7=1&p8=1&p9=1&p10=1&p11=1&p12=1&p13=1&p14=1&p15=1&p16=1&p17=1&p18=1&p19=1&p20=1&p21=1&p22=1&p23=1&p24=1&p25=1&p26=1&p27=1&p28=1&p29=1&p30=1&p31=1&p32=1&p33=1&p34=1&p35=1&p36=1&p37=1&p38=1&p39=1&p40=1&p41=1&p42=1&p43=1&p44=1&p45=1&p46=1&p47=1&p48=1&p49=1&p50=1&p51=1&p52=1&p53=1&p54=1&p55=1&p56=1&p57=1&p58=1&p59=1&p60=1&p61=1&p62=1&p63=1",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {},
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid"
+    ],
+    "unsupported": [
+     "p0",
+     "p1",
+     "p2",
+     "p3",
+     "p4",
+     "p5",
+     "p6",
+     "p7",
+     "p8",
+     "p9",
+     "p10",
+     "p11",
+     "p12",
+     "p13",
+     "p14",
+     "p15",
+     "p16",
+     "p17",
+     "p18",
+     "p19",
+     "p20",
+     "p21",
+     "p22",
+     "p23",
+     "p24",
+     "p25",
+     "p26",
+     "p27",
+     "p28",
+     "p29",
+     "p30",
+     "p31",
+     "p32",
+     "p33",
+     "p34",
+     "p35",
+     "p36",
+     "p37",
+     "p38",
+     "p39",
+     "p40",
+     "p41",
+     "p42",
+     "p43",
+     "p44",
+     "p45",
+     "p46",
+     "p47",
+     "p48",
+     "p49",
+     "p50",
+     "p51",
+     "p52",
+     "p53",
+     "p54",
+     "p55",
+     "p56",
+     "p57",
+     "p58",
+     "p59",
+     "p60",
+     "p61",
+     "p62",
+     "p63"
+    ],
+    "refused": []
+   }
+  }
+ ],
+ "address": "https://app.example.net/x/#t=bVPBbhMxEP0Vy1wgWkgKlVr5Xk7cKnFJoshNvF2rm92V14kSLZZoJdRLJRDiWBXBF4SWQBqa8AveX-AL-ASevdBsgcNaM555b55nZguaUbYd0JgyqkY0oIqydhvmFuyf70-_4lv-uDiHJxMtVMJjGmx1gzYdCNwNBMEpJnciaRjiEmfvTqzV7QY0RB1QXuH7hGjkq_WlnsKxb-xNeVye2Hn50n62M3tDg8JLYdSe23V5bJf20s6ocVU0lyClSDGOWFK2E9AxUsVOa5eLcBvBxCE_2Dl4z8rX5AUB7drR0iNEDngu-7A5bJ5lKh2LgRMONxdqLJR7oGN4Z78B3WhUaDtrNDpJJ7lH7MrOif0OtQtcz8tTaF7BnncS_44FcGeMwFrbLy4V-eVJJWPmegPyp6kiOhKkHaWjXHTvR1pnOWs2xYQPs1g86qfDJn-A5KFv1UTxaU_3MydNKtHXMIow5oeG2As0aIVSl_68JoXiycBQ16xommMMkj-u43ykRqhEzKesGn3hHVO40RgoLtAenRpSJP8S-tScbSYNdDrSwlQK2K4phlwdmU0998jecBRreQt3qKqYKxXK2MFjfiDiv3EYm6jD_v-Magn9OJboxpVvuVsU7fs4jkWePxSDQ0f1_Nne_j7Zq5wa0-_GFnqa3T7mSSVHy0j6nf1oF-UrFLmub9dGLE-0zOXBH5mRx7x1G4GtwZDcP1BrpVc4oqxlfgE"
 }

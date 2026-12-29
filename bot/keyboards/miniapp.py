@@ -101,21 +101,18 @@ def editor_keyboard(url: str) -> ReplyKeyboardMarkup:
         resize_keyboard=True, is_persistent=True)
 
 
-def editor_cancel_keyboard(template_id: int) -> InlineKeyboardMarkup:
-    return _markup([_btn(t("btn_cancel"), f"tpl:appx:{template_id}")])
+def editor_cancel_keyboard(cancel: str) -> InlineKeyboardMarkup:
+    return _markup([_btn(t("btn_cancel"), cancel)])
 
 
-def refused_keyboard(template_id: int) -> InlineKeyboardMarkup:
+def refused_keyboard(text: str, back: str, *, new: bool) -> InlineKeyboardMarkup:
     """The editor cannot be opened: the text, and why."""
     return _markup(
-        [_btn(t("btn_tpl_text"), f"tpl:tx:{template_id}") if template_id else _btn(t("btn_tpl_from_text"), "tpl:newt")],
-        [_btn(t("btn_mapp_section"), "mapp:menu")],
-        [_btn(t("btn_back"), f"tpl:t:{template_id}" if template_id else "tpl:new")],
-    )
+        [_btn(t("btn_tpl_from_text" if new else "btn_tpl_text"), text)], [_btn(t("btn_mapp_section"), "mapp:menu")], [_btn(t("btn_back"), back)])
 
 
-def templates_keyboard() -> InlineKeyboardMarkup:
-    return _markup([_btn(t("btn_back"), "tpl:new")])
+def closed_keyboard(back: str) -> InlineKeyboardMarkup:
+    return _markup([_btn(t("btn_back"), back)])
 
 
 def close_words() -> frozenset[str]:

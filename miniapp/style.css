@@ -72,3 +72,15 @@ summary { list-style: none; min-height: 44px; display: flex; align-items: center
 .names { margin: 8px 0; padding: 0 0 0 28px; overflow-wrap: anywhere; }
 .names li { padding: 3px 0; }
 .failed { padding: 32px 8px; text-align: center; }
+.setting { margin: 12px 0 0; }
+.setting > .field { margin-top: 0; }
+.setting > .box + .hint, .setting > .box + .problem + .hint { margin-top: 0; }
+.switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
+.switch legend { padding: 0; margin-bottom: 4px; }
+.switch label { position: relative; min-height: 44px; display: flex; cursor: pointer; }
+.switch input { position: absolute; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.switch span { flex: 1; display: flex; align-items: center; justify-content: center; padding: 6px 10px; border: 1px solid var(--hint); border-radius: 10px; font-size: 15px; text-align: center; }
+.switch :checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.switch :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.part { margin-top: 12px; }
+.wrap { overflow-wrap: anywhere; }

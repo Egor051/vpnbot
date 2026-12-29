@@ -33,6 +33,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Own types in «Создать ключ»**, for the user and for the admin, when the type is for them. A type with a fingerprint of
   its own is not asked for one; its keys say so on their card, and a change of the subscription's fingerprint says how
   many keys kept theirs.
+- **An own type as a form in the mini app**: «🧩 Редактор» on its card and «🧩 В редакторе» in «➕ Новый тип». The settings
+  stand in groups, each with what it does and the limits of the server, errors are seen at once, a link or a JSON is read
+  on the page itself: somebody's address and UUID do not reach the bot. The bot shows «было → стало» and saves only after
+  «✅ Сохранить».
 
 ### Changed
 
@@ -40,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in both «Создать ключ» wizards, on the cards, in the plans, in the templates and in the editor. It was `vless`, «XHTTP
   base», «VLESS (HTTP)» by turns. The text of a template is written with `vless-tcp`, `vless-xhttp-base` and so on; the
   old words are read as before. The names in the clients, `{proto}` and `{profile}` are the same.
-- **The template editor speaks protocol 3**: servers with ticks, the order of the keys, the names above, own key types.
+- **The editor speaks protocol 4**: servers with ticks, the order of the keys, the names above, own key types.
   The page works with a bot of v3.9.0 as well: it shows it nothing new and sends it a text it can read.
 
 ## [3.9.0](https://github.com/Egor051/vpnbot/releases/tag/v3.9.0) — 2026-12-29
