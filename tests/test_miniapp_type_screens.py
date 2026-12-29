@@ -23,6 +23,7 @@ from test_miniapp_state import _unpacked
 from bot.fsm.states import KeyTypeStates, MiniAppStates
 from bot.miniapp import EDITOR_OPEN
 from i18n import t, use_locale
+from services import key_types
 from services.key_type_document import write_type
 from services.key_types import NEW_CODE, OwnType, type_version
 from services.miniapp import FREE_ADDRESS
@@ -128,6 +129,25 @@ async def test_a_new_type_from_the_page(page: Desk) -> None:
     assert (own.code, own.name, own.base, own.settings, own.visibility) == ("new-2", "New", made.base, made.settings, "approved")
     await page.send_from_page(_text(own, mode="auto"))
     assert t("tpl_doc_diff_title", name="New") in page.shown
+
+
+async def test_a_type_made_before_its_code_was_reserved_is_changed_and_not_made_anew(page: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as before:
+        before.setattr(key_types, "NEW_CODE", "")
+        own = await page.estate.type("New")
+    assert own.code == NEW_CODE
+    await page.tap("kt:app:new")
+    said = _opened(page)
+    assert (said["c"], said["v"]) == ("new", type_version(own))
+    await page.state.clear()
+    await page.send_from_page(_text(own, type="Edge", fingerprint="edge"))
+    assert t("tpl_doc_diff_title", name="Edge") in page.shown and t("tpl_doc_stale") not in page.shown
+    await page.tap(page.button("kt:ok:"))
+    ((code, name),) = [(kept.code, kept.name) for kept in (await page.estate.own.types(ADMIN)).items]
+    assert (code, name) == ("new", "Edge")
+    # Next to it a new type is still a new one.
+    await page.send_from_page(_text(OwnType("", "Другой", "hysteria2")))
+    assert t("kt_new_title", name="Другой") in page.shown
 
 
 async def test_an_answer_after_a_restart_is_still_read(page: Desk) -> None:

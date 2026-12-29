@@ -26,7 +26,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from services.key_templates import MEMBERS, OWN_CODE_MAX, BundleTemplate, Placeholder
-from services.key_types import NO_TYPES, KeyTypes, OwnType, ServerLimits, Settings, type_version
+from services.key_types import NEW_CODE, NO_TYPES, KeyTypes, OwnType, ServerLimits, Settings, type_version
 from services.relay import RelaySnapshot
 from services.template_document import template_version
 from services.template_text import template_title
@@ -42,6 +42,7 @@ SEND_MAX_BYTES = 4096
 URL_MAX = 4096
 _ID_RE = re.compile(r"\A\s*#\s*id:\s*(\d{1,9})\s*(?:\n|\Z)")
 _TYPE_RE = re.compile(rf"\A\s*#\s*type:\s*([a-z0-9][a-z0-9-]{{0,{OWN_CODE_MAX - 1}}})\s*(?:\n|\Z)")
+_VERSION_RE = re.compile(r"^version: \S", re.MULTILINE)
 _ADDRESS_RE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}", re.IGNORECASE)
 
 
@@ -117,7 +118,10 @@ def template_of(text: str) -> int | None:
 
 
 def type_of(text: str) -> str | None:
-    """Which key type of the admin's own it names: its code, ``new`` (services/key_types.NEW_CODE) for
-    one that is not there yet, None — it says nothing."""
+    """Which key type of the admin's own it names: its code, an empty one for a type that is not there
+    yet, None — it says nothing. ``# type: new`` (services/key_types.NEW_CODE) may be a type as well: one
+    made before the word was reserved. The page says the version of a type that is stored, of a new one none."""
     found = _TYPE_RE.match(text)
-    return found[1] if found is not None else None
+    if found is None:
+        return None
+    return "" if found[1] == NEW_CODE and _VERSION_RE.search(text) is None else found[1]

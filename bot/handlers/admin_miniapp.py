@@ -43,7 +43,7 @@ from i18n import resolve_locale, t
 from services.errors import InvalidOperation, ServiceError
 from services.key_templates import FACTORY_MEMBERS, MEMBERS, BundleTemplate, TemplateError
 from services.key_templates_admin import KeyTemplateService
-from services.key_types import NEW_CODE, TYPES_MAX, OwnType
+from services.key_types import TYPES_MAX, OwnType
 from services.key_types_admin import KeyTypeService, usual_settings
 from services.miniapp import DNS, LEAVE, WAIT, MiniAppError, MiniAppService, MiniAppState
 from services.miniapp_state import SEND_MAX_BYTES, page_state, template_of, type_of, type_state
@@ -222,7 +222,7 @@ async def editor_data(message: Message, state: FSMContext, services: Services) -
         fits = len(text.encode("utf-8", "replace")) <= SEND_MAX_BYTES
         type_code = type_of(text) if fits else None
         if type_code is not None and services.key_types is not None:
-            asked = _type_input(type_code if type_code != NEW_CODE else None)
+            asked = _type_input(type_code or None)
             await state.set_state(KeyTypeStates.document)
             await state.update_data(**{TYPE_INPUT: asked, TYPE_PENDING: None})
             await review_type(message, state, services.key_types, message.from_user.id, text, code=asked["code"], version=asked["version"],

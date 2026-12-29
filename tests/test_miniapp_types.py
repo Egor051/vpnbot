@@ -224,7 +224,7 @@ def test_the_text_of_the_form_is_the_type_that_was_opened() -> None:
     for case in _samples()["forms"]:
         own, _taken = FORMS[case["title"]]
         doc, problems = parse_type(case["text"])
-        assert not problems and type_of(case["text"]) == (own.code or NEW_CODE) and template_of(case["text"]) is None
+        assert not problems and type_of(case["text"]) == own.code and template_of(case["text"]) is None
         assert (doc.version or "") == (type_version(own) if own.code else "") and doc.base == own.base
         read = apply_type(doc, replace(own, settings=usual_settings(own.base)) if not own.code else own)
         unsent = UNSENT.get(case["title"], ())
@@ -238,8 +238,9 @@ def test_the_text_of_the_form_is_the_type_that_was_opened() -> None:
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("# type: vless-edge\ntype: x", "vless-edge"), ("\n #type:new\ntype: x", "new"), ("type: x\n# type: a", None), ("# type: A b\n", None),
+    ("# type: vless-edge\ntype: x", "vless-edge"), ("\n #type:new\ntype: x", ""), ("type: x\n# type: a", None), ("# type: A b\n", None),
     ("# type: " + "a" * 21 + "\n", None), ("# id: 5\n", None), ("", None), ("# type:\n", None),
+    ("# type: new\ntype: x\nversion: 0a1b2c3d", "new"), ("# type: new\ntype: version: 1\nversion: ", ""),
 ])
 def test_which_type_it_was(text: str, expected: str | None) -> None:
     assert type_of(text) == expected
