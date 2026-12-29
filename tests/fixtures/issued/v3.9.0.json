@@ -1,0 +1,366 @@
+{
+ "relay ru2 off": {
+  "subscriptions": {
+   "extended before the relays": {
+    "token": "1JyZUz61xSDA-kWdoN1p8zK9037PvdzjtD4hNcPzuF0",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000002@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00003_%F0%9F%9F%A2",
+     "hysteria2://33839ac72519740f66c7b501daf3a8ebd80b1a22032f611c@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000004_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000005@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00006_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000007@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00008_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000009@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fblog%2F#xray_http_antisib_00010_%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000002@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00003_%F0%9F%9F%A2",
+     "hysteria2://33839ac72519740f66c7b501daf3a8ebd80b1a22032f611c@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000004_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000005@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00006_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000007@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00008_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000009@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00010_%F0%9F%94%B4"
+    ]
+   },
+   "basic": {
+    "token": "KioGumhJgOWFLzIy_K7F3oPYxgk0poXaPwAfW7h2lgA",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000012@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00013_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://a2a686bbef7b8bdacd42879da97131e559e84c06a12d46f8@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000000e_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000015@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00016_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://583682c7bbc34c27581eee5b6dacf372cbee35cfb8b4486b@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000011_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000012@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00013_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://a2a686bbef7b8bdacd42879da97131e559e84c06a12d46f8@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000000e_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000015@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00016_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://583682c7bbc34c27581eee5b6dacf372cbee35cfb8b4486b@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000011_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   },
+   "extended": {
+    "token": "VdCbXrWXNY2flo6FBWjL36tz9XoPLZPwO1tO0yzqtXA",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000022@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00023_%F0%9F%9F%A2",
+     "hysteria2://5e712b34cea129503cb0148e89a479a5d03484f7582c69f9@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000018_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000025@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fv2%2Ffeed#xray_http_base_00026_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000027@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2F#xray_http_multi_00028_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000029@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00030_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000031@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00032_ru1%F0%9F%9F%A2",
+     "hysteria2://5a4411b262f78ec65930a91aa4faee0fa0f75c2ad0ffa181@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000021_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000034@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fblog%2F#xray_http_base_00035_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000036@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_multi_00037_ru1%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000038@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00039_ru1%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000022@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00023_%F0%9F%9F%A2",
+     "hysteria2://5e712b34cea129503cb0148e89a479a5d03484f7582c69f9@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000018_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000025@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00026_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000027@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#xray_http_multi_00028_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000029@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00030_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000031@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00032_ru1%F0%9F%9F%A2",
+     "hysteria2://5a4411b262f78ec65930a91aa4faee0fa0f75c2ad0ffa181@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000021_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000034@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fv2%2Ffeed#xray_http_base_00035_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000036@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fblog%2F#xray_http_multi_00037_ru1%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000038@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00039_ru1%F0%9F%94%B4"
+    ]
+   },
+   "own names": {
+    "token": "SldBIjhBRVz57Fy2maQLFX_PUwe_P1-FB1iJs_Ulwfg",
+    "links": [
+     "hysteria2://d394f15c0eaa250cdecfa92da2204612de929247ec6826b9@relay1.example.net:443/?sni=hy2.example.net#ru1%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0%20HY2%201",
+     "vless://00000000-0000-4000-8000-000000000051@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00052_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000056@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#%F0%9F%87%AB%F0%9F%87%AE%20%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20cd314",
+     "vless://00000000-0000-4000-8000-000000000060@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00061_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000062@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#main%2016d1ba193"
+    ],
+    "rotating": [
+     "hysteria2://d394f15c0eaa250cdecfa92da2204612de929247ec6826b9@relay1.example.net:443/?sni=hy2.example.net#ru1%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0%20HY2%201",
+     "vless://00000000-0000-4000-8000-000000000051@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00052_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000056@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#%F0%9F%87%AB%F0%9F%87%AE%20%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20cd314",
+     "vless://00000000-0000-4000-8000-000000000060@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00061_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000062@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#main%2016d1ba193"
+    ]
+   },
+   "a copy of basic": {
+    "token": "k0WWRfzzSSYmb7gi_Dim88i-M_uRHVtUMkbfxiuPR1s",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000065@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00066_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://24a268ffff73686d7e101ceb2baf6976edef06d78b74cb65@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000043_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000068@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00069_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://ec5953f23d08b7e9826d5bff3d4c6286ed15f6cb676cada2@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000046_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000065@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00066_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://24a268ffff73686d7e101ceb2baf6976edef06d78b74cb65@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000043_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000068@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00069_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://ec5953f23d08b7e9826d5bff3d4c6286ed15f6cb676cada2@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000046_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   },
+   "a shorter template": {
+    "token": "Tu-GY04Lp1Ry8J4qhS1--aPLZTTvtIjSvkTi6THorsU",
+    "links": [
+     "hysteria2://38b0c40d6237eb5ac01e16eecc71178aaa419a9e32f1583c@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000004d_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000089@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fblog%2F#%D0%9C2",
+     "vless://00000000-0000-4000-8000-000000000075@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00076_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000078@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#xray_http_base_00079_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000080@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_multi_00081_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000082@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_antisib_00083_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000084@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00085_ru1%F0%9F%9F%A2",
+     "hysteria2://d7ec4e81dfe3eadf62230dca4bafacf9c1bc64f2244c97fa@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000056_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000087@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#xray_http_base_00088_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000091@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00092_ru1%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "hysteria2://38b0c40d6237eb5ac01e16eecc71178aaa419a9e32f1583c@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000004d_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000089@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#%D0%9C2",
+     "vless://00000000-0000-4000-8000-000000000075@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00076_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000078@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00079_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000080@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00081_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000082@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2F#xray_http_antisib_00083_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000084@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00085_ru1%F0%9F%9F%A2",
+     "hysteria2://d7ec4e81dfe3eadf62230dca4bafacf9c1bc64f2244c97fa@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000056_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000087@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00088_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000091@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fblog%2F#xray_http_antisib_00092_ru1%F0%9F%94%B4"
+    ]
+   },
+   "personal": {
+    "token": "mKUmk0Z3KlrrwrEzwXDJftpN2R9I0BHsVJGWJO3qT-w",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000103@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00104_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://eb2fa90f75f8ce673938df7af64c0b5816c0d7d3572630aa@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000069_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000106@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00107_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://68b4d962b891ad6f94419b6e89fc2644df949b165a11db6f@relay1.example.net:443/?sni=hy2.example.net#hy2_000000000000006c_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000103@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00104_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://eb2fa90f75f8ce673938df7af64c0b5816c0d7d3572630aa@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000069_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000106@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00107_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://68b4d962b891ad6f94419b6e89fc2644df949b165a11db6f@relay1.example.net:443/?sni=hy2.example.net#hy2_000000000000006c_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   }
+  },
+  "singles": {
+   "tcp": {
+    "id": 69,
+    "link": "vless://00000000-0000-4000-8000-000000000112@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=chrome&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00113_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "tcp via ru1": {
+    "id": 70,
+    "link": "vless://00000000-0000-4000-8000-000000000114@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=edge&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00115_ru1%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "xhttp base": {
+    "id": 71,
+    "link": "vless://00000000-0000-4000-8000-000000000116@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00117_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "xhttp multi": {
+    "id": 72,
+    "link": "vless://00000000-0000-4000-8000-000000000118@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20XHTTP%C2%B7multi%204116"
+   },
+   "xhttp antisib": {
+    "id": 73,
+    "link": "vless://00000000-0000-4000-8000-000000000120@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00121_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "hy2": {
+    "id": 74,
+    "link": "hysteria2://d6f4339a340c05605e44ac3d2aee5b568b9b9dca5bf80a7e@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000007a_%F0%9F%87%AB%F0%9F%87%AE"
+   }
+  }
+ },
+ "every relay on": {
+  "subscriptions": {
+   "extended before the relays": {
+    "token": "1JyZUz61xSDA-kWdoN1p8zK9037PvdzjtD4hNcPzuF0",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000002@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00003_%F0%9F%9F%A2",
+     "hysteria2://33839ac72519740f66c7b501daf3a8ebd80b1a22032f611c@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000004_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000005@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00006_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000007@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00008_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000009@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fblog%2F#xray_http_antisib_00010_%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000002@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00003_%F0%9F%9F%A2",
+     "hysteria2://33839ac72519740f66c7b501daf3a8ebd80b1a22032f611c@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000004_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000005@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00006_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000007@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00008_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000009@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00010_%F0%9F%94%B4"
+    ]
+   },
+   "basic": {
+    "token": "KioGumhJgOWFLzIy_K7F3oPYxgk0poXaPwAfW7h2lgA",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000012@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00013_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://a2a686bbef7b8bdacd42879da97131e559e84c06a12d46f8@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000000e_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000015@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00016_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://583682c7bbc34c27581eee5b6dacf372cbee35cfb8b4486b@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000011_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000018@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00019_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://5fe521774e82482633aa1dfd28470b2b8cf401c546788032@relay2.example.net:443/?sni=hy2.example.net#hy2_0000000000000014_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000012@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00013_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://a2a686bbef7b8bdacd42879da97131e559e84c06a12d46f8@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000000e_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000015@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00016_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://583682c7bbc34c27581eee5b6dacf372cbee35cfb8b4486b@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000011_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000018@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00019_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://5fe521774e82482633aa1dfd28470b2b8cf401c546788032@relay2.example.net:443/?sni=hy2.example.net#hy2_0000000000000014_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   },
+   "extended": {
+    "token": "VdCbXrWXNY2flo6FBWjL36tz9XoPLZPwO1tO0yzqtXA",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000022@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00023_%F0%9F%9F%A2",
+     "hysteria2://5e712b34cea129503cb0148e89a479a5d03484f7582c69f9@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000018_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000025@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fv2%2Ffeed#xray_http_base_00026_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000027@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2F#xray_http_multi_00028_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000029@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00030_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000031@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00032_ru1%F0%9F%9F%A2",
+     "hysteria2://5a4411b262f78ec65930a91aa4faee0fa0f75c2ad0ffa181@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000021_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000034@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fblog%2F#xray_http_base_00035_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000036@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_multi_00037_ru1%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000038@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00039_ru1%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000040@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00041_ru2%F0%9F%9F%A2",
+     "hysteria2://5a7c6b905c91dde57037845ec11a2b3e80bca4a5bfba422b@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000002a_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000043@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fblog%2F#xray_http_base_00044_ru2%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000045@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_multi_00046_ru2%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000047@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2F#xray_http_antisib_00048_ru2%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000022@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00023_%F0%9F%9F%A2",
+     "hysteria2://5e712b34cea129503cb0148e89a479a5d03484f7582c69f9@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000018_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000025@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00026_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000027@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#xray_http_multi_00028_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000029@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00030_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000031@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00032_ru1%F0%9F%9F%A2",
+     "hysteria2://5a4411b262f78ec65930a91aa4faee0fa0f75c2ad0ffa181@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000021_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000034@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fv2%2Ffeed#xray_http_base_00035_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000036@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fblog%2F#xray_http_multi_00037_ru1%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000038@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00039_ru1%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000040@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00041_ru2%F0%9F%9F%A2",
+     "hysteria2://5a7c6b905c91dde57037845ec11a2b3e80bca4a5bfba422b@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000002a_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000043@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#xray_http_base_00044_ru2%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000045@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fblog%2F#xray_http_multi_00046_ru2%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000047@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_antisib_00048_ru2%F0%9F%94%B4"
+    ]
+   },
+   "own names": {
+    "token": "SldBIjhBRVz57Fy2maQLFX_PUwe_P1-FB1iJs_Ulwfg",
+    "links": [
+     "hysteria2://d394f15c0eaa250cdecfa92da2204612de929247ec6826b9@relay1.example.net:443/?sni=hy2.example.net#ru1%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0%20HY2%201",
+     "vless://00000000-0000-4000-8000-000000000051@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00052_ru1%F0%9F%9F%A2",
+     "hysteria2://0b76c509110cca8249bcd90100a3e815d57936500947985f@relay2.example.net:443/?sni=hy2.example.net#ru2%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20HY2%203",
+     "vless://00000000-0000-4000-8000-000000000054@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00055_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000056@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#%F0%9F%87%AB%F0%9F%87%AE%20%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20cd314",
+     "vless://00000000-0000-4000-8000-000000000058@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2F#multi%F0%9F%9F%A0%20xray_http_multi_00059",
+     "vless://00000000-0000-4000-8000-000000000060@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00061_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000062@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#main%2016d1ba193"
+    ],
+    "rotating": [
+     "hysteria2://d394f15c0eaa250cdecfa92da2204612de929247ec6826b9@relay1.example.net:443/?sni=hy2.example.net#ru1%D0%9C%D0%BE%D1%81%D0%BA%D0%B2%D0%B0%20HY2%201",
+     "vless://00000000-0000-4000-8000-000000000051@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00052_ru1%F0%9F%9F%A2",
+     "hysteria2://0b76c509110cca8249bcd90100a3e815d57936500947985f@relay2.example.net:443/?sni=hy2.example.net#ru2%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20HY2%203",
+     "vless://00000000-0000-4000-8000-000000000054@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00055_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000056@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#%F0%9F%87%AB%F0%9F%87%AE%20%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20cd314",
+     "vless://00000000-0000-4000-8000-000000000058@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#multi%F0%9F%9F%A0%20xray_http_multi_00059",
+     "vless://00000000-0000-4000-8000-000000000060@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00061_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000062@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#main%2016d1ba193"
+    ]
+   },
+   "a copy of basic": {
+    "token": "k0WWRfzzSSYmb7gi_Dim88i-M_uRHVtUMkbfxiuPR1s",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000065@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00066_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://24a268ffff73686d7e101ceb2baf6976edef06d78b74cb65@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000043_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000068@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00069_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://ec5953f23d08b7e9826d5bff3d4c6286ed15f6cb676cada2@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000046_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000071@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00072_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://e871c55c2f89ff97c8568cbe5ba10a5e5598a7472935b0b3@relay2.example.net:443/?sni=hy2.example.net#hy2_0000000000000049_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000065@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00066_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://24a268ffff73686d7e101ceb2baf6976edef06d78b74cb65@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000043_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000068@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00069_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://ec5953f23d08b7e9826d5bff3d4c6286ed15f6cb676cada2@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000046_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000071@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00072_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://e871c55c2f89ff97c8568cbe5ba10a5e5598a7472935b0b3@relay2.example.net:443/?sni=hy2.example.net#hy2_0000000000000049_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   },
+   "a shorter template": {
+    "token": "Tu-GY04Lp1Ry8J4qhS1--aPLZTTvtIjSvkTi6THorsU",
+    "links": [
+     "hysteria2://38b0c40d6237eb5ac01e16eecc71178aaa419a9e32f1583c@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000004d_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000089@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fblog%2F#%D0%9C2",
+     "vless://00000000-0000-4000-8000-000000000098@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2F#%D0%9C3",
+     "vless://00000000-0000-4000-8000-000000000075@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00076_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000078@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#xray_http_base_00079_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000080@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_multi_00081_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000082@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_antisib_00083_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000084@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00085_ru1%F0%9F%9F%A2",
+     "hysteria2://d7ec4e81dfe3eadf62230dca4bafacf9c1bc64f2244c97fa@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000056_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000087@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fapi#xray_http_base_00088_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000091@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fstatic%2Fapp.js#xray_http_antisib_00092_ru1%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000093@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00094_ru2%F0%9F%9F%A2",
+     "hysteria2://2cdac2e897e3ac46cba44003fede3fe0e2f454e6f167f3dd@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000005f_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000096@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00097_ru2%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000100@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_antisib_00101_ru2%F0%9F%94%B4"
+    ],
+    "rotating": [
+     "hysteria2://38b0c40d6237eb5ac01e16eecc71178aaa419a9e32f1583c@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000004d_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000089@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#%D0%9C2",
+     "vless://00000000-0000-4000-8000-000000000098@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#%D0%9C3",
+     "vless://00000000-0000-4000-8000-000000000075@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00076_%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000078@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00079_%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000080@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fv2%2Ffeed#xray_http_multi_00081_%F0%9F%9F%A0",
+     "vless://00000000-0000-4000-8000-000000000082@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2F#xray_http_antisib_00083_%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000084@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00085_ru1%F0%9F%9F%A2",
+     "hysteria2://d7ec4e81dfe3eadf62230dca4bafacf9c1bc64f2244c97fa@relay1.example.net:443/?sni=hy2.example.net#hy2_0000000000000056_ru1%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000087@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fstatic%2Fapp.js#xray_http_base_00088_ru1%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000091@relay1.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fblog%2F#xray_http_antisib_00092_ru1%F0%9F%94%B4",
+     "vless://00000000-0000-4000-8000-000000000093@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00094_ru2%F0%9F%9F%A2",
+     "hysteria2://2cdac2e897e3ac46cba44003fede3fe0e2f454e6f167f3dd@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000005f_ru2%F0%9F%9F%A2",
+     "vless://00000000-0000-4000-8000-000000000096@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2Fblog%2F#xray_http_base_00097_ru2%F0%9F%9F%A1",
+     "vless://00000000-0000-4000-8000-000000000100@relay2.example.net:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fblog%2F#xray_http_antisib_00101_ru2%F0%9F%94%B4"
+    ]
+   },
+   "personal": {
+    "token": "mKUmk0Z3KlrrwrEzwXDJftpN2R9I0BHsVJGWJO3qT-w",
+    "links": [
+     "vless://00000000-0000-4000-8000-000000000103@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00104_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://eb2fa90f75f8ce673938df7af64c0b5816c0d7d3572630aa@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000069_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000106@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00107_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://68b4d962b891ad6f94419b6e89fc2644df949b165a11db6f@relay1.example.net:443/?sni=hy2.example.net#hy2_000000000000006c_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000109@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00110_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://97668f4054c329bc30de7e411779a70caf35ebab222e3feb@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000006f_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ],
+    "rotating": [
+     "vless://00000000-0000-4000-8000-000000000103@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fblog%2F#xray_tcp_00104_%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://eb2fa90f75f8ce673938df7af64c0b5816c0d7d3572630aa@vpn.example.com:443/?sni=hy2.example.net#hy2_0000000000000069_%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000106@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fapi#xray_tcp_00107_ru1%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://68b4d962b891ad6f94419b6e89fc2644df949b165a11db6f@relay1.example.net:443/?sni=hy2.example.net#hy2_000000000000006c_ru1%F0%9F%87%AB%F0%9F%87%AE%28alt.%29",
+     "vless://00000000-0000-4000-8000-000000000109@relay2.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fv2%2Ffeed#xray_tcp_00110_ru2%F0%9F%87%AB%F0%9F%87%AE",
+     "hysteria2://97668f4054c329bc30de7e411779a70caf35ebab222e3feb@relay2.example.net:443/?sni=hy2.example.net#hy2_000000000000006f_ru2%F0%9F%87%AB%F0%9F%87%AE%28alt.%29"
+    ]
+   }
+  },
+  "singles": {
+   "tcp": {
+    "id": 69,
+    "link": "vless://00000000-0000-4000-8000-000000000112@vpn.example.com:443?type=tcp&security=reality&encryption=none&pbk=public&fp=chrome&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2F#xray_tcp_00113_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "tcp via ru1": {
+    "id": 70,
+    "link": "vless://00000000-0000-4000-8000-000000000114@relay1.example.net:443?type=tcp&security=reality&encryption=none&pbk=public&fp=edge&sni=example.com&sid=abcd&flow=xtls-rprx-vision&spx=%2Fstatic%2Fapp.js#xray_tcp_00115_ru1%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "xhttp base": {
+    "id": 71,
+    "link": "vless://00000000-0000-4000-8000-000000000116@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&spx=%2F#xray_http_base_00117_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "xhttp multi": {
+    "id": 72,
+    "link": "vless://00000000-0000-4000-8000-000000000118@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=packet-up&extra=%7B%22scMaxEachPostBytes%22%3A%22800000-1000000%22%2C%22scMinPostsIntervalMs%22%3A%2230-50%22%2C%22xmux%22%3A%7B%22maxConnections%22%3A2%2C%22cMaxReuseTimes%22%3A%2264-128%22%2C%22hMaxReusableSecs%22%3A%22180-300%22%7D%7D&spx=%2Fapi#%D0%90%D0%BC%D1%81%D1%82%D0%B5%D1%80%D0%B4%D0%B0%D0%BC%20XHTTP%C2%B7multi%204116"
+   },
+   "xhttp antisib": {
+    "id": 73,
+    "link": "vless://00000000-0000-4000-8000-000000000120@vpn.example.com:443?type=xhttp&security=reality&encryption=none&pbk=public&fp=firefox&sni=example.com&sid=abcd&path=%2Fv1%2Fmessages%2Fstream&mode=stream-one&extra=%7B%22xmux%22%3A%7B%22maxConnections%22%3A1%2C%22cMaxReuseTimes%22%3A%2264-128%22%7D%7D&spx=%2Fapi#xray_http_antisib_00121_%F0%9F%87%AB%F0%9F%87%AE"
+   },
+   "hy2": {
+    "id": 74,
+    "link": "hysteria2://d6f4339a340c05605e44ac3d2aee5b568b9b9dca5bf80a7e@vpn.example.com:443/?sni=hy2.example.net#hy2_000000000000007a_%F0%9F%87%AB%F0%9F%87%AE"
+   }
+  }
+ }
+}

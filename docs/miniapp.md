@@ -56,7 +56,8 @@ was restarted: the page's answer is still read, it names the template by its num
 ### What the page gets
 
 The template (its name, descriptions and keys), the names and labels of the relays, the placeholders, the
-server's flag. No tokens, no keys, no addresses of servers, no names of users. An IP address written into a label
+server's flag, and the code, the name, the base and the name in the client of each [own key type](key-types.md)
+(not its settings). No tokens, no keys, no addresses of servers, no names of users. An IP address written into a label
 or a placeholder is blanked.
 
 The page loads nothing from elsewhere but Telegram's official script and sends nothing anywhere: its
@@ -109,4 +110,5 @@ editor's button back. A record you made, or one that was changed since, is left 
   |---|---|---|
   | 1 | up to 3.9.0 | — |
   | 2 | after 3.9.0 | the order of the keys, «All servers», a list of servers |
+  | 3 | after 3.9.0 | [the admin's own key types](key-types.md), `{type}` |
 - The address and the domain's wizard: `services/miniapp.py`; the state is the key `miniapp` of `schema_meta`.

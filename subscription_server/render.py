@@ -12,7 +12,7 @@ from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import VpnKeyType
 from services.geo_serving import Serving, base_url, dressed
-from services.key_bundles import served_children, template_order
+from services.key_bundles import child_slot, served_children, template_order
 from services.key_naming import (
     NameStyle,
     bundle_name_style,
@@ -20,6 +20,7 @@ from services.key_naming import (
     key_member_name,
     templated_display_name,
 )
+from services.key_types import NO_TYPES, KeyTypeCatalog, KeyTypes
 from services.relay import RelayCatalog, RelaySnapshot
 from services.xray import XrayService
 from services.routing_profiles import (
@@ -67,9 +68,9 @@ class _VlessLinkRenderer(XrayService):
     message and fails from the sub-URL. So this subclass calls that method rather
     than restating the format.
 
-    It deliberately initialises ONLY ``settings`` (all ``_build_vless_link``
-    reads), the relays snapshot of this request (the host and the marker of a
-    relay child) and the wall clock the spiderX rotation of bundle children
+    It deliberately initialises ONLY ``settings``, the relays snapshot of this
+    request (the host and the marker of a relay child), the admin's own key types
+    of this request (their settings) and the wall clock the spiderX rotation of bundle children
     reads: the mutation-capable half of the service — repositories, config
     adapters, the audit writer — is left unset, so this object physically cannot
     apply anything to a backend. Any future dependency added to the link builder
@@ -83,9 +84,11 @@ class _VlessLinkRenderer(XrayService):
         settings: Settings,
         unix_clock: Callable[[], float] = time.time,
         relays: RelaySnapshot | None = None,
+        types: KeyTypes = NO_TYPES,
     ) -> None:
         self.settings = settings
         self.unix_clock = unix_clock
+        self.types = KeyTypeCatalog(types)
         self.relays = RelayCatalog(relays) if relays is not None else RelayCatalog()
 
     def member_name(self, key: VpnKey) -> str:
@@ -126,6 +129,7 @@ class _VlessLinkRenderer(XrayService):
             relay=key.relay,
             # Z03 (audit Z03-015): the key's own flow, as on its per-key link.
             flow=self._key_flow(key),
+            own_type=key.own_type,
         )
 
 
@@ -178,7 +182,7 @@ def render_links(
     which only matters to the rotating spiderX (XRAY_SPIDER_X_ROTATION_HOURS).
     """
     relays = view.relays
-    renderer = _VlessLinkRenderer(settings, clock, relays)
+    renderer = _VlessLinkRenderer(settings, clock, relays, view.types)
     now_unix = renderer.link_instant()
     style = bundle_name_style(view.bundle.kind)
     served = served_children(view.bundle.template_id, view.keys, relays)
@@ -201,8 +205,8 @@ def render_links(
     keys, names = _template_order(view, served.keys)
     links: list[str] = []
     for n, key in enumerate(keys, start=1):
-        name = templated_display_name(key, names.get((key_member_name(key), key.relay)), style, settings, relays,
-                                      view.placeholders, n=n)
+        name = templated_display_name(key, names.get(child_slot(key)), style, settings, relays,
+                                      view.placeholders, n=n, types=view.types)
         if key.key_type is VpnKeyType.XRAY:
             links.append(renderer.vless_link(key, now_unix=now_unix, style=style, name=name))
         elif key.key_type is VpnKeyType.HYSTERIA2:
@@ -217,7 +221,7 @@ def render_links(
 def _template_order(
     view: BundleView, keys: tuple[VpnKey, ...]
 ) -> tuple[tuple[VpnKey, ...], dict[tuple[str, str | None], str | None]]:
-    """*keys* in the order of the bundle's template, and {(member, relay): name template}.
+    """*keys* in the order of the bundle's template, and {their slot: name template}.
 
     No template (a view built by hand): the served order and no names. Otherwise
     services/key_bundles.template_order, which keeps the old order of an unchanged factory one.

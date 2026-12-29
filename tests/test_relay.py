@@ -59,6 +59,7 @@ from services.anomaly_detection import AnomalyDetectionService
 from services.hysteria import HysteriaService
 from services.key_bundles import KeyBundleService, bundle_composition, member_audit_name
 from services.key_naming import NameStyle, key_display_name
+from services.key_types import KeyTypeCatalog
 from services.relay import (
     EMPTY_RELAYS,
     RelayCatalog,
@@ -354,6 +355,7 @@ def _renderer(settings: Settings, relays: RelaySnapshot = RU1) -> XrayService:
     service.settings = settings
     service.unix_clock = time_module.time
     service.relays = RelayCatalog(relays)
+    service.types = KeyTypeCatalog()
     return service
 
 

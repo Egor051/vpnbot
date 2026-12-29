@@ -111,7 +111,7 @@ async def template_text_ask(callback: CallbackQuery, state: FSMContext, services
             return
         (template_id,) = callback_ints(callback.data, "tpl:tx:", 1)
         tpl = (await svc.template(callback.from_user.id, template_id)).template
-        text = write_template(tpl, [relay.name for relay in services.relays.snapshot.relays])
+        text = write_template(tpl, [relay.name for relay in services.relays.snapshot.relays], types=svc.types.snapshot)
         await _ask(callback, state, t("tpl_doc_ask_template", name=h(template_title(tpl))), text, f"template-{tpl.id}.txt",
                    what=TEMPLATE, template_id=tpl.id, version=template_version(tpl))
     except Exception as exc:
@@ -127,7 +127,8 @@ async def template_text_new(callback: CallbackQuery, state: FSMContext, services
             return
         sample = BundleTemplate(id=0, name=t("tpl_doc_new_name"), kind="basic", members=FACTORY_MEMBERS["basic"],
                                 visibility="admins")
-        text = write_template(sample, [relay.name for relay in services.relays.snapshot.relays], version=False)
+        text = write_template(sample, [relay.name for relay in services.relays.snapshot.relays], version=False,
+                              types=svc.types.snapshot)
         await _ask(callback, state, t("tpl_doc_ask_new"), text, "template-new.txt", what=NEW)
     except Exception as exc:
         await answer_callback_error(callback, exc)

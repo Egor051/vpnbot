@@ -48,6 +48,7 @@ from services.key_bundles import (
     ServerMembersAction,
     child_audit_name,
 )
+from services.key_types import KeyTypeCatalog
 from services.relay import RelayCatalog, RelaySnapshot
 from services.relays import RelayService
 from services.servers import ServerService
@@ -78,6 +79,7 @@ class _Estate:
         self.vpn_keys = VpnKeyRepository(db)
         self.relay_repo = RelayRepository(db)
         self.catalog = RelayCatalog()
+        self.types = KeyTypeCatalog()
         clock = ClockProvider()
         health = self.health = BackendHealth()
         self.relays = RelayService(
@@ -94,6 +96,7 @@ class _Estate:
             backend_health=health,
             xhttp_adapter=self.http,  # type: ignore[arg-type]
             relays=self.catalog,
+            types=self.types,
         )
         self.hysteria = HysteriaService(
             vpn_keys=self.vpn_keys,
@@ -104,6 +107,7 @@ class _Estate:
             audit=self.audit,  # type: ignore[arg-type]
             modules=_Modules(),  # type: ignore[arg-type]
             relays=self.catalog,
+            types=self.types,
         )
         self.service = KeyBundleService(
             bundles=self.bundle_repo,
@@ -118,6 +122,7 @@ class _Estate:
             backend_health=health,
             relays=self.catalog,
             templates=KeyTemplateRepository(db),
+            types=self.types,
         )
         self.servers = ServerService(
             relays=self.relays, bundles=self.service, templates=KeyTemplateRepository(db),

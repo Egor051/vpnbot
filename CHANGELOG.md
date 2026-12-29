@@ -18,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`order: by protocol`). Every template there is stays «по серверам».
 - **«🔑 Сменить ключ» and «🖥 Сменить серверы»** in «🧱 Состав»: a line is changed in its place, with its name template.
   A button of an old message is refused when the list has changed since, also up / down, the name and the removal.
+- **Own key types, the core** (docs/key-types.md; schema 56): a factory key type with settings of the client's side —
+  fingerprint, spiderX, the XHTTP mode, padding, POST, `xmux`. They live in the link only: nothing changes on the server,
+  and a changed setting reaches a subscription at its next update with no key issued anew. A template asks for one with
+  `own:<code>`, next to its base on the same server; the policy of the server asks about the base. `{type}` is the name
+  of the type. The screens to make one come next, so nothing is seen in the bot yet.
 
 ### Changed
 
@@ -25,8 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in both «Создать ключ» wizards, on the cards, in the plans, in the templates and in the editor. It was `vless`, «XHTTP
   base», «VLESS (HTTP)» by turns. The text of a template is written with `vless-tcp`, `vless-xhttp-base` and so on; the
   old words are read as before. The names in the clients, `{proto}` and `{profile}` are the same.
-- **The template editor speaks protocol 2**: servers with ticks, the order of the keys, the names above. The page
-  works with a bot of v3.9.0 as well: it shows it nothing new and sends it a text it can read.
+- **The template editor speaks protocol 3**: servers with ticks, the order of the keys, the names above, own key types.
+  The page works with a bot of v3.9.0 as well: it shows it nothing new and sends it a text it can read.
 
 ## [3.9.0](https://github.com/Egor051/vpnbot/releases/tag/v3.9.0) — 2026-12-29
 

@@ -14,6 +14,7 @@ from models.enums import VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
 from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
+from services.key_types import OwnTypeGone
 from services.relay import RelayUnavailable
 from utils.spider_x import pick_spider_x
 
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 # positive, so the list filter and the per-key answer are one predicate.
 BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id)"
 _BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
+# Whether there is a key type of the admin's own with the code ? (a deleted one keeps its row).
+_OWN_TYPE_THERE = "EXISTS (SELECT 1 FROM key_types WHERE code = ? AND deleted_at IS NULL)"
 
 
 def _json_loads(value: str) -> dict[str, object]:
@@ -75,6 +78,7 @@ def _row_to_vpn_key(row: Row | None) -> VpnKey | None:
         spider_x=str(row["spider_x"]) if "spider_x" in keys and row["spider_x"] else None,
         relay=str(row["relay"]) if "relay" in keys and row["relay"] else None,
         name_rand=str(row["name_rand"]) if "name_rand" in keys and row["name_rand"] else "",
+        own_type=str(row["own_type"]) if "own_type" in keys and row["own_type"] else None,
     )
 
 
@@ -159,6 +163,7 @@ class VpnKeyRepository:
         xhttp_profile: str = "base",
         spider_x: str | None = None,
         relay: str | None = None,
+        own_type: str | None = None,
     ) -> VpnKey:
         """Insert a new VPN key in pending-apply status and return it.
 
@@ -171,14 +176,20 @@ class VpnKeyRepository:
         delete, which removes the row only while no key names it (also one
         statement), exactly one of the two wins. Raises
         :class:`services.relay.RelayUnavailable` (nothing written) when the
-        relay is gone or switched off.
+        relay is gone or switched off. The same for *own_type*, the code of the admin's own key
+        type, and its delete (:meth:`repositories.key_types.KeyTypeRepository.delete`):
+        :class:`services.key_types.OwnTypeGone`.
         """
         relay = _checked_relay(relay)
-        guard = ""
-        guard_params: tuple[object, ...] = ()
+        guards: list[str] = []
+        guard_params: list[object] = []
         if relay is not None:
-            guard = " WHERE EXISTS (SELECT 1 FROM relays WHERE name = ? AND enabled = 1)"
-            guard_params = (relay,)
+            guards.append("EXISTS (SELECT 1 FROM relays WHERE name = ? AND enabled = 1)")
+            guard_params.append(relay)
+        if own_type is not None:
+            guards.append(_OWN_TYPE_THERE)
+            guard_params.append(own_type)
+        guard = f" WHERE {' AND '.join(guards)}" if guards else ""
         cursor = await self.db.conn.execute(
             """
             INSERT INTO vpn_keys (
@@ -186,9 +197,9 @@ class VpnKeyRepository:
               uuid, email_label, public_key, client_ip,
               payload_json, public_payload_json,
               created_at, updated_at, created_by, expires_at, transport, xhttp_profile, spider_x,
-              relay, name_rand
+              relay, name_rand, own_type
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             """
             + guard,
             (
@@ -213,12 +224,16 @@ class VpnKeyRepository:
                 relay,
                 # {rand} of the display name: drawn once, here, and kept (key templates).
                 secrets.token_hex(6),
+                own_type,
                 *guard_params,
             ),
         )
         await self.db.commit()
-        if relay is not None and cursor.rowcount != 1:
-            raise RelayUnavailable(relay)
+        if guards and cursor.rowcount != 1:
+            there = await self.db.conn.execute(f"SELECT 1 WHERE {_OWN_TYPE_THERE}", (own_type,))
+            if own_type is not None and await there.fetchone() is None:
+                raise OwnTypeGone(own_type)
+            raise RelayUnavailable(relay or "")
         assert cursor.lastrowid is not None
         key = await self.get_by_id(int(cursor.lastrowid))
         if key is None:

@@ -124,8 +124,8 @@ async def _refused(call: Any, key: str) -> InvalidOperation:
     (Answer("", 200, "", b"\xff\xfe"), ("foreign", "")),
     (Answer("", 200, "", b"[]"), ("foreign", "")),
     (Answer("", 200, "", b'{"app": "another", "protocols": [1]}'), ("foreign", "")),
-    (Answer("", 200, "", json.dumps({"app": mini.APP, "protocols": [3, 4, True, "2"]}).encode()), ("protocol", "3, 4")),
-    (Answer("", 200, "", b'{"app": "vpnbot-template-editor", "protocols": [1]}'), ("protocol", "1")),
+    (Answer("", 200, "", json.dumps({"app": mini.APP, "protocols": [4, 5, True, "3"]}).encode()), ("protocol", "4, 5")),
+    (Answer("", 200, "", b'{"app": "vpnbot-template-editor", "protocols": [1, 2]}'), ("protocol", "1, 2")),
 ], ids=["ours", "404", "moved", "moved-here", "tls", "timeout", "503", "large", "html", "binary", "list", "another", "newer", "not-published-yet"])
 def test_what_an_answer_says_of_the_page(answer: Answer, said: tuple[str, str]) -> None:
     assert judge(answer) == said

@@ -42,7 +42,8 @@ from enum import StrEnum
 from config.settings import Settings
 from models.dto import VpnKey
 from models.enums import KeyBundleKind, VpnKeyType
-from services.key_templates import NameContext, Placeholder, name_problem, render_name
+from services.key_templates import NameContext, Placeholder, name_problem, own_member, render_name
+from services.key_types import NO_TYPES, KeyTypeCatalog, KeyTypes
 from services.relay import RelaySnapshot, relay_marker
 
 # XHTTP client transport profiles (see services.xray for what each one tunes).
@@ -133,6 +134,16 @@ def key_member_name(key: VpnKey) -> str:
     return key.key_type.value
 
 
+def key_slot_name(key: VpnKey) -> str:
+    """What a subscription tells *key* from its other keys on the same server by: ``own:<code>``
+    for a key of the admin's own type (services/key_types.py), else :func:`key_member_name`.
+
+    :func:`key_member_name` stays the BASE — the protocol, the server's policy, the circle,
+    ``{proto}``; a VLESS TCP key and one of an own type on VLESS TCP are two slots of one base.
+    """
+    return own_member(key.own_type) if key.own_type else key_member_name(key)
+
+
 def key_label(key: VpnKey) -> str:
     """The stored label the display name starts from (never modified)."""
     if key.key_type is VpnKeyType.XRAY:
@@ -183,14 +194,19 @@ def templated_display_name(
     placeholders: Sequence[Placeholder] = (),
     *,
     n: int | None = None,
+    types: KeyTypes = NO_TYPES,
 ) -> str:
-    """The display name of *key* by the name template *text* (services/key_templates.py).
+    """The display name of *key* by the name template *text* (services/key_templates.py), for a
+    key of the admin's own type else by that of the type in *types*.
 
     ``None`` — a member with no name template of its own, as every member of the two
     factory compositions — is :func:`key_display_name` with *style*, byte for byte. So is a template
     whose rendered name cannot be a ``#fragment`` (empty, too long — say a relay's label
     grew after the template was saved): a key is always served, under the kind's name.
     """
+    own = types.get(key.own_type)
+    if text is None and own is not None:
+        text = own.name_template
     if text is None:
         return key_display_name(key, style, settings, relays)
     member = key_member_name(key)
@@ -204,6 +220,7 @@ def templated_display_name(
         flag=settings.server_flag_emoji,
         mark=PREFERENCE_MARKS.get(member, ""),
         n=n,
+        type=own.name if own is not None else "",
     )
     name = render_name(text, ctx, placeholders)
     return name if name_problem(name) is None else key_display_name(key, style, settings, relays)
@@ -215,10 +232,12 @@ class SingleNames:
     A bounded holder (one name per member, the admin's placeholders), filled by
     services/key_templates_admin.KeyTemplateService at start and after every change, and
     read by the two places that name a single key's link: XrayService.key_link and
-    HysteriaService's link. Empty — the default — names every single key as before.
+    HysteriaService's link. Empty — the default — names every single key as before. *types*: the
+    admin's own key types, each of which has the name template of its keys on itself.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, types: KeyTypeCatalog | None = None) -> None:
+        self.types = types if types is not None else KeyTypeCatalog()
         self.names: dict[str, str] = {}
         self.placeholders: tuple[Placeholder, ...] = ()
 
@@ -228,5 +247,6 @@ class SingleNames:
 
     def name(self, key: VpnKey, settings: Settings, relays: RelaySnapshot) -> str:
         """*key*'s single-key display name: its member's template, else today's."""
-        text = self.names.get(key_member_name(key))
-        return templated_display_name(key, text, NameStyle.SINGLE, settings, relays, self.placeholders)
+        types = self.types.snapshot
+        text = self.names.get(key_member_name(key)) if types.get(key.own_type) is None else None
+        return templated_display_name(key, text, NameStyle.SINGLE, settings, relays, self.placeholders, types=types)

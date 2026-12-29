@@ -39,6 +39,7 @@ from services.postboot import PostbootService
 from services.compromise import CompromiseService
 from services.core_update import CoreUpdateService
 from services.key_templates_admin import KeyTemplateService
+from services.key_types_admin import KeyTypeService
 from services.geo_admin import GeoService
 from services.miniapp import MiniAppService
 from services.routing_admin import RoutingService
@@ -252,6 +253,8 @@ class Services:
     # «🧩 Шаблоны» (services/key_templates_admin.py, docs/key-templates.md): the
     # subscription templates, the single keys' names, who sees what. None in test doubles.
     key_templates: KeyTemplateService | None = None
+    # The admin's own key types (services/key_types_admin.py, docs/key-types.md). None in test doubles.
+    key_types: KeyTypeService | None = None
     # «🧭 Маршрутизация» (services/routing_admin.py, docs/routing.md).
     routing: RoutingService | None = None
     # «📦 Geo-файлы» (services/geo_admin.py, docs/geo-files.md).

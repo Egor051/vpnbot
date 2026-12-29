@@ -16,10 +16,12 @@ from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
 from repositories.failover import FailoverRepository
 from repositories.key_templates import KeyTemplateRepository
+from repositories.key_types import KeyTypeRepository
 from repositories.relays import RelayRepository
 from repositories.routing_profiles import RoutingRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.key_templates import BundleTemplate, Placeholder
+from services.key_types import NO_TYPES, KeyTypes
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.routing_profiles import DEFAULT_ROUTING, RoutingView
 
@@ -164,6 +166,9 @@ class BundleView:
     # None (a view built by hand) serves exactly as before templates.
     template: BundleTemplate | None = None
     placeholders: tuple[Placeholder, ...] = ()
+    # The admin's own key types (docs/key-types.md), read in the same pass and only when a key of
+    # the bundle was issued with one.
+    types: KeyTypes = NO_TYPES
     # The routing rules for the ``routing`` header (docs/routing.md); None while they have never been
     # switched on: the response is then exactly what it was before them.
     routing: RoutingView | None = None
@@ -210,6 +215,7 @@ class ReadOnlyBundleStore:
         self._relays = RelayRepository(self._db)
         self._failover = FailoverRepository(self._db)
         self._templates = KeyTemplateRepository(self._db)
+        self._types = KeyTypeRepository(self._db)
         self._routing = RoutingRepository(self._db)
         self._lock = asyncio.Lock()
         self._infra_failures = 0
@@ -255,7 +261,9 @@ class ReadOnlyBundleStore:
                 backup_host = await self._failover.sub_backup_host()
                 cert_names = await self._failover.cert_names()
                 template = await self._templates.get(bundle.template_id) if bundle.template_id is not None else None
-                placeholders = await self._templates.placeholders() if template is not None and template.named else ()
+                types = await self._types.snapshot() if any(key.own_type for key in active) else NO_TYPES
+                named = (template is not None and template.named) or any(own.name_template for own in types.items)
+                placeholders = await self._templates.placeholders() if named else ()
                 routing = await self._routing.view(template.routing if template is not None else DEFAULT_ROUTING)
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1
@@ -278,6 +286,7 @@ class ReadOnlyBundleStore:
             cert_names=cert_names,
             template=template,
             placeholders=placeholders,
+            types=types,
             routing=routing,
         )
 

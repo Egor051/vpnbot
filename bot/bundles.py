@@ -29,8 +29,9 @@ from bot.formatters import (
     bundle_note_for_viewer,
     bundle_status_text,
     bundle_title,
-    create_type_label,
+    key_type_label,
     owner_traffic_lines,
+    relay_label,
     sum_traffic_figures,
     traffic_figures_inline,
     traffic_stale_mark,
@@ -45,8 +46,10 @@ from services.key_bundles import (
     BundleMember,
     KeyBundleCreateResult,
     member_protocol,
+    member_slot_name,
     served_children,
 )
+from services.key_titles import member_title
 from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.template_text import template_title
@@ -137,14 +140,12 @@ def subscription_url(settings: Settings, token: str, *, host: str | None = None)
 
 def bundle_member_label(member: BundleMember) -> str:
     """Human label for one member of the composition seam."""
-    return create_type_label(
-        member.key_type.value, member.transport, member.xhttp_profile, relay=member.relay
-    )
+    return relay_label(member_title(member_slot_name(member)), member.relay)
 
 
 def bundle_key_label(key: VpnKey) -> str:
     """Human label for one provisioned child key."""
-    return create_type_label(key.key_type.value, key.transport, key.xhttp_profile, relay=key.relay)
+    return key_type_label(key)
 
 
 def bundle_kind_label(kind: KeyBundleKind) -> str:

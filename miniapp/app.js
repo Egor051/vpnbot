@@ -3,8 +3,8 @@
 // bot checks it, shows the difference and asks for the confirmation.
 
 import {
-  ALL, BUILTIN, GROUPS, MEMBERS, ORDERS, SEND_MAX, byteLength, documentOf, namedServers, nextMember, orderMatters, previewOf, problemsOf,
-  readAddress, routeOf, serversOf,
+  ALL, GROUPS, ORDERS, SEND_MAX, builtinOf, byteLength, documentOf, membersOf, namedServers, nextMember, orderMatters, ownType, previewOf,
+  problemsOf, readAddress, routeOf, serversOf,
 } from './core.js';
 import { STRINGS } from './strings.js';
 
@@ -107,7 +107,7 @@ function serverBoxes(member, index) {
 
 function placeholders() {
   const names = { route: 'routeWord' };
-  return [...BUILTIN.map((name) => [name, say(names[name] || name)]), ...state.placeholders.map((ph) => [ph.name, ph.value || say('own')])];
+  return [...builtinOf(state).map((name) => [name, say(names[name] || name)]), ...state.placeholders.map((ph) => [ph.name, ph.value || say('own')])];
 }
 
 /** Under the name that is being typed: what can go into it. */
@@ -188,6 +188,12 @@ function serversField(member, index) {
   return [select, under];
 }
 
+/** The key types to choose from; one that is gone meanwhile stays shown until another is chosen. */
+function keyTypes(chosen) {
+  const known = membersOf(state);
+  return [...known.map((value) => [value, ownType(state, value)?.name || say(value)]), ...(known.includes(chosen) ? [] : [[chosen, chosen]])];
+}
+
 function keyCard(member, index) {
   const change = (field) => (event) => {
     member[field] = event.target.value;
@@ -219,7 +225,7 @@ function keyCard(member, index) {
       })),
     make('div', { class: 'pair' },
       options(make('select', { 'aria-label': `${say('key')}: ${index + 1}`, onchange: change('member') }),
-        Object.keys(MEMBERS).map((value) => [value, say(value)]), member.member),
+        keyTypes(member.member), member.member),
       servers),
     boxes, name, problemLine(index), make('p', { class: 'shown' }));
   handle.addEventListener('pointerdown', (event) => drag(event, item));

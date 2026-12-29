@@ -204,6 +204,9 @@ class VpnKey:
     # the key is created and stored (v49), so a name never changes between two fetches.
     # "" only on a row read before v49.
     name_rand: str = ""
+    # The code of the admin's own key type the key was issued with (services/key_types.py);
+    # None: a factory one. Its settings are the link's only and are never copied here.
+    own_type: str | None = None
 
     def __repr__(self) -> str:
         # payload carries AWG private_key/preshared_key; uuid IS the VLESS credential;

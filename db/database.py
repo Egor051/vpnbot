@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 55
+CURRENT_SCHEMA_VERSION = 56
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -56,6 +56,21 @@ CREATE TABLE IF NOT EXISTS server_hidden_templates (
   server_id INTEGER NOT NULL,
   template_id INTEGER NOT NULL REFERENCES bundle_templates(id) ON DELETE CASCADE,
   PRIMARY KEY (server_id, template_id)
+)
+"""
+# key_types (v56, docs/key-types.md) — restated in schema.sql.
+KEY_TYPES_DDL = """
+CREATE TABLE IF NOT EXISTS key_types (
+  code TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  base TEXT NOT NULL CHECK (base IN ('xray_tcp', 'hysteria2', 'xray_http_base', 'xray_http_multi', 'xray_http_antisib')),
+  settings TEXT NOT NULL DEFAULT '{}',
+  name_template TEXT,
+  visibility TEXT NOT NULL DEFAULT 'admins' CHECK (visibility IN ('approved', 'admins')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  deleted_at TEXT
 )
 """
 # routing_profiles (v54, docs/routing.md) — restated in schema.sql.
@@ -590,6 +605,10 @@ class Database:
             await self._migrate_v55()
             await self._set_schema_version(55)
             version = 55
+        if version < 56:
+            await self._migrate_v56()
+            await self._set_schema_version(56)
+            version = 56
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2578,6 +2597,17 @@ class Database:
             for old, new in lists:
                 if members == old:
                     await self.conn.execute("UPDATE bundle_templates SET members = ? WHERE id = ?", (new, row["id"]))
+
+    async def _migrate_v56(self) -> None:
+        # The admin's own key types (docs/key-types.md). Idempotent and additive, mirrored in
+        # schema.sql. There are none yet and no key names one, so every link stays byte for byte
+        # as it was:
+        #
+        #  1) key_types — the types; a deleted one keeps its row, so its code is never reused.
+        #  2) vpn_keys.own_type — the code of the type a key was issued with, NULL: a factory one.
+        await self.conn.execute(KEY_TYPES_DDL)
+        if "own_type" not in await self._table_columns("vpn_keys"):
+            await self.conn.execute("ALTER TABLE vpn_keys ADD COLUMN own_type TEXT")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

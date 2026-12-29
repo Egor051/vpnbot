@@ -34,8 +34,9 @@ from services.audit import AuditService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.hysteria import HysteriaService
-from services.key_naming import XHTTP_PROFILES, key_member_name
-from services.key_templates import BundleTemplate, expand
+from services.key_naming import XHTTP_PROFILES, key_member_name, key_slot_name
+from services.key_templates import BundleTemplate, expand, own_code, own_member
+from services.key_types import NO_TYPES, KeyTypeCatalog, KeyTypes
 from services.notes import normalize_note
 from services.protocol_availability import Protocol
 from services.protocol_modules import ProtocolModulesService
@@ -75,12 +76,16 @@ class BundleMember:
     A relay member is the same protocol member as its direct twin — same create
     path, same label prefix, same preference circle — provisioned with the
     relay attribute set.
+
+    ``own_type`` is the code of the admin's own key type (services/key_types.py) on this very
+    protocol, transport and profile; ``None`` = a factory key.
     """
 
     key_type: VpnKeyType
     transport: str = "tcp"
     xhttp_profile: str = "base"
     relay: str | None = None
+    own_type: str | None = None
 
     @property
     def protocol_module(self) -> str:
@@ -158,12 +163,20 @@ def member_of(name: str, relay: str | None = None) -> BundleMember:
 
 def template_composition(
     template: BundleTemplate, relays: Sequence[str], locations: Mapping[str, str | None] | None = None,
+    types: KeyTypes = NO_TYPES,
 ) -> tuple[BundleMember, ...]:
     """The members an admin's template asks for, in its order (services/key_templates.expand):
-    *relays* are the relays enabled and «в подписках». A factory template expands to exactly
-    :func:`bundle_composition` of its kind (tests/test_key_templates.py)."""
-    return tuple(member_of(slot.member, slot.relay)
-                 for slot in expand(template.members, relays, locations, template.order))
+    *relays* are the relays enabled and «в подписках», *types* the admin's own key types. A factory
+    template expands to exactly :func:`bundle_composition` of its kind (tests/test_key_templates.py).
+    A type that is gone gives no key: there is nothing to issue one with."""
+    found = []
+    for slot in expand(template.members, relays, locations, template.order):
+        base = types.base(slot.member)
+        if base is None:
+            logger.warning("template_id=%s asks for a key type that is not there: %s", template.id, slot.member)
+            continue
+        found.append(replace(member_of(base, slot.relay), own_type=own_code(slot.member)))
+    return tuple(found)
 
 
 def member_protocol(member: BundleMember) -> Protocol:
@@ -200,6 +213,9 @@ def member_name(member: BundleMember) -> str:
     The same vocabulary the audit trail records (``xray_tcp`` / ``xray_http_base``
     / ``hysteria2``), and the join key between the composition seam above and the
     per-member presentation the subscription renderer applies.
+
+    This is the BASE of a member of the admin's own type; what a subscription tells its
+    keys from each other by is :func:`member_slot_name`.
     """
     if member.key_type is VpnKeyType.XRAY:
         if member.transport == "http":
@@ -208,14 +224,20 @@ def member_name(member: BundleMember) -> str:
     return member.key_type.value
 
 
+def member_slot_name(member: BundleMember) -> str:
+    """The slot a member takes on its server: ``own:<code>`` for one of the admin's own type,
+    else :func:`member_name`. Of a provisioned key — services/key_naming.key_slot_name."""
+    return own_member(member.own_type) if member.own_type is not None else member_name(member)
+
+
 def member_audit_name(member: BundleMember) -> str:
-    """:func:`member_name` plus ``_relay`` (and the relay's name) for a relay member.
+    """:func:`member_slot_name` plus ``_relay`` (and the relay's name) for a relay member.
 
     What the audit trail records in ``included``/``skipped``: with relay members a
     bare member name would list ``xray_tcp`` several times and lose which one was
     which — and with several relays, through which relay.
     """
-    name = member_name(member)
+    name = member_slot_name(member)
     return f"{name}_relay_{member.relay}" if member.relay is not None else name
 
 
@@ -253,7 +275,7 @@ def subscription_sort_key(key: VpnKey, relays: RelaySnapshot) -> tuple[int, int,
 def template_order(
     template: BundleTemplate, keys: Iterable[VpnKey], relays: RelaySnapshot
 ) -> tuple[tuple[VpnKey, ...], dict[tuple[str, str | None], str | None]]:
-    """*keys* in the order *template* serves them, and {(member, relay): name template}.
+    """*keys* in the order *template* serves them, and {:func:`child_slot`: name template}.
 
     An untouched seeded template (:attr:`BundleTemplate.factory`): the seam's order under the
     kind's names — what its subscriptions served before templates. Any other: the template's
@@ -333,18 +355,19 @@ def child_audit_name(key: VpnKey) -> str:
     members it adds, so «create xray_tcp_relay_ru1 / delete xray_http_base» reads
     as one list.
     """
-    name = key_member_name(key)
+    name = key_slot_name(key)
     return f"{name}_relay_{key.relay}" if key.relay is not None else name
 
 
 def _member_slot(member: BundleMember) -> tuple[str, str | None]:
-    """The (member name, relay) pair a composition member occupies."""
-    return member_name(member), member.relay
+    """The (slot name, relay) pair a composition member occupies."""
+    return member_slot_name(member), member.relay
 
 
 def child_slot(key: VpnKey) -> tuple[str, str | None]:
-    """The (member name, relay) pair a provisioned child occupies."""
-    return key_member_name(key), key.relay
+    """The (slot name, relay) pair a provisioned child occupies: one key of a subscription each.
+    A template names, orders and asks for keys by it."""
+    return key_slot_name(key), key.relay
 
 
 # Key types a bundle may hold — the ones _provision_child/_delete_child handle.
@@ -584,8 +607,11 @@ class KeyBundleService:
         backend_health: BackendHealth | None = None,
         relays: RelayCatalog | None = None,
         templates: KeyTemplateRepository | None = None,
+        types: KeyTypeCatalog | None = None,
     ) -> None:
         self.bundles = bundles
+        # The admin's own key types a template may ask for (docs/key-types.md).
+        self.types = types if types is not None else KeyTypeCatalog()
         # The subscription templates (docs/key-templates.md); None: the two kinds only.
         self.templates = templates
         # Which relays new bundles get members through (enabled + «в подписках»).
@@ -1572,7 +1598,7 @@ class KeyBundleService:
         included: list[BundleMember] = []
         skipped: list[BundleMember] = []
         composition = (
-            template_composition(template, names, relays.locations)
+            template_composition(template, names, relays.locations, self.types.snapshot)
             if template is not None
             else bundle_composition(kind, relays=names)
         )
@@ -1646,6 +1672,7 @@ class KeyBundleService:
                 xhttp_profile=member.xhttp_profile,
                 relay=member.relay,
                 in_bundle=True,
+                own_type=member.own_type,
             )
             return result.key
         # Hysteria2 has no TLS fingerprint knob, so *fingerprint* is ignored here
@@ -1659,6 +1686,7 @@ class KeyBundleService:
                 allow_pending_owner,
                 relay=member.relay,
                 in_bundle=True,
+                own_type=member.own_type,
             )
             return result.key
         raise InvalidOperation(

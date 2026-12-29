@@ -67,7 +67,7 @@ async def _open(
     """The keyboard with the editor's button; *version*: of the stored template *template* is a draft of."""
     message = _screen(callback)
     page = page_state(template, services.relays.snapshot, await svc.placeholders(), flag=svc.flag, language=resolve_locale(),
-                      version=version, needs_members=needs_members)
+                      types=svc.types.snapshot, version=version, needs_members=needs_members)
     await safe_callback_answer(callback)
     try:
         url = await _service(services).open_url(callback.from_user.id, page)

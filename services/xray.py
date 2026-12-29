@@ -1,5 +1,6 @@
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -45,6 +46,19 @@ from services.key_naming import (
     key_transport,
     normalize_profile,
     normalize_transport,
+)
+from services.key_types import (
+    FINGERPRINT,
+    MODE,
+    SERVER_POST_BYTES,
+    SETTINGS,
+    SPIDER_X,
+    XMUX,
+    KeyTypeCatalog,
+    Value,
+    canonical,
+    link_extra,
+    require_type_for_issue,
 )
 from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
@@ -139,7 +153,18 @@ _XHTTP_PROFILE_EXTRA: dict[str, dict[str, object] | None] = {
 # which is NOT part of this repository. No client profile may advertise an upper
 # bound above this value — the server would reject oversized POSTs. Bump BOTH
 # sides together if this ever changes.
-_XHTTP_SERVER_MAX_EACH_POST_BYTES: int = 1_000_000
+_XHTTP_SERVER_MAX_EACH_POST_BYTES: int = SERVER_POST_BYTES
+
+
+def profile_settings(profile: str) -> dict[str, Value]:
+    """What an XHTTP profile says in a link, as the settings of a key type of the admin's own
+    (services/key_types.py): what a new type on it starts with."""
+    said: dict[str, object] = {MODE: _XHTTP_PROFILE_MODE.get(profile), **(_XHTTP_PROFILE_EXTRA.get(profile) or {})}
+    xmux = said.pop("xmux", None)
+    if isinstance(xmux, dict):
+        said |= {XMUX + name: value for name, value in xmux.items()}
+    values = {name: canonical(name, said[name]) for name in SETTINGS if name in said}
+    return {name: value for name, value in values.items() if value is not None}
 
 
 class XrayService:
@@ -162,8 +187,12 @@ class XrayService:
         unix_clock: Callable[[], float] = time.time,
         relays: RelayCatalog | None = None,
         modules: ModuleToggles | None = None,
+        types: KeyTypeCatalog | None = None,
     ) -> None:
         self.vpn_keys = vpn_keys
+        # The admin's own key types (docs/key-types.md): their settings are put into a link when
+        # it is built (_build_vless_link), never into a key. Empty by default.
+        self.types = types if types is not None else KeyTypeCatalog()
         # The runtime module toggle. Issuing a key is refused while the «Xray»
         # module is switched off — the same rule hysteria.issue() applies — so no
         # caller (user wizard, admin wizard, trial, a stale button) can create a
@@ -324,6 +353,7 @@ class XrayService:
         xhttp_profile: str = XHTTP_DEFAULT_PROFILE,
         relay: str | None = None,
         in_bundle: bool = False,
+        own_type: str | None = None,
     ) -> VpnKeyCreateResult:
         """Provision a new Xray client, persist the key, and return its config.
 
@@ -332,6 +362,9 @@ class XrayService:
         same inbound with the very same ``xray_tcp_*`` / ``xray_http_*`` email
         prefix, so reconciliation and XRAY_MANAGED_LABEL_RE are unaffected.
         *in_bundle*: a subscription's key — the server's policy is asked about those.
+        *own_type*: the code of the admin's own key type (services/key_types.py) on this
+        *transport* and *xhttp_profile*. An attribute of the key only, like *relay*: what the
+        server is given is the same.
         """
         self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
         await self._ensure_module_enabled()
@@ -366,7 +399,7 @@ class XrayService:
                 self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
                 await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
                 member = f"xray_http_{profile}" if transport == "http" else "xray_tcp"
-                await self._ensure_server_issues(actor_user_id, relay, member, in_bundle=in_bundle)
+                await self._ensure_server_issues(actor_user_id, relay, member, in_bundle=in_bundle, own_type=own_type)
                 uuid_value, email_label = await self._unique_identity(self._email_prefix(transport, profile))
                 # http keys ride vless-in's REALITY via the XHTTP fallback dest,
                 # which has no realitySettings of its own: never manage shortIds on
@@ -411,6 +444,7 @@ class XrayService:
                     xhttp_profile=profile,
                     spider_x=spider_x,
                     relay=relay,
+                    own_type=own_type,
                 )
                 # The cached link comes from connection_link — the one place a
                 # key's link is derived — rendered off the row just written, so it
@@ -420,10 +454,7 @@ class XrayService:
                 # creation carries on without a cached link (links are always
                 # rebuilt from the payload) rather than leaving a pending row with
                 # no Xray client behind.
-                try:
-                    public_payload["link"] = self.connection_link(key)
-                except RelayUnavailable:
-                    public_payload.pop("link", None)
+                self._cache_link(public_payload, key)
                 xray_apply_result = None
                 try:
                     await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
@@ -471,6 +502,7 @@ class XrayService:
                         "owner_username": owner.username,
                         "label": email_label,
                         "expires_at": expires_at,
+                        **({"own_type": own_type} if own_type is not None else {}),
                     },
                 )
                 active_key = await self._get_key(key.id)
@@ -777,16 +809,13 @@ class XrayService:
             # Same derivation as the config screen (stored spiderX, the key's own
             # host and display name), just with the new fingerprint applied.
             new_public_payload = dict(key.public_payload)
-            try:
-                new_public_payload["link"] = self.connection_link(dataclasses.replace(key, payload=new_payload))
-            except RelayUnavailable:
-                # The fingerprint belongs to the key, not to its link: a relay key
-                # must still take it while its relay is switched off, or a bundle's
-                # fingerprint change would stop on its first relay child on every
-                # retry. Only the cached link is affected — it cannot be rendered
-                # now, so the stale one is dropped rather than kept with the old
-                # fingerprint; links are always rebuilt from the payload anyway.
-                new_public_payload.pop("link", None)
+            # The fingerprint belongs to the key, not to its link: a relay key
+            # must still take it while its relay is switched off, or a bundle's
+            # fingerprint change would stop on its first relay child on every
+            # retry. Only the cached link is affected — it cannot be rendered
+            # now, so the stale one is dropped rather than kept with the old
+            # fingerprint; links are always rebuilt from the payload anyway.
+            self._cache_link(new_public_payload, dataclasses.replace(key, payload=new_payload))
             await self.vpn_keys.update_payload(key_id, new_payload, new_public_payload, self.clock.now())
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
@@ -890,11 +919,15 @@ class XrayService:
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
 
-    async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
-        """The policy of the server (docs/servers.md), read under the lock the key is written under."""
+    async def _ensure_server_issues(
+        self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool, own_type: str | None = None,
+    ) -> None:
+        """The policy of the server (docs/servers.md) and the admin's own key type (docs/key-types.md),
+        read under the lock the key is written under."""
         actor = await self.users.require_approved_or_admin(actor_user_id)
-        require_server_for_issue(
-            self.relays.snapshot, relay, member, admin=actor.role is not UserRole.APPROVED_USER, in_bundle=in_bundle)
+        admin = actor.role is not UserRole.APPROVED_USER
+        require_server_for_issue(self.relays.snapshot, relay, member, admin=admin, in_bundle=in_bundle)
+        require_type_for_issue(self.types.snapshot, own_type, member, admin=admin, in_bundle=in_bundle)
 
     async def _get_xray_key_for_manage(self, actor_user_id: int, key_id: int, allow_read: bool = False) -> VpnKey:
         actor = await self.users.require_approved_or_admin(actor_user_id)
@@ -1503,6 +1536,7 @@ class XrayService:
         spider_x: str | None = None,
         relay: str | None = None,
         flow: str | None = None,
+        own_type: str | None = None,
     ) -> str:
         """Render a ``vless://`` link. *name* becomes the ``#fragment`` verbatim
         (callers pass :func:`services.key_naming.key_display_name`).
@@ -1518,12 +1552,24 @@ class XrayService:
         relay raises :class:`services.relay.RelayUnavailable`. Port, REALITY
         parameters, flow and the XHTTP path/mode/extra are identical either way —
         the relay forwards :443 1:1 into the same inbound.
+
+        *own_type* is the code of the admin's own key type (services/key_types.py). THIS is where
+        its settings come in, for the card, the QR and the subscription alike: its fingerprint
+        and spiderX go before the key's, its mode and ``extra`` stand in place of the profile's;
+        what it leaves «as usual» is what a key without a type gets. A type that is gone or
+        damaged changes nothing: the link of its base.
         """
+        http = self._normalize_transport(transport) == "http"
+        base = f"xray_http_{self._normalize_profile(profile)}" if http else "xray_tcp"
+        own = self.types.snapshot.serving(own_type, base)
+        if own is not None:
+            fingerprint = own.text(FINGERPRINT) or fingerprint
+            spider_x = own.text(SPIDER_X) or spider_x
         host = self._format_host(
             relay_link_host(self.relays.snapshot, relay, direct_host=self.settings.xray_public_host)
         )
         fragment = quote(name or "xray")
-        if self._normalize_transport(transport) == "http":
+        if http:
             # VLESS XHTTP is a *hybrid* of the TCP link: it shares vless-in's
             # REALITY (pbk/sni/sid/fp) and rides the same public :443, differing
             # only in transport. In the fallback topology vless-in (:443) accepts
@@ -1539,7 +1585,7 @@ class XrayService:
             # any `+`/space ambiguity. base emits no `extra` (regression-identical
             # to the pre-profile link).
             norm_profile = self._normalize_profile(profile)
-            mode = _XHTTP_PROFILE_MODE.get(norm_profile) or self.settings.xray_xhttp_mode
+            mode = own.text(MODE) if own is not None else _XHTTP_PROFILE_MODE.get(norm_profile)
             params = {
                 "type": "xhttp",
                 "security": "reality",
@@ -1549,9 +1595,9 @@ class XrayService:
                 "sni": self.settings.xray_sni,
                 "sid": short_id,
                 "path": self.settings.xray_xhttp_path,
-                "mode": mode,
+                "mode": mode or self.settings.xray_xhttp_mode,
             }
-            extra = _XHTTP_PROFILE_EXTRA.get(norm_profile)
+            extra = link_extra(own.settings) if own is not None else _XHTTP_PROFILE_EXTRA.get(norm_profile)
             if extra is not None:
                 params["extra"] = json.dumps(extra, separators=(",", ":"), ensure_ascii=False)
             query = urlencode(params) + self._spx_suffix(spider_x)
@@ -1609,7 +1655,16 @@ class XrayService:
             spider_x=self.link_spider_x(key, bundle_member=bundle_member, now_unix=now_unix),
             relay=key.relay,
             flow=self._key_flow(key),
+            own_type=key.own_type,
         )
+
+    def _cache_link(self, public_payload: dict[str, object], key: VpnKey) -> None:
+        """Put *key*'s link into *public_payload*, or take a stale one out when there is none now. A key
+        of the admin's own type has none there: its settings are never written into a key."""
+        public_payload.pop("link", None)
+        if key.own_type is None:
+            with contextlib.suppress(RelayUnavailable):
+                public_payload["link"] = self.connection_link(key)
 
     def _single_name(self, key: VpnKey) -> str:
         """A single key's display name: the admin's template for its member (key templates),

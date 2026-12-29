@@ -78,6 +78,7 @@ from repositories.claimed_superadmins import ClaimedSuperadminRepository
 from repositories.dashboard import DashboardRepository
 from repositories.key_bundles import KeyBundleRepository
 from repositories.key_templates import KeyTemplateRepository
+from repositories.key_types import KeyTypeRepository
 from repositories.routing_profiles import RoutingRepository
 from repositories.protocol_modules import ProtocolModulesRepository
 from repositories.proxy_entries import ProxyRepository
@@ -108,6 +109,9 @@ from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
 from services.key_naming import SingleNames
 from services.key_templates_admin import KeyTemplateService
+from services.key_titles import name_types_by
+from services.key_types import KeyTypeCatalog
+from services.key_types_admin import KeyTypeService
 from services.errors import ServiceError
 from services.fleet import FleetService, RelayEnd, Server, Tell
 from services.geo_admin import GeoService
@@ -425,6 +429,10 @@ async def _build_app(
     # after each change. The legacy RELAY_* variables are not read at all.
     relays_repo = RelayRepository(db)
     relay_catalog = RelayCatalog()
+    # The admin's own key types (docs/key-types.md), read by everything that builds a link.
+    # KeyTypeService is the only writer and replaces the snapshot after each change.
+    key_type_catalog = KeyTypeCatalog()
+    name_types_by(key_type_catalog)
     relay_keys = RelayKeyStore()
     # The jump key (next to the agent key): an external relay forwards it to the relays
     # in Russia — every one of them while the DNS names point at a spare server.
@@ -604,6 +612,7 @@ async def _build_app(
         xhttp_adapter=xray_xhttp_adapter,
         relays=relay_catalog,
         modules=protocol_modules_service,
+        types=key_type_catalog,
     )
     awg_service = AwgService(
         vpn_keys=vpn_keys_repo,
@@ -630,6 +639,7 @@ async def _build_app(
         user_locks=user_locks,
         stats=hysteria_stats_adapter,
         relays=relay_catalog,
+        types=key_type_catalog,
     )
     # Deleting a relay together with its keys removes each key through the very
     # path the key screen uses (backend, traffic archive, audit).
@@ -763,14 +773,20 @@ async def _build_app(
         backend_health=backend_health,
         relays=relay_catalog,
         templates=key_templates_repo,
+        types=key_type_catalog,
     )
     # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
-    single_names = SingleNames()
+    single_names = SingleNames(key_type_catalog)
     xray_service.single_names = single_names
     hysteria_service.single_names = single_names
     key_template_service = KeyTemplateService(
         repo=key_templates_repo, bundles=key_bundle_service, users=user_service, audit=audit_service,
         clock=clock, relays=relay_catalog, single_names=single_names, flag=settings.server_flag_emoji,
+        types=key_type_catalog,
+    )
+    key_type_service = KeyTypeService(
+        repo=KeyTypeRepository(db), templates=key_template_service, users=user_service, audit=audit_service,
+        clock=clock, settings=settings,
     )
     key_template_service.copy_hidden = relays_repo.copy_hidden
     key_template_service.servers_changed = relay_service.reload
@@ -1528,6 +1544,7 @@ async def _build_app(
         packages=packages_service,
         display_zone=display_zone_service,
         key_templates=key_template_service,
+        key_types=key_type_service,
         routing=routing_service,
         geo=geo_service,
         miniapp=miniapp_service,
@@ -1536,6 +1553,7 @@ async def _build_app(
 
     # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
     key_template_service.choice_length = partial(longest_screen, services)
+    await key_type_service.refresh()
     await key_template_service.refresh()
     await _startup_reconcile_keys(services)
 

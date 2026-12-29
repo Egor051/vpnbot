@@ -420,7 +420,7 @@ SQLite — локальный backend хранилища; путь по умол
 
 - пользователи и доступ: `users`, `access_requests`, `claimed_superadmins`, `totp_credentials`,
   `totp_backup_codes`;
-- ключи и прокси: `vpn_keys`, `key_bundles`, `bundle_templates`, `routing_profiles`, `trial_key_requests`, `proxy_entries`,
+- ключи и прокси: `vpn_keys`, `key_types`, `key_bundles`, `bundle_templates`, `routing_profiles`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
 - трафик: `vpn_key_traffic_stats`, `deleted_key_traffic_archive`, `traffic_hourly`;
 - relay и DNS: `relays`, `server_policies`, `server_hidden_templates`, `relay_pairings`, `relay_names`, `dns_records`, `failover_names`;
@@ -445,6 +445,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/subscription.ru.md](docs/subscription.ru.md) | Эндпоинт all-in-one подписки (`python -m subscription_server`, `GET /sub/{token}`): ключи бандла одной base64-подпиской. |
 | [docs/servers.ru.md](docs/servers.ru.md) | «🖥 Серверы»: что выдаётся через main и через каждый relay — в подписках, в каких шаблонах скрыт, кому одиночные ключи, какие протоколы; переключатели ничего не удаляют; закрытие сервера с отзывом ключей (план с именами тех, кто потеряет доступ, TOTP, фоновый прогон, который переживает рестарт), одно уведомление с заменой, открытие снова. |
 | [docs/key-templates.ru.md](docs/key-templates.ru.md) | Шаблоны подписок и ключей («🧩 Шаблоны»): «Базовая» / «Расширенная» и свои шаблоны админа, все редактируемые (участники × маршруты, порядок, шаблоны имён с плейсхолдерами, {rand} хранится у ключа, описание на экране выбора на двух языках), заводской вид, удаление с переносом, типы одиночных ключей и кто может их выдать, кому виден шаблон, «применить к существующим» и перенос (план, затем каждая подписка атомарно, TOTP `key_templates_apply`). |
+| [docs/key-types.ru.md](docs/key-types.ru.md) | Свои типы ключей: заводской тип с собственными настройками клиента в ссылке (fingerprint, spiderX, режим XHTTP, padding, POST, `xmux`), допустимые значения и границы сервера, когда изменение доходит до людей, `{type}`, `own:<код>`, удаление. |
 | [docs/routing.ru.md](docs/routing.ru.md) | «🧭 Маршрутизация»: правила, которые подписка отдаёт приложениям Happ, INCY и v2rayTun, — какие сайты идут напрямую, через VPN или никуда; профили кнопками, текстом или из ссылки `happ://routing/…`; профиль по умолчанию, свой у шаблона, переключатель у человека; после деплоя выключено, как «выключить» доходит до приложений. |
 | [docs/geo-files.ru.md](docs/geo-files.ru.md) | «📦 Geo-файлы»: урезанные `geoip.dat` и `geosite.dat` для этих правил с этого сервера вместо 28 МБ с GitHub — только нужные категории, свои категории, расписание, прошлая версия, проверка раздачи, куда пойдёт сайт; после деплоя выключено. |
 | [docs/miniapp.ru.md](docs/miniapp.ru.md) | «🧩 Мини-апп»: редактор шаблонов как страница внутри Telegram на GitHub Pages — что владелец включает один раз, что страница получает и возвращает, ограничения Telegram, свой домен мастером, возврат. |

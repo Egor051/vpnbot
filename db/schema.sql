@@ -175,7 +175,11 @@ CREATE TABLE IF NOT EXISTS vpn_keys (
   -- The {rand} of the key's display name (key templates, v49): drawn once when the
   -- key is created (or by _migrate_v49 for an older one) and kept, so the name a
   -- client shows never changes between two fetches. Display only.
-  name_rand TEXT
+  name_rand TEXT,
+  -- The key type of the admin's own (key_types.code) the key was issued with; NULL: a factory
+  -- one. NOT a foreign key, like relay: a deleted key's row keeps the code forever, and the
+  -- code of a deleted type is never given out again. Mirrors _migrate_v56.
+  own_type TEXT
 );
 
 CREATE TABLE IF NOT EXISTS key_bundles (
@@ -244,7 +248,7 @@ CREATE TABLE IF NOT EXISTS routing_profiles (
 --                «👁 в базовых» applies ('basic'); stored on the bundle as before.
 --   visibility — who may create a subscription from it: 'approved' users or 'admins'.
 --   members    — JSON list, in serving order, of {"member", "route", "name"}:
---                member xray_tcp | xray_http_<base|multi|antisib> | hysteria2;
+--                member xray_tcp | xray_http_<base|multi|antisib> | hysteria2 | own:<code>;
 --                route all (main and every relay «в подписках») | direct | relay:<name> |
 --                relays (every such relay) | relays:<internal|external> |
 --                servers:<direct,relay:<name>,…>;
@@ -271,6 +275,28 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   routing_profile_id INTEGER REFERENCES routing_profiles(id) ON DELETE SET NULL,
   routing_stopped_at INTEGER NOT NULL DEFAULT 0,
   key_order TEXT NOT NULL DEFAULT 'server' CHECK (key_order IN ('server', 'protocol'))
+);
+
+-- The admin's own key types (docs/key-types.md): a factory key type with settings of the
+-- client's side, which live in the link only. Mirrors _migrate_v56.
+--   code          — what a key (vpn_keys.own_type) and a template ('own:<code>') call it.
+--                   Never changes, never given out again: a deleted type keeps its row.
+--   base          — the factory key type under it; never changes.
+--   settings      — JSON {"fingerprint": "edge", "xmux.maxConnections": 2, …}: only what is
+--                   not «as usual» (services/key_types.SETTINGS).
+--   name_template — the name of its keys in a client, NULL: by the style.
+--   visibility    — who may issue a single key of it: 'approved' users or 'admins'.
+CREATE TABLE IF NOT EXISTS key_types (
+  code TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  base TEXT NOT NULL CHECK (base IN ('xray_tcp', 'hysteria2', 'xray_http_base', 'xray_http_multi', 'xray_http_antisib')),
+  settings TEXT NOT NULL DEFAULT '{}',
+  name_template TEXT,
+  visibility TEXT NOT NULL DEFAULT 'admins' CHECK (visibility IN ('approved', 'admins')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  deleted_at TEXT
 );
 
 -- L4 relays — ONE table for every relay, whoever set it up (docs/relay.md).

@@ -6,7 +6,8 @@ subscription process and the tests all use it.
 * A **subscription template** is a name, a description, a kind and an ORDERED list of
   members. A member is (protocol member x route) plus an optional **name template**:
   * member — ``xray_tcp`` / ``xray_http_<base|multi|antisib>`` / ``hysteria2`` (the
-    composition seam's vocabulary, services/key_bundles.member_name);
+    composition seam's vocabulary, services/key_bundles.member_name), or ``own:<code>``: a
+    key type of the admin's own on one of these five (services/key_types.py);
   * route, «Серверы» — ``all`` (main and every relay enabled and «в подписках»), ``direct``
     (main), ``relay:<name>`` (that relay), ``relays`` (every such relay without main),
     ``relays:internal`` / ``relays:external`` (the same, only the relays of that role,
@@ -48,6 +49,11 @@ from services.routing_profiles import DEFAULT_ROUTING, RoutingChoice
 from services.errors import InvalidOperation
 
 MEMBERS: tuple[str, ...] = ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")
+# A key type of the admin's own (services/key_types.py): ``own:<code>``. Its code is the only
+# thing a template and a key remember about it.
+OWN_PREFIX = "own:"
+OWN_CODE_MAX = 20
+OWN_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,19}$")
 KINDS: tuple[str, ...] = ("basic", "extended")
 VISIBILITIES: tuple[str, ...] = ("approved", "admins")
 ORDER_SERVER = "server"
@@ -68,10 +74,13 @@ ROUTE_SERVERS_PREFIX = "servers:"
 SERVERS_MAX = 64
 _RELAY_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
-# The placeholders every name template may use. {n} only in a subscription's members.
+# The placeholders every name template may use. {n} only in a subscription's members. {type}, the
+# name of a key type of the admin's own, came last: a placeholder of that name the admin made
+# before it keeps its value and wins (:func:`render_name`).
 BUILTIN_PLACEHOLDERS: tuple[str, ...] = (
-    "rand", "proto", "profile", "route", "relay", "flag", "mark", "n", "label",
+    "rand", "proto", "profile", "route", "relay", "flag", "mark", "n", "label", "type",
 )
+LATE_PLACEHOLDERS: frozenset[str] = frozenset({"type"})
 SINGLE_ONLY_REFUSED: frozenset[str] = frozenset({"n"})
 # {rand:N}: 1..RAND_MAX characters of the stored random tag.
 RAND_DEFAULT = 5
@@ -216,6 +225,22 @@ class Expanded:
 # ── parsing and validation ───────────────────────────────────────────────────
 
 
+def own_member(code: str) -> str:
+    return OWN_PREFIX + code
+
+
+def own_code(member: str) -> str | None:
+    """The code of an ``own:<code>`` member; None: a factory key type, or not a member at all."""
+    code = member[len(OWN_PREFIX):] if member.startswith(OWN_PREFIX) else ""
+    return code if OWN_CODE_RE.fullmatch(code) else None
+
+
+def member_ok(member: object) -> bool:
+    """Whether *member* is written as one. That a type of the admin's own exists is asked where a
+    template is saved (services/key_templates_admin.py)."""
+    return isinstance(member, str) and (member in MEMBERS or own_code(member) is not None)
+
+
 def parse_members(raw: str | Sequence[Mapping[str, object]]) -> tuple[TemplateMember, ...]:
     """The members of a template, from its stored JSON. TemplateError on anything off."""
     try:
@@ -229,7 +254,7 @@ def parse_members(raw: str | Sequence[Mapping[str, object]]) -> tuple[TemplateMe
         if not isinstance(item, dict):
             raise TemplateError("a member is not an object", key="tpl_err_members")
         member, route, name = item.get("member"), item.get("route", ROUTE_DIRECT), item.get("name")
-        if member not in MEMBERS:
+        if not member_ok(member):
             raise TemplateError(f"unknown member {member!r}", key="tpl_err_member", params={"member": str(member)})
         canonical = canonical_route(route) if isinstance(route, str) else None
         if canonical is None:
@@ -343,8 +368,10 @@ def check_name_template(text: str, custom: Sequence[str], *, in_subscription: bo
             raise TemplateError(f"unknown placeholder {{{token}}}", key="tpl_err_unknown", params={"name": token})
 
 
-def check_placeholder(ph: Placeholder) -> None:
-    if not PLACEHOLDER_NAME_RE.match(ph.name) or ph.name in BUILTIN_PLACEHOLDERS or ph.name.startswith("rand"):
+def check_placeholder(ph: Placeholder, *, existing: bool = False) -> None:
+    """*existing*: a new value of one there is — it may have the name of a late built-in one."""
+    taken = ph.name in BUILTIN_PLACEHOLDERS and not (existing and ph.name in LATE_PLACEHOLDERS)
+    if not PLACEHOLDER_NAME_RE.match(ph.name) or taken or ph.name.startswith("rand"):
         raise TemplateError("a placeholder name", key="tpl_err_ph_name", params={"name": ph.name})
     for value in (ph.value, *ph.per_server.values()):
         if len(value) > PLACEHOLDER_VALUE_MAX or any(ord(ch) < 32 or ch in "{}" for ch in value):
@@ -417,7 +444,8 @@ def expand(
 
 @dataclass(frozen=True, slots=True)
 class NameContext:
-    """What a name is rendered from (one key)."""
+    """What a name is rendered from (one key). *member*: its factory key type, the base of a type
+    of the admin's own, whose name is *type*."""
 
     member: str
     label: str
@@ -427,6 +455,7 @@ class NameContext:
     flag: str = ""
     mark: str = ""
     n: int | None = None
+    type: str = ""
 
 
 def render_name(text: str, ctx: NameContext, placeholders: Sequence[Placeholder] = ()) -> str:
@@ -459,7 +488,9 @@ def render_name(text: str, ctx: NameContext, placeholders: Sequence[Placeholder]
         if word == "label":
             return ctx.label
         ph = custom.get(word)
-        return ph.value_for(server) if ph is not None else ""
+        if ph is not None:
+            return ph.value_for(server)
+        return ctx.type if word == "type" else ""
 
     return _TOKEN_RE.sub(one, text).strip()
 
