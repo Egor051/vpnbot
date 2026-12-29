@@ -92,7 +92,8 @@ class Bot:
         return type("Sent", (), {"message_id": 700 + len(self.sent)})()
 
     def stars(self, message_id: int = 50) -> str:
-        return self.shown[message_id].rsplit("\n", 1)[1]
+        """The block after the last empty line: the stars, and the percentage under them."""
+        return self.shown[message_id].rsplit("\n\n", 1)[1]
 
 
 class Service:
@@ -141,7 +142,7 @@ async def test_a_long_step_without_events_keeps_moving(fake_timer: FakeTimer) ->
     for _ in range(7):
         await fake_timer.advance(INTERVAL)
         seen.append(bot.stars())
-    assert seen == ["** 26%", "*** 26%", "**** 26%", "***** 26%", "****** 26%", "* 26%", "** 26%"]
+    assert seen == ["**\n26%", "***\n26%", "****\n26%", "*****\n26%", "******\n26%", "*\n26%", "**\n26%"]
     assert f"🔄 {t('say_packages_step_upgrade')} — 12/46" in bot.shown[50]
     assert bot.sent == [] and service.attached == []
     assert [b.callback_data for row in bot.markups[50].inline_keyboard for b in row] == ["wiz:log:3"]
@@ -342,7 +343,7 @@ def test_a_note_belongs_to_its_step(english: None) -> None:
     counted = [launched(mode="selfcheck"), step("apply", "start"), steps({"checks": "run"}, checks=[2, 11]), say("disk"),
                steps({"checks": "run"}, checks=[3, 11])]
     text = progress_text(run(), parse_status(status(*counted)))
-    assert lines(text) == [f"🔄 {t('install_step_checks')} — 3/11 — disk"] and text.endswith("\n\n* 27%")
+    assert lines(text) == [f"🔄 {t('install_step_checks')} — 3/11 — disk"] and text.endswith("\n\n*\n27%")
     moved = [launched(mode="dump"), steps({"dump_versions": "run", "dump_logs": "wait"}), say("old"),
              steps({"dump_versions": "ok", "dump_logs": "run"})]
     assert "old" not in progress_text(run(mode="dump"), parse_status(status(*moved)))
@@ -406,5 +407,5 @@ def test_another_admins_look_is_a_still_picture() -> None:
     snap = parse_status(status(launched(), packages("upgrade", pkg_upgrade=[1, 4])))
     live, _ = run_view(going(), snap)
     still, markup = run_view(going(), snap, live=False)
-    assert live.endswith("\n\n* 25%") and "%" not in still and lines(still) == lines(live)
+    assert live.endswith("\n\n*\n25%") and "%" not in still and lines(still) == lines(live)
     assert [b.callback_data for row in markup.inline_keyboard for b in row] == ["wiz:log:3"]

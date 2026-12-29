@@ -1,7 +1,7 @@
 """bot/progress.py — the progress of a long operation in one Telegram message (D).
 
-The step icons (⚪ 🔄 ✅ ❌ ⏭), the activity line (stars 1 → 6, then 1; the percentage of a
-measurable step beside them), at most one edit per PROGRESS_EDIT_INTERVAL_SECONDS, the plan
+The step icons (⚪ 🔄 ✅ ❌ ⏭), what moves under them (stars 1 → 6, then 1; the percentage of a
+measurable step on the line below), at most one edit per PROGRESS_EDIT_INTERVAL_SECONDS, the plan
 first (all ⚪) and the result always sent. A frame never sends a message, a 429 is waited out
 in full, no late frame lands on the result, a failing edit never fails the operation. A short
 operation (``working``) shows nothing in its first second.
@@ -80,14 +80,19 @@ def test_render_icons_counts_and_activity() -> None:
              Step("d", "D", "skip"), Step("e", "E", "fail", note="boom")]
     text = render_steps("<b>T</b>", steps, tick=3)
     assert text.splitlines()[:7] == ["<b>T</b>", "", "✅ Alpha", "🔄 &lt;B&gt; — 42/100", "⚪ C", "⏭ D", "❌ E — boom"]
-    assert text.endswith("\n\n**** 42%"), "a measurable step: its percentage beside the stars"
+    assert text.endswith("\n\n****\n42%"), "a measurable step: its percentage right under the stars"
+    footed = render_steps("T", steps, tick=3, footer="<i>F</i>")
+    assert footed.endswith("❌ E — boom\n\n****\n42%\n\n<i>F</i>"), "the footer stays below, after an empty line"
     steps[1].total = None
-    assert render_steps("T", steps, tick=3).endswith("\n\n****")
+    assert render_steps("T", steps, tick=3).endswith("\n\n****"), "no percentage: no line for it"
+    assert render_steps("T", steps, tick=3, footer="F").endswith("\n\n****\n\nF")
     steps[1].share = 7  # a download: only its percentage is known
-    assert "🔄 &lt;B&gt;\n" in render_steps("T", steps, tick=0) and render_steps("T", steps, tick=0).endswith("* 7%")
+    assert "🔄 &lt;B&gt;\n" in render_steps("T", steps, tick=0) and render_steps("T", steps, tick=0).endswith("\n\n*\n7%")
     steps[1].state = "ok"
     assert render_steps("T", steps, tick=1).endswith("\n\n**"), "between two steps the work goes on: so do the stars"
-    assert "*" not in render_steps("T", steps, tick=None), "the plan and the result have no activity line"
+    steps[1].state = "run"
+    still = render_steps("T", steps, tick=None, footer="F")
+    assert "*" not in still and "%" not in still, "the plan and the result: neither stars nor a percentage"
 
 
 async def test_edits_at_most_every_three_seconds_and_never_the_same_text(fake_timer: FakeTimer) -> None:
@@ -397,7 +402,7 @@ async def test_a_stage_the_list_does_not_have_changes_nothing(fake_timer: FakeTi
         view.stage("b", 3, 7)
         await fake_timer.parked(1)
         await fake_timer.advance(SHOW_AFTER_SECONDS)
-        assert message.edits == [("T\n\n✅ A\n🔄 B — 3/7\n\n* 42%", None)]
+        assert message.edits == [("T\n\n✅ A\n🔄 B — 3/7\n\n*\n42%", None)]
 
 
 async def test_a_result_of_its_own_takes_the_progress_away(fake_timer: FakeTimer) -> None:
