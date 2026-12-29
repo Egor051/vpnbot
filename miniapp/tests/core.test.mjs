@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 
-import { byteLength, documentOf, nextMember, previewOf, problemsOf, readAddress, stateOf } from '../core.js';
+import {
+  MEMBERS, byteLength, documentOf, namedServers, nextMember, orderMatters, previewOf, problemsOf, readAddress, routeOf, serversOf, stateOf,
+} from '../core.js';
 import { inflateRaw } from '../inflate.js';
 import { STRINGS } from '../strings.js';
 
@@ -38,6 +40,49 @@ test('the address is read, whatever Telegram adds behind it', () => {
   assert.throws(() => readAddress(`#t=${other}`), { message: 'protocol' });
 });
 
+test('a bot that was not updated gets the text it can read', () => {
+  assert.equal(samples.old.length, 3);
+  for (const one of samples.old) {
+    const packed = deflateRawSync(JSON.stringify(one.state)).toString('base64url');
+    const state = readAddress(`#t=${packed}`);
+    assert.equal(state.protocol, 1);
+    assert.equal(documentOf(state), one.text, one.title);
+    assert.deepEqual(previewOf(state).map(({ name }) => name), one.names, one.title);
+    for (let i = 0; i < 12; i += 1) state.members.push(nextMember(state));
+    assert.deepEqual(problemsOf(state), []);
+    const text = documentOf(state);
+    assert.ok(!text.includes('all servers') && !text.includes('order:') && !text.includes('vless-xhttp') && !text.includes('+'), text);
+  }
+});
+
+test('servers chosen one by one have one form', () => {
+  for (const [servers, route] of [
+    [['ru1', null, 'ru1'], 'servers:direct,relay:ru1'], [[null], 'direct'], [['ru1'], 'relay:ru1'],
+    [['ru1', 'de'], 'servers:relay:de,relay:ru1'], [['main', null], 'servers:direct,relay:main'],
+  ]) {
+    assert.equal(routeOf(servers), route);
+    assert.equal(routeOf(namedServers(route)), route);
+  }
+  const state = stateOf(samples.cases[0].state);
+  assert.equal(namedServers('all'), null);
+  assert.deepEqual(serversOf(state, 'all'), [null, 'ru1', 'de'], 'a relay out of subscriptions gives no key');
+  assert.deepEqual(serversOf(state, 'servers:direct,relay:de,relay:off'), [null, 'de']);
+});
+
+test('the order moves the keys and never changes which they are', () => {
+  const state = stateOf(samples.cases[0].state);
+  state.members = [{ member: 'xray_tcp', route: 'all', name: '' }, { member: 'hysteria2', route: 'all', name: '' }];
+  const slots = () => previewOf(state).map(({ slot }) => slot);
+  assert.deepEqual(slots(), ['xray_tcp@main', 'hysteria2@main', 'xray_tcp@ru1', 'hysteria2@ru1', 'xray_tcp@de', 'hysteria2@de']);
+  state.order = 'protocol';
+  assert.deepEqual(slots(), ['xray_tcp@main', 'xray_tcp@ru1', 'xray_tcp@de', 'hysteria2@main', 'hysteria2@ru1', 'hysteria2@de']);
+  assert.ok(documentOf(state).includes('\norder: by protocol\n') && documentOf(state).includes('\nvless-tcp|all servers\n'));
+  assert.ok(orderMatters(state));
+  state.members = [{ member: 'xray_tcp', route: 'relay:ru1', name: '' }, { member: 'xray_tcp', route: 'direct', name: '' }];
+  assert.ok(!orderMatters(state));
+  assert.deepEqual(slots(), ['xray_tcp@ru1', 'xray_tcp@main']);
+});
+
 test('every kind of DEFLATE block is unpacked, and a damaged one never loops', () => {
   const text = Buffer.from('{flag} Основной {rand} '.repeat(200) + Array.from({ length: 900 }, (_, i) => i * 7919 % 977).join());
   for (const level of [0, 1, 6, 9]) for (const strategy of [0, 1, 2, 3, 4]) {
@@ -64,18 +109,20 @@ test('the text keeps every line of a description and a name with a bar', () => {
   assert.ok(text.includes('name: Семья | дом') && text.includes('  # не примечание') && text.includes('  стиль: тоже нет | да'));
   assert.ok(text.includes('hysteria2|direct'), 'no name: no third column');
   state.members[0].name = ' a|b| ';
-  assert.ok(documentOf(state).includes('\nvless|direct|a|b|\n'));
+  assert.ok(documentOf(state).includes('\nvless-tcp|direct|a|b|\n'));
   assert.equal(byteLength('я🟢'), 6);
 });
 
 test('a new key is one that is not there yet', () => {
-  const state = stateOf(samples.cases[2].state);
+  const state = stateOf(samples.cases.find(({ title }) => title === 'a new one').state);
+  assert.deepEqual(nextMember(state), { member: 'xray_tcp', route: 'all', name: '' });
   for (let i = 0; i < 12; i += 1) state.members.push(nextMember(state));
   assert.deepEqual(problemsOf(state), []);
 });
 
 test('both languages have the same words', () => {
   assert.deepEqual(Object.keys(STRINGS.ru), Object.keys(STRINGS.en));
+  for (const member of Object.keys(MEMBERS)) assert.ok(STRINGS.ru[member] && STRINGS.en[member], member);
   const holes = (text) => [...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name).sort();
   for (const [key, text] of Object.entries(STRINGS.ru)) assert.deepEqual(holes(STRINGS.en[key]), holes(text), key);
 });

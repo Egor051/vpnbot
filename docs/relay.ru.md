@@ -39,8 +39,8 @@ SOCKS5), когда есть и relay за рубежом, а о новом rela
 - Relay меняет только адрес назначения (DNAT) и маскарадит источник, поэтому
   основной сервер видит каждое подключение через relay как пришедшее с **egress-IP
   relay**. PROXY protocol нет — реальный адрес клиента до сервера не доходит.
-- Клиент через relay попадает в **те же inbound'ы**, что и прямой: VLESS (TCP) и все
-  профили VLESS (HTTP) на vless-in :443, Hysteria2 на UDP/443. На основном сервере
+- Клиент через relay попадает в **те же inbound'ы**, что и прямой: VLESS TCP и все
+  профили VLESS XHTTP на vless-in :443, Hysteria2 на UDP/443. На основном сервере
   про relay не знает ничего.
 - Сам relay-хост (таблицы nftables, `ip_forward`, его systemd-unit) разворачивается **из
   этого репозитория** тем же `scripts/redeploy.sh` в роли хоста `NODE_ROLE=relay` — см.

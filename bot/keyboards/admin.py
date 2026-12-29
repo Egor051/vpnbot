@@ -2,11 +2,14 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
+from bot.formatters import XHTTP_PROFILE_CHOICES, xhttp_profile_label
 from i18n import t
 from models.access import is_blocked_user
 from models.dto import AccessRequest, Relay, User
 from models.enums import UserRole
 from repositories.announcements import AnnouncementBatch
+from services.key_titles import PROTOCOL_TITLES
+from services.protocol_availability import Protocol
 from utils.formatting import format_user_display
 
 
@@ -268,7 +271,7 @@ ANNOUNCEMENT_PROTOCOL_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 ANNOUNCEMENT_TRANSPORT_OPTIONS: tuple[tuple[str, str], ...] = (
     ("tcp", "TCP"),
-    ("http", "HTTP"),
+    ("http", "XHTTP"),
 )
 
 
@@ -564,10 +567,10 @@ def admin_key_type_keyboard(
 def admin_vless_transport_keyboard(user_id: int, *, xhttp_enabled: bool = False) -> InlineKeyboardMarkup:
     """Build the VLESS transport selection keyboard for issuing a key (step 2)."""
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text=t("btn_vless_tcp"), callback_data=f"admin:ctype:xray:{user_id}")],
+        [InlineKeyboardButton(text=PROTOCOL_TITLES[Protocol.XRAY], callback_data=f"admin:ctype:xray:{user_id}")],
     ]
     if xhttp_enabled:
-        rows.append([InlineKeyboardButton(text=t("btn_vless_http"), callback_data=f"admin:ctype:xhttp:{user_id}")])
+        rows.append([InlineKeyboardButton(text=PROTOCOL_TITLES[Protocol.XHTTP], callback_data=f"admin:ctype:xhttp:{user_id}")])
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:issue:{user_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -575,9 +578,8 @@ def admin_vless_transport_keyboard(user_id: int, *, xhttp_enabled: bool = False)
 def admin_xhttp_profile_keyboard(user_id: int) -> InlineKeyboardMarkup:
     """Build the XHTTP transport-profile selection keyboard for issuing a key (step 3)."""
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text=t("xhttp_profile_base_name"), callback_data=f"admin:cxprof:base:{user_id}")],
-        [InlineKeyboardButton(text=t("xhttp_profile_multi_name"), callback_data=f"admin:cxprof:multi:{user_id}")],
-        [InlineKeyboardButton(text=t("xhttp_profile_antisib_name"), callback_data=f"admin:cxprof:antisib:{user_id}")],
+        *([InlineKeyboardButton(text=xhttp_profile_label(profile), callback_data=f"admin:cxprof:{profile}:{user_id}")]
+          for profile in XHTTP_PROFILE_CHOICES),
         [InlineKeyboardButton(text=t("btn_back"), callback_data=f"admin:proto:vless:{user_id}")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)

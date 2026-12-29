@@ -77,30 +77,30 @@ optional with the shown default.
 | `XRAY_ALLOW_RESTART_ON_ROLLBACK` | No | `false` | Allow service restart during config rollback. | `false` |
 | `XRAY_STATS_SERVER` | No* | — | Address of the Xray gRPC stats/API server. Required for `api` mode. | `127.0.0.1:10085` |
 | `XRAY_STATS_INTERVAL` | No | `60` | Background Xray traffic stats sampling interval in seconds (0–3600; 0 disables). `statsquery` is read without `-reset` (non-destructive), so manual stat views poll it live; this loop only keeps the cache warm between them so the dashboard stays fresh without user interaction. | `60` |
-| `XRAY_XHTTP_ENABLED` | No | `false` | Enable a second VLESS transport (XHTTP) reached via `vless-in`'s REALITY catch-all fallback to a loopback inbound. When on, key creation offers VLESS (TCP) / VLESS (HTTP). | `false` |
+| `XRAY_XHTTP_ENABLED` | No | `false` | Enable a second VLESS transport (XHTTP) reached via `vless-in`'s REALITY catch-all fallback to a loopback inbound. When on, key creation offers VLESS TCP / VLESS XHTTP. | `false` |
 | `XRAY_XHTTP_INBOUND_TAG` | No* | `vless-xhttp-reality` | Tag of the loopback XHTTP fallback-dest inbound in `config.json` (must differ from `XRAY_INBOUND_TAG`). Required when `XRAY_XHTTP_ENABLED=true`. | `vless-xhttp-reality` |
-| `XRAY_XHTTP_PORT` | No | `8443` | Retained for back-compat; **not** used to build VLESS (HTTP) links. The link rides `vless-in`'s public port (`XRAY_PUBLIC_PORT`); the XHTTP inbound listens on loopback as the REALITY fallback dest. | `8001` |
-| `XRAY_XHTTP_PATH` | No | `/v1/messages/stream` | XHTTP path used in VLESS (HTTP) links; must match the inbound's `xhttpSettings.path` (validated on the inbound, not in the fallback). | `/v1/messages/stream` |
-| `XRAY_XHTTP_MODE` | No | `stream-one` | Client-side XHTTP mode in VLESS (HTTP) links: `auto`, `packet-up`, `stream-up`, `stream-one`. Default `stream-one` (single full-duplex h2 session, cleanest for direct REALITY); `packet-up` is switchable for throttling on long sessions or CDN passthrough. | `stream-one` |
+| `XRAY_XHTTP_PORT` | No | `8443` | Retained for back-compat; **not** used to build VLESS XHTTP links. The link rides `vless-in`'s public port (`XRAY_PUBLIC_PORT`); the XHTTP inbound listens on loopback as the REALITY fallback dest. | `8001` |
+| `XRAY_XHTTP_PATH` | No | `/v1/messages/stream` | XHTTP path used in VLESS XHTTP links; must match the inbound's `xhttpSettings.path` (validated on the inbound, not in the fallback). | `/v1/messages/stream` |
+| `XRAY_XHTTP_MODE` | No | `stream-one` | Client-side XHTTP mode in VLESS XHTTP links: `auto`, `packet-up`, `stream-up`, `stream-one`. Default `stream-one` (single full-duplex h2 session, cleanest for direct REALITY); `packet-up` is switchable for throttling on long sessions or CDN passthrough. | `stream-one` |
 | `XRAY_SPIDER_X_POOL` | No | _(empty)_ | Per-key REALITY spiderX (`spx`) pool: comma-separated paths, each starting with `/`. Empty = `spx` not emitted (default). See the note below. | `/,/api,/blog/` |
 | `XRAY_SPIDER_X_ROTATION_HOURS` | No | `0` | Rotation period (hours, `0`–`720`) of `spx` for the VLESS children of an all-in-one subscription. `0` = off: every link carries the stored per-key value. Inert while `XRAY_SPIDER_X_POOL` is empty. Standalone keys are never rotated. See the note below. | `24` |
 | `XRAY_ACCESS_LOG_PATH` | No | _(empty)_ | Path to the Xray access log for anomaly detection. Leave empty to disable. | `/var/log/xray/access.log` |
 
 _Legacy aliases accepted: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SERVER_PORT` (= `XRAY_PUBLIC_PORT`), `XRAY_PUBLIC_KEY` (= `XRAY_REALITY_PUBLIC_KEY`), `XRAY_SERVER_NAME` (= `XRAY_SNI`)._
 
-> The one-time, server-side topology for the VLESS (HTTP) transport is documented in
-> [`xray-xhttp-inbound.md`](xray-xhttp-inbound.md). VLESS (HTTP) has no public port of its
+> The one-time, server-side topology for the VLESS XHTTP transport is documented in
+> [`xray-xhttp-inbound.md`](xray-xhttp-inbound.md). VLESS XHTTP has no public port of its
 > own: `vless-in` (`:443`) terminates REALITY and forwards via a **default catch-all**
 > `fallback` to a loopback XHTTP inbound where the path is validated. A path-based fallback
 > does **not** match HTTP/2 XHTTP (the h2 `:path` lives in HPACK), so the catch-all is
 > mandatory.
 
 > **Per-key transport profiles.** `XRAY_XHTTP_MODE` sets the client `mode` for the
-> **base** profile only. The VLESS (HTTP) key-creation flow offers three client-side
+> **base** profile only. The VLESS XHTTP key-creation flow offers three client-side
 > profiles — **base** / **multi** (multi-connection) / **antisib** (anti-blocking) —
 > that override the mode and add `xhttpSettings.extra` tuning in the generated link
 > (no server-side change; the profile is stored per key). See
-> [`xray-xhttp-inbound.md`](xray-xhttp-inbound.md#client-transport-profiles-vless-http).
+> [`xray-xhttp-inbound.md`](xray-xhttp-inbound.md#client-transport-profiles-vless-xhttp).
 
 > **Per-key spiderX (`XRAY_SPIDER_X_POOL`).** spiderX is a purely **client-side**
 > REALITY parameter: it is emitted into VLESS client links as `&spx=<url-encoded>`
@@ -320,8 +320,8 @@ A bundle comes in one of **two kinds**, chosen when it is created and stored in
 `key_bundles.kind`. The user cannot change it later; only the superadmin's bulk
 reconcile can (see [docs/subscription.md](subscription.md#bringing-existing-bundles-in-line)):
 
-- **basic** — VLESS (TCP) and Hysteria2;
-- **extended** — VLESS (TCP), each VLESS (HTTP) profile (`base`, `multi`,
+- **basic** — VLESS TCP and Hysteria2;
+- **extended** — VLESS TCP, each VLESS XHTTP profile (`base`, `multi`,
   `antisib`) and Hysteria2. Every bundle created before the kind existed is
   `extended`, which is exactly what it was.
 

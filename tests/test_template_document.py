@@ -156,9 +156,9 @@ def test_what_changes_is_named() -> None:
     changes = template_changes(FAMILY, new)
     assert [(c.what, c.name) for c in changes] == [
         ("field", "name"), ("field", "kind"), ("field", "description"),
-        ("removed", "xhttp-multi | relay в РФ"), ("removed", "xhttp-base | все relay"),
-        ("removed", "xhttp-antisib | relay за рубежом"), ("added", "hysteria2 | напрямую"),
-        ("renamed", "vless | напрямую"), ("order", ""),
+        ("removed", "vless-xhttp-multi | relay в РФ"), ("removed", "vless-xhttp-base | все relay"),
+        ("removed", "vless-xhttp-antisib | relay за рубежом"), ("added", "hysteria2 | напрямую"),
+        ("renamed", "vless-tcp | напрямую"), ("order", ""),
     ]
     assert changes[1] == Change("field", "kind", "базовая", "расширенная")
     assert changes[-1].new.split("\n")[0] == "hysteria2 | relay:ru1"
@@ -168,8 +168,9 @@ def test_the_version_is_the_content() -> None:
     assert template_version(FAMILY) == template_version(replace(FAMILY, id=9, is_default=True))
     versions = {template_version(tpl) for tpl in (
         FAMILY, replace(FAMILY, name="x"), replace(FAMILY, kind="extended"), replace(FAMILY, visibility="approved"),
-        replace(FAMILY, description="x"), replace(FAMILY, description_en="x"), replace(FAMILY, members=FAMILY.members[::-1]))}
-    assert len(versions) == 7
+        replace(FAMILY, description="x"), replace(FAMILY, description_en="x"), replace(FAMILY, members=FAMILY.members[::-1]),
+        replace(FAMILY, order="protocol"))}
+    assert len(versions) == 8
 
 
 # ── the settings ─────────────────────────────────────────────────────────────
@@ -204,7 +205,7 @@ def test_the_changes_of_the_settings() -> None:
         ("removed", "city@ru1"), ("added", "fresh"), ("renamed", "empty"), ("order", "")]
     changed = SINGLES | {"xray_tcp": ("admins", "x")}
     assert [(c.what, c.name, c.new) for c in single_changes(SINGLES, changed)] == [
-        ("field", "vless", "админам"), ("renamed", "vless", "x")]
+        ("field", "vless-tcp", "админам"), ("renamed", "vless-tcp", "x")]
 
 
 # ── files ────────────────────────────────────────────────────────────────────

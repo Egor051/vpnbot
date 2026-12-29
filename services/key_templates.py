@@ -7,12 +7,18 @@ subscription process and the tests all use it.
   members. A member is (protocol member x route) plus an optional **name template**:
   * member — ``xray_tcp`` / ``xray_http_<base|multi|antisib>`` / ``hysteria2`` (the
     composition seam's vocabulary, services/key_bundles.member_name);
-  * route — ``direct`` (main), ``relay:<name>`` (that relay) or ``relays`` (every relay
-    enabled and «в подписках»: one group per relay, at the place of the first such
-    member — today's behaviour), ``relays:internal`` / ``relays:external`` (the same, only
-    the relays of that role, docs/failover.md);
+  * route, «Серверы» — ``all`` (main and every relay enabled and «в подписках»), ``direct``
+    (main), ``relay:<name>`` (that relay), ``relays`` (every such relay without main),
+    ``relays:internal`` / ``relays:external`` (the same, only the relays of that role,
+    docs/failover.md) or ``servers:<list>`` (the servers it names, written as ``direct`` and
+    ``relay:<name>``: a relay may be called ``main``). A list has ONE form, the canonical one
+    of :func:`servers_route`;
   * name — a name template, or ``None``: the kind's own naming rule
     (services/key_naming.py), byte for byte what a subscription served before templates.
+* The **order** of a template says how members on several servers stand
+  (:func:`expand`): ``server`` — the members of one route together, a group per server, at
+  the place of the first of them; ``protocol`` — each member through all its servers at its
+  own place. The keys are the same either way.
 * Every template can be renamed, changed and deleted. Two were seeded (``basic`` /
   ``extended``, :data:`FACTORY_MEMBERS`): as long as such a template keeps the factory
   members, its subscriptions are ordered and named by the kind's own rule, byte for byte
@@ -31,9 +37,10 @@ subscription process and the tests all use it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
@@ -43,6 +50,11 @@ from services.errors import InvalidOperation
 MEMBERS: tuple[str, ...] = ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")
 KINDS: tuple[str, ...] = ("basic", "extended")
 VISIBILITIES: tuple[str, ...] = ("approved", "admins")
+ORDER_SERVER = "server"
+ORDER_PROTOCOL = "protocol"
+ORDERS: tuple[str, ...] = (ORDER_SERVER, ORDER_PROTOCOL)
+# Main and every relay «в подписках».
+ROUTE_ALL = "all"
 ROUTE_DIRECT = "direct"
 ROUTE_RELAYS = "relays"
 # The same for the relays of one role; the key is ``relays.location``.
@@ -51,6 +63,9 @@ ROUTE_EXTERNAL = "relays:external"
 # A route of a GROUP of relays → the role it takes (None: any).
 GROUP_ROUTES: dict[str, str | None] = {ROUTE_RELAYS: None, ROUTE_INTERNAL: "internal", ROUTE_EXTERNAL: "external"}
 ROUTE_RELAY_PREFIX = "relay:"
+# The servers chosen one by one: ``servers:direct,relay:ru1``.
+ROUTE_SERVERS_PREFIX = "servers:"
+SERVERS_MAX = 64
 _RELAY_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 # The placeholders every name template may use. {n} only in a subscription's members.
@@ -102,14 +117,28 @@ class TemplateMember:
         return self.route[len(ROUTE_RELAY_PREFIX):] if self.route.startswith(ROUTE_RELAY_PREFIX) else None
 
 
-def _factory(kind: str) -> tuple[TemplateMember, ...]:
+def _factory(kind: str, routes: Sequence[str]) -> tuple[TemplateMember, ...]:
     members = ("xray_tcp", "hysteria2") if kind == "basic" else MEMBERS
-    return tuple(TemplateMember(member, route) for route in (ROUTE_DIRECT, ROUTE_RELAYS) for member in members)
+    return tuple(TemplateMember(member, route) for route in routes for member in members)
 
 
-# The two compositions every installation starts with, by kind: the direct members, then the
-# same through every relay «в подписках», all under the kind's own names.
-FACTORY_MEMBERS: dict[str, tuple[TemplateMember, ...]] = {kind: _factory(kind) for kind in KINDS}
+# The two compositions every installation starts with, by kind: every member on all the
+# servers, under the kind's own names.
+FACTORY_MEMBERS: dict[str, tuple[TemplateMember, ...]] = {kind: _factory(kind, (ROUTE_ALL,)) for kind in KINDS}
+# The same as they were written before there was a route for all the servers (up to v3.9.0): the
+# direct members, then the same through the relays. By server they expand to the same keys in
+# the same order (tests/test_key_templates.py), so :func:`modern_members` reads one as the other.
+OLD_FACTORY_MEMBERS: dict[str, tuple[TemplateMember, ...]] = {
+    kind: _factory(kind, (ROUTE_DIRECT, ROUTE_RELAYS)) for kind in KINDS}
+
+
+def modern_members(members: tuple[TemplateMember, ...], order: str) -> tuple[TemplateMember, ...]:
+    """*members*, or today's factory list when they are the old one of :data:`OLD_FACTORY_MEMBERS`."""
+    if order == ORDER_SERVER:
+        for kind, old in OLD_FACTORY_MEMBERS.items():
+            if members == old:
+                return FACTORY_MEMBERS[kind]
+    return members
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,15 +157,28 @@ class BundleTemplate:
     description_en: str = ""
     # The routing rules of its subscriptions (docs/routing.md).
     routing: RoutingChoice = DEFAULT_ROUTING
+    # How the keys on several servers stand, one of ORDERS.
+    order: str = ORDER_SERVER
+
+    @property
+    def factory_members(self) -> str | None:
+        """The kind of a seeded template with its factory members, in whatever order, else None."""
+        return self.slug if self.slug == self.kind and self.members == FACTORY_MEMBERS.get(self.kind) else None
 
     @property
     def factory(self) -> str | None:
         """The kind of an UNTOUCHED seeded template, else None.
 
-        Its subscriptions are served by the kind's rule (services/key_bundles.template_order).
+        Its subscriptions are served by the kind's rule (services/key_bundles.template_order),
+        which knows one order only: with another one the template is served by its list.
         Not the same as a template that happens to list the same members: that one has always
         been served by its own list, which orders a relay taken out of «в подписках» last."""
-        return self.slug if self.slug == self.kind and self.members == FACTORY_MEMBERS.get(self.kind) else None
+        return self.factory_members if self.order == ORDER_SERVER else None
+
+    @property
+    def order_matters(self) -> bool:
+        """Whether any member is on several servers: the others stand where the list puts them."""
+        return any(several_servers(m.route) for m in self.members)
 
     @property
     def unnamed(self) -> bool:
@@ -189,11 +231,12 @@ def parse_members(raw: str | Sequence[Mapping[str, object]]) -> tuple[TemplateMe
         member, route, name = item.get("member"), item.get("route", ROUTE_DIRECT), item.get("name")
         if member not in MEMBERS:
             raise TemplateError(f"unknown member {member!r}", key="tpl_err_member", params={"member": str(member)})
-        if not isinstance(route, str) or not route_ok(route):
+        canonical = canonical_route(route) if isinstance(route, str) else None
+        if canonical is None:
             raise TemplateError(f"unknown route {route!r}", key="tpl_err_route", params={"route": str(route)})
         if name is not None and not isinstance(name, str):
             raise TemplateError("a name template is not text", key="tpl_err_members")
-        members.append(TemplateMember(str(member), route, name))
+        members.append(TemplateMember(str(member), canonical, name))
     return tuple(members)
 
 
@@ -202,10 +245,75 @@ def dump_members(members: Sequence[TemplateMember]) -> str:
                       separators=(",", ":"), ensure_ascii=False)
 
 
+def _one_server(route: str) -> tuple[str | None] | None:
+    """The server of a route of one: (None,) — main; None: not such a route."""
+    if route == ROUTE_DIRECT:
+        return (None,)
+    if route.startswith(ROUTE_RELAY_PREFIX) and _RELAY_NAME_RE.fullmatch(route[len(ROUTE_RELAY_PREFIX):]):
+        return (route[len(ROUTE_RELAY_PREFIX):],)
+    return None
+
+
+def named_servers(route: str) -> tuple[str | None, ...] | None:
+    """The servers *route* names one by one (None: main), else None: a group, or not a route."""
+    if not route.startswith(ROUTE_SERVERS_PREFIX):
+        return _one_server(route)
+    servers: list[str | None] = []
+    parts = route[len(ROUTE_SERVERS_PREFIX):].split(",")
+    for part in parts if len(parts) <= SERVERS_MAX else ():
+        one = _one_server(part)
+        if one is None:
+            return None
+        servers += one
+    return tuple(servers) or None
+
+
+def servers_route(servers: Iterable[str | None]) -> str:
+    """The one way a choice of servers (None: main) is written: each once, main first, the relays
+    by name; one server — as its own ``direct`` or ``relay:<name>``."""
+    chosen = set(servers)
+    if not chosen or len(chosen) > SERVERS_MAX:
+        raise TemplateError("no servers", key="tpl_err_no_servers")
+    written = [ROUTE_DIRECT] if None in chosen else []
+    written += [ROUTE_RELAY_PREFIX + relay for relay in sorted(relay for relay in chosen if relay is not None)]
+    return written[0] if len(written) == 1 else ROUTE_SERVERS_PREFIX + ",".join(written)
+
+
+def canonical_route(route: str) -> str | None:
+    """*route* as it is stored; None: there is no such route."""
+    if route == ROUTE_ALL or route in GROUP_ROUTES:
+        return route
+    servers = named_servers(route)
+    return servers_route(servers) if servers is not None else None
+
+
+def members_mark(members: Sequence[TemplateMember]) -> str:
+    """What a button carries to say which list it was drawn from: pressed over another one, it is
+    refused instead of changing a different key."""
+    return hashlib.sha256(dump_members(members).encode()).hexdigest()[:8]
+
+
 def route_ok(route: str) -> bool:
-    if route == ROUTE_DIRECT or route in GROUP_ROUTES:
-        return True
-    return route.startswith(ROUTE_RELAY_PREFIX) and bool(_RELAY_NAME_RE.match(route[len(ROUTE_RELAY_PREFIX):]))
+    return canonical_route(route) is not None
+
+
+def several_servers(route: str) -> bool:
+    """Whether a member on *route* is a key per server rather than one key."""
+    return route == ROUTE_ALL or route in GROUP_ROUTES or route.startswith(ROUTE_SERVERS_PREFIX)
+
+
+def route_servers(
+    route: str, relays: Sequence[str], locations: Mapping[str, str | None] | None = None,
+) -> tuple[str | None, ...]:
+    """The servers a member on *route* gives a key on now: main (None) first, then of *relays*, in
+    their order, those it takes. A relay that is not in *relays* gives none, named or not."""
+    if route == ROUTE_ALL:
+        return (None, *relays)
+    if route in GROUP_ROUTES:
+        role = GROUP_ROUTES[route]
+        return tuple(relay for relay in relays if role is None or (locations or {}).get(relay) == role)
+    named = named_servers(route) or ()
+    return (*((None,) if None in named else ()), *(relay for relay in relays if relay in named))
 
 
 def placeholders_in(text: str) -> list[str]:
@@ -272,38 +380,35 @@ def dump_placeholders(items: Sequence[Placeholder]) -> str:
 
 def expand(
     members: Sequence[TemplateMember], relays: Sequence[str], locations: Mapping[str, str | None] | None = None,
+    order: str = ORDER_SERVER,
 ) -> tuple[Expanded, ...]:
     """The slots a template asks for, in serving order. *relays*: the relays enabled and
     «в подписках», in relay order; *locations*: their roles (a relay without one belongs to
-    neither «внутренние» nor «внешние»). ``relays`` members expand at the place of the first
-    one, one group per relay (each group in the members' order) — so a factory list expands
-    exactly to services.key_bundles.bundle_composition; ``relays:internal`` and
-    ``relays:external`` do the same, each for its own relays. A ``relay:<name>`` member counts only while
-    that relay is in *relays*: a relay switched off or kept out of subscriptions gives no
-    member, pinned or not (its page in «🖥 Серверы» switches them all). A
-    slot named twice is kept once."""
+    neither «внутренние» nor «внешние»).
+
+    A member gives a key on each server of its route (:func:`route_servers`): a relay switched
+    off or kept out of subscriptions gives none, named or not (its page in «🖥 Серверы» switches
+    them all). With *order* ``server`` the members of one route stand together at the place of
+    the first of them, a group per server, each group in the members' order — so a factory list
+    expands exactly to services.key_bundles.bundle_composition. With ``protocol`` each member
+    stands at its own place, on all its servers in turn. A member of one server stands where the
+    list puts it either way. A slot asked for twice is kept once, where — and under the name —
+    it came first."""
     out: list[Expanded] = []
     seen: set[tuple[str, str | None]] = set()
     placed: set[str] = set()
-
-    def add(member: str, relay: str | None, name: str | None) -> None:
-        if (member, relay) not in seen:
-            seen.add((member, relay))
-            out.append(Expanded(member, relay, name))
-
     for m in members:
-        if m.route in GROUP_ROUTES:
-            if m.route not in placed:
-                placed.add(m.route)
-                role = GROUP_ROUTES[m.route]
-                for relay in relays:
-                    if role is None or (locations or {}).get(relay) == role:
-                        for g in members:
-                            if g.route == m.route:
-                                add(g.member, relay, g.name)
-            continue
-        if m.relay is None or m.relay in relays:
-            add(m.member, m.relay, m.name)
+        group: Sequence[TemplateMember] = (m,)
+        if order == ORDER_SERVER and several_servers(m.route):
+            if m.route in placed:
+                continue
+            placed.add(m.route)
+            group = [g for g in members if g.route == m.route]
+        for server in route_servers(m.route, relays, locations):
+            for g in group:
+                if (g.member, server) not in seen:
+                    seen.add((g.member, server))
+                    out.append(Expanded(g.member, server, g.name))
     return tuple(out)
 
 

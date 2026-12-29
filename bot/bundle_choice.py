@@ -28,15 +28,12 @@ from i18n import t, use_locale
 from models.enums import KeyBundleKind
 from services.key_bundles import BundleMember, member_name, member_protocol, template_composition
 from services.key_templates import FACTORY_MEMBERS, BundleTemplate
-from services.protocol_availability import Protocol
+from services.key_titles import PROTOCOL_TITLES
 from services.relay import EMPTY_RELAYS, RelaySnapshot, server_protocol
 from services.template_text import LANGUAGES, own_description, template_title, to_html
 from utils.formatting import h
 
 _TAG_RE = re.compile(r"<[^>]*>")
-_PROTOCOL_LABELS: dict[Protocol, str] = {
-    Protocol.XRAY: "VLESS (TCP)", Protocol.HYSTERIA2: "Hysteria2", Protocol.XHTTP: "VLESS (HTTP)",
-}
 
 
 def seeded_templates(available: Availability) -> list[BundleTemplate]:
@@ -69,9 +66,9 @@ def offered_now(
     «Базовая» next to it holds (XHTTP off)."""
     held = [tpl for tpl in templates if members_now(tpl, available, relays)]
     kinds = {kind.value for kind in bundle_kinds(available)}
-    both = {"basic", "extended"} <= {tpl.factory for tpl in held}
-    shown = [tpl for tpl in held if not (both and tpl.factory == "extended" and "extended" not in kinds)]
-    seeded = all(tpl.factory for tpl in shown)
+    both = {"basic", "extended"} <= {tpl.factory_members for tpl in held}
+    shown = [tpl for tpl in held if not (both and tpl.factory_members == "extended" and "extended" not in kinds)]
+    seeded = all(tpl.factory_members for tpl in shown)
     return sorted(shown, key=lambda tpl: (not seeded and not tpl.is_default, tpl.id))
 
 
@@ -81,15 +78,15 @@ def offered_now(
 def protocols_text(template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS) -> str:
     """``{protocols}``: the template's protocols switched on now, each once, in its order."""
     found = dict.fromkeys(member_protocol(member) for member in members_now(template, available, relays))
-    return ", ".join(_PROTOCOL_LABELS[protocol] for protocol in found)
+    return ", ".join(PROTOCOL_TITLES[protocol] for protocol in found)
 
 
 def automatic_description(
     template: BundleTemplate, available: Availability, relays: RelaySnapshot = EMPTY_RELAYS
 ) -> str:
     """The description of a template without one of the admin's (plain text)."""
-    if template.factory is not None:
-        return bundle_kind_description(KeyBundleKind(template.factory), available)
+    if template.factory_members is not None:
+        return bundle_kind_description(KeyBundleKind(template.factory_members), available)
     return ", ".join(dict.fromkeys(
         create_type_label(member.key_type.value, member.transport, member.xhttp_profile)
         for member in members_now(template, available, relays)

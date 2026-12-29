@@ -8,15 +8,17 @@ services/key_templates_admin.KeyTemplateService; here are the screens:
   default, «↩️ Вернуть заводской вид» of the two seeded ones;
 * its description on the choice screen, one per language: the current text is sent to be
   copied and changed, then the whole screen is shown as a user will see it, then saved;
-* the members editor: add (member, then route), up / down, a member's name template,
-  back to the style's name, remove;
+* the members editor: add (the key, then its servers), another key or other servers in the
+  place of one, up / down, a member's name template, back to the style's name, remove. Every
+  button that changes one says which list it was drawn from: over another one it is refused;
+* the order of the keys on several servers;
 * «применить к существующим (N)», «перенести подписки» and the delete of a template in
   use (a move, then the delete): a dry-run plan first (what each subscription gets
   created / revoked), then «Выполнить» — dangerous (TOTP, ``key_templates_apply``), run in
   the background through the SAME runner as the All-in-One bulk run (one at a time), with
   the same progress message and report, continued after a restart of the bot;
-* a change of the names of a template in use asks first: its subscriptions show
-  the new names at their next fetch;
+* a change of the names or of the order of a template in use asks first: its subscriptions
+  show it at their next fetch;
 * the placeholders and the single key types (who may issue each, its name).
 
 Superadmin only, and inert while ``SUBSCRIPTION_ENABLED`` is false; every handler
@@ -27,6 +29,8 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
+from dataclasses import replace
 from typing import Any
 
 from aiogram import F, Router
@@ -73,18 +77,20 @@ from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSum
 from services.key_templates import (
     BUILTIN_PLACEHOLDERS,
     MEMBERS,
+    ORDER_PROTOCOL,
+    ORDER_SERVER,
     PLACEHOLDER_NAME_RE,
     ROUTE_DIRECT,
-    ROUTE_EXTERNAL,
-    ROUTE_INTERNAL,
-    ROUTE_RELAY_PREFIX,
-    ROUTE_RELAYS,
     VISIBILITIES,
     BundleTemplate,
     Placeholder,
     TemplateMember,
     dump_members,
+    members_mark,
+    named_servers,
     parse_members,
+    route_servers,
+    servers_route,
 )
 from services.key_templates_admin import (
     KeyTemplateService,
@@ -93,6 +99,8 @@ from services.key_templates_admin import (
     TemplateRow,
     style_name_text,
 )
+from services.key_titles import member_title, slot_title
+from services.template_document import template_version
 from services.template_text import DESCRIPTION_MAX, LANGUAGES, from_message, own_description, plain, template_title
 from services.tracked_ops import TrackedOp
 from utils.formatting import code, h, pre
@@ -102,11 +110,12 @@ logger = logging.getLogger(__name__)
 
 _PENDING = "tpl_pending"
 _PENDING_DESCRIPTION = "tpl_pending_description"
+# The servers being ticked: {"mark", "id", "index" (None: a new key), "member", "chosen", "back"}.
+_PICK = "tpl_pick"
 _LIST_LIMIT = 15
 _PREVIEW_LIMIT = 20
 _DESCRIPTION_SHOWN = 120
 _INPUT_MAX = 400
-_RELAY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 # «имя = значение» or «имя@сервер = значение» (сервер: main or a relay's name).
 _PH_INPUT_RE = re.compile(r"^\s*([a-z][a-z0-9_]{0,23})(?:@([a-z0-9][a-z0-9-]{0,31}))?\s*=\s*(.*?)\s*$", re.DOTALL)
 
@@ -164,6 +173,14 @@ def _member_index(template: BundleTemplate, index: int) -> int:
     return index
 
 
+def _same_list(template: BundleTemplate, index: int, mark: str) -> int:
+    """*index* of a button drawn over the very list there is now. Anything else — the list has
+    changed, or the button is of a bot that marked none — may mean another key: refused."""
+    if not 0 <= index < len(template.members) or mark != members_mark(template.members):
+        raise InvalidOperation("the list has changed", key="tpl_err_moved")
+    return index
+
+
 # ── text ─────────────────────────────────────────────────────────────────────
 
 
@@ -180,7 +197,13 @@ def menu_text(rows: list[TemplateRow]) -> str:
 def _member_line(i: int, template: BundleTemplate, member: TemplateMember) -> str:
     name = code(member.name) if member.name is not None else t("tpl_name_style", text=code(
         style_name_text(template.kind, member.member)))
-    return f"{i}. {h(kb.member_label(member.member))} · {h(kb.route_label(member.route))} — {name}"
+    return f"{i}. {h(member_title(member.member))} · {h(kb.route_label(member.route))} — {name}"
+
+
+def _preview_line(slot: str, name: str) -> str:
+    member, _, server = slot.partition("@")
+    where = kb.server_label(None if server == "main" else server)
+    return f"• {h(member_title(member))} · {h(where)}: {code(name) if name else t('tpl_preview_empty')}"
 
 
 def _description_line(template: BundleTemplate, language: str) -> str:
@@ -196,8 +219,10 @@ def card_text(row: TemplateRow, preview: list[tuple[str, str]]) -> str:
         t("tpl_card_title", name=h(template_title(tpl))),
         *[_description_line(tpl, language) for language in LANGUAGES],
         "",
-        t("tpl_card_fields", kind=t(f"bundle_kind_{tpl.kind}"), who=t(f"tpl_vis_{tpl.visibility}"),
-          default=t("tpl_yes") if tpl.is_default else t("tpl_no"), count=row.subscriptions),
+        t("tpl_card_fields", kind=t(f"bundle_kind_{tpl.kind}"), order=t(f"tpl_order_{tpl.order}"),
+          who=t(f"tpl_vis_{tpl.visibility}"), default=t("tpl_yes") if tpl.is_default else t("tpl_no"),
+          count=row.subscriptions),
+        *([f"<i>{t('tpl_order_one_server')}</i>"] if tpl.members and not tpl.order_matters else []),
         "",
     ]
     if tpl.members:
@@ -206,7 +231,7 @@ def card_text(row: TemplateRow, preview: list[tuple[str, str]]) -> str:
             *[_member_line(i, tpl, m) for i, m in enumerate(tpl.members, start=1)],
             "",
             t("tpl_card_preview"),
-            *[f"• {h(slot)}: {code(name) if name else t('tpl_preview_empty')}" for slot, name in preview[:_PREVIEW_LIMIT]],
+            *[_preview_line(slot, name) for slot, name in preview[:_PREVIEW_LIMIT]],
         ]
     else:
         lines.append(t("tpl_card_empty"))
@@ -249,8 +274,8 @@ def plan_text(title: str, summary: ReconcileSummary) -> str:
 
 
 def _plan_line(result: ReconcileResult) -> str:
-    created = ", ".join(f"+{name}" for name in result.to_create)
-    deleted = ", ".join(f"−{name}" for name in result.to_delete)
+    created = ", ".join(f"+{slot_title(name)}" for name in result.to_create)
+    deleted = ", ".join(f"−{slot_title(name)}" for name in result.to_delete)
     change = "; ".join(part for part in (created, deleted) if part) or t("tpl_plan_only_template")
     return f"• {h(t('bundle_title', id=result.display_no))}: {h(change)}"
 
@@ -371,6 +396,25 @@ async def tpl_kind(callback: CallbackQuery, services: Services) -> None:
         await svc.update(callback.from_user.id, template_id, kind="basic" if tpl.kind == "extended" else "extended")
         await safe_callback_answer(callback, t("tpl_saved"))
         await show_card(callback.message, svc, callback.from_user.id, template_id)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:ord:\d{1,9}:[sp]$"))
+async def tpl_order(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """How the keys on several servers stand: by server or by protocol. The issued subscriptions
+    show it at their next fetch, so with any the change waits for «Сохранить»."""
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        _, _, raw_id, letter = callback.data.split(":")
+        order = ORDER_PROTOCOL if letter == "p" else ORDER_SERVER
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
+        if not await _save(callback, state, svc, tpl, order=order):
+            return
+        await safe_callback_answer(callback, t("tpl_saved"))
+        await show_card(callback.message, svc, callback.from_user.id, tpl.id)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -680,20 +724,27 @@ async def _show_members(message: Message | InaccessibleMessage | None, svc: KeyT
                                  reply_markup=kb.members_keyboard(tpl))
 
 
-async def _save_members(
-    callback: CallbackQuery, state: FSMContext | None, svc: KeyTemplateService, template: BundleTemplate,
-    members: list[TemplateMember], *, back: str,
+def _pending(template: BundleTemplate, *, members: list[TemplateMember] | None = None, order: str | None = None) -> dict[str, Any]:
+    """A change of *template* that waits for «Сохранить»: over the very state it was made from."""
+    return {"id": template.id, "members": dump_members(members) if members is not None else None, "order": order,
+            "expected": template_version(template)}
+
+
+async def _save(
+    callback: CallbackQuery, state: FSMContext | None, svc: KeyTemplateService, template: BundleTemplate, *,
+    members: list[TemplateMember] | None = None, order: str | None = None,
 ) -> bool:
-    """Save *members*; True: saved. A rename of a template in use asks first — the
-    change waits in the FSM data for «Сохранить» (``tpl:cf``)."""
+    """Save *members* or *order* over *template*; True: saved. A change of the names or the order of
+    the keys of a template in use asks first — it waits in the FSM data for «Сохранить» (``tpl:cf``)."""
     if callback.from_user is None:
         return False
     try:
-        await svc.update(callback.from_user.id, template.id, members=members)
+        await svc.update(callback.from_user.id, template.id, members=members, order=order,
+                         expected=template_version(template))
     except NeedsConfirmation as exc:
         if state is None:
             raise
-        await state.update_data(**{_PENDING: {"id": template.id, "members": dump_members(members), "back": back}})
+        await state.update_data(**{_PENDING: _pending(template, members=members, order=order)})
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("tpl_confirm_names", count=exc.count),
                                      reply_markup=kb.template_confirm_names_keyboard(template.id))
@@ -724,7 +775,7 @@ async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTe
     member = tpl.members[index]
     custom = list(await svc.placeholders())
     text = "\n".join([
-        t("tpl_member_title", n=index + 1, member=h(kb.member_label(member.member)), route=h(kb.route_label(member.route))),
+        t("tpl_member_title", n=index + 1, member=h(member_title(member.member)), route=h(kb.route_label(member.route))),
         "",
         _member_line(index + 1, tpl, member),
         "",
@@ -736,7 +787,7 @@ async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTe
 
 @router.callback_query(F.data.startswith("tpl:mi:"))
 async def tpl_member(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
-    """One member: move, name, remove."""
+    """One member: its key and servers, move, name, remove."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
@@ -749,16 +800,16 @@ async def tpl_member(callback: CallbackQuery, services: Services, state: FSMCont
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:m[udcx]:\d{1,9}:\d{1,3}$"))
+@router.callback_query(F.data.regexp(r"^tpl:m[udcx]:\d{1,9}:\d{1,3}(:[0-9a-f]{8})?$"))
 async def tpl_member_change(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Up (u), down (d), back to the style's name (c), remove (x)."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        _, verb, raw_id, raw_index = callback.data.split(":")
+        _, verb, raw_id, raw_index, *mark = callback.data.split(":")
         tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
-        index = _member_index(tpl, int(raw_index))
+        index = _same_list(tpl, int(raw_index), "".join(mark))
         members = list(tpl.members)
         target = index
         if verb == "mu" and index > 0:
@@ -768,10 +819,10 @@ async def tpl_member_change(callback: CallbackQuery, services: Services, state: 
             members[index + 1], members[index] = members[index], members[index + 1]
             target = index + 1
         elif verb == "mc":
-            members[index] = TemplateMember(members[index].member, members[index].route, None)
+            members[index] = replace(members[index], name=None)
         elif verb == "mx":
             del members[index]
-        if not await _save_members(callback, state, svc, tpl, members, back=f"tpl:m:{tpl.id}"):
+        if not await _save(callback, state, svc, tpl, members=members):
             return
         await safe_callback_answer(callback, t("tpl_saved"))
         if verb == "mx":
@@ -793,73 +844,205 @@ async def tpl_member_add(callback: CallbackQuery, services: Services) -> None:
         tpl = (await svc.template(callback.from_user.id, template_id)).template
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, t("tpl_member_add_ask"),
-                                     reply_markup=kb.member_add_keyboard(tpl.id))
+                                     reply_markup=kb.member_keys_keyboard(f"tpl:ma:{tpl.id}", f"tpl:m:{tpl.id}"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
 @router.callback_query(F.data.regexp(r"^tpl:ma:\d{1,9}:\d{1,2}$"))
-async def tpl_member_add_route(callback: CallbackQuery, services: Services) -> None:
-    """Add a member, step 2: the route."""
+async def tpl_member_add_route(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """Add a member, step 2: its servers."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
         template_id, member_index = callback_ints(callback.data, "tpl:ma:", 2)
-        if member_index >= len(MEMBERS):
-            raise InvalidCallbackData(t("invalid_callback_btn"))
+        member = _member_type(member_index)
         tpl = (await svc.template(callback.from_user.id, template_id)).template
-        relays = [relay.name for relay in services.relays.snapshot.relays]
         await safe_callback_answer(callback)
         await safe_edit_message_text(
-            callback.message, t("tpl_member_route_ask", member=h(kb.member_label(MEMBERS[member_index]))),
-            reply_markup=kb.member_route_keyboard(tpl.id, member_index, relays),
-        )
+            callback.message, t("tpl_member_route_ask", member=h(member_title(member))),
+            reply_markup=kb.member_servers_keyboard(f"tpl:mr:{tpl.id}:{member_index}", f"tpl:ma:{tpl.id}"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:mr:\d{1,9}:\d{1,2}:(d|a|i|e|r:[a-z0-9][a-z0-9-]{0,31})$"))
+def _member_type(index: int) -> str:
+    if index >= len(MEMBERS):
+        raise InvalidCallbackData(t("invalid_callback_btn"))
+    return MEMBERS[index]
+
+
+async def _add_member(
+    callback: CallbackQuery, state: FSMContext | None, svc: KeyTemplateService, tpl: BundleTemplate, member: str, route: str,
+) -> None:
+    """The member at the end, its name the style's until one is set; then the list."""
+    if callback.from_user is None or not await _save(
+            callback, state, svc, tpl, members=[*tpl.members, TemplateMember(member, route, None)]):
+        return
+    await safe_callback_answer(callback, t("tpl_saved"))
+    await _show_members(callback.message, svc, callback.from_user.id, tpl.id)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:mr:\d{1,9}:\d{1,2}:[sdaiec]$"))
 async def tpl_member_add_done(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
-    """Add the member at the end (its name: the style's until one is set)."""
+    """The servers of the new member: a group of them adds it, «Выбрать…» opens the list."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        _, _, raw_id, raw_member, *route_parts = callback.data.split(":")
-        member_index = int(raw_member)
-        if member_index >= len(MEMBERS):
-            raise InvalidCallbackData(t("invalid_callback_btn"))
-        fixed = {"d": ROUTE_DIRECT, "a": ROUTE_RELAYS, "i": ROUTE_INTERNAL, "e": ROUTE_EXTERNAL}
-        if route_parts[0] in fixed:
-            route = fixed[route_parts[0]]
-        else:
-            name = route_parts[1]
-            if not _RELAY_RE.match(name) or name not in {r.name for r in services.relays.snapshot.relays}:
-                raise InvalidCallbackData(t("invalid_callback_btn"))
-            route = ROUTE_RELAY_PREFIX + name
+        _, _, raw_id, raw_member, letter = callback.data.split(":")
+        member = _member_type(int(raw_member))
         tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
-        members = [*tpl.members, TemplateMember(MEMBERS[member_index], route, None)]
-        if not await _save_members(callback, state, svc, tpl, members, back=f"tpl:m:{tpl.id}"):
-            return
-        await safe_callback_answer(callback, t("tpl_saved"))
-        await _show_members(callback.message, svc, callback.from_user.id, tpl.id)
+        if letter == kb.ROUTE_CHOOSE:
+            await _pick_servers(callback, state, services, tpl, member, None, f"tpl:ma:{tpl.id}:{raw_member}")
+        else:
+            await _add_member(callback, state, svc, tpl, member, dict(kb.ROUTE_CHOICES)[letter])
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:mn:\d{1,9}:\d{1,3}$"))
+@router.callback_query(F.data.regexp(r"^tpl:mk:\d{1,9}:\d{1,3}:[0-9a-f]{8}(:\d{1,2})?$"))
+async def tpl_member_key(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """«🔑 Сменить ключ»: the key types, then this one in its place — its servers and name stay."""
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        _, _, raw_id, raw_index, mark, *chosen = callback.data.split(":")
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
+        index = _same_list(tpl, int(raw_index), mark)
+        now = tpl.members[index]
+        if not chosen:
+            await safe_callback_answer(callback)
+            await safe_edit_message_text(
+                callback.message,
+                t("tpl_member_key_ask", n=index + 1, member=h(member_title(now.member)), route=h(kb.route_label(now.route))),
+                reply_markup=kb.member_keys_keyboard(callback.data, f"tpl:mi:{tpl.id}:{index}"))
+            return
+        await _replace_member(callback, state, svc, tpl, index, replace(now, member=_member_type(int(chosen[0]))))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:ms:\d{1,9}:\d{1,3}:[0-9a-f]{8}(:[sdaiec])?$"))
+async def tpl_member_servers(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
+    """«🖥 Сменить серверы»: the groups of servers, then this one — or «Выбрать…», the list."""
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        _, _, raw_id, raw_index, mark, *letter = callback.data.split(":")
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
+        index = _same_list(tpl, int(raw_index), mark)
+        now = tpl.members[index]
+        if not letter:
+            await safe_callback_answer(callback)
+            await safe_edit_message_text(
+                callback.message, t("tpl_member_route_ask", member=h(member_title(now.member))),
+                reply_markup=kb.member_servers_keyboard(callback.data, f"tpl:mi:{tpl.id}:{index}", now.route))
+        elif letter[0] == kb.ROUTE_CHOOSE:
+            await _pick_servers(callback, state, services, tpl, now.member, index, f"tpl:ms:{raw_id}:{raw_index}:{mark}")
+        else:
+            await _replace_member(callback, state, svc, tpl, index, replace(now, route=dict(kb.ROUTE_CHOICES)[letter[0]]))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+async def _replace_member(
+    callback: CallbackQuery, state: FSMContext | None, svc: KeyTemplateService, tpl: BundleTemplate, index: int,
+    member: TemplateMember,
+) -> None:
+    """*member* in the place of the number *index*; then its screen. Its name is checked by the save."""
+    members = [*tpl.members[:index], member, *tpl.members[index + 1:]]
+    if callback.from_user is None or not await _save(callback, state, svc, tpl, members=members):
+        return
+    await safe_callback_answer(callback, t("tpl_saved"))
+    await _show_member(callback.message, svc, callback.from_user.id, tpl.id, index)
+
+
+# «Выбрать…»: what is ticked lives in the FSM data — a list of relays does not fit a button.
+
+
+async def _pick_servers(
+    callback: CallbackQuery, state: FSMContext | None, services: Services, tpl: BundleTemplate, member: str,
+    index: int | None, back: str,
+) -> None:
+    """Open the list: main and every relay, the servers the member is on now ticked (main for a
+    new one)."""
+    if state is None:
+        raise InvalidOperation("no dialog", key="tpl_err_moved")
+    snapshot = services.relays.snapshot
+    route = tpl.members[index].route if index is not None else ROUTE_DIRECT
+    known = [relay.name for relay in snapshot.relays]
+    # A named relay stays ticked while it is off; a group is what subscriptions get through it now.
+    names = known if named_servers(route) is not None else [relay.name for relay in snapshot.for_subscriptions]
+    pick = {
+        "mark": secrets.token_hex(4), "id": tpl.id, "index": index, "member": member, "back": back,
+        "list": members_mark(tpl.members), "chosen": list(route_servers(route, names, snapshot.locations)) or [None]}
+    await state.update_data(**{_PICK: pick})
+    await safe_callback_answer(callback)
+    await _show_servers(callback, services, pick)
+
+
+async def _show_servers(callback: CallbackQuery, services: Services, pick: dict[str, Any]) -> None:
+    snapshot = services.relays.snapshot
+    served = {relay.name for relay in snapshot.for_subscriptions}
+    await safe_edit_message_text(
+        callback.message, t("tpl_servers_ask", member=h(member_title(str(pick["member"])))),
+        reply_markup=kb.servers_pick_keyboard(
+            str(pick["mark"]), [(relay.name, relay.name in served) for relay in snapshot.relays], pick["chosen"],
+            str(pick["back"])))
+
+
+@router.callback_query(F.data.regexp(r"^tpl:pk:[0-9a-f]{8}:(d|r:[a-z0-9][a-z0-9-]{0,31}|ok)$"))
+async def tpl_servers_pick(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """A tick of «Выбрать…», or its «✅ Готово»: the member gets these servers, or is added on them."""
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        _, _, mark, what, *name = callback.data.split(":")
+        pick: Any = (await state.get_data()).get(_PICK)
+        if not isinstance(pick, dict) or pick.get("mark") != mark:
+            raise InvalidOperation("another list", key="tpl_err_moved")
+        chosen: list[str | None] = list(pick["chosen"])
+        if what != "ok":
+            server = name[0] if name else None
+            if server is not None and server not in {relay.name for relay in services.relays.snapshot.relays}:
+                raise InvalidOperation("relay gone", key="tpl_err_route", params={"route": server})
+            chosen = [relay for relay in chosen if relay != server] if server in chosen else [*chosen, server]
+            if not chosen:
+                raise InvalidOperation("no servers", key="tpl_err_no_servers")
+            pick = {**pick, "chosen": chosen}
+            await state.update_data(**{_PICK: pick})
+            await safe_callback_answer(callback)
+            await _show_servers(callback, services, pick)
+            return
+        route = servers_route(chosen)
+        tpl = (await svc.template(callback.from_user.id, int(pick["id"]))).template
+        if pick["index"] is None:
+            await _add_member(callback, state, svc, tpl, str(pick["member"]), route)
+        else:
+            index = _same_list(tpl, int(pick["index"]), str(pick["list"]))
+            await _replace_member(callback, state, svc, tpl, index, replace(tpl.members[index], route=route))
+        await state.update_data(**{_PICK: None})
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:mn:\d{1,9}:\d{1,3}(:[0-9a-f]{8})?$"))
 async def tpl_member_name_ask(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Ask for a member's name template."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        template_id, index = callback_ints(callback.data, "tpl:mn:", 2)
-        tpl = (await svc.template(callback.from_user.id, template_id)).template
-        index = _member_index(tpl, index)
+        _, _, raw_id, raw_index, *mark = callback.data.split(":")
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
+        index = _same_list(tpl, int(raw_index), "".join(mark))
         await state.set_state(KeyTemplateStates.member_name)
-        await state.update_data(tpl_id=tpl.id, tpl_member=index)
+        await state.update_data(tpl_id=tpl.id, tpl_member=index, tpl_list=members_mark(tpl.members))
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message, f"{t('tpl_member_name_ask')}\n\n{_placeholders_help(list(await svc.placeholders()))}",
@@ -880,17 +1063,18 @@ async def tpl_member_name_input(message: Message, state: FSMContext, services: S
         template_id, index = int(data.get("tpl_id") or 0), int(data.get("tpl_member") or 0)
         back = kb.input_cancel_keyboard(f"tpl:mi:{template_id}:{index}")
         tpl = (await svc.template(message.from_user.id, template_id)).template
-        if not 0 <= index < len(tpl.members):
+        try:
+            _same_list(tpl, index, str(data.get("tpl_list") or ""))
+        except InvalidOperation:
             await state.set_state(None)
-            raise InvalidOperation("member gone", key="tpl_err_missing")
+            raise
         members = list(tpl.members)
-        members[index] = TemplateMember(members[index].member, members[index].route, (message.text or "")[:_INPUT_MAX])
+        members[index] = replace(members[index], name=(message.text or "")[:_INPUT_MAX])
         try:
             await svc.update(message.from_user.id, tpl.id, members=members)
         except NeedsConfirmation as exc:
             await state.set_state(None)
-            await state.update_data(**{_PENDING: {"id": tpl.id, "members": dump_members(members),
-                                                  "back": f"tpl:mi:{tpl.id}:{index}"}})
+            await state.update_data(**{_PENDING: _pending(tpl, members=members)})
             await message.answer(t("tpl_confirm_names", count=exc.count),
                                  reply_markup=kb.template_confirm_names_keyboard(tpl.id))
             return
@@ -905,8 +1089,8 @@ async def tpl_member_name_input(message: Message, state: FSMContext, services: S
 
 @router.callback_query(F.data.startswith("tpl:cf:"))
 async def tpl_confirm_names(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """«Сохранить» of a change that renames the keys of subscriptions in use: they show
-    the new names at their next fetch. Nothing else in the subscriptions changes."""
+    """«Сохранить» of a change that renames or reorders the keys of subscriptions in use: they
+    show it at their next fetch. Nothing else in the subscriptions changes."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
@@ -915,8 +1099,9 @@ async def tpl_confirm_names(callback: CallbackQuery, state: FSMContext, services
         pending: Any = (await state.get_data()).get(_PENDING)
         if not isinstance(pending, dict) or pending.get("id") != template_id:
             raise InvalidOperation("nothing to confirm", key="tpl_nothing_pending")
-        members = parse_members(str(pending.get("members") or ""))
-        await svc.update(callback.from_user.id, template_id, members=members, confirmed=True)
+        members = parse_members(str(pending["members"])) if pending.get("members") else None
+        await svc.update(callback.from_user.id, template_id, members=members, order=pending.get("order"), confirmed=True,
+                         expected=pending.get("expected"))
         await state.update_data(**{_PENDING: None})
         await safe_callback_answer(callback, t("tpl_saved"))
         await show_card(callback.message, svc, callback.from_user.id, template_id, t("tpl_names_saved"))
@@ -1236,7 +1421,7 @@ def singles_text(singles: dict[str, SingleType]) -> str:
         if single is None:
             continue
         name = code(single.name) if single.name else t("tpl_sg_name_today")
-        lines.append(f"• {h(kb.member_label(member))} — {t(f'tpl_vis_{single.visibility}')}; {name}")
+        lines.append(f"• {h(member_title(member))} — {t(f'tpl_vis_{single.visibility}')}; {name}")
     return "\n".join(lines)
 
 
@@ -1251,7 +1436,7 @@ async def _show_single(message: Message | InaccessibleMessage | None, svc: KeyTe
     single = (await svc.single_types())[MEMBERS[index]]
     name = code(single.name) if single.name else t("tpl_sg_name_today")
     text = "\n".join([
-        t("tpl_sg_one", member=h(kb.member_label(single.member)), who=t(f"tpl_vis_{single.visibility}"), name=name),
+        t("tpl_sg_one", member=h(member_title(single.member)), who=t(f"tpl_vis_{single.visibility}"), name=name),
         "",
         _placeholders_help(list(await svc.placeholders())),
         t("tpl_sg_no_n"),

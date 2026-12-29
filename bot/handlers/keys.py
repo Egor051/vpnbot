@@ -427,7 +427,7 @@ async def create_key_proto_vless(callback: CallbackQuery, services: Services) ->
         await answer_callback_error(callback, exc)
 
 
-# Maps the protocol/transport callback to (key_type, transport). VLESS (HTTP)
+# Maps the protocol/transport callback to (key_type, transport). VLESS XHTTP
 # is NOT here: it first goes through the XHTTP transport-profile step below.
 _CREATE_CHOICE: dict[str, tuple[str, str]] = {
     "keys:create:awg": (VpnKeyType.AWG.value, "tcp"),
@@ -461,7 +461,7 @@ async def create_key_choose(callback: CallbackQuery, state: FSMContext, services
 
 @router.callback_query(F.data == "keys:create:xhttp")
 async def create_key_choose_xhttp(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
-    """Show the XHTTP transport-profile selection (step 3, VLESS HTTP only)."""
+    """Show the XHTTP transport-profile selection (step 3, VLESS XHTTP only)."""
     if not await ensure_private_callback(callback):
         return
     if callback.from_user is None or callback.message is None:

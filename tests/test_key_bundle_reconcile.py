@@ -302,7 +302,7 @@ class _World:
         extended = await self.templates.get_by_slug("extended")
         assert extended is not None
         await self.templates.update(extended.id, name=extended.name, description="", description_en="", kind="basic",
-                                    visibility="approved", members=FACTORY_MEMBERS["basic"], now="now")
+                                    visibility="approved", members=FACTORY_MEMBERS["basic"], order="server", now="now")
 
     async def to_basic(self, bundle_id: int, **kwargs: Any) -> ReconcileResult:
         """Move one subscription to the seeded «Базовая»."""

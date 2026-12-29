@@ -2,7 +2,10 @@
 // It writes nothing anywhere: the text goes to the bot through Telegram.WebApp.sendData, and the
 // bot checks it, shows the difference and asks for the confirmation.
 
-import { BUILTIN, GROUPS, MEMBERS, SEND_MAX, byteLength, documentOf, nextMember, previewOf, problemsOf, readAddress } from './core.js';
+import {
+  ALL, BUILTIN, GROUPS, MEMBERS, ORDERS, SEND_MAX, byteLength, documentOf, namedServers, nextMember, orderMatters, previewOf, problemsOf,
+  readAddress, routeOf, serversOf,
+} from './core.js';
 import { STRINGS } from './strings.js';
 
 const page = document.getElementById('page');
@@ -65,12 +68,41 @@ function choice(field, label, names) {
 
 const list = make('ol', { class: 'keys' });
 
+const CHOOSE = 'choose';
+const relayName = (relay) => `Relay ${relay.name}${relay.served ? '' : ` (${say('off')})`}`;
+
+/** The servers of a key. A bot of protocol 1 knows no «all» and no list: it is offered one relay at a time. */
 function routes() {
-  return [
-    ['direct', say('direct')],
-    ...state.relays.map((relay) => [`relay:${relay.name}`, `Relay ${relay.name}${relay.served ? '' : ` (${say('off')})`}`]),
-    ...Object.keys(GROUPS).map((group) => [group, say(group)]),
-  ];
+  const groups = Object.keys(GROUPS).map((group) => [group, say(group)]);
+  if (state.protocol >= 2) return [[ALL, say('all')], ['direct', say('direct')], ...groups, [CHOOSE, say('choose')]];
+  return [['direct', say('direct')], ...state.relays.map((relay) => [`relay:${relay.name}`, relayName(relay)]), ...groups];
+}
+
+/** «Choose…»: main and every relay to tick; the last tick cannot be taken away. */
+function serverBoxes(member, index) {
+  const known = [null, ...state.relays.map((relay) => relay.name)];
+  const label = (name) => {
+    if (name === null) return 'main';
+    const relay = state.relays.find((one) => one.name === name);
+    return relay ? relayName(relay) : `Relay ${name} (${say('gone')})`;
+  };
+  const gone = namedServers(member.route).filter((name) => !known.includes(name));
+  const boxes = [...known, ...gone].map((name) => {
+    const box = make('input', { type: 'checkbox', onchange: () => {
+      const now = namedServers(member.route).filter((one) => one !== name);
+      member.route = routeOf(box.checked ? [...now, name] : now);
+      lock();
+      refresh();
+    } });
+    box.checked = namedServers(member.route).includes(name);
+    return [box, make('label', { class: 'box' }, box, label(name))];
+  });
+  const lock = () => {
+    const ticked = boxes.filter(([box]) => box.checked);
+    for (const [box] of boxes) box.disabled = ticked.length === 1 && box.checked;
+  };
+  lock();
+  return make('div', { class: 'boxes', role: 'group', 'aria-label': `${say('route')}: ${index + 1}` }, ...boxes.map(([, row]) => row));
 }
 
 function placeholders() {
@@ -135,6 +167,27 @@ function drag(event, item) {
   handle.addEventListener('pointercancel', drop);
 }
 
+/** The field «Servers» and, while they are chosen one by one, the boxes under it. */
+function serversField(member, index) {
+  const groups = routes();
+  // `picking` stays while the boxes are open: «main only» may be what is ticked so far.
+  if (state.protocol >= 2) member.picking ??= !groups.some(([value]) => value === member.route);
+  const chosen = member.picking ? CHOOSE : member.route;
+  const select = options(make('select', { 'aria-label': `${say('route')}: ${index + 1}`, onchange: () => {
+    member.picking = select.value === CHOOSE;
+    if (member.picking) {
+      const now = serversOf(state, member.route);
+      member.route = routeOf(now.length ? now : [null]);
+    } else member.route = select.value;
+    draw();
+    refresh();
+  } }), groups.some(([value]) => value === chosen) ? groups : [...groups, [chosen, chosen]], chosen);
+  const under = make('div', {});
+  const draw = () => under.replaceChildren(...(member.picking ? [serverBoxes(member, index)] : []));
+  draw();
+  return [select, under];
+}
+
 function keyCard(member, index) {
   const change = (field) => (event) => {
     member[field] = event.target.value;
@@ -154,6 +207,7 @@ function keyCard(member, index) {
     } });
   name.value = member.name;
   const handle = make('button', { type: 'button', class: 'icon handle', text: '⠿', title: say('drag'), 'aria-hidden': 'true', tabindex: '-1' });
+  const [servers, boxes] = serversField(member, index);
   const item = make(
     'li', { class: 'key', 'data-index': String(index) },
     make('div', { class: 'bar' }, handle, make('span', { class: 'number', text: String(index + 1) }),
@@ -165,10 +219,9 @@ function keyCard(member, index) {
       })),
     make('div', { class: 'pair' },
       options(make('select', { 'aria-label': `${say('key')}: ${index + 1}`, onchange: change('member') }),
-        Object.entries(MEMBERS).map(([value, { word }]) => [value, word]), member.member),
-      options(make('select', { 'aria-label': `${say('route')}: ${index + 1}`, onchange: change('route') }),
-        routes().some(([value]) => value === member.route) ? routes() : [...routes(), [member.route, member.route]], member.route)),
-    name, problemLine(index), make('p', { class: 'shown' }));
+        Object.keys(MEMBERS).map((value) => [value, say(value)]), member.member),
+      servers),
+    boxes, name, problemLine(index), make('p', { class: 'shown' }));
   handle.addEventListener('pointerdown', (event) => drag(event, item));
   return item;
 }
@@ -189,6 +242,7 @@ function drawKeys() {
 // ── what follows every change ───────────────────────────────────────────────
 
 const names = make('ol', { class: 'names' });
+const orderNote = make('p', { class: 'hint', hidden: true });
 const size = make('p', { class: 'hint', role: 'status' });
 const whole = make('p', { class: 'problem' });
 const copyButton = make('button', { type: 'button', class: 'wide plain', onclick: copy });
@@ -232,6 +286,7 @@ function refresh() {
   }
   whole.textContent = problems.filter((problem) => problem.where === null).map((p) => say(`problem_${p.code}`, p.params)).join(' ')
     || (bytes > SEND_MAX ? say('tooLong', { max: SEND_MAX }) : '');
+  orderNote.hidden = state.protocol < 2 || !state.members.length || orderMatters(state);
   const shown = previewOf(state);
   [...list.children].forEach((item, i) => {
     item.querySelector('.shown').textContent = shown.filter(({ from }) => from === i).map(({ name }) => name).join(' · ');
@@ -278,9 +333,13 @@ function start() {
   telegram.disableVerticalSwipes?.(); // a drag of a key must not close the page
   telegram.MainButton?.onClick(send);
   drawKeys();
+  orderNote.textContent = say('orderOne');
   page.replaceChildren(...[
     textField('name', 'input', say('name'), { type: 'text', autocomplete: 'off' }),
-    make('div', { class: 'pair' }, choice('kind', say('style'), ['basic', 'extended']), choice('access', say('access'), ['approved', 'admins'])),
+    ...(state.protocol >= 2 ? [
+      make('div', { class: 'pair' }, choice('kind', say('style'), ['basic', 'extended']), choice('order', say('order'), ORDERS)),
+      orderNote, choice('access', say('access'), ['approved', 'admins']),
+    ] : [make('div', { class: 'pair' }, choice('kind', say('style'), ['basic', 'extended']), choice('access', say('access'), ['approved', 'admins']))]),
     make('details', {}, make('summary', { text: say('descriptions') }), make('p', { class: 'hint', text: say('descriptionHint') }),
       textField('description', 'textarea', say('description')), textField('descriptionEn', 'textarea', say('descriptionEn'))),
     make('h2', { text: say('keys') }), make('p', { class: 'hint', text: say('keysHint') }), list,

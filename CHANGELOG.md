@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **«Все серверы» and «Выбрать…» for a key of a template** (docs/key-templates.md). A key is issued on main and every
+  relay in subscriptions with one line instead of two, and a relay added later gets there by itself; or on the servers
+  ticked one by one. In a text: `all servers`, `direct + relay:ru1`. «Базовая» is 2 lines now and «Расширенная» 5
+  (schema 55): the same keys in the same order.
+- **«↕️ Порядок: по серверам / по протоколам»** of a template: whether a client lists all the keys of main, then of the
+  first relay and so on, or every key through all its servers. The names of the keys and the keys themselves stay; the
+  bot asks before it saves the order of a template in use. On the card, in the editor and in the text
+  (`order: by protocol`). Every template there is stays «по серверам».
+- **«🔑 Сменить ключ» and «🖥 Сменить серверы»** in «🧱 Состав»: a line is changed in its place, with its name template.
+  A button of an old message is refused when the list has changed since, also up / down, the name and the removal.
+
+### Changed
+
+- **One name for a key everywhere**: VLESS TCP, VLESS XHTTP · Базовый / Мультиподключение / Антисибирский, Hysteria2 —
+  in both «Создать ключ» wizards, on the cards, in the plans, in the templates and in the editor. It was `vless`, «XHTTP
+  base», «VLESS (HTTP)» by turns. The text of a template is written with `vless-tcp`, `vless-xhttp-base` and so on; the
+  old words are read as before. The names in the clients, `{proto}` and `{profile}` are the same.
+- **The template editor speaks protocol 2**: servers with ticks, the order of the keys, the names above. The page
+  works with a bot of v3.9.0 as well: it shows it nothing new and sends it a text it can read.
+
 ## [3.9.0](https://github.com/Egor051/vpnbot/releases/tag/v3.9.0) — 2026-12-29
 
 ### Added

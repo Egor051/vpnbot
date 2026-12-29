@@ -695,12 +695,12 @@ def test_emoji_label_is_percent_encoded_in_links(tmp_path: Path) -> None:
 
 
 def test_relay_marker_in_bot_labels() -> None:
-    assert key_type_label(_key()) == "VLESS (TCP)"
-    assert key_type_label(_key(relay="ru1")) == f"VLESS (TCP) · {t('relay_marker')}"
+    assert key_type_label(_key()) == "VLESS TCP"
+    assert key_type_label(_key(relay="ru1")) == f"VLESS TCP · {t('relay_marker')}"
     assert key_type_label(_key(VpnKeyType.HYSTERIA2, label="hy2_x", relay="ru1")) == (
         f"Hysteria2 · {t('relay_marker')}"
     )
-    assert create_type_label("xray", "http", "multi") == f"VLESS (HTTP) · {t('xhttp_profile_multi_name')}"
+    assert create_type_label("xray", "http", "multi") == "VLESS XHTTP · Мультиподключение"
     assert create_type_label("xray", "http", "multi", relay="ru1").endswith(f" · {t('relay_marker')}")
     assert create_type_label("awg", relay="ru1") == "AmneziaWG"
 

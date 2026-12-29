@@ -1700,7 +1700,7 @@ async def admin_issue_type_selected(callback: CallbackQuery, state: FSMContext, 
             return
         if transport == "http":
             await safe_callback_answer(callback)
-            # VLESS (HTTP) goes through the transport-profile step before the note.
+            # VLESS XHTTP goes through the transport-profile step before the note.
             await state.set_state(AdminCreateKeyStates.waiting_xhttp_profile)
             await state.update_data(owner_user_id=owner_user_id)
             await safe_edit_message_text(

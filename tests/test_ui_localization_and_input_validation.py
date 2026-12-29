@@ -85,7 +85,7 @@ def _key(key_type: VpnKeyType) -> VpnKey:
 
 def test_key_screen_uses_friendly_key_type_labels() -> None:
     xray = key_screen_text(_key(VpnKeyType.XRAY), viewer_user_id=100, stats=None)
-    assert "VLESS (TCP)" in xray
+    assert "VLESS TCP" in xray
     assert "XRAY" not in xray  # the raw enum value must not leak into the UI
 
     awg = key_screen_text(_key(VpnKeyType.AWG), viewer_user_id=100, stats=None)

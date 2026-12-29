@@ -1,13 +1,13 @@
-# Adding the VLESS (HTTP) inbound — `vless-xhttp-reality` (XHTTP fallback topology)
+# Adding the VLESS XHTTP inbound — `vless-xhttp-reality` (XHTTP fallback topology)
 
-This runbook seeds the second VLESS transport (**XHTTP**) used by the **VLESS (HTTP)**
+This runbook seeds the second VLESS transport (**XHTTP**) used by the **VLESS XHTTP**
 key type. It is a **one-time, server-side** operation performed by the operator on the
 VDS — the bot never edits inbound topology itself; it only adds and removes *clients* in
 the inbound identified by `XRAY_XHTTP_INBOUND_TAG`.
 
 ## XHTTP fallback topology
 
-VLESS (HTTP) does **not** get its own public port. It rides `vless-in`'s public `:443`
+VLESS XHTTP does **not** get its own public port. It rides `vless-in`'s public `:443`
 REALITY via a **default catch-all fallback** to an internal, loopback-only XHTTP inbound:
 
 ```
@@ -25,7 +25,7 @@ client ──TLS / REALITY──▶  vless-in (:443, security: reality)
 - `vless-xhttp-reality`: `listen: 127.0.0.1`, `port: 8001`, `vless`, `security: none`,
   `network: xhttp`, `xhttpSettings.path: /v1/messages/stream`, `mode: auto`. Empty
   `clients`, **no REALITY of its own** — it only holds the http `clients[]`; the bot
-  adds/removes clients here by tag, and the VLESS (HTTP) link reuses `vless-in`'s REALITY
+  adds/removes clients here by tag, and the VLESS XHTTP link reuses `vless-in`'s REALITY
   (`pbk`/`sni`/`sid`/`fp`) and its public `:443`.
 
 > ⚠️ **Gotcha — do NOT use a path-based fallback for XHTTP.** A path-based VLESS
@@ -121,7 +121,7 @@ XRAY_XHTTP_MODE=stream-one
 
 - `XRAY_XHTTP_PATH` must match `xhttpSettings.path` on the inbound above (it is used only
   to build the client link).
-- `XRAY_XHTTP_MODE` is the **client-side** mode written into the VLESS (HTTP) link. The
+- `XRAY_XHTTP_MODE` is the **client-side** mode written into the VLESS XHTTP link. The
   default `stream-one` is the cleanest fit for direct REALITY — a single full-duplex
   HTTP/2 session — and is confirmed working through the catch-all fallback. Switch to
   `packet-up` when you want request throttling on long-lived sessions, or when fronting
@@ -142,7 +142,7 @@ systemctl start vpn-bot
 
 ## 3. Verify
 
-- Create a **VLESS (HTTP)** key from the bot and confirm the client landed **only** in the
+- Create a **VLESS XHTTP** key from the bot and confirm the client landed **only** in the
   XHTTP inbound:
 
   ```bash
@@ -151,25 +151,25 @@ systemctl start vpn-bot
 
   The generated link must be `type=xhttp`, port `443` (the public REALITY port, not 8001),
   carry the REALITY parameters from `vless-in`, and carry **no** `flow`.
-- Create a **VLESS (TCP)** key and confirm it landed **only** in `vless-in`.
+- Create a **VLESS TCP** key and confirm it landed **only** in `vless-in`.
 - Delete both and confirm each disappears from its own inbound.
-- Confirm an existing (legacy) key still works and is labelled `VLESS (TCP)`.
+- Confirm an existing (legacy) key still works and is labelled `VLESS TCP`.
 
-## Client transport profiles (VLESS (HTTP))
+## Client transport profiles (VLESS XHTTP)
 
-When `XRAY_XHTTP_ENABLED=true`, creating a **VLESS (HTTP)** key adds a final step
+When `XRAY_XHTTP_ENABLED=true`, creating a **VLESS XHTTP** key adds a final step
 where the user/admin picks a **client transport profile**. This is a purely
 **client-side** choice: all three profiles are clients on the **same** loopback XHTTP
 inbound (`mode: auto`), so **no server-side change is required** — the seeding above is
 unchanged. The profile only tunes the `mode` and the `extra` (`xhttpSettings`) block
-written into the generated VLESS (HTTP) link, and is **immutable** for a key (switching
+written into the generated VLESS XHTTP link, and is **immutable** for a key (switching
 profiles means issuing a new key).
 
 | Profile | Link label | `mode` | Client tuning | When to use |
 |---|---|---|---|---|
-| **Basic** (`base`, default) | `VLESS (HTTP)` | `XRAY_XHTTP_MODE` (default `stream-one`) | none | Universal — best balance of speed and stability; the link is byte-for-byte the pre-profile output. |
-| **Multi-connection** (`multi`) | `VLESS (HTTP) · 🔀 Multi-connection` | `packet-up` | split-post + rotating xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:64-128`, `hMaxReusableSecs:180-300`) | Resilient long sessions: splits traffic into short connections to resist speed-throttling on long-lived connections. |
-| **Anti-blocking** (`antisib`) | `VLESS (HTTP) · 🛡 Anti-blocking` | `stream-one` | single-channel xmux (`maxConnections:1`, `cMaxReuseTimes:64-128`) | The connection drops at connect time because of TLS-handshake-count blocking. One channel — may be slower on a weak network. |
+| **Basic** (`base`, default) | `VLESS XHTTP · Basic` | `XRAY_XHTTP_MODE` (default `stream-one`) | none | Universal — best balance of speed and stability; the link is byte-for-byte the pre-profile output. |
+| **Multi-connection** (`multi`) | `VLESS XHTTP · Multi-connection` | `packet-up` | split-post + rotating xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:64-128`, `hMaxReusableSecs:180-300`) | Resilient long sessions: splits traffic into short connections to resist speed-throttling on long-lived connections. |
+| **Anti-blocking** (`antisib`) | `VLESS XHTTP · Anti-blocking` | `stream-one` | single-channel xmux (`maxConnections:1`, `cMaxReuseTimes:64-128`) | The connection drops at connect time because of TLS-handshake-count blocking. One channel — may be slower on a weak network. |
 
 > ⚠️ **Client version.** The `multi` profile uses `hMaxReusableSecs` (seconds-based
 > xmux rotation), which requires **Xray-core v25.3.6+** on the client; on older cores
@@ -194,13 +194,13 @@ the key's Xray email label (`xray_http_{base,multi,antisib}_<rnd>`).
   (No firewall rule to undo — the XHTTP inbound was loopback-only.)
 
 - **Feature only (keep the inbound):** set `XRAY_XHTTP_ENABLED=false` and restart the bot —
-  the **VLESS (HTTP)** option disappears and the bot ignores the XHTTP inbound. (Leave any
+  the **VLESS XHTTP** option disappears and the bot ignores the XHTTP inbound. (Leave any
   already-issued HTTP keys/clients in place, or remove them from the bot first, before
   tearing the inbound down.)
 - **DB:** the `transport` column is additive and harmless; restore from a DB backup only if
   a full rollback is required.
 
 > The catch-all fallback forwards **all** non-matching REALITY traffic to the loopback
-> XHTTP inbound. `vless-in` keeps terminating REALITY for VLESS (TCP) as before; only
+> XHTTP inbound. `vless-in` keeps terminating REALITY for VLESS TCP as before; only
 > connections that fall through to the fallback reach the XHTTP inbound, where the path is
 > validated.

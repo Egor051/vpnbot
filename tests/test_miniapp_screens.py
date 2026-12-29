@@ -97,10 +97,10 @@ async def _answer(text: str, services: Any, state: Any, user_id: int = ADMIN) ->
 def _page_text(template: Any, **changes: str) -> str:
     """The document as the page writes it (miniapp/core.js documentOf)."""
     fields = {"name": template.name, "version": template_version(template), "style": template.kind,
-              "access": "everybody" if template.visibility == "approved" else "admins"} | changes
-    names = {"xray_tcp": "vless", "xray_http_base": "xhttp-base", "xray_http_multi": "xhttp-multi",
-             "xray_http_antisib": "xhttp-antisib", "hysteria2": "hysteria2"}
-    lines = [f"{names[m.member]}|{m.route}" + (f"|{m.name}" if m.name else "") for m in template.members]
+              "order": f"by {template.order}", "access": "everybody" if template.visibility == "approved" else "admins"} | changes
+    names = {"xray_tcp": "vless-tcp", "xray_http_base": "vless-xhttp-base", "xray_http_multi": "vless-xhttp-multi",
+             "xray_http_antisib": "vless-xhttp-antisib", "hysteria2": "hysteria2"}
+    lines = [f"{names[m.member]}|{'all servers' if m.route == 'all' else m.route}" + (f"|{m.name}" if m.name else "") for m in template.members]
     return "\n".join([f"# id: {template.id}", *(f"{k}: {v}" for k, v in fields.items() if k != "extra"), "description ru:", "description en:", "",
                       *lines, *([changes["extra"]] if "extra" in changes else [])])
 

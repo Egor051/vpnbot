@@ -221,7 +221,7 @@ def test_three_children_of_one_bundle_produce_a_single_aggregated_alert() -> Non
     # 3 children affected, named by protocol (the two Xray transports stay
     # distinguishable, which is the part worth reading).
     assert "Ключей бандла затронуто: <b>3</b>" in text
-    assert "VLESS TCP" in text and "VLESS HTTP" in text and "HYSTERIA2" in text
+    assert "VLESS TCP" in text and "VLESS XHTTP" in text and "HYSTERIA2" in text
     # Merged evidence: 4 distinct IPs across 4 distinct /24s, counted once.
     assert "4 уник. сетей" in text
     assert "(4 IP)" in text

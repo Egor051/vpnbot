@@ -119,6 +119,9 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: who is offered the template for a NEW subscription; issued keys and access stay; audited"
     ),
     "admin_key_templates.tpl_kind": "safe: the template's style for NEW subscriptions; existing ones change only by the gated apply",
+    "admin_key_templates.tpl_order": (
+        "safe: in which order a client lists the keys — no key is made or revoked; of a template in use it asks first; audited"
+    ),
     "admin_key_templates.tpl_default": "safe: which template is offered first; nothing issued changes; audited",
     "admin_key_templates.tpl_restore_ask": "view: the confirmation of the factory look",
     "admin_key_templates.tpl_restore": (
@@ -155,7 +158,16 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "(a rename of those in use asks first: display names only)"
     ),
     "admin_key_templates.tpl_member_add": "step: which member to add",
-    "admin_key_templates.tpl_member_add_route": "step: the new member's route",
+    "admin_key_templates.tpl_member_add_route": "step: the new member's servers",
+    "admin_key_templates.tpl_member_key": (
+        "safe: another key type in the place of one — NEW subscriptions only; issued ones by the gated apply; audited"
+    ),
+    "admin_key_templates.tpl_member_servers": (
+        "safe: the servers of a template's key — NEW subscriptions only; issued ones by the gated apply; audited"
+    ),
+    "admin_key_templates.tpl_servers_pick": (
+        "safe: the servers ticked one by one, then saved like tpl_member_servers — issued subscriptions by the gated apply"
+    ),
     "admin_key_templates.tpl_member_add_done": "safe: a member added — NEW subscriptions only; issued ones by the gated apply",
     "admin_key_templates.tpl_member_name_ask": "step: asks for a member's name template",
     "admin_key_templates.tpl_member_name_input": "safe: a display name template (#fragment only; labels and access stay)",

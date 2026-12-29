@@ -17,34 +17,70 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 | Screen | What it does |
 |---|---|
 | the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
-| a template | its style, who sees it, the members in order, **the names a sample key of each member gets now** (with the servers that are handed out now); rename, description, members, style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
+| a template | its style, its order, who sees it, the keys as listed, **the names a sample of each key gets now** (with the servers that are handed out now); rename, description, members, [order](#the-order-of-the-keys), style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |
 | «🧩 Редактор» | the same text in a page inside Telegram, once that page can be opened: [miniapp.md](miniapp.md) |
-| «🧱 Состав» | add a member (the key, then the route), move it up / down, give it a name template or back to the style's name, remove it |
+| «🧱 Состав» | «➕ Добавить ключ» (the key, then its servers); for each key — «🔑 Сменить ключ» (another key), «🖥 Сменить серверы» (other servers), up / down, a name template or back to the style's name, remove |
 
 ## A template
 
-A template is a name, a description, a **style** (basic / extended) and an ordered list of
-**members**. A member is:
+A template is a name, a description, a **style** (basic / extended), an **order** and a list of **keys** (the
+code calls a line of it a member). A line is:
 
-* a key: VLESS TCP, XHTTP base / multi / antisib, Hysteria2;
-* a route: **напрямую** (main), **через relay X** (that relay only), or **через каждый relay «в
-  подписках»** (one copy per relay that is enabled and handed out in subscriptions, at the place of the first such
-  member — what the factory compositions do), **через любой внутренний relay** / **через любой внешний relay**
-  (the same, only for the relays that stand there, [failover.md](failover.md); a relay without a
-  place belongs to neither, and a changed place reaches issued subscriptions through «🔁 Применить к
-  существующим»);
+* a key: VLESS TCP, VLESS XHTTP · Basic, VLESS XHTTP · Multi-connection, VLESS XHTTP · Anti-blocking,
+  Hysteria2;
+* the [servers](#the-servers-of-a-key) it is issued on;
 * a **name template**, or none: then the key is named by the style's rule.
 
-The order of the members is the order the client lists the profiles in. A server gives a subscription
-members only while its page in «🖥 Серверы» says so ([servers.md](servers.md)): in subscriptions, not
-hidden in this template, the protocol not switched off — main and pinned relays included, a relay being
-enabled too. «➕ Добавить ключи в подписки» there adds the members each subscription's own template
-routes through that server, and nothing to a subscription whose template has none.
+A server gives a subscription keys only while its page in «🖥 Серверы» says so ([servers.md](servers.md)): in
+subscriptions, not hidden in this template, the protocol not switched off — main and the chosen relays
+included, a relay being enabled too. «➕ Добавить ключи в подписки» there adds the keys each subscription's own
+template issues on that server, and nothing to a subscription whose template has none.
 
-The **style** is what a subscription made from the template is: a basic one shows no colour legend; a member without
-a name template is named by that kind's rule.
+The **style** is what a subscription made from the template is: a basic one shows no colour legend; a key
+without a name template is named by that kind's rule.
+
+### The servers of a key
+
+| Choice | Where the key is issued |
+|---|---|
+| **Все серверы** (all servers) | main and every relay handed out in subscriptions. A new relay gets here by itself. The factory compositions are made of it |
+| **Только main** (main only) | main |
+| **Все relay** (all relays) | every relay handed out in subscriptions, without main |
+| **Relay в РФ** / **Relay за рубежом** (in Russia / abroad) | only the relays that stand there ([failover.md](failover.md)). A relay without a place belongs to neither |
+| **Выбрать…** (choose) | the ticked servers: main and any relays. A relay that is off or not handed out can be ticked, but gives no key for now |
+
+A new relay and a changed place reach issued subscriptions through «🔁 Применить к существующим». The same key
+on the same server is issued once: when two lines give it, the name is the earlier one's.
+
+### The order of the keys
+
+«↕️ Порядок» says how the keys on several servers stand in the app. For two keys on all the servers and the
+relays `ru1` and `he2`:
+
+| By server (the default) | By protocol |
+|---|---|
+| VLESS main, Hysteria2 main | VLESS main, VLESS ru1, VLESS he2 |
+| VLESS ru1, Hysteria2 ru1 | Hysteria2 main, Hysteria2 ru1, Hysteria2 he2 |
+| VLESS he2, Hysteria2 he2 | |
+
+* **By server**: the keys with the same choice of servers go in groups, first all of them on main, then all on
+  the first relay and so on. The group stands at the place of the first of them.
+* **By protocol**: each line of the list gives its keys on all of its servers at once.
+* The servers always go like this: main, then the relays in the order they were added.
+* A key on one server stands where the list puts it, whatever the order. When a template has only such keys,
+  its card says so.
+
+The order changes the place of the keys and `{n}` in the names, not the keys: «🔁 Применить к существующим»
+creates and revokes nothing after it. Issued subscriptions show it at their next update, so the bot asks
+before the save.
+
+### Changing the list
+
+«🔑 Сменить ключ» and «🖥 Сменить серверы» change a line in its place: its position and its name template stay,
+the name is checked again on all of its new servers. A button of an old message changes nothing when the list
+has changed since: the bot says so and asks to open «🧱 Состав» again.
 
 ### A new template
 
@@ -54,12 +90,13 @@ and are there even when «Базовая» and «Расширенная» themse
 a new template at first: open it with «👁 Кому доступен» when it is ready. An empty template is offered
 to nobody, cannot be the default and takes no subscriptions.
 
-«📋 Копировать» on a card is something else: a copy of that very template, descriptions included.
+«📋 Копировать» on a card is something else: a copy of that very template, its descriptions and order
+included. A new template is ordered by server.
 
 ### The factory look
 
-«↩️ Вернуть заводской вид» is on a changed «Базовая» or «Расширенная». The members, the key names, the
-order, the style and the name become the factory ones (the name stays when another template took it);
+«↩️ Вернуть заводской вид» is on a changed «Базовая» or «Расширенная». The keys, their names, the
+order (by server), the style and the name become the factory ones (the name stays when another template took it);
 the description, who sees it and the default mark stay. Issued subscriptions show the old names and
 order at their next update; their keys change only through «🔁 Применить к существующим».
 
@@ -98,20 +135,25 @@ only the file is sent and a file is expected. «➕ Новый шаблон» �
 template: Family
 version: 3f9a1c0e
 style: basic
+order: by server
 access: everyone
 description ru: Для домашних устройств
 description: For the devices at home
   and for the summer house
 
-vless      | direct            | {flag} Main {rand}
-hysteria2  | direct            | {flag} Fast
-vless      | relay:ru1         | {flag} Through Russia
-vless      | relays in Russia  |
+vless-tcp         | all servers        | {flag} Main {rand}
+hysteria2         | direct + relay:ru1 | {flag} Fast
+vless-xhttp-base  | relays in Russia   |
 ```
 
-* The order of the lines is the order of the keys in the client. A line you delete removes the key.
-* Keys: `vless`, `xhttp-base`, `xhttp-multi`, `xhttp-antisib`, `hysteria2`.
-* Routes: `direct`, `relay:<name>`, `all relays`, `relays in Russia`, `relays abroad`.
+* The order of the lines is the order of the keys in the client. How the keys on several servers stand is
+  `order`: `by server` or `by protocol` ([above](#the-order-of-the-keys)). A line you delete removes the key.
+* Keys: `vless-tcp`, `vless-xhttp-base`, `vless-xhttp-multi`, `vless-xhttp-antisib`, `hysteria2`. The words of
+  before (`vless`, `xhttp-base`, `hy2` and the others) are read as they were.
+* Servers: `all servers`, `direct` (main), `all relays`, `relays in Russia`, `relays abroad`, `relay:<name>`, or
+  several with a plus: `direct + relay:ru1`.
+* The factory composition as it was written before (`direct` and `all relays` on lines of their own) is read as
+  today's: «Базовая» stays a factory one.
 * The third column is the name template, empty for the style's name. It is everything after the second `|`,
   so a `|` in the name itself needs no escape.
 * Style: `basic`, `extended`. Access: `everyone`, `admins`.
@@ -120,7 +162,7 @@ vless      | relays in Russia  |
   [above](#the-description-on-the-choice-screen).
 * A line that starts with `#` is a comment.
 * The Russian words are read too (`шаблон`, `стиль: базовая`, `доступ: всем`, `напрямую`, `все relay`,
-  `relay в РФ`, `relay за рубежом`). There `описание` is the Russian description and `описание англ` the
+  `relay в РФ`, `relay за рубежом`, `все серверы`, `порядок: по серверам`, `по протоколам`). There `описание` is the Russian description and `описание англ` the
   English one.
 * A field that is not there (but for `template`) changes nothing. Without the `template` line the text is
   refused: it is half of a message Telegram split.
@@ -147,7 +189,7 @@ city@ru1 = Moscow
 ```
 version: 5f6a7b8c
 
-vless       | everyone | {flag} {label}
+vless-tcp   | everyone | {flag} {label}
 hysteria2   | admins   |
 ```
 
@@ -175,14 +217,14 @@ change: `reconcile_email_labels`, the traffic statistics and the anomaly detecto
 | `{route}` | `main` or the relay's name |
 | `{relay}` | the relay's marker (its label), empty on main |
 | `{flag}` | the exit country's flag (`SERVER_FLAG_EMOJI`) |
-| `{mark}` | the member's colour circle (🟢🟡🟠🔴) |
+| `{mark}` | the key's colour circle (🟢🟡🟠🔴) |
 | `{n}` | the key's number in the subscription (not in a single key) |
 | `{label}` | the key's internal label |
 | your own | «🔤 Плейсхолдеры»: a name and a value (text or emoji), optionally a value of its own per server (`main` or a relay's name) |
 
 Everything is checked **when the template is saved**, never when a key is issued: more than 40
 members, an unknown placeholder, `{n}` in a single key, `{rand:N}` out of range, unbalanced braces, control characters,
-and the name a sample key gets on every server the member can be on — at most 64 characters and at
+and the name a sample key gets on every server the key can be on — at most 64 characters and at
 most 256 bytes percent-encoded. A placeholder's new value is checked against every template that uses
 it; a placeholder in use cannot be deleted. Should a name still not fit at render (a relay's label
 grew), that key is served under the style's name — a subscription is never refused for a name.
@@ -197,7 +239,7 @@ is not offered is refused. AmneziaWG is not in the list: its config file carries
 ## Who sees a template
 
 Every approved user, or admins only. «Создать ключ» → «All-in-One» offers the templates the user may
-pick that would hold a key now (the default first; a member through a relay counts only while that
+pick that would hold a key now (the default first; a key on a relay counts only while that
 relay is enabled and handed out in subscriptions). A replayed button of a template the user may not pick is refused.
 The subscription's card shows the name of its template.
 
@@ -213,7 +255,7 @@ Issued subscriptions are **never changed automatically**:
   for that subscription, which stays as it was, and the others go on; the report lists the failures,
   a re-run finishes them. A bot that restarts in the middle goes on by itself, in the same message;
 * a change of the **names or the order** of the keys they already have reaches them at their next
-  subscription update — the save asks first («Изменятся имена… Сохранить?»). Removing a member counts:
+  subscription update — the save asks first («Изменятся имена… Сохранить?»). Removing a key from the list counts:
   until «Применить» its key is still served, last and under the kind's name;
 * «↪️ Перенести подписки» moves them to another template (the same plan and per-subscription apply);
 * the **delete** of a template with active subscriptions is «Перенести подписки в … и удалить»: a plan,
@@ -236,16 +278,23 @@ one) and `builtin = 0` everywhere: no template is locked any more. The descripti
 templates were shown to everybody, so the migration writes them to both languages. The description of
 «Базовая» and «Расширенная» was seen by the admin only — now the users with Russian see it too.
 
+Schema v55: `bundle_templates.key_order` (`server` for every template there is) and the short factory
+compositions. The migration rewrites a composition that is exactly the former factory one, without names of
+its own: the 4 lines of «Базовая» become two on all the servers, the 10 of «Расширенная» five. The keys and
+their order stay the same, for an admin's own templates with that composition too and also while a relay is
+off, hidden or out of subscriptions (`tests/test_template_servers.py`). Other templates are not touched.
+
 ## Rollback
 
 Changes are undone in the bot: «↩️ Вернуть заводской вид» and «🔁 Применить к существующим», an own
 template by its delete with a move. Nothing of this needs a version rollback; one to a release with a
-schema below 51 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
+schema below 55 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
 everything written after it.
 
 ## After the deploy
 
 * «🧩 Шаблоны» lists the same templates with the same numbers of subscriptions, without 🔒;
+* «Базовая» shows 2 lines «Все серверы», «Расширенная» 5;
 * an existing subscription's link serves the same profiles under the same names in the same order as
   before;
 * «Создать ключ» → «All-in-One» shows the same choices; a description «Базовая» or «Расширенная» had is

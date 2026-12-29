@@ -5,7 +5,7 @@
 **🛡 Админ-панель → 🧩 Протоколы и маршрутизация → 🔗 All-in-One → 🧩 Шаблоны → 🧩 Мини-апп**, superadmins
 only.
 
-The editor is a page inside Telegram: a list of keys to drag, the key and the route chosen from menus,
+The editor is a page inside Telegram: a list of keys to drag, the key and its servers chosen from menus («Choose…» — with ticks), the order of the keys,
 placeholders at hand, a preview of the names and errors in place. It is a handy form for the very text that
 «📝 Редактировать текстом» sends ([key-templates.md](key-templates.md#a-template-as-text)). The text and the
 file always work, also while there is no page.
@@ -102,5 +102,11 @@ editor's button back. A record you made, or one that was changed since, is left 
   errors and the text have to agree.
 - When the exchange (`services/miniapp_state.py`) changes, raise `PROTOCOL` there and in `core.js`, and keep in
   `miniapp.json` the numbers the page still understands. The page is published from `main`, the bot is updated
-  later.
+  later. So it speaks each of the numbers there: a bot with an older one is shown no new fields and is sent a text
+  made of the words it knows.
+
+  | Protocol | Versions of the bot | What it added |
+  |---|---|---|
+  | 1 | up to 3.9.0 | — |
+  | 2 | after 3.9.0 | the order of the keys, «All servers», a list of servers |
 - The address and the domain's wizard: `services/miniapp.py`; the state is the key `miniapp` of `schema_meta`.

@@ -42,7 +42,7 @@ a peer marker fails the suite instead of failing in production.
 
 | Region | Written by |
 |---|---|
-| `inbounds[*].settings.clients` | `XrayConfigAdapter._clients()` — one entry per issued VLESS / VLESS (HTTP) key |
+| `inbounds[*].settings.clients` | `XrayConfigAdapter._clients()` — one entry per issued VLESS / VLESS XHTTP key |
 | `inbounds[*].streamSettings.realitySettings.shortIds` | `XrayConfigAdapter._reality_settings()` |
 | `outbounds[*].sendThrough` **on `protocol: freedom` only** | `apply_warp_send_through()`, re-asserted on *every* config write |
 
@@ -281,7 +281,7 @@ mechanism adds.
 
 - [deployment.md](deployment.md) — one-time Xray setup, both deployment models, the
   Hysteria2 data plane and its installable config.
-- [xray-xhttp-inbound.md](xray-xhttp-inbound.md) — the VLESS (HTTP) fallback topology the
+- [xray-xhttp-inbound.md](xray-xhttp-inbound.md) — the VLESS XHTTP fallback topology the
   skeleton encodes.
 - [warp.md](warp.md) — what sets `sendThrough` on the freedom outbound, and the
   split-tunnel routing that sits on top of AWG's own NAT.

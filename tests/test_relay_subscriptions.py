@@ -282,7 +282,7 @@ async def test_add_creates_only_this_relays_members_in_basic_and_extended(estate
                             (extended, sorted(["xray_tcp_relay_ru1", "hysteria2_relay_ru1",
                                                *(f"{name}_relay_ru1" for name in XHTTP)]))):
         after = await estate.rows(bundle.id)
-        # Nothing else touched: every earlier child — direct, VLESS (HTTP), ru2 — is
+        # Nothing else touched: every earlier child — direct, VLESS XHTTP, ru2 — is
         # the same row with the same values.
         assert {key_id: after[key_id] for key_id in before[bundle.id]} == before[bundle.id]
         added = {key_id: row for key_id, row in after.items() if key_id not in before[bundle.id]}

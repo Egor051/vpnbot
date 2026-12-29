@@ -12,6 +12,7 @@ from models.dto import VpnKey
 from repositories.vpn_keys import _row_to_vpn_key
 from services.key_naming import key_member_name
 from services.key_templates import (
+    ORDER_SERVER,
     BundleTemplate,
     Placeholder,
     TemplateMember,
@@ -27,7 +28,7 @@ PLACEHOLDERS_META_KEY = "key_name_placeholders"
 # The single keys: {member: {"self": bool, "visibility": "approved"|"admins", "name": text|null}}.
 SINGLE_TYPES_META_KEY = "key_single_types"
 _COLUMNS = ("id, slug, name, description, description_en, is_default, visibility, kind, members, "
-            "routing_none, routing_profile_id, routing_stopped_at")
+            "routing_none, routing_profile_id, routing_stopped_at, key_order")
 
 
 def _template(row: Row) -> BundleTemplate:
@@ -43,6 +44,7 @@ def _template(row: Row) -> BundleTemplate:
         description_en=str(row["description_en"] or ""),
         routing=RoutingChoice(none=bool(row["routing_none"]), profile=int(row["routing_profile_id"] or 0),
                               stopped_at=int(row["routing_stopped_at"] or 0)),
+        order=str(row["key_order"]),
     )
 
 
@@ -75,13 +77,14 @@ class KeyTemplateRepository:
     async def create(
         self, *, name: str, description: str, kind: str, visibility: str, members: tuple[TemplateMember, ...],
         now: str, actor: int, description_en: str = "", routing: RoutingChoice = DEFAULT_ROUTING,
+        order: str = ORDER_SERVER,
     ) -> BundleTemplate:
         cursor = await self.db.conn.execute(
             "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
             "created_at, updated_at, created_by, "
-            "routing_none, routing_profile_id, routing_stopped_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "routing_none, routing_profile_id, routing_stopped_at, key_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (name, description, description_en, visibility, kind, dump_members(members), now, now, actor,
-             int(routing.none), routing.profile or None, routing.stopped_at),
+             int(routing.none), routing.profile or None, routing.stopped_at, order),
         )
         await self.db.commit()
         made = await self.get(int(cursor.lastrowid)) if cursor.lastrowid is not None else None
@@ -91,12 +94,12 @@ class KeyTemplateRepository:
 
     async def update(
         self, template_id: int, *, name: str, description: str, description_en: str, kind: str, visibility: str,
-        members: tuple[TemplateMember, ...], now: str,
+        members: tuple[TemplateMember, ...], order: str, now: str,
     ) -> None:
         await self.db.conn.execute(
             "UPDATE bundle_templates SET name = ?, description = ?, description_en = ?, kind = ?, visibility = ?, "
-            "members = ?, updated_at = ? WHERE id = ?",
-            (name, description, description_en, kind, visibility, dump_members(members), now, template_id),
+            "members = ?, key_order = ?, updated_at = ? WHERE id = ?",
+            (name, description, description_en, kind, visibility, dump_members(members), order, now, template_id),
         )
         await self.db.commit()
 

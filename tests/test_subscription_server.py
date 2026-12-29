@@ -283,7 +283,7 @@ async def test_active_token_serves_exactly_the_bundle_children(tmp_path: Path) -
         assert len(links) == 5
         assert sum(1 for link in links if link.startswith("vless://")) == 4
         assert sum(1 for link in links if link.startswith("hysteria2://")) == 1
-        # One VLESS (TCP) plus one link per XHTTP profile, identified by the
+        # One VLESS TCP plus one link per XHTTP profile, identified by the
         # email label the create path assigned (labels ride the #fragment).
         assert sum(1 for link in links if "%23xray_tcp_" in link or "#xray_tcp_" in link) == 1
         for profile in ("base", "multi", "antisib"):

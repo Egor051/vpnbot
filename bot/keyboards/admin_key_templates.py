@@ -2,42 +2,61 @@
 
 docs/key-templates.md. Opened from the «All-in-One» section; every screen leads
 back to its parent. Indexes in the callbacks are positions in the lists the
-handler re-reads before acting (a template's members, services/key_templates.MEMBERS),
-so a stale button is refused there, never applied to a different item.
+handler re-reads before acting (a template's members, services/key_templates.MEMBERS).
+A button that changes a member carries the mark of the list it was drawn from
+(services/key_templates.members_mark), so a stale one is refused there, never applied to a
+different key.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
-from services.key_templates import MEMBERS, BundleTemplate, Placeholder
+from services.key_templates import (
+    MEMBERS,
+    ORDER_PROTOCOL,
+    ROUTE_ALL,
+    ROUTE_DIRECT,
+    ROUTE_EXTERNAL,
+    ROUTE_INTERNAL,
+    ROUTE_RELAYS,
+    BundleTemplate,
+    Placeholder,
+    members_mark,
+    named_servers,
+)
 from services.key_templates_admin import BASES, SingleType, TemplateRow
+from services.key_titles import member_title
 from services.template_text import LANGUAGES, own_description, template_title
 
-# How many relays the «через relay» route offers one button each (the rest: «через все»).
-ROUTE_RELAYS_SHOWN = 12
+# «Серверы» of a key, in the order of the buttons: (the letter in the callback, the route).
+ROUTE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("s", ROUTE_ALL), ("d", ROUTE_DIRECT), ("a", ROUTE_RELAYS), ("i", ROUTE_INTERNAL), ("e", ROUTE_EXTERNAL))
+# «Выбрать…»: the servers one by one.
+ROUTE_CHOOSE = "c"
+_ROUTE_WORDS = {ROUTE_ALL: "all", ROUTE_DIRECT: "direct", ROUTE_RELAYS: "relays", ROUTE_INTERNAL: "internal",
+                ROUTE_EXTERNAL: "external"}
+# How many relays «Выбрать…» shows, a button each (Telegram takes a hundred).
+SERVERS_SHOWN = 60
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=data)
 
 
-def member_label(member: str) -> str:
-    """«VLESS TCP» / «XHTTP multi» / «Hysteria2» — a template member on a button."""
-    return t(f"tpl_member_{member}")
+def server_label(relay: str | None) -> str:
+    """One server: «main» or «relay ru1» (a relay may be called ``main``)."""
+    return "main" if relay is None else t("tpl_route_relay", relay=relay)
 
 
 def route_label(route: str) -> str:
-    if route == "direct":
-        return t("tpl_route_direct")
-    if route == "relays":
-        return t("tpl_route_relays")
-    if route in ("relays:internal", "relays:external"):
-        return t(f"tpl_route_{route.partition(':')[2]}")
-    return t("tpl_route_relay", relay=route.removeprefix("relay:"))
+    """A group of servers, «relay ru1» or «main + relay ru1»."""
+    if route in _ROUTE_WORDS:
+        return t(f"tpl_route_{_ROUTE_WORDS[route]}")
+    return " + ".join(server_label(relay) for relay in named_servers(route) or ())
 
 
 def templates_menu_keyboard(rows: Sequence[TemplateRow]) -> InlineKeyboardMarkup:
@@ -96,6 +115,8 @@ def template_card_keyboard(row: TemplateRow, *, editor: bool = False) -> InlineK
         [_btn(t("btn_tpl_rename"), f"tpl:ed:{tpl.id}:n"), _btn(t("btn_tpl_describe"), f"tpl:ed:{tpl.id}:d")],
         [_btn(t("btn_tpl_members"), f"tpl:m:{tpl.id}"), _btn(t("btn_tpl_text"), f"tpl:tx:{tpl.id}")],
         [_btn(t("btn_tpl_kind", kind=t(f"bundle_kind_{tpl.kind}")), f"tpl:kind:{tpl.id}")],
+        [_btn(t("btn_tpl_order", order=t(f"tpl_order_{tpl.order}")),
+              f"tpl:ord:{tpl.id}:{'s' if tpl.order == ORDER_PROTOCOL else 'p'}")],
         [_btn(t("btn_tpl_visibility", who=t(f"tpl_vis_{tpl.visibility}")), f"tpl:vis:{tpl.id}")],
     ]
     if editor:
@@ -177,7 +198,7 @@ def template_confirm_names_keyboard(template_id: int) -> InlineKeyboardMarkup:
 def members_keyboard(template: BundleTemplate) -> InlineKeyboardMarkup:
     """The members, one button each (opens the member), add, back to the card."""
     buttons = [
-        [_btn(f"{i}. {member_label(m.member)} · {route_label(m.route)}"[:60], f"tpl:mi:{template.id}:{i - 1}")]
+        [_btn(_short(f"{i}. {member_title(m.member)} · {route_label(m.route)}", 60), f"tpl:mi:{template.id}:{i - 1}")]
         for i, m in enumerate(template.members, start=1)
     ]
     buttons.append([_btn(t("btn_tpl_member_add"), f"tpl:ma:{template.id}")])
@@ -186,41 +207,57 @@ def members_keyboard(template: BundleTemplate) -> InlineKeyboardMarkup:
 
 
 def member_keyboard(template: BundleTemplate, index: int, *, removable: bool = True) -> InlineKeyboardMarkup:
-    """One member: up / down, its name (edit, back to the style's), remove (*removable*), back."""
-    tid = template.id
+    """One member: its key, its servers, up / down, its name (edit, back to the style's), remove
+    (*removable*), back."""
+    at = f"{template.id}:{index}:{members_mark(template.members)}"
+    buttons = [[_btn(t("btn_tpl_member_key"), f"tpl:mk:{at}"), _btn(t("btn_tpl_member_servers"), f"tpl:ms:{at}")]]
     moves = []
     if index > 0:
-        moves.append(_btn(t("btn_tpl_up"), f"tpl:mu:{tid}:{index}"))
+        moves.append(_btn(t("btn_tpl_up"), f"tpl:mu:{at}"))
     if index < len(template.members) - 1:
-        moves.append(_btn(t("btn_tpl_down"), f"tpl:md:{tid}:{index}"))
-    buttons = [moves] if moves else []
-    buttons.append([_btn(t("btn_tpl_member_name"), f"tpl:mn:{tid}:{index}")])
+        moves.append(_btn(t("btn_tpl_down"), f"tpl:md:{at}"))
+    if moves:
+        buttons.append(moves)
+    buttons.append([_btn(t("btn_tpl_member_name"), f"tpl:mn:{at}")])
     if template.members[index].name is not None:
-        buttons.append([_btn(t("btn_tpl_member_name_reset"), f"tpl:mc:{tid}:{index}")])
+        buttons.append([_btn(t("btn_tpl_member_name_reset"), f"tpl:mc:{at}")])
     if removable:
-        buttons.append([_btn(t("btn_tpl_member_remove"), f"tpl:mx:{tid}:{index}")])
-    buttons.append([_btn(t("btn_back"), f"tpl:m:{tid}")])
+        buttons.append([_btn(t("btn_tpl_member_remove"), f"tpl:mx:{at}")])
+    buttons.append([_btn(t("btn_back"), f"tpl:m:{template.id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def member_add_keyboard(template_id: int) -> InlineKeyboardMarkup:
-    """Add a member, step 1: which protocol member."""
-    buttons = [[_btn(member_label(m), f"tpl:ma:{template_id}:{i}")] for i, m in enumerate(MEMBERS)]
-    buttons.append([_btn(t("btn_back"), f"tpl:m:{template_id}")])
+def member_keys_keyboard(prefix: str, back: str) -> InlineKeyboardMarkup:
+    """The key types, one button each: ``<prefix>:<its number>``."""
+    buttons = [[_btn(member_title(m), f"{prefix}:{i}")] for i, m in enumerate(MEMBERS)]
+    buttons.append([_btn(t("btn_back"), back)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def member_route_keyboard(template_id: int, member_index: int, relays: Sequence[str]) -> InlineKeyboardMarkup:
-    """Add a member, step 2: its route — main, every relay «в подписках», or one relay."""
-    base = f"tpl:mr:{template_id}:{member_index}"
-    buttons = [
-        [_btn(t("tpl_route_direct"), f"{base}:d")],
-        [_btn(t("tpl_route_relays"), f"{base}:a")],
-        [_btn(t("tpl_route_internal"), f"{base}:i")],
-        [_btn(t("tpl_route_external"), f"{base}:e")],
-    ]
-    buttons += [[_btn(t("tpl_route_relay", relay=name), f"{base}:r:{name}")] for name in relays[:ROUTE_RELAYS_SHOWN]]
-    buttons.append([_btn(t("btn_back"), f"tpl:ma:{template_id}")])
+def member_servers_keyboard(prefix: str, back: str, now: str | None = None) -> InlineKeyboardMarkup:
+    """«Серверы» of a key: ``<prefix>:<letter>`` of :data:`ROUTE_CHOICES`, «Выбрать…». *now*: the
+    route it has."""
+    groups = {route for _, route in ROUTE_CHOICES}
+    buttons = [[_btn(("✅ " if route == now else "") + route_label(route), f"{prefix}:{letter}")] for letter, route in ROUTE_CHOICES]
+    buttons.append([_btn(("✅ " if now is not None and now not in groups else "") + t("tpl_route_choose"), f"{prefix}:{ROUTE_CHOOSE}")])
+    buttons.append([_btn(t("btn_back"), back)])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def servers_pick_keyboard(
+    mark: str, relays: Sequence[tuple[str, bool]], chosen: Collection[str | None], back: str,
+) -> InlineKeyboardMarkup:
+    """«Выбрать…»: main and every relay — (its name, whether subscriptions get keys through it) —
+    with a tick. *mark*: of the choice in the FSM data these buttons belong to."""
+
+    def tick(relay: str | None, label: str) -> str:
+        return f"{'✅' if relay in chosen else '▫️'} {label}"
+
+    buttons = [[_btn(tick(None, server_label(None)), f"tpl:pk:{mark}:d")]]
+    buttons += [[_btn(tick(name, server_label(name) if served else t("tpl_servers_off", name=server_label(name))),
+                      f"tpl:pk:{mark}:r:{name}")] for name, served in relays[:SERVERS_SHOWN]]
+    buttons.append([_btn(t("tpl_servers_done"), f"tpl:pk:{mark}:ok")])
+    buttons.append([_btn(t("btn_back"), back)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -261,7 +298,7 @@ def placeholders_keyboard(items: Sequence[Placeholder]) -> InlineKeyboardMarkup:
 def singles_keyboard(singles: dict[str, SingleType]) -> InlineKeyboardMarkup:
     """The single key types, one button each, back."""
     buttons = [
-        [_btn(f"{member_label(m)} · {t(f'tpl_vis_{singles[m].visibility}')}", f"tpl:sgm:{i}")]
+        [_btn(f"{member_title(m)} · {t(f'tpl_vis_{singles[m].visibility}')}", f"tpl:sgm:{i}")]
         for i, m in enumerate(MEMBERS) if m in singles
     ]
     buttons.append([_btn(t("btn_tpl_text"), "tpl:txsg")])

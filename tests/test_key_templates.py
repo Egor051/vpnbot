@@ -138,7 +138,7 @@ def _names(links: list[str]) -> list[str]:
 @pytest.mark.parametrize("kind", ["basic", "extended"])
 @pytest.mark.parametrize("relays", [(), ("ru1",), ("ru1", "ru2")], ids=["no_relay", "one_relay", "two_relays"])
 def test_a_factory_list_expands_to_exactly_the_kinds_composition(kind: str, relays: tuple[str, ...]) -> None:
-    assert parse_members(BUILTIN_TEMPLATE_MEMBERS[kind]) == FACTORY_MEMBERS[kind], "what v49 seeded"
+    assert parse_members(BUILTIN_TEMPLATE_MEMBERS[kind]) == FACTORY_MEMBERS[kind], "what a new database is seeded with"
     template = BundleTemplate(id=1, name=kind, kind=kind, members=FACTORY_MEMBERS[kind], slug=kind)
     assert template.factory == kind and template.unnamed
     assert template_composition(template, relays) == bundle_composition(KeyBundleKind(kind), relays=relays)
@@ -722,7 +722,7 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
     made = [row.template for row in await estate.svc.templates(ADMIN) if row.template.slug is None]
     assert len(made) == 1 and made[0].kind == "extended" and made[0].visibility == "admins"
     card_text = new.message.edits[-1][0]
-    assert t("tpl_card_preview") in card_text and "xray_tcp@main" in card_text
+    assert t("tpl_card_preview") in card_text and "VLESS TCP · main" in card_text
 
     # Grow a basic copy in use by one member, then apply it from the card.
     template = await estate.make("basic")
@@ -737,7 +737,7 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
     await panel.tpl_apply_plan(plan, services)  # type: ignore[arg-type]
     assert t("tpl_plan_header", title=title, total=1, planned=1, create=1, delete=0, noop=0, skipped=0) \
         in plan.message.edits[-1][0]
-    assert "+xray_http_base" in plan.message.edits[-1][0]
+    assert "+VLESS XHTTP · Базовый" in plan.message.edits[-1][0]
 
     run = _Callback(f"tpl:apr:{template.id}")
     await panel.tpl_apply_run(run, services, None)  # type: ignore[arg-type]
@@ -759,7 +759,7 @@ async def test_the_editor_makes_a_template_and_applies_it(estate: _TplEstate, mo
     # A duplicate member is refused at save.
     again = _Callback(f"tpl:mr:{template.id}:2:d")
     await panel.tpl_member_add_done(again, services)  # type: ignore[arg-type]
-    assert again.answers[-1] == (t("tpl_err_duplicate", member="xhttp-base", route="напрямую"), True)
+    assert again.answers[-1] == (t("tpl_err_duplicate", member="VLESS XHTTP · Базовый", route="напрямую"), True)
 
 
 # ── the migration ────────────────────────────────────────────────────────────

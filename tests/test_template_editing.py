@@ -465,7 +465,7 @@ def _relays(*names: str, **changes: Any) -> RelaySnapshot:
 def test_the_admins_description_of_a_seeded_template_is_shown_in_the_readers_language() -> None:
     basic = _seeded("basic", description="**Для дома**: {protocols}")
     text = choice_text([basic, _seeded("extended")], FULL_AVAILABILITY)
-    assert "<b>Базовая</b>\n<b>Для дома</b>: VLESS (TCP), Hysteria2" in text
+    assert "<b>Базовая</b>\n<b>Для дома</b>: VLESS TCP, Hysteria2" in text
     with use_locale("en"):
         text = choice_text([basic, _seeded("extended")], FULL_AVAILABILITY)
         assert "Для дома" not in text and "<b>Basic</b>\n" in text
@@ -555,7 +555,7 @@ async def test_the_description_is_previewed_as_the_user_sees_it_then_saved(estat
     await panel.tpl_desc_input(good, state, services)  # type: ignore[arg-type]
     (screen, _), (question, markup) = good.sent
     assert t("bundle_kind_prompt") in screen and "<b>Расширенная</b>" in screen
-    assert "Для <b>дома</b> 🏠\nVLESS (TCP), Hysteria2 &lt;i&gt;x&lt;/i&gt;" in screen
+    assert "Для <b>дома</b> 🏠\nVLESS TCP, Hysteria2 &lt;i&gt;x&lt;/i&gt;" in screen
     assert question == t("tpl_desc_confirm")
     assert (await estate.builtin("basic")).description == "", "nothing is saved before the yes"
 

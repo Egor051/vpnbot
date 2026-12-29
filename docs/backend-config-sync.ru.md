@@ -43,7 +43,7 @@ Hysteria2 скелет не нужен: файл принадлежит опер
 
 | Область | Кто пишет |
 |---|---|
-| `inbounds[*].settings.clients` | `XrayConfigAdapter._clients()` — по записи на каждый выданный ключ VLESS / VLESS (HTTP) |
+| `inbounds[*].settings.clients` | `XrayConfigAdapter._clients()` — по записи на каждый выданный ключ VLESS / VLESS XHTTP |
 | `inbounds[*].streamSettings.realitySettings.shortIds` | `XrayConfigAdapter._reality_settings()` |
 | `outbounds[*].sendThrough` **только при `protocol: freedom`** | `apply_warp_send_through()`, переутверждается при *каждой* записи конфига |
 
@@ -278,7 +278,7 @@ awg-quick strip awg0 >/dev/null && sudo systemctl start awg-quick@awg0
 - [deployment.ru.md](deployment.ru.md) — разовая настройка Xray, обе модели развёртывания,
   data plane Hysteria2 и его устанавливаемый конфиг.
 - [xray-xhttp-inbound.ru.md](xray-xhttp-inbound.ru.md) — топология fallback'ов
-  VLESS (HTTP), которую кодирует скелет.
+  VLESS XHTTP, которую кодирует скелет.
 - [warp.ru.md](warp.ru.md) — что ставит `sendThrough` на freedom-outbound и как
   split-tunnel-роутинг ложится поверх собственного NAT AWG.
 - [operations.ru.md](operations.ru.md) — health-проверки, бэкап/восстановление,

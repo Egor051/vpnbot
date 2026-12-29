@@ -120,11 +120,11 @@ async def test_a_change_is_shown_then_saved_with_one_button(estate: _TplEstate, 
     before = await estate.served(bundle)
     state, text = await _open(template.id, services)
     new = text.replace("шаблон: Семья", "шаблон: Дом").replace("описание:", "описание: Быстрый и простой {protocols}")
-    new = new.replace("hysteria2 | напрямую  |", "hysteria2 | напрямую  | {flag} Быстрый") + "xhttp-multi | напрямую | X\n"
+    new = new.replace("hysteria2 | все серверы |", "hysteria2 | все серверы | {flag} Быстрый") + "xhttp-multi | напрямую | X\n"
     screen, (shown, markup) = await _send(new, services, state, [_entity("bold", new, "Быстрый и")])
-    assert "<b>Быстрый и</b> простой VLESS (TCP), Hysteria2" in screen[0], "the choice screen as a user will see it"
-    assert t("tpl_doc_diff_added", name="xhttp-multi | напрямую", new="<code>X</code>") in shown
-    assert t("tpl_doc_diff_renamed", name="hysteria2 | напрямую", old=t("tpl_doc_by_style"),
+    assert "<b>Быстрый и</b> простой VLESS TCP, Hysteria2" in screen[0], "the choice screen as a user will see it"
+    assert t("tpl_doc_diff_added", name="vless-xhttp-multi | напрямую", new="<code>X</code>") in shown
+    assert t("tpl_doc_diff_renamed", name="hysteria2 | все серверы", old=t("tpl_doc_by_style"),
              new="<code>{flag} Быстрый</code>") in shown
     assert t("tpl_doc_renames", count=1) in shown and t("tpl_doc_apply_later", count=1) in shown
     assert "3. <code>X</code>" in shown, "the names in the client"
@@ -151,14 +151,14 @@ async def test_every_error_is_answered_at_once_and_nothing_waits_to_be_saved(est
     first = len(text.rstrip("\n").split("\n"))
     # What the format does not know and what a save would refuse, in one list.
     bad = (text.replace("Семья", "Базовая").replace("описание:", "описание: {server}").replace("описание англ:", "описание англ: x\\y")
-           + "vless | relay:nowhere | x\nvless | напрямую | {nope}\nhysteria2 | напрямую |\nтуннель | напрямую |\n"
+           + "vless | relay:nowhere | x\nvless | все серверы | {nope}\nhysteria2 | все серверы |\nтуннель | напрямую |\n"
            "xhttp-base | напрямую | {all\n")
     (answer, _), = await _send(bad, services, state)
     assert t("tpl_doc_problems", count=7) in answer
     for line, key, params in (
         (first + 1, "tpl_err_route", {"route": "relay:nowhere"}), (first + 5, "tpl_err_braces", {}),
-        (first + 2, "tpl_err_duplicate", {"member": "vless", "route": "напрямую"}),
-        (first + 4, "tpl_doc_err_member", {"value": "туннель", "known": "vless, hysteria2, xhttp-base, xhttp-multi, xhttp-antisib"}),
+        (first + 2, "tpl_err_duplicate", {"member": "VLESS TCP", "route": "все серверы"}),
+        (first + 4, "tpl_doc_err_member", {"value": "туннель", "known": "vless-tcp, hysteria2, vless-xhttp-base, vless-xhttp-multi, vless-xhttp-antisib"}),
     ):
         assert t("tpl_doc_problem", line=line, text=t(key, **params)) in answer
     assert "{server}" in answer and "«Базовая» уже есть" in answer
@@ -185,10 +185,10 @@ async def test_a_text_of_an_older_state_is_shown_against_the_present_one(estate:
     assert refused.answers[-1] == (t("tpl_doc_err_stale"), True)
     assert (await estate.templates.get(template.id)).name == "Семья"  # type: ignore[union-attr]
     (shown, _), = refused.message.sent
-    assert shown.startswith(t("tpl_doc_stale")) and "➕ hysteria2 | напрямую" in shown
+    assert shown.startswith(t("tpl_doc_stale")) and "➕ hysteria2 | все серверы" in shown
     await _press(editor.document_save, "tpl:txok", services, state)
     saved = await estate.templates.get(template.id)
-    assert saved is not None and (saved.name, saved.visibility, len(saved.members)) == ("Дом", "approved", 4)
+    assert saved is not None and (saved.name, saved.visibility, len(saved.members)) == ("Дом", "approved", 2)
 
 
 async def test_a_new_template_from_text(estate: _TplEstate, services: Any) -> None:  # noqa: F811
@@ -201,7 +201,7 @@ async def test_a_new_template_from_text(estate: _TplEstate, services: Any) -> No
     assert "Гости" not in {row.template.name for row in await estate.svc.templates(ADMIN)}
     await _press(editor.document_save, "tpl:txok", services, state)
     made = next(row.template for row in await estate.svc.templates(ADMIN) if row.template.name == "Гости")
-    assert (made.kind, made.visibility, len(made.members)) == ("basic", "admins", 4)
+    assert (made.kind, made.visibility, len(made.members)) == ("basic", "admins", 2)
 
 
 async def test_a_large_template_goes_out_and_comes_back_as_a_file(estate: _TplEstate, services: Any) -> None:  # noqa: F811
@@ -268,12 +268,12 @@ async def test_the_single_keys_as_text(estate: _TplEstate, services: Any) -> Non
     state = _State()
     asked = await _press(editor.settings_text_ask, "tpl:txsg", services, state)
     text = asked.message.files[0][1]
-    (answer, _), = await _send(text.replace("vless         | всем |", "vless | всем | {n}"), services, state)
+    (answer, _), = await _send(text.replace("vless-tcp           | всем |", "vless | всем | {n}"), services, state)
     assert t("tpl_err_unknown", name="n") in answer, "a single key has no number"
     lines = [line for line in text.split("\n") if not line.startswith("hysteria2")]
-    changed = "\n".join(lines).replace("vless         | всем |", "vless | админам | {flag} {label}")
+    changed = "\n".join(lines).replace("vless-tcp           | всем |", "vless | админам | {flag} {label}")
     (shown, _), = await _send(changed, services, state)
-    assert t("tpl_doc_diff_field", name="vless", old="<code>всем</code>", new="<code>админам</code>") in shown
+    assert t("tpl_doc_diff_field", name="vless-tcp", old="<code>всем</code>", new="<code>админам</code>") in shown
     assert "hysteria2" not in shown, "a line that is not there changes nothing"
     await _press(editor.document_save, "tpl:txok", services, state)
     singles = await estate.svc.single_types()

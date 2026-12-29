@@ -179,7 +179,7 @@ def changes_text(changes: Sequence[Change], *, names: bool) -> list[str]:
         if change.what == "field":
             described = change.name in ("description", "description_en")
             name = t(f"tpl_doc_field_{change.name}").partition("|")[0] if described or change.name in (
-                "name", "kind", "visibility") else change.name
+                "name", "kind", "order", "visibility") else change.name
             old, new = (plain(change.old), plain(change.new)) if described else (change.old, change.new)
             missing = "tpl_desc_auto" if described else "tpl_doc_nothing"
             lines.append(t("tpl_doc_diff_field", name=h(name), old=_short(old, missing), new=_short(new, missing)))
@@ -222,7 +222,7 @@ async def review_template(
     blocks: list[str] = []
     if draft.old is None:
         blocks.append("\n".join([t("tpl_doc_diff_new", name=title), t(
-            "tpl_doc_fields", kind=t(f"bundle_kind_{draft.new.kind}"), who=t(f"tpl_vis_{draft.new.visibility}"))]))
+            "tpl_doc_fields", kind=t(f"bundle_kind_{draft.new.kind}"), order=t(f"tpl_order_{draft.new.order}"), who=t(f"tpl_vis_{draft.new.visibility}"))]))
     else:
         if draft.stale or stale:
             blocks.append(t("tpl_doc_stale"))
@@ -243,7 +243,7 @@ async def review_template(
     await state.update_data(**{PENDING: {
         "what": doc["what"], "expected": draft.version, "back": doc["back"], "id": new.id, "name": new.name, "kind": new.kind,
         "visibility": new.visibility, "description": new.description, "description_en": new.description_en,
-        "members": dump_members(new.members), "app": bool(doc.get("app"))}})
+        "members": dump_members(new.members), "order": new.order, "app": bool(doc.get("app"))}})
     await message.answer("\n\n".join(blocks), reply_markup=kb.document_confirm_keyboard(str(doc["back"]), editor=bool(doc.get("app"))))
 
 
@@ -305,7 +305,7 @@ def pending_template(pending: dict[str, Any], old: BundleTemplate | None) -> Bun
     return BundleTemplate(
         id=int(pending["id"]), name=str(pending["name"]), kind=str(pending["kind"]), members=parse_members(str(pending["members"])),
         slug=old.slug if old is not None else None, description=str(pending["description"]),
-        visibility=str(pending["visibility"]), description_en=str(pending["description_en"]))
+        visibility=str(pending["visibility"]), description_en=str(pending["description_en"]), order=str(pending["order"]))
 
 
 async def _save_template(
