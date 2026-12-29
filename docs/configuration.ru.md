@@ -78,29 +78,29 @@
 | `XRAY_ALLOW_RESTART_ON_ROLLBACK` | Нет | `false` | Разрешить рестарт сервиса при rollback конфига. |
 | `XRAY_STATS_SERVER` | Нет* | — | Адрес gRPC stats/API сервера Xray. Нужен для `api` mode. |
 | `XRAY_STATS_INTERVAL` | Нет | `60` | Интервал (сек) фонового сбора статистики трафика Xray (0–3600; 0 отключает). `statsquery` читается без `-reset` (не сбрасывает счётчики), поэтому ручные просмотры опрашивают API напрямую; этот цикл лишь держит кэш свежим между ними, чтобы дашборд обновлялся без действий пользователя. |
-| `XRAY_XHTTP_ENABLED` | Нет | `false` | Включить второй VLESS-транспорт (XHTTP) через REALITY catch-all fallback `vless-in` на loopback-inbound. При включении создание ключа предлагает VLESS (TCP) / VLESS (HTTP). |
+| `XRAY_XHTTP_ENABLED` | Нет | `false` | Включить второй VLESS-транспорт (XHTTP) через REALITY catch-all fallback `vless-in` на loopback-inbound. При включении создание ключа предлагает VLESS TCP / VLESS XHTTP. |
 | `XRAY_XHTTP_INBOUND_TAG` | Нет* | `vless-xhttp-reality` | Тег loopback XHTTP fallback-dest inbound в `config.json` (должен отличаться от `XRAY_INBOUND_TAG`). Обязателен при `XRAY_XHTTP_ENABLED=true`. |
-| `XRAY_XHTTP_PORT` | Нет | `8443` | Оставлен для обратной совместимости; **не** используется при построении ссылок VLESS (HTTP). Ссылка идёт через публичный порт `vless-in` (`XRAY_PUBLIC_PORT`); XHTTP-inbound слушает loopback как fallback-dest REALITY. |
-| `XRAY_XHTTP_PATH` | Нет | `/v1/messages/stream` | Путь XHTTP в ссылках VLESS (HTTP); должен совпадать с `xhttpSettings.path` inbound (валидируется на inbound, не в fallback). |
-| `XRAY_XHTTP_MODE` | Нет | `stream-one` | Клиентский режим XHTTP в ссылках VLESS (HTTP): `auto`, `packet-up`, `stream-up`, `stream-one`. Дефолт `stream-one` (одна full-duplex h2-сессия, чище для direct REALITY); `packet-up` — для троттлинга на длинных сессиях или прохода через CDN. |
+| `XRAY_XHTTP_PORT` | Нет | `8443` | Оставлен для обратной совместимости; **не** используется при построении ссылок VLESS XHTTP. Ссылка идёт через публичный порт `vless-in` (`XRAY_PUBLIC_PORT`); XHTTP-inbound слушает loopback как fallback-dest REALITY. |
+| `XRAY_XHTTP_PATH` | Нет | `/v1/messages/stream` | Путь XHTTP в ссылках VLESS XHTTP; должен совпадать с `xhttpSettings.path` inbound (валидируется на inbound, не в fallback). |
+| `XRAY_XHTTP_MODE` | Нет | `stream-one` | Клиентский режим XHTTP в ссылках VLESS XHTTP: `auto`, `packet-up`, `stream-up`, `stream-one`. Дефолт `stream-one` (одна full-duplex h2-сессия, чище для direct REALITY); `packet-up` — для троттлинга на длинных сессиях или прохода через CDN. |
 | `XRAY_SPIDER_X_POOL` | Нет | _(пусто)_ | Пул per-key REALITY spiderX (`spx`): пути через запятую, каждый начинается с `/`. Пусто — `spx` не эмитится (дефолт). См. примечание ниже. |
 | `XRAY_SPIDER_X_ROTATION_HOURS` | Нет | `0` | Период ротации (часы, `0`–`720`) `spx` для VLESS-детей all-in-one подписки. `0` — выключено: каждая ссылка несёт сохранённое значение ключа. Без эффекта при пустом `XRAY_SPIDER_X_POOL`. Одиночные ключи не ротируются никогда. См. примечание ниже. |
 | `XRAY_ACCESS_LOG_PATH` | Нет | _(пусто)_ | Путь к access-логу Xray для обнаружения аномалий. Пусто — отключено. |
 
 _Legacy-aliases: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SERVER_PORT` (= `XRAY_PUBLIC_PORT`), `XRAY_PUBLIC_KEY` (= `XRAY_REALITY_PUBLIC_KEY`), `XRAY_SERVER_NAME` (= `XRAY_SNI`)._
 
-> Разовая серверная настройка транспорта VLESS (HTTP) описана в
-> [`xray-xhttp-inbound.ru.md`](xray-xhttp-inbound.ru.md). У VLESS (HTTP) нет своего публичного
+> Разовая серверная настройка транспорта VLESS XHTTP описана в
+> [`xray-xhttp-inbound.ru.md`](xray-xhttp-inbound.ru.md). У VLESS XHTTP нет своего публичного
 > порта: `vless-in` (`:443`) терминирует REALITY и через **дефолтный catch-all** `fallback`
 > форвардит на loopback XHTTP-inbound, где валидируется путь. Path-based fallback **не** матчит
 > HTTP/2 XHTTP (h2 `:path` лежит в HPACK), поэтому catch-all обязателен.
 
 > **Профили транспорта по ключу.** `XRAY_XHTTP_MODE` задаёт клиентский `mode` только
-> для профиля **base**. Флоу создания ключа VLESS (HTTP) предлагает три клиентских
+> для профиля **base**. Флоу создания ключа VLESS XHTTP предлагает три клиентских
 > профиля — **base** / **multi** (мультиподключение) / **antisib** (анти-блокировка), —
 > которые переопределяют `mode` и добавляют тюнинг `xhttpSettings.extra` в генерируемую
 > ссылку (без изменений на сервере; профиль хранится по ключу). См.
-> [`xray-xhttp-inbound.ru.md`](xray-xhttp-inbound.ru.md#клиентские-профили-транспорта-vless-http).
+> [`xray-xhttp-inbound.ru.md`](xray-xhttp-inbound.ru.md#клиентские-профили-транспорта-vless-xhttp).
 
 > **Per-key spiderX (`XRAY_SPIDER_X_POOL`).** spiderX — чисто **клиентский** параметр
 > REALITY: он добавляется в клиентские ссылки VLESS как `&spx=<url-encoded>` и **никогда**
@@ -320,8 +320,8 @@ TLS-сертификата; это не ослабляет секрет авто
 `key_bundles.kind`. Пользователь сменить его не может; сменить вид можно только
 админским приведением (см. [docs/subscription.ru.md](subscription.ru.md#приведение-существующих-подписок)):
 
-- **базовый** (`basic`) — VLESS (TCP) и Hysteria2;
-- **расширенный** (`extended`) — VLESS (TCP), каждый профиль VLESS (HTTP)
+- **базовый** (`basic`) — VLESS TCP и Hysteria2;
+- **расширенный** (`extended`) — VLESS TCP, каждый профиль VLESS XHTTP
   (`base`, `multi`, `antisib`) и Hysteria2. Все бандлы, созданные до появления
   вида, — `extended`, то есть ровно то, чем они и были.
 

@@ -39,8 +39,8 @@ client ──TCP+UDP/443──▶ relay (RU VPS)
 - The relay rewrites only the destination (DNAT) and masquerades the source, so the
   main server sees every relayed connection as coming from the **relay's egress IP**.
   There is no PROXY protocol — the client's real address never reaches the server.
-- A relayed client lands in the **same inbounds** as a direct one: VLESS (TCP) and
-  every VLESS (HTTP) profile on vless-in :443, Hysteria2 on UDP/443. Nothing on the
+- A relayed client lands in the **same inbounds** as a direct one: VLESS TCP and
+  every VLESS XHTTP profile on vless-in :443, Hysteria2 on UDP/443. Nothing on the
   main server is relay-aware.
 - The relay host itself (nftables tables, `ip_forward`, its systemd unit) is deployed **from
   this repository** with the same `scripts/redeploy.sh`, in the host role

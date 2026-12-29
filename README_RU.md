@@ -472,7 +472,7 @@ SQLite — локальный backend хранилища; путь по умол
 | [docs/hysteria.ru.md](docs/hysteria.ru.md) | Hysteria2 (apernet v2): data plane, эндпоинт `hy2_auth`, Traffic Stats API, health и восстановление. |
 | [docs/proxy.ru.md](docs/proxy.ru.md) | SOCKS5/Dante и MTProto (static + managed): развёртывание и восстановление. |
 | [docs/warp.ru.md](docs/warp.ru.md) | WARP-сокрытие исходящего IP: формат конфига, установка, proxy egress, selective-split. |
-| [docs/xray-xhttp-inbound.ru.md](docs/xray-xhttp-inbound.ru.md) | Разовая серверная настройка транспорта VLESS (HTTP) / XHTTP. |
+| [docs/xray-xhttp-inbound.ru.md](docs/xray-xhttp-inbound.ru.md) | Разовая серверная настройка транспорта VLESS XHTTP / XHTTP. |
 | [docs/relay.ru.md](docs/relay.ru.md) | L4-relay (ключи «через relay»): топология, DNS, одна модель relay (с агентом и без), установка relay самим ботом по паролю root или по своему ключу, команда для консоли, экран relay в админ-панели, монитор, ограничения. |
 | [docs/failover.ru.md](docs/failover.ru.md) | «🛡 Отказоустойчивость»: экран и учебная проверка, внутренние (в РФ) и внешние relay, кто на кого форвардит, внутренний relay сам выбирает апстрим, бот переводит DNS-имена на запасной сервер и обратно, прокси и резервный URL подписки через relay, проверки с точки зрения РФ. |
 | [docs/releasing.ru.md](docs/releasing.ru.md) | Выпуск релиза: релизный PR (версия, changelog, текст релиза), что после мержа делает workflow `Release` и что делать, если он упал. |

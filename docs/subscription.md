@@ -36,11 +36,11 @@ Canonical references live where every other feature's do:
 
    | Order | Member | Mark |
    |---|---|---|
-   | 1 | VLESS (TCP) | 🟢 |
+   | 1 | VLESS TCP | 🟢 |
    | 2 | Hysteria2 | 🟢 |
-   | 3 | VLESS (HTTP) `base` | 🟡 |
-   | 4 | VLESS (HTTP) `multi` | 🟠 |
-   | 5 | VLESS (HTTP) `antisib` | 🔴 |
+   | 3 | VLESS XHTTP `base` | 🟡 |
+   | 4 | VLESS XHTTP `multi` | 🟠 |
+   | 5 | VLESS XHTTP `antisib` | 🔴 |
 
    A **basic** bundle has no marks: its members are named like standalone keys, with the
    server flag, and the Hysteria2 entry also ends with `(alt.)` right after the flag, no
@@ -73,7 +73,7 @@ the placeholders) in the same pass as the bundle.
 
 | | basic | extended |
 |---|---|---|
-| Members | VLESS (TCP), Hysteria2 | VLESS (TCP), Hysteria2, VLESS (HTTP) `base` / `multi` / `antisib` |
+| Members | VLESS TCP, Hysteria2 | VLESS TCP, Hysteria2, VLESS XHTTP `base` / `multi` / `antisib` |
 | Per relay (enabled and handed out in subscriptions) | + the same 2 → **4** with one relay, **6** with two | + the same 5 → **10** with one relay, **15** with two |
 | Entry name | `<label>_[<relay label>]<SERVER_FLAG_EMOJI>`, Hysteria2 + `(alt.)` | `<label>_[<relay label>]<mark>` |
 | Mark legend («⚠️ Кружок в конце названия…») | never shown | on the bundle's screens |

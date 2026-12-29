@@ -34,11 +34,11 @@ base64-подписку бандла: все его дочерние ключи 
 
    | Порядок | Участник | Кружок |
    |---|---|---|
-   | 1 | VLESS (TCP) | 🟢 |
+   | 1 | VLESS TCP | 🟢 |
    | 2 | Hysteria2 | 🟢 |
-   | 3 | VLESS (HTTP) `base` | 🟡 |
-   | 4 | VLESS (HTTP) `multi` | 🟠 |
-   | 5 | VLESS (HTTP) `antisib` | 🔴 |
+   | 3 | VLESS XHTTP `base` | 🟡 |
+   | 4 | VLESS XHTTP `multi` | 🟠 |
+   | 5 | VLESS XHTTP `antisib` | 🔴 |
 
    У **базового** бандла кружков нет: его участники называются как одиночные ключи, с флагом
    сервера, а у записи Hysteria2 сразу после флага, без разделителя, ещё стоит `(alt.)`
@@ -69,7 +69,7 @@ base64-подписку бандла: все его дочерние ключи 
 
 | | базовая (`basic`) | расширенная (`extended`) |
 |---|---|---|
-| Участники | VLESS (TCP), Hysteria2 | VLESS (TCP), Hysteria2, VLESS (HTTP) `base` / `multi` / `antisib` |
+| Участники | VLESS TCP, Hysteria2 | VLESS TCP, Hysteria2, VLESS XHTTP `base` / `multi` / `antisib` |
 | На каждый relay (включён и выдаётся в подписках) | + те же 2 → **4** с одним relay, **6** с двумя | + те же 5 → **10** с одним relay, **15** с двумя |
 | Название записи | `<label>_[<метка relay>]<SERVER_FLAG_EMOJI>`, у Hysteria2 + `(alt.)` | `<label>_[<метка relay>]<кружок>` |
 | Подсказка про кружки («⚠️ Кружок в конце названия…») | не показывается нигде | на экранах бандла |

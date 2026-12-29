@@ -1,13 +1,13 @@
-# Добавление inbound VLESS (HTTP) — `vless-xhttp-reality` (XHTTP fallback topology)
+# Добавление inbound VLESS XHTTP — `vless-xhttp-reality` (XHTTP fallback topology)
 
 Этот runbook заводит второй транспорт VLESS (**XHTTP**), используемый типом ключа
-**VLESS (HTTP)**. Это **разовая серверная** операция, выполняемая оператором на VDS — бот сам
+**VLESS XHTTP**. Это **разовая серверная** операция, выполняемая оператором на VDS — бот сам
 никогда не редактирует топологию inbound; он только добавляет и удаляет *клиентов* в inbound,
 указанном `XRAY_XHTTP_INBOUND_TAG`.
 
 ## XHTTP fallback topology
 
-VLESS (HTTP) **не** получает собственный публичный порт. Он едет через REALITY публичного `:443`
+VLESS XHTTP **не** получает собственный публичный порт. Он едет через REALITY публичного `:443`
 у `vless-in` посредством **дефолтного catch-all fallback** на внутренний loopback-only
 XHTTP-inbound:
 
@@ -21,7 +21,7 @@ client ──TLS / REALITY──▶  vless-in (:443, security: reality)
 ```
 
 - `vless-in` (`:443`): `vless`, `security: reality`, `serverNames: ["googletagmanager.com"]`, `shortIds: ["ff69b6f523de0d17"]`, с единственным **дефолтным catch-all** fallback `{ "dest": 8001, "xver": 0 }` (без `path`).
-- `vless-xhttp-reality`: `listen: 127.0.0.1`, `port: 8001`, `vless`, `security: none`, `network: xhttp`, `xhttpSettings.path: /v1/messages/stream`, `mode: auto`. Пустые `clients`, **без своего REALITY** — он только держит http `clients[]`; бот добавляет/удаляет клиентов здесь по тегу, а ссылка VLESS (HTTP) переиспользует REALITY у `vless-in` (`pbk`/`sni`/`sid`/`fp`) и его публичный `:443`.
+- `vless-xhttp-reality`: `listen: 127.0.0.1`, `port: 8001`, `vless`, `security: none`, `network: xhttp`, `xhttpSettings.path: /v1/messages/stream`, `mode: auto`. Пустые `clients`, **без своего REALITY** — он только держит http `clients[]`; бот добавляет/удаляет клиентов здесь по тегу, а ссылка VLESS XHTTP переиспользует REALITY у `vless-in` (`pbk`/`sni`/`sid`/`fp`) и его публичный `:443`.
 
 > ⚠️ **Подвох — НЕ используйте path-based fallback для XHTTP.** Path-based VLESS `fallback`
 > (`{ "path": "/v1/messages/stream", "dest": 8001 }`) **не** матчит HTTP/2 XHTTP-запрос: под h2
@@ -113,7 +113,7 @@ XRAY_XHTTP_MODE=stream-one
 ```
 
 - `XRAY_XHTTP_PATH` должен совпадать с `xhttpSettings.path` на inbound выше (используется только для построения клиентской ссылки).
-- `XRAY_XHTTP_MODE` — **клиентский** режим, записываемый в ссылку VLESS (HTTP). Дефолт `stream-one` чище всего для direct REALITY — одна full-duplex HTTP/2-сессия — и подтверждённо работает через catch-all fallback. Переключайтесь на `packet-up` для троттлинга запросов на долгих сессиях или при фронтинге через CDN (там xmux ротирует нижележащие соединения). `stream-up` (двух-запросный вариант) для сред без single-request full-duplex; на direct REALITY не нужен. Собственный `mode: auto` inbound принимает любой из них.
+- `XRAY_XHTTP_MODE` — **клиентский** режим, записываемый в ссылку VLESS XHTTP. Дефолт `stream-one` чище всего для direct REALITY — одна full-duplex HTTP/2-сессия — и подтверждённо работает через catch-all fallback. Переключайтесь на `packet-up` для троттлинга запросов на долгих сессиях или при фронтинге через CDN (там xmux ротирует нижележащие соединения). `stream-up` (двух-запросный вариант) для сред без single-request full-duplex; на direct REALITY не нужен. Собственный `mode: auto` inbound принимает любой из них.
 - `XRAY_XHTTP_PORT` больше **не** используется для построения ссылок — ссылка едет через публичный `:443` у `vless-in` (`XRAY_PUBLIC_PORT`); XHTTP-inbound слушает loopback как fallback dest. Настройка оставлена только для обратной совместимости.
 
 Задеплойте новый код, примените DB-миграцию (автоматически при bootstrap; добавляет колонку
@@ -125,7 +125,7 @@ systemctl start vpn-bot
 
 ## 3. Проверка
 
-- Создайте ключ **VLESS (HTTP)** из бота и убедитесь, что клиент попал **только** в XHTTP-inbound:
+- Создайте ключ **VLESS XHTTP** из бота и убедитесь, что клиент попал **только** в XHTTP-inbound:
 
   ```bash
   jq '.inbounds[] | {tag, n: (.settings.clients|length)}' /usr/local/etc/xray/config.json
@@ -133,24 +133,24 @@ systemctl start vpn-bot
 
   Сгенерированная ссылка должна быть `type=xhttp`, порт `443` (публичный REALITY-порт, не 8001),
   нести параметры REALITY от `vless-in` и **не** нести `flow`.
-- Создайте ключ **VLESS (TCP)** и убедитесь, что он попал **только** в `vless-in`.
+- Создайте ключ **VLESS TCP** и убедитесь, что он попал **только** в `vless-in`.
 - Удалите оба и убедитесь, что каждый исчезает из своего inbound.
-- Убедитесь, что существующий (legacy) ключ всё ещё работает и помечен `VLESS (TCP)`.
+- Убедитесь, что существующий (legacy) ключ всё ещё работает и помечен `VLESS TCP`.
 
-## Клиентские профили транспорта (VLESS (HTTP))
+## Клиентские профили транспорта (VLESS XHTTP)
 
-При `XRAY_XHTTP_ENABLED=true` создание ключа **VLESS (HTTP)** добавляет финальный шаг
+При `XRAY_XHTTP_ENABLED=true` создание ключа **VLESS XHTTP** добавляет финальный шаг
 выбора **клиентского профиля транспорта**. Это чисто **клиентский** выбор: все три
 профиля — клиенты одного и того же loopback XHTTP-инбаунда (`mode: auto`), поэтому
 **серверная настройка не меняется** — сидинг выше остаётся прежним. Профиль лишь
-подстраивает `mode` и блок `extra` (`xhttpSettings`) в генерируемой ссылке VLESS (HTTP)
+подстраивает `mode` и блок `extra` (`xhttpSettings`) в генерируемой ссылке VLESS XHTTP
 и **неизменяем** для ключа (сменить профиль = выпустить новый ключ).
 
 | Профиль | Метка ссылки | `mode` | Клиентский тюнинг | Когда использовать |
 |---|---|---|---|---|
-| **Базовый** (`base`, по умолчанию) | `VLESS (HTTP)` | `XRAY_XHTTP_MODE` (по умолчанию `stream-one`) | нет | Универсальный — лучший баланс скорости и стабильности; ссылка байт-в-байт как до профилей. |
-| **Мультиподключение** (`multi`) | `VLESS (HTTP) · 🔀 Мультиподключение` | `packet-up` | дробление post + ротация xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:64-128`, `hMaxReusableSecs:180-300`) | Устойчивость долгих сессий: дробит трафик на короткие соединения против ограничения скорости на длинных подключениях. |
-| **Антисибирский** (`antisib`) | `VLESS (HTTP) · 🛡 Антисибирский` | `stream-one` | одноканальный xmux (`maxConnections:1`, `cMaxReuseTimes:64-128`) | Соединение рвётся в момент подключения из-за блокировки по числу TLS-рукопожатий. Один канал — на слабой сети может быть медленнее. |
+| **Базовый** (`base`, по умолчанию) | `VLESS XHTTP · Базовый` | `XRAY_XHTTP_MODE` (по умолчанию `stream-one`) | нет | Универсальный — лучший баланс скорости и стабильности; ссылка байт-в-байт как до профилей. |
+| **Мультиподключение** (`multi`) | `VLESS XHTTP · Мультиподключение` | `packet-up` | дробление post + ротация xmux (`scMaxEachPostBytes`, `scMinPostsIntervalMs`, `maxConnections:2`, `cMaxReuseTimes:64-128`, `hMaxReusableSecs:180-300`) | Устойчивость долгих сессий: дробит трафик на короткие соединения против ограничения скорости на длинных подключениях. |
+| **Антисибирский** (`antisib`) | `VLESS XHTTP · Антисибирский` | `stream-one` | одноканальный xmux (`maxConnections:1`, `cMaxReuseTimes:64-128`) | Соединение рвётся в момент подключения из-за блокировки по числу TLS-рукопожатий. Один канал — на слабой сети может быть медленнее. |
 
 > ⚠️ **Версия клиента.** Профиль `multi` использует `hMaxReusableSecs` (ротация xmux
 > в секундах), что требует **Xray-core v25.3.6+** на клиенте; на более старых ядрах
@@ -174,9 +174,9 @@ systemctl start vpn-bot
 
   (Правил firewall откатывать не нужно — XHTTP-inbound был loopback-only.)
 
-- **Только фича (оставить inbound):** установите `XRAY_XHTTP_ENABLED=false` и перезапустите бота — опция **VLESS (HTTP)** исчезает, и бот игнорирует XHTTP-inbound. (Оставьте уже выданные HTTP-ключи/клиентов на месте или сначала удалите их из бота, прежде чем демонтировать inbound.)
+- **Только фича (оставить inbound):** установите `XRAY_XHTTP_ENABLED=false` и перезапустите бота — опция **VLESS XHTTP** исчезает, и бот игнорирует XHTTP-inbound. (Оставьте уже выданные HTTP-ключи/клиентов на месте или сначала удалите их из бота, прежде чем демонтировать inbound.)
 - **DB:** колонка `transport` аддитивна и безвредна; восстанавливайте из DB-бэкапа только при необходимости полного отката.
 
 > Catch-all fallback форвардит **весь** не-совпавший REALITY-трафик на loopback XHTTP-inbound.
-> `vless-in` продолжает терминировать REALITY для VLESS (TCP) как раньше; только соединения,
+> `vless-in` продолжает терминировать REALITY для VLESS TCP как раньше; только соединения,
 > провалившиеся в fallback, доходят до XHTTP-inbound, где валидируется путь.
