@@ -58,6 +58,16 @@ TEMPLATES = {
             TemplateMember("xray_http_multi", "relays", "{city} {profile} {label}"), TemplateMember("xray_http_base", "relays", None),
             TemplateMember("xray_tcp", "relay:off", "никогда"))),
     "the factory composition": BundleTemplate(id=2, name="extended", slug="extended", kind="extended", members=FACTORY_MEMBERS["extended"]),
+    "all the servers, by protocol": BundleTemplate(
+        id=8, name="По протоколам", kind="basic", order="protocol", members=(
+            TemplateMember("xray_tcp", "all", "{proto} {route} {n}"), TemplateMember("hysteria2", "all", None),
+            TemplateMember("xray_http_multi", "servers:direct,relay:de,relay:off", "{profile} {n}"),
+            TemplateMember("xray_tcp", "relay:ru1", "никогда"), TemplateMember("xray_http_base", "relays:internal", None))),
+    "chosen servers, by server": BundleTemplate(
+        id=9, name="Выбранные", kind="extended", members=(
+            TemplateMember("xray_tcp", "servers:direct,relay:de", "{proto} {route} {n}"), TemplateMember("xray_tcp", "all", "все {route}"),
+            TemplateMember("hysteria2", "servers:direct,relay:de", None), TemplateMember("hysteria2", "all", "{city} {n}"),
+            TemplateMember("xray_http_base", "servers:relay:de,relay:ru1", None))),
     "a new one": BundleTemplate(id=0, name="Новый", kind="basic", visibility="admins", members=(TemplateMember("hysteria2", "relays:internal", "#1 {tail}HY"),)),
 }
 _ONE = BundleTemplate(id=5, name="T", kind="basic", members=(TemplateMember("xray_tcp"),))
@@ -74,6 +84,9 @@ WRONG: dict[str, tuple[BundleTemplate, list[list[object]]]] = {
     "description": (replace(_ONE, description="о" * 501), [["description", "description"]]),
     "twice": (replace(_ONE, members=(TemplateMember("xray_tcp"), TemplateMember("xray_tcp", name="x"))), [[1, "twice"]]),
     "relay": (_named("x", "relay:gone"), [[0, "route"]]),
+    "a relay of the list": (_named("x", "servers:direct,relay:gone,relay:ru1"), [[0, "route"]]),
+    "renders empty on main of all": (_named("{relay}", "all"), [[0, "renders_empty"]]),
+    "renders empty on main of the list": (_named("{relay}", "servers:direct,relay:ru1"), [[0, "renders_empty"]]),
     "long": (_named("x" * 121), [[0, "name_long"]]),
     "braces": (_named("{rand"), [[0, "braces"]]),
     "unknown": (_named("{nope} x"), [[0, "unknown"]]),
@@ -88,7 +101,8 @@ WRONG: dict[str, tuple[BundleTemplate, list[list[object]]]] = {
 def names_of(template: BundleTemplate) -> list[str]:
     """The names a person sees, by the bot's own rules (KeyTemplateService.preview)."""
     out = []
-    for n, slot in enumerate(expand(template.members, [r.name for r in RELAYS.for_subscriptions], RELAYS.locations), start=1):
+    for n, slot in enumerate(expand(
+            template.members, [r.name for r in RELAYS.for_subscriptions], RELAYS.locations, template.order), start=1):
         marker = next((r.label for r in RELAYS.relays if r.name == slot.relay), "")
         label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
         out.append(
@@ -187,8 +201,34 @@ def test_which_template_it_was(text: str, expected: int | None) -> None:
 
 def test_the_page_says_which_bots_it_understands() -> None:
     said = json.loads((MINIAPP / "miniapp.json").read_text(encoding="utf-8"))
-    assert said["app"] == "vpnbot-template-editor" and PROTOCOL in said["protocols"]
-    assert f"export const PROTOCOL = {PROTOCOL};" in (MINIAPP / "core.js").read_text(encoding="utf-8")
+    core = (MINIAPP / "core.js").read_text(encoding="utf-8")
+    assert said["app"] == "vpnbot-template-editor" and said["protocols"][-1] == PROTOCOL
+    assert f"export const PROTOCOL = {PROTOCOL};" in core and f"export const PROTOCOLS = {said['protocols']};" in core
+
+
+# What the reader of v3.9.0 knew (its MEMBER_WORDS, the routes of its catalogue, the fields): the page
+# is published before the bot is updated, so what it writes for protocol 1 is made of these alone.
+OLD_FIELDS = {"name", "version", "style", "access", "description ru", "description en"}
+OLD_MEMBERS = {"vless", "vless-tcp", "xhttp-base", "xhttp-multi", "xhttp-antisib", "hysteria2"}
+OLD_ROUTES = {"direct", "relays", "relays:internal", "relays:external"}
+
+
+def test_the_page_still_speaks_to_a_bot_that_was_not_updated() -> None:
+    """samples.json `old`: states a bot of v3.9.0 sent and the texts its own page answered with. The
+    page writes them still (core.test.mjs) — and this bot reads them as well: the text may come from an
+    editor that was open while the bot was updated."""
+    old = _samples()["old"]
+    assert {case["state"]["p"] for case in old} == {1} and all("o" not in case["state"] for case in old)
+    for case in old:
+        head, _, keys = case["text"].partition("\n\n" if not case["state"]["d"] else "\n\nvless")
+        fields = {line.partition(":")[0] for line in head.split("\n") if line and line[0] not in " #"}
+        assert fields <= OLD_FIELDS
+        for line in ("vless" + keys if case["state"]["d"] else keys).split("\n"):
+            member, route = line.split("|")[:2]
+            assert member in OLD_MEMBERS and (route in OLD_ROUTES or route.startswith("relay:"))
+        doc, problems = parse_template(case["text"])
+        assert not problems and doc.order is None
+        assert [[m.member, m.route, m.name or ""] for m in doc.members] == case["state"]["m"]
 
 
 def test_the_page_loads_nothing_foreign() -> None:

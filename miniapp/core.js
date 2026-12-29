@@ -4,10 +4,16 @@
 // That text is the document of «📝 Редактировать текстом» (services/template_document.py): the bot
 // reads it with the same reader and checks it again. The checks here only save a round trip.
 // miniapp/tests/samples.json holds what both sides must agree on; tests on both sides read it.
+//
+// The page is published from main before the bots are updated, so it speaks every protocol of
+// miniapp.json: the bot says which one is its own, and gets back only what it can read.
+//   1 (v3.9.0) — no order, no «all servers», no list of servers, the keys under their short words;
+//   2 — all of these.
 
 import { inflateRaw } from './inflate.js';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
+export const PROTOCOLS = [1, 2];
 export const SEND_MAX = 4096; // Telegram.WebApp.sendData
 export const NAME_MAX = 40;
 export const MEMBERS_MAX = 40;
@@ -18,16 +24,20 @@ export const DESCRIPTION_MAX = 500;
 const RAND = 'k3x9p2m7q4w8';
 const RAND_DEFAULT = 5;
 
-// member → how the document writes it, its protocol, its profile, the sample label, its circle
+// member → how the document writes it (and for protocol 1), its protocol, its profile, the sample label, its circle
 export const MEMBERS = {
-  xray_tcp: { word: 'vless', proto: 'VLESS', profile: '', label: 'xray_tcp', mark: '🟢' },
-  hysteria2: { word: 'hysteria2', proto: 'HY2', profile: '', label: 'hy2', mark: '🟢' },
-  xray_http_base: { word: 'xhttp-base', proto: 'XHTTP', profile: 'base', label: 'xray_http_base', mark: '🟡' },
-  xray_http_multi: { word: 'xhttp-multi', proto: 'XHTTP', profile: 'multi', label: 'xray_http_multi', mark: '🟠' },
-  xray_http_antisib: { word: 'xhttp-antisib', proto: 'XHTTP', profile: 'antisib', label: 'xray_http_antisib', mark: '🔴' },
+  xray_tcp: { word: 'vless-tcp', old: 'vless', proto: 'VLESS', profile: '', label: 'xray_tcp', mark: '🟢' },
+  hysteria2: { word: 'hysteria2', old: 'hysteria2', proto: 'HY2', profile: '', label: 'hy2', mark: '🟢' },
+  xray_http_base: { word: 'vless-xhttp-base', old: 'xhttp-base', proto: 'XHTTP', profile: 'base', label: 'xray_http_base', mark: '🟡' },
+  xray_http_multi: { word: 'vless-xhttp-multi', old: 'xhttp-multi', proto: 'XHTTP', profile: 'multi', label: 'xray_http_multi', mark: '🟠' },
+  xray_http_antisib: { word: 'vless-xhttp-antisib', old: 'xhttp-antisib', proto: 'XHTTP', profile: 'antisib', label: 'xray_http_antisib', mark: '🔴' },
 };
 // A route of several relays → the place it takes them from (null: any).
 export const GROUPS = { relays: null, 'relays:internal': 'internal', 'relays:external': 'external' };
+// Main and every relay; the servers named one by one, `servers:direct,relay:ru1`.
+export const ALL = 'all';
+const NAMED = 'servers:';
+export const ORDERS = ['server', 'protocol'];
 export const BUILTIN = ['flag', 'rand', 'proto', 'profile', 'route', 'relay', 'mark', 'n', 'label'];
 const ACCESS = { approved: 'everybody', admins: 'admins' };
 
@@ -49,18 +59,20 @@ export function readAddress(hash) {
   } catch {
     throw new Error('damaged');
   }
-  if (!said || said.p !== PROTOCOL) throw new Error('protocol');
+  if (!said || !PROTOCOLS.includes(said.p)) throw new Error('protocol');
   return stateOf(said);
 }
 
 /** The compact form of the address → the state the page works with. */
 export function stateOf(said) {
   return {
+    protocol: said.p,
     language: said.l === 'en' ? 'en' : 'ru',
     id: said.i,
     version: said.v,
     name: said.n,
     kind: said.k,
+    order: said.o === 'protocol' ? 'protocol' : 'server',
     access: said.a,
     description: said.d,
     descriptionEn: said.e,
@@ -71,6 +83,43 @@ export function stateOf(said) {
     needsMembers: Boolean(said.u),
   };
 }
+
+// ── the servers of a key ────────────────────────────────────────────────────
+
+/** The servers a route names one by one (null: main); null for a group of them. */
+export function namedServers(route) {
+  if (route === ALL || route in GROUPS) return null;
+  const parts = route.startsWith(NAMED) ? route.slice(NAMED.length).split(',') : [route];
+  return parts.map((part) => (part === 'direct' ? null : part.slice('relay:'.length)));
+}
+
+/** The one way a choice of servers is written (services/key_templates.servers_route). */
+export function routeOf(servers) {
+  const chosen = new Set(servers);
+  const written = chosen.has(null) ? ['direct'] : [];
+  written.push(...[...chosen].filter((relay) => relay !== null).sort().map((relay) => `relay:${relay}`));
+  return written.length === 1 ? written[0] : NAMED + written.join(',');
+}
+
+/** The servers a key on this route is on now: main (null) first, then the relays in their order. */
+export function serversOf(state, route) {
+  const served = state.relays.filter((relay) => relay.served);
+  if (route === ALL) return [null, ...served.map((relay) => relay.name)];
+  if (route in GROUPS) return served.filter((relay) => GROUPS[route] === null || relay.place === GROUPS[route]).map((relay) => relay.name);
+  const named = namedServers(route);
+  return [...(named.includes(null) ? [null] : []), ...served.filter((relay) => named.includes(relay.name)).map((relay) => relay.name)];
+}
+
+/** How the document writes it. The groups are read as they are stored. */
+function routeWord(route) {
+  if (route === ALL) return 'all servers';
+  return route.startsWith(NAMED) ? route.slice(NAMED.length).split(',').join('+') : route;
+}
+
+const several = (route) => route === ALL || route in GROUPS || route.startsWith(NAMED);
+
+/** Whether the order changes anything: some key is on several servers. */
+export const orderMatters = (state) => state.members.some((m) => several(m.route));
 
 // ── the text back ───────────────────────────────────────────────────────────
 
@@ -87,11 +136,12 @@ export function documentOf(state) {
     `name: ${state.name.split(/\s+/).filter(Boolean).join(' ')}`,
     ...(state.version ? [`version: ${state.version}`] : []),
     `style: ${state.kind}`,
+    ...(state.protocol >= 2 ? [`order: by ${state.order}`] : []),
     `access: ${ACCESS[state.access]}`,
     ...described('description ru', state.description),
     ...described('description en', state.descriptionEn),
     '',
-    ...state.members.map((m) => [MEMBERS[m.member].word, m.route, ...(m.name.trim() ? [m.name.trim()] : [])].join('|')),
+    ...state.members.map((m) => [MEMBERS[m.member][state.protocol >= 2 ? 'word' : 'old'], routeWord(m.route), ...(m.name.trim() ? [m.name.trim()] : [])].join('|')),
   ].join('\n');
 }
 
@@ -99,7 +149,6 @@ export function documentOf(state) {
 
 /** The keys the template asks for, in the order of the subscription (services/key_templates.expand). */
 export function slotsOf(state) {
-  const served = state.relays.filter((relay) => relay.served);
   const out = [];
   const seen = new Set();
   const placed = new Set();
@@ -111,19 +160,15 @@ export function slotsOf(state) {
     }
   };
   state.members.forEach((m, from) => {
-    if (m.route in GROUPS) {
-      if (placed.has(m.route)) return;
-      placed.add(m.route);
-      for (const relay of served) {
-        if (GROUPS[m.route] !== null && relay.place !== GROUPS[m.route]) continue;
-        state.members.forEach((same, i) => {
-          if (same.route === m.route) add(same, relay.name, i);
-        });
-      }
-    } else if (m.route === 'direct') {
-      add(m, null, from);
-    } else if (served.some((relay) => `relay:${relay.name}` === m.route)) {
-      add(m, m.route.slice('relay:'.length), from);
+    // By server: the keys of one route stand together, a group per server, where the first of them is.
+    const together = state.order === 'server' && several(m.route);
+    if (together && placed.has(m.route)) return;
+    placed.add(m.route);
+    for (const relay of serversOf(state, m.route)) {
+      if (!together) add(m, relay, from);
+      else state.members.forEach((same, i) => {
+        if (same.route === m.route) add(same, relay, i);
+      });
     }
   });
   return out;
@@ -193,9 +238,10 @@ function nameProblem(state, m) {
       return ['unknown', { name: word }];
     }
   }
-  let servers = [null];
-  if (m.route in GROUPS) servers = state.relays.length ? state.relays.map((relay) => relay.name) : [null];
-  else if (m.route !== 'direct') servers = [m.route.slice('relay:'.length)];
+  const relays = state.relays.map((relay) => relay.name);
+  let servers = namedServers(m.route);
+  if (m.route === ALL) servers = [null, ...relays];
+  else if (!servers) servers = relays.length ? relays : [null]; // whatever their places now: one may move
   for (const relay of servers) {
     const shown = render(state, text, m.member, relay, 99);
     if (!shown) return ['renders_empty', {}];
@@ -227,8 +273,9 @@ export function problemsOf(state) {
       return;
     }
     seen.add(slot);
-    if (m.route.startsWith('relay:') && !state.relays.some((relay) => `relay:${relay.name}` === m.route)) {
-      wrong(i, 'route', { route: m.route });
+    const gone = (namedServers(m.route) || []).find((name) => name !== null && !state.relays.some((relay) => relay.name === name));
+    if (gone !== undefined) {
+      wrong(i, 'route', { route: gone });
       return;
     }
     const problem = nameProblem(state, m);
@@ -237,13 +284,14 @@ export function problemsOf(state) {
   return out;
 }
 
-/** The first key and route that are not in the list yet, for «add». */
+/** The first key and servers that are not in the list yet, for «add»: on all the servers while it can be. */
 export function nextMember(state) {
-  const routes = ['direct', ...state.relays.map((relay) => `relay:${relay.name}`), ...Object.keys(GROUPS)];
+  const first = state.protocol >= 2 ? [ALL, 'direct'] : ['direct'];
+  const routes = [...first, ...state.relays.map((relay) => `relay:${relay.name}`), ...Object.keys(GROUPS)];
   for (const route of routes) {
     for (const member of Object.keys(MEMBERS)) {
       if (!state.members.some((m) => m.member === member && m.route === route)) return { member, route, name: '' };
     }
   }
-  return { member: 'xray_tcp', route: 'direct', name: '' };
+  return { member: 'xray_tcp', route: first[0], name: '' };
 }

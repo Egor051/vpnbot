@@ -39,7 +39,8 @@ from models.enums import (
 from repositories.announcements import AnnouncementBatch
 from services.dashboard import DashboardSnapshot
 from services.health import HealthCheckResult
-from services.key_naming import NameStyle, key_display_name
+from services.key_naming import NameStyle, key_display_name, normalize_profile, normalize_transport
+from services.key_titles import key_type_title, member_title
 from services.online_clients import OnlineClients
 from services.relay import RelaySnapshot, RelayUnavailable, relay_link_host
 from services.protocol_availability import Protocol
@@ -98,17 +99,13 @@ def status_text(status: VpnKeyStatus) -> str:
 
 
 def key_type_label(key: VpnKey) -> str:
-    """Human label for a key by protocol + transport.
+    """What a key is called (services/key_titles.py), with the relay marker; "AmneziaWG" for AWG.
 
-    "VLESS (TCP)" / "VLESS (HTTP)" for Xray keys, "AmneziaWG" for AWG keys.
-    Legacy Xray keys (no/unknown transport) read as "VLESS (TCP)".
+    Legacy Xray keys (no/unknown transport) read as "VLESS TCP".
     """
     if key.key_type == VpnKeyType.AWG:
         return "AmneziaWG"
-    if key.key_type == VpnKeyType.HYSTERIA2:
-        return relay_label("Hysteria2", key.relay)
-    transport = str(getattr(key, "transport", "tcp") or "tcp").lower()
-    return relay_label("VLESS (HTTP)" if transport == "http" else "VLESS (TCP)", key.relay)
+    return relay_label(key_type_title(key), key.relay)
 
 
 def relay_label(label: str, relay: str | None) -> str:
@@ -552,14 +549,20 @@ def admin_stats_page_text(views: list[KeyTrafficStatsView], page: int, *, viewer
     return "\n".join(lines)
 
 
-# XHTTP transport profiles offered for VLESS (HTTP) keys (callback suffixes).
+# XHTTP transport profiles offered for VLESS XHTTP keys (callback suffixes).
 XHTTP_PROFILE_CHOICES: tuple[str, ...] = ("base", "multi", "antisib")
 
 
+def xhttp_profile_label(profile: str) -> str:
+    """A profile in the «Создать ключ» wizards: the key's name, the first one recommended."""
+    title = member_title(f"xray_http_{profile}")
+    return t("xhttp_profile_recommended", name=title) if profile == "base" else title
+
+
 def xhttp_profile_prompt() -> str:
-    """Header plus each profile's name + description, from single-source i18n keys."""
+    """Header plus each profile's name + description."""
     blocks = "\n\n".join(
-        f"{t(f'xhttp_profile_{profile}_name')}\n{t(f'xhttp_profile_{profile}_desc')}"
+        f"<b>{h(xhttp_profile_label(profile))}</b>\n{t(f'xhttp_profile_{profile}_desc')}"
         for profile in XHTTP_PROFILE_CHOICES
     )
     return f"{t('choose_xhttp_profile')}\n\n{blocks}"
@@ -576,16 +579,10 @@ def create_type_label(
     if key_type == VpnKeyType.AWG.value:
         return "AmneziaWG"
     if key_type == VpnKeyType.HYSTERIA2.value:
-        return relay_label("Hysteria2", relay)
+        return relay_label(member_title("hysteria2"), relay)
     if key_type == VpnKeyType.XRAY.value:
-        if str(transport or "tcp").lower() != "http":
-            return relay_label("VLESS (TCP)", relay)
-        prof = str(profile or "base").lower()
-        # base stays plain "VLESS (HTTP)" (regression-identical); the tuned
-        # profiles append their short name so the user can tell them apart.
-        if prof in ("multi", "antisib"):
-            return relay_label(f"VLESS (HTTP) · {t(f'xhttp_profile_{prof}_name')}", relay)
-        return relay_label("VLESS (HTTP)", relay)
+        member = f"xray_http_{normalize_profile(profile)}" if normalize_transport(transport) == "http" else "xray_tcp"
+        return relay_label(member_title(member), relay)
     return key_type.upper()
 
 

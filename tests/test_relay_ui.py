@@ -390,7 +390,7 @@ async def test_admin_route_full_flow_reaches_the_service() -> None:
     state.data["note"] = None
     expiry = _Callback("expiry:permanent", user_id=ADMIN)
     await admin_issue_expiry(expiry, state, services)  # type: ignore[arg-type]
-    assert f"VLESS (TCP) · {t('relay_marker')}" in expiry.message.last_text
+    assert f"VLESS TCP · {t('relay_marker')}" in expiry.message.last_text
 
     await admin_issue_confirm(_Callback("admin:cconfirm", user_id=ADMIN), state, services, RateLimiter(), SimpleNamespace())  # type: ignore[arg-type]
     assert creator.calls[0][0] == "xray"

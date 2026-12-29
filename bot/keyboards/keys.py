@@ -1,11 +1,13 @@
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.formatters import key_type_label, status_text
+from bot.formatters import key_type_label, status_text, xhttp_profile_label
 from bot.keyboards.key_bundles import bundle_list_row
 from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
+from services.key_titles import PROTOCOL_TITLES
+from services.protocol_availability import Protocol
 
 VALID_FINGERPRINTS = [
     "firefox", "chrome", "safari", "ios", "android", "edge",
@@ -54,25 +56,25 @@ def create_key_keyboard(
 
 def vless_transport_keyboard(*, xhttp_enabled: bool = False, tcp_enabled: bool = True) -> InlineKeyboardMarkup:
     """Build the VLESS transport selection keyboard (step 2, VLESS only). *tcp_enabled*
-    False: VLESS (TCP) is not among the single keys this user may issue (key templates)."""
+    False: VLESS TCP is not among the single keys this user may issue (key templates)."""
     rows: list[list[InlineKeyboardButton]] = []
     if tcp_enabled:
-        rows.append([InlineKeyboardButton(text=t("btn_vless_tcp"), callback_data="keys:create:xray")])
+        rows.append([InlineKeyboardButton(text=PROTOCOL_TITLES[Protocol.XRAY], callback_data="keys:create:xray")])
     if xhttp_enabled:
-        rows.append([InlineKeyboardButton(text=t("btn_vless_http"), callback_data="keys:create:xhttp")])
+        rows.append([InlineKeyboardButton(text=PROTOCOL_TITLES[Protocol.XHTTP], callback_data="keys:create:xhttp")])
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="keys:create")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def xhttp_profile_keyboard(profiles: tuple[str, ...] = ("base", "multi", "antisib")) -> InlineKeyboardMarkup:
-    """Build the XHTTP transport-profile selection keyboard (step 3, VLESS HTTP).
+    """Build the XHTTP transport-profile selection keyboard (step 3, VLESS XHTTP).
 
-    Descriptions are shown in the prompt text; each button carries the profile's
-    short name. Back returns to the VLESS transport step. *profiles*: the ones this
+    Descriptions are shown in the prompt text; each button carries the key's
+    name. Back returns to the VLESS transport step. *profiles*: the ones this
     user may issue (key templates; all by default).
     """
     rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text=t(f"xhttp_profile_{profile}_name"), callback_data=f"keys:xhttp:profile:{profile}")]
+        [InlineKeyboardButton(text=xhttp_profile_label(profile), callback_data=f"keys:xhttp:profile:{profile}")]
         for profile in ("base", "multi", "antisib") if profile in profiles
     ]
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data="keys:proto:vless")])

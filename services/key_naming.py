@@ -21,7 +21,7 @@ followed by the flag/circle directly, with no ``_`` of its own):
 * member of a **basic** subscription: the same as a standalone key, except that a
   Hysteria2 member also ends with :data:`BASIC_ALT_SUFFIX` glued on after the
   flag with no separator — e.g. ``hy2_x7k2p_🇫🇮(alt.)`` or
-  ``hy2_x7k2p_🇷🇺➜🇫🇮(alt.)`` — marking it as the alternative to VLESS (TCP);
+  ``hy2_x7k2p_🇷🇺➜🇫🇮(alt.)`` — marking it as the alternative to VLESS TCP;
 * member of an **extended** subscription: ``<label>_[<relay label>]<mark>``,
   where the mark is the preference circle of the member (no flag). A relay member
   gets the circle of its direct twin, because the circle is keyed by
@@ -66,7 +66,7 @@ PREFERENCE_MARKS: dict[str, str] = {
 
 # Tail of a Hysteria2 member's name in a BASIC subscription. Both members of a
 # basic subscription carry the same flag, so without it nothing in the client
-# says which one to try first; hy2 is the alternative to VLESS (TCP). Appended
+# says which one to try first; hy2 is the alternative to VLESS TCP. Appended
 # as is — no underscore, no space.
 BASIC_ALT_SUFFIX = "(alt.)"
 

@@ -382,7 +382,7 @@ def faq_answer(topic: str, available: Availability) -> str | None:
 
 # ── All-in-One ────────────────────────────────────────────────────────────────
 
-# Composition member → its fragment in a kind description. The three VLESS (HTTP)
+# Composition member → its fragment in a kind description. The three VLESS XHTTP
 # profiles collapse into one phrase.
 _BUNDLE_PART_KEYS: dict[Protocol, str] = {
     X: "bundle_part_vless_tcp",

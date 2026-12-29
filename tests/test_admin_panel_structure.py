@@ -258,7 +258,8 @@ def _batch(status: str, bid: int) -> AnnouncementBatch:
 def _key(owner: int = 123) -> VpnKey:
     fields = {name: None for name in VpnKey.__dataclass_fields__}
     fields.update(
-        id=42, owner_user_id=owner, key_type=VpnKeyType.XRAY, status=VpnKeyStatus.ACTIVE, created_at=NOW, updated_at=NOW
+        id=42, owner_user_id=owner, key_type=VpnKeyType.XRAY, status=VpnKeyStatus.ACTIVE, created_at=NOW, updated_at=NOW,
+        payload={}, public_payload={},
     )
     return VpnKey(**fields)  # type: ignore[arg-type]
 
@@ -500,8 +501,12 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("tpl_confirm_names", lambda: kb_tpl.template_confirm_names_keyboard(5), None),
     ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), None),
     *[(f"tpl_member:{i}", lambda i=i: kb_tpl.member_keyboard(_tpl_row().template, i), None) for i in range(3)],
-    ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), None),
-    ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1", "fra-2"]), None),
+    ("tpl_member_add", lambda: kb_tpl.member_keys_keyboard("tpl:ma:5", "tpl:m:5"), None),
+    ("tpl_member_route", lambda: kb_tpl.member_servers_keyboard("tpl:mr:5:1", "tpl:ma:5"), None),
+    ("tpl_member_key", lambda: kb_tpl.member_keys_keyboard("tpl:mk:5:1:0123abcd", "tpl:mi:5:1"), None),
+    ("tpl_member_servers", lambda: kb_tpl.member_servers_keyboard("tpl:ms:5:1:0123abcd", "tpl:mi:5:1", "relays"), None),
+    ("tpl_servers_pick", lambda: kb_tpl.servers_pick_keyboard(
+        "0123abcd", [("r1", True), ("fra-2", False)], [None, "r1"], "tpl:ms:5:1:0123abcd"), None),
     ("tpl_new", kb_tpl.new_template_keyboard, None),
     ("tpl_new_editor", lambda: kb_tpl.new_template_keyboard(editor=True), None),
     ("tpl_card_editor", lambda: kb_tpl.template_card_keyboard(_tpl_row(), editor=True), None),
@@ -719,8 +724,11 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("tpl_description", lambda: kb_tpl.description_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_members", lambda: kb_tpl.members_keyboard(_tpl_row().template), "tpl:t:5"),
     ("tpl_member", lambda: kb_tpl.member_keyboard(_tpl_row().template, 1), "tpl:m:5"),
-    ("tpl_member_add", lambda: kb_tpl.member_add_keyboard(5), "tpl:m:5"),
-    ("tpl_member_route", lambda: kb_tpl.member_route_keyboard(5, 1, ["r1"]), "tpl:ma:5"),
+    ("tpl_member_add", lambda: kb_tpl.member_keys_keyboard("tpl:ma:5", "tpl:m:5"), "tpl:m:5"),
+    ("tpl_member_route", lambda: kb_tpl.member_servers_keyboard("tpl:mr:5:1", "tpl:ma:5"), "tpl:ma:5"),
+    ("tpl_member_key", lambda: kb_tpl.member_keys_keyboard("tpl:mk:5:1:0123abcd", "tpl:mi:5:1"), "tpl:mi:5:1"),
+    ("tpl_member_servers", lambda: kb_tpl.member_servers_keyboard("tpl:ms:5:1:0123abcd", "tpl:mi:5:1"), "tpl:mi:5:1"),
+    ("tpl_servers_pick", lambda: kb_tpl.servers_pick_keyboard("0123abcd", [("r1", True)], [None], "tpl:ms:5:1:0123abcd"), "tpl:ms:5:1:0123abcd"),
     ("tpl_placeholders", lambda: kb_tpl.placeholders_keyboard([]), "tpl:menu"),
     ("tpl_singles", lambda: kb_tpl.singles_keyboard({m: SingleType(m) for m in MEMBERS}), "tpl:menu"),
     ("tpl_single", lambda: kb_tpl.single_keyboard(1, SingleType("hysteria2")), "tpl:sg"),

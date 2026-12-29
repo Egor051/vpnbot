@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 54
+CURRENT_SCHEMA_VERSION = 55
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -83,12 +83,17 @@ ROUTING_STARTER = (
     '"Geoipurl":"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",'
     '"Geositeurl":"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"}'
 )
-# The two templates v49 seeds, member by member, in serving order (services/key_templates.py
+# The two templates every database starts with, in serving order (services/key_templates.py
 # FACTORY_MEMBERS is the same list for the running bot; tests/test_key_templates.py compares
-# them). "relays" = through every relay that is enabled and «в подписках», one group per relay
-# after the direct members; "name": null = the kind's own naming rule (services/key_naming.py),
-# byte for byte today's.
+# them). "all" = main, then every relay that is enabled and «в подписках»; "name": null = the
+# kind's own naming rule (services/key_naming.py).
 BUILTIN_TEMPLATE_MEMBERS: dict[str, str] = {
+    "basic": '[{"member":"xray_tcp","route":"all","name":null},{"member":"hysteria2","route":"all","name":null}]',
+    "extended": '[{"member":"xray_tcp","route":"all","name":null},{"member":"hysteria2","route":"all","name":null},{"member":"xray_http_base","route":"all","name":null},{"member":"xray_http_multi","route":"all","name":null},{"member":"xray_http_antisib","route":"all","name":null}]',
+}
+# The same as v49 seeds them: the direct members, then the same through "relays" (one group per
+# relay). v55 rewrites every template that still holds one of these lists.
+V49_TEMPLATE_MEMBERS: dict[str, str] = {
     "basic": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null}]',
     "extended": '[{"member":"xray_tcp","route":"direct","name":null},{"member":"hysteria2","route":"direct","name":null},{"member":"xray_http_base","route":"direct","name":null},{"member":"xray_http_multi","route":"direct","name":null},{"member":"xray_http_antisib","route":"direct","name":null},{"member":"xray_tcp","route":"relays","name":null},{"member":"hysteria2","route":"relays","name":null},{"member":"xray_http_base","route":"relays","name":null},{"member":"xray_http_multi","route":"relays","name":null},{"member":"xray_http_antisib","route":"relays","name":null}]',
 }
@@ -581,6 +586,10 @@ class Database:
             await self._migrate_v54()
             await self._set_schema_version(54)
             version = 54
+        if version < 55:
+            await self._migrate_v55()
+            await self._set_schema_version(55)
+            version = 55
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2325,7 +2334,7 @@ class Database:
         #     it never changes between two fetches of a subscription.
         await self.conn.execute(BUNDLE_TEMPLATES_DDL)
         now = BUILTIN_TEMPLATE_CREATED_AT
-        for slug, members in BUILTIN_TEMPLATE_MEMBERS.items():
+        for slug, members in V49_TEMPLATE_MEMBERS.items():
             await self.conn.execute(
                 "INSERT OR IGNORE INTO bundle_templates "
                 "(slug, name, description, builtin, is_default, visibility, kind, members, created_at, updated_at) "
@@ -2535,6 +2544,40 @@ class Database:
             for name, definition in columns:
                 if name not in present:
                     await self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    async def _migrate_v55(self) -> None:
+        # A route for all the servers, and the order of a template (docs/key-templates.md). Idempotent and
+        # additive, mirrored in schema.sql. Every subscription stays byte for byte as it was:
+        #
+        #  1) bundle_templates.key_order — 'server' for every template there is: the order
+        #     they have had. 'protocol' is the admin's to choose.
+        #  2) A template whose members are exactly the list v49 seeds, every name by the style,
+        #     gets the short one of today: "direct" + "relays" member by member are the keys of
+        #     "all", in the same order whatever the relays are (tests/test_template_servers.py).
+        #     The seeded ones must follow: an untouched one is known by its members
+        #     (services/key_templates.BundleTemplate.factory). updated_at stays: nobody edited it.
+        if "key_order" not in await self._table_columns("bundle_templates"):
+            await self.conn.execute(
+                "ALTER TABLE bundle_templates ADD COLUMN key_order TEXT NOT NULL DEFAULT 'server' "
+                "CHECK (key_order IN ('server', 'protocol'))"
+            )
+
+        def plain(raw: str) -> list[tuple[object, object, object]] | None:
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                return None
+            if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+                return None  # damaged: the bot says so when it is opened
+            return [(item.get("member"), item.get("route", "direct"), item.get("name")) for item in data]
+
+        lists = [(plain(old), BUILTIN_TEMPLATE_MEMBERS[kind]) for kind, old in V49_TEMPLATE_MEMBERS.items()]
+        cursor = await self.conn.execute("SELECT id, members FROM bundle_templates ORDER BY id")
+        for row in await cursor.fetchall():
+            members = plain(str(row["members"]))
+            for old, new in lists:
+                if members == old:
+                    await self.conn.execute("UPDATE bundle_templates SET members = ? WHERE id = ?", (new, row["id"]))
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

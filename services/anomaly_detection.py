@@ -122,7 +122,7 @@ def _protocol_name(key: VpnKey) -> str:
     exactly the sharing signal worth reading.
     """
     if key.key_type is VpnKeyType.XRAY:
-        return "VLESS TCP" if key.transport == "tcp" else "VLESS HTTP"
+        return "VLESS TCP" if key.transport == "tcp" else "VLESS XHTTP"
     return key.key_type.value.upper()
 
 
@@ -586,7 +586,7 @@ class AnomalyDetectionService:
             networks_line = t("anomaly_bundle_networks", groups=groups_str)
 
         # dict.fromkeys keeps first-seen order and de-duplicates the several XHTTP
-        # profiles down to one "VLESS HTTP".
+        # profiles down to one "VLESS XHTTP".
         protocol_names = list(dict.fromkeys(_protocol_name(m.key) for m in members))
         owner_str = (
             f"@{owner_key.username}" if owner_key.username else f"user_id={bundle.user_id}"

@@ -3,6 +3,1464 @@
   {
    "title": "own names and descriptions",
    "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 7,
+    "v": "e708aef4",
+    "n": "Семья | дом",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "Для **дома**\n\n# не примечание\nстиль: тоже нет | да",
+    "e": "For the [house](https://example.com/a)",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{flag} Основной {rand}"
+     ],
+     [
+      "hysteria2",
+      "direct",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "{relay}{city} | {proto} {n}"
+     ],
+     [
+      "hysteria2",
+      "relays:external",
+      "{route} {rand:8}{mark}"
+     ],
+     [
+      "xray_http_multi",
+      "relays",
+      "{city} {profile} {label}"
+     ],
+     [
+      "xray_http_base",
+      "relays",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:off",
+      "никогда"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "🇳🇱 Основной k3x9p",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "🇷🇺➜Москва | VLESS 3",
+    "de k3x9p2m7🟢",
+    "Москва multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱",
+    "Амстердам multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_de 🇳🇱"
+   ]
+  },
+  {
+   "title": "the factory composition",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 2,
+    "v": "78c6d1c4",
+    "n": "Расширенная",
+    "k": "extended",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      ""
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_base",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_antisib",
+      "all",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "xray_tcp_k3x9p_🟢",
+    "hy2_k3x9p_🟢",
+    "xray_http_base_k3x9p_🟡",
+    "xray_http_multi_k3x9p_🟠",
+    "xray_http_antisib_k3x9p_🔴",
+    "xray_tcp_k3x9p_🇷🇺➜🟢",
+    "hy2_k3x9p_🇷🇺➜🟢",
+    "xray_http_base_k3x9p_🇷🇺➜🟡",
+    "xray_http_multi_k3x9p_🇷🇺➜🟠",
+    "xray_http_antisib_k3x9p_🇷🇺➜🔴",
+    "xray_tcp_k3x9p_de 🟢",
+    "hy2_k3x9p_de 🟢",
+    "xray_http_base_k3x9p_de 🟡",
+    "xray_http_multi_k3x9p_de 🟠",
+    "xray_http_antisib_k3x9p_de 🔴"
+   ]
+  },
+  {
+   "title": "all the servers, by protocol",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 8,
+    "v": "9e5b1692",
+    "n": "По протоколам",
+    "k": "basic",
+    "a": "approved",
+    "o": "protocol",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{proto} {route} {n}"
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "servers:direct,relay:de,relay:off",
+      "{profile} {n}"
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "никогда"
+     ],
+     [
+      "xray_http_base",
+      "relays:internal",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "VLESS main 1",
+    "VLESS ru1 2",
+    "VLESS de 3",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "hy2_k3x9p_🇷🇺➜🇳🇱(alt.)",
+    "hy2_k3x9p_de 🇳🇱(alt.)",
+    "multi 7",
+    "multi 8",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱"
+   ]
+  },
+  {
+   "title": "chosen servers, by server",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 9,
+    "v": "f3062d3c",
+    "n": "Выбранные",
+    "k": "extended",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:de",
+      "{proto} {route} {n}"
+     ],
+     [
+      "xray_tcp",
+      "all",
+      "все {route}"
+     ],
+     [
+      "hysteria2",
+      "servers:direct,relay:de",
+      ""
+     ],
+     [
+      "hysteria2",
+      "all",
+      "{city} {n}"
+     ],
+     [
+      "xray_http_base",
+      "servers:relay:de,relay:ru1",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "VLESS main 1",
+    "hy2_k3x9p_🟢",
+    "VLESS de 3",
+    "hy2_k3x9p_de 🟢",
+    "все ru1",
+    "Москва 6",
+    "xray_http_base_k3x9p_🇷🇺➜🟡",
+    "xray_http_base_k3x9p_de 🟡"
+   ]
+  },
+  {
+   "title": "a new one",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 0,
+    "v": "",
+    "n": "Новый",
+    "k": "basic",
+    "a": "admins",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "hysteria2",
+      "relays:internal",
+      "#1 {tail}HY"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "#1 HY"
+   ]
+  }
+ ],
+ "wrong": [
+  {
+   "title": "empty",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "9b69c3d4",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 1
+   },
+   "problems": [
+    [
+     null,
+     "no_members"
+    ]
+   ]
+  },
+  {
+   "title": "name",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "cef607ea",
+    "n": "яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     "name",
+     "title"
+    ]
+   ]
+  },
+  {
+   "title": "description",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "2c83296d",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "ооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооо",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     "description",
+     "description"
+    ]
+   ]
+  },
+  {
+   "title": "twice",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "97a17859",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "direct",
+      "x"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     1,
+     "twice"
+    ]
+   ]
+  },
+  {
+   "title": "relay",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "c3ac2ead",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "relay:gone",
+      "x"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "route"
+    ]
+   ]
+  },
+  {
+   "title": "a relay of the list",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "d8d21b29",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:gone,relay:ru1",
+      "x"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "route"
+    ]
+   ]
+  },
+  {
+   "title": "renders empty on main of all",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "4769ddee",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{relay}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_empty"
+    ]
+   ]
+  },
+  {
+   "title": "renders empty on main of the list",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "abef0cfd",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:ru1",
+      "{relay}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_empty"
+    ]
+   ]
+  },
+  {
+   "title": "long",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "77951731",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "name_long"
+    ]
+   ]
+  },
+  {
+   "title": "braces",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "c76b2981",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{rand"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "braces"
+    ]
+   ]
+  },
+  {
+   "title": "unknown",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "14eb5c37",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{nope} x"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "unknown"
+    ]
+   ]
+  },
+  {
+   "title": "rand",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "95edb7d2",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{rand:13}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "rand"
+    ]
+   ]
+  },
+  {
+   "title": "renders empty",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "ab70d43b",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{tail}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_empty"
+    ]
+   ]
+  },
+  {
+   "title": "renders empty on one server",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "1c606029",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{relay}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_empty"
+    ]
+   ]
+  },
+  {
+   "title": "renders long",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "9469de50",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_long"
+    ]
+   ]
+  },
+  {
+   "title": "too many bytes",
+   "state": {
+    "p": 2,
+    "l": "en",
+    "i": 5,
+    "v": "490d83cd",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "renders_bytes"
+    ]
+   ]
+  }
+ ],
+ "old": [
+  {
+   "title": "own names and descriptions",
+   "state": {
     "p": 1,
     "l": "ru",
     "i": 7,
@@ -95,7 +1553,8 @@
     "xray_http_base_k3x9p_🇷🇺➜🇳🇱",
     "Амстердам multi xray_http_multi_k3x9p",
     "xray_http_base_k3x9p_de 🇳🇱"
-   ]
+   ],
+   "text": "# id: 7\nname: Семья | дом\nversion: e708aef4\nstyle: basic\naccess: everybody\ndescription ru: Для **дома**\n\n  # не примечание\n  стиль: тоже нет | да\ndescription en: For the [house](https://example.com/a)\n\nvless|direct|{flag} Основной {rand}\nhysteria2|direct\nvless|relay:ru1|{relay}{city} | {proto} {n}\nhysteria2|relays:external|{route} {rand:8}{mark}\nxhttp-multi|relays|{city} {profile} {label}\nxhttp-base|relays\nvless|relay:off|никогда"
   },
   {
    "title": "the factory composition",
@@ -214,7 +1673,8 @@
     "xray_http_base_k3x9p_de 🟡",
     "xray_http_multi_k3x9p_de 🟠",
     "xray_http_antisib_k3x9p_de 🔴"
-   ]
+   ],
+   "text": "# id: 2\nname: Расширенная\nversion: 7351f26e\nstyle: extended\naccess: everybody\ndescription ru:\ndescription en:\n\nvless|direct\nhysteria2|direct\nxhttp-base|direct\nxhttp-multi|direct\nxhttp-antisib|direct\nvless|relays\nhysteria2|relays\nxhttp-base|relays\nxhttp-multi|relays\nxhttp-antisib|relays"
   },
   {
    "title": "a new one",
@@ -274,828 +1734,9 @@
    },
    "names": [
     "#1 HY"
-   ]
+   ],
+   "text": "# id: 0\nname: Новый\nstyle: basic\naccess: admins\ndescription ru:\ndescription en:\n\nhysteria2|relays:internal|#1 {tail}HY"
   }
  ],
- "wrong": [
-  {
-   "title": "empty",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "9b69c3d4",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 1
-   },
-   "problems": [
-    [
-     null,
-     "no_members"
-    ]
-   ]
-  },
-  {
-   "title": "name",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "cef607ea",
-    "n": "яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     "name",
-     "title"
-    ]
-   ]
-  },
-  {
-   "title": "description",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "2c83296d",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "ооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооооо",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     "description",
-     "description"
-    ]
-   ]
-  },
-  {
-   "title": "twice",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "97a17859",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      ""
-     ],
-     [
-      "xray_tcp",
-      "direct",
-      "x"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     1,
-     "twice"
-    ]
-   ]
-  },
-  {
-   "title": "relay",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "c3ac2ead",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "relay:gone",
-      "x"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "route"
-    ]
-   ]
-  },
-  {
-   "title": "long",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "77951731",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "name_long"
-    ]
-   ]
-  },
-  {
-   "title": "braces",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "c76b2981",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{rand"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "braces"
-    ]
-   ]
-  },
-  {
-   "title": "unknown",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "14eb5c37",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{nope} x"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "unknown"
-    ]
-   ]
-  },
-  {
-   "title": "rand",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "95edb7d2",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{rand:13}"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "rand"
-    ]
-   ]
-  },
-  {
-   "title": "renders empty",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "ab70d43b",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{tail}"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "renders_empty"
-    ]
-   ]
-  },
-  {
-   "title": "renders empty on one server",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "1c606029",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "{relay}"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "renders_empty"
-    ]
-   ]
-  },
-  {
-   "title": "renders long",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "9469de50",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "renders_long"
-    ]
-   ]
-  },
-  {
-   "title": "too many bytes",
-   "state": {
-    "p": 1,
-    "l": "en",
-    "i": 5,
-    "v": "490d83cd",
-    "n": "T",
-    "k": "basic",
-    "a": "approved",
-    "d": "",
-    "e": "",
-    "m": [
-     [
-      "xray_tcp",
-      "direct",
-      "🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢"
-     ]
-    ],
-    "r": [
-     [
-      "ru1",
-      "🇷🇺➜",
-      "internal",
-      1
-     ],
-     [
-      "de",
-      "de ",
-      "external",
-      1
-     ],
-     [
-      "off",
-      "off_",
-      "external",
-      0
-     ]
-    ],
-    "f": "🇳🇱",
-    "h": [
-     [
-      "city",
-      "Амстердам",
-      {
-       "ru1": "Москва"
-      }
-     ],
-     [
-      "tail",
-      "",
-      {}
-     ]
-    ],
-    "u": 0
-   },
-   "problems": [
-    [
-     0,
-     "renders_bytes"
-    ]
-   ]
-  }
- ],
- "address": "https://app.example.net/#t=bVJbbhMxFN2KZX4gikiCkFp5AWwiiSJ3xsOMOi95PFWiwRLtT38qwQefVRE7CJSBkpawBc8WWEGX0HM9ok2BD1v3dc59NrzkYjLkKRdc13zIEy72hvwIqtob70sVvYQxh-o-udbddGfdO_aGua9u627gOYTnQFZJAFlClmWpiyMVQg0J9MFdAzAY9AC3Hgxm-Sx_wtxP1zL3q3vrrmBuu1O3hunKtbO8O-5OIF13Z4JB2rpvFIr47qTPvAa5AvmrQjMTKzaNi7pS86exMWUlRiO1lFmZqudBkY3kMwRnXEynfKnlamGCkkpLtAoMhCZK5WvL3EV3jAxb98X_P1ijZR5aPh9OebyqjNKJfLGL854dQq1SuRK6nhCnV2wTJGZlUXGDiZjCsib_l9CHVkItYcll6tFFbZTtKxD7tsmkPrQP-ajJRVanJrmHE6pPRqmiJCV4Kg9U-jcOm1K7sP-3UUQRZL-ODaZx6Uc-n8Pt59h3efvx9Dve5vfFOV1N_qeBCVGGlCVUjBa1fOTpufEvHvnGRB9hp6C8xPsMb-yzUWNUzXvcHh1Gi5NBPXR8jS8FR3buttjfBttbc0tZjExolgixRFxzMbZ3"
+ "address": "https://app.example.net/x/#t=bVJbbhMxFN2KZX4gikhaIbXyAthEEkXujIcZdV7yeKJEgyXan_5Ugg8-qyJ2EChTStqmW_BsgRWwBM71CEiBD1v3dc59NrzkYn_IUy64rvmQJ1wcDPkCqjoYH0oVvYAxh-o-utbddefdW_aauS9u6-7gOYbnSFZJAFlClmWpi4UKoRZQK6UXSkMJieG9uwV6MOjRbj0YTPNp_oS5e9cy99C9cTcwt92ZW8N049pp3p10p5Buu3PBIG3dNYUivjvty1iDXIH8ZaGZiRWbxEVdqdnT2JiyEqORWsqsTNXzoMhG8hmCMy4mE77UcjU3QUmlJVoFBkITpfKVZe6yO0GGrfvs_2-s0TIPLZ8NJzxeVUbpRO7v4rxnh1CrVK6ErveI0yu2CRKzsqi4wXhMYVmT_0voQyuhlrDkMvXoojbK9hWIQ9tkUh_bP_moyXlWpyb5DSdUn4xSRUlK8FQeqfRvHNamdmH_b6OIIsh-HRtM48qPfDaD28-x7_LHh7OveJvvlxd0QvmvBvaIMqQsoWK0qOUjT8-Nf_7INyb6CDsF5RXeJ3hjn40ao2re4RDpMFqcDOqhS2x8KTiyC7fF_jbY3ppbymJkQrNEiCXimoux_Qk"
 }

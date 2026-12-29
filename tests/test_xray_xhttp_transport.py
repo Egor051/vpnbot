@@ -459,7 +459,7 @@ def test_existing_http_key_deletable_when_flag_disabled_but_inbound_present(tmp_
 
 
 def test_http_key_labels_use_vless_not_xray(tmp_path: Path) -> None:
-    """Config header and display_name read VLESS (TCP)/(HTTP), never "Xray"."""
+    """Config header and display_name read VLESS TCP / VLESS XHTTP, never "Xray"."""
 
     async def run() -> None:
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
@@ -467,18 +467,18 @@ def test_http_key_labels_use_vless_not_xray(tmp_path: Path) -> None:
             http_created = await service.create_xray_key(
                 100, TelegramUserProfile(100, "user", "User"), None, transport="http"
             )
-            assert "VLESS (HTTP)" in str(http_created.key.public_payload["display_name"])
+            assert "VLESS XHTTP · Базовый" in str(http_created.key.public_payload["display_name"])
             assert "Xray" not in str(http_created.key.public_payload["display_name"])
             http_cfg = await service.get_xray_key_config(100, http_created.key.id)
-            assert "VLESS (HTTP)" in http_cfg
+            assert "VLESS XHTTP · Базовый" in http_cfg
             assert "Xray" not in http_cfg
 
             tcp_created = await service.create_xray_key(
                 100, TelegramUserProfile(100, "user", "User"), None, transport="tcp"
             )
-            assert "VLESS (TCP)" in str(tcp_created.key.public_payload["display_name"])
+            assert "VLESS TCP" in str(tcp_created.key.public_payload["display_name"])
             tcp_cfg = await service.get_xray_key_config(100, tcp_created.key.id)
-            assert "VLESS (TCP)" in tcp_cfg
+            assert "VLESS TCP" in tcp_cfg
             assert "Xray" not in tcp_cfg
         finally:
             await db.close()
@@ -651,11 +651,11 @@ def test_get_config_and_change_fingerprint_for_http_key(tmp_path: Path) -> None:
 
 
 def test_create_confirm_text_renders_transport_label() -> None:
-    assert create_type_label(VpnKeyType.XRAY.value, "tcp") == "VLESS (TCP)"
-    assert create_type_label(VpnKeyType.XRAY.value, "http") == "VLESS (HTTP)"
+    assert create_type_label(VpnKeyType.XRAY.value, "tcp") == "VLESS TCP"
+    assert create_type_label(VpnKeyType.XRAY.value, "http") == "VLESS XHTTP · Базовый"
     assert create_type_label(VpnKeyType.AWG.value) == "AmneziaWG"
-    assert "VLESS (HTTP)" in create_confirm_text(VpnKeyType.XRAY.value, None, transport="http")
-    assert "VLESS (TCP)" in create_confirm_text(VpnKeyType.XRAY.value, None, transport="tcp")
+    assert "VLESS XHTTP · Базовый" in create_confirm_text(VpnKeyType.XRAY.value, None, transport="http")
+    assert "VLESS TCP" in create_confirm_text(VpnKeyType.XRAY.value, None, transport="tcp")
 
 
 def test_build_vless_link_http_profiles_roundtrip(tmp_path: Path) -> None:
@@ -919,11 +919,11 @@ def test_key_type_label_by_protocol_and_transport() -> None:
             transport=transport,
         )
 
-    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "tcp")) == "VLESS (TCP)"
-    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "http")) == "VLESS (HTTP)"
+    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "tcp")) == "VLESS TCP"
+    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "http")) == "VLESS XHTTP · Базовый"
     assert key_type_label(_vpn_key(VpnKeyType.AWG, "tcp")) == "AmneziaWG"
     # Legacy/unknown transport on an Xray key reads as TCP.
-    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "")) == "VLESS (TCP)"
+    assert key_type_label(_vpn_key(VpnKeyType.XRAY, "")) == "VLESS TCP"
 
 
 def _button_texts(markup: object) -> list[str]:
@@ -963,18 +963,13 @@ def test_create_key_keyboard_back_button_honours_entry_point() -> None:
 
 def test_vless_transport_keyboard_hides_http_when_disabled() -> None:
     enabled = vless_transport_keyboard(xhttp_enabled=True)
-    # Each transport button keeps its "VLESS (TCP)"/"VLESS (HTTP)" identity and
-    # carries an extra parenthetical marking TCP as the base transport and HTTP
-    # as the alternative.
-    tcp_label = next(text for text in _button_texts(enabled) if text.startswith("VLESS (TCP)"))
-    http_label = next(text for text in _button_texts(enabled) if text.startswith("VLESS (HTTP)"))
-    assert tcp_label != "VLESS (TCP)"
-    assert http_label != "VLESS (HTTP)"
+    # The names of services/key_titles.py; what the profiles are for is said on the next step.
+    assert _button_texts(enabled)[:2] == ["VLESS TCP", "VLESS XHTTP"]
     assert "keys:create:xray" in _button_callbacks(enabled)
     assert "keys:create:xhttp" in _button_callbacks(enabled)
 
     disabled = vless_transport_keyboard(xhttp_enabled=False)
-    assert not any(text.startswith("VLESS (HTTP)") for text in _button_texts(disabled))
+    assert not any(text.startswith("VLESS XHTTP") for text in _button_texts(disabled))
     assert "keys:create:xhttp" not in _button_callbacks(disabled)
 
 
@@ -1102,11 +1097,11 @@ def test_config_card_follows_the_viewer_locale(tmp_path: Path) -> None:
             key_id = created.key.id
             with i18n.use_locale("en"):
                 english = await service.get_xray_key_config(100, key_id)
-            assert english.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nStatus: active\nLabel: ")
+            assert english.startswith(f"<b>VLESS TCP #{key_id}</b>\nStatus: active\nLabel: ")
             assert "\nNote: mine\n" in english
             assert not re.search(r"[А-Яа-яЁё]", english)
             russian = await service.get_xray_key_config(100, key_id)
-            assert russian.startswith(f"<b>VLESS (TCP) #{key_id}</b>\nСтатус: активен\nМетка: ")
+            assert russian.startswith(f"<b>VLESS TCP #{key_id}</b>\nСтатус: активен\nМетка: ")
             assert "\nЗаметка: mine\n" in russian
         finally:
             await db.close()

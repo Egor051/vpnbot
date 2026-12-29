@@ -10,17 +10,22 @@ A template::
     шаблон: Семья
     версия: 3f9a1c0e
     стиль: базовая
+    порядок: по серверам
     доступ: всем
     описание: Для домашних устройств
       вторая строка
     описание англ:
 
-    vless      | напрямую       | {flag} Основной {rand}
-    hysteria2  | relay:ru1      |
+    vless-tcp        | все серверы          | {flag} Основной {rand}
+    hysteria2        | напрямую + relay:ru1 |
+    vless-xhttp-base | relay:ru1            |
 
 * The words are Russian or English, whatever the reader's language (``tpl_doc_*`` of the
   catalogues: the first word is written, those after ``|`` are read as well).
-* The order of the lines is the order of the keys in the client. The third column is the name
+* The order of the lines is the order of the keys in the client; how the keys of a line on
+  several servers stand is ``порядок`` (services/key_templates.expand). The second column is
+  the servers: a word for a group of them, ``напрямую`` (main), ``relay:<name>`` or several of
+  these two with ``+`` between. The third column is the name
   template: everything after the second ``|``, so a ``|`` in a name needs no escape. Empty:
   the name by the style.
 * A line that starts with ``#`` is a comment. A further line of a description starts with a
@@ -60,18 +65,25 @@ from services.document_text import shown as _shown
 from services.document_text import word as _word
 from services.key_templates import (
     MEMBERS,
+    ORDER_PROTOCOL,
+    ORDER_SERVER,
     PLACEHOLDERS_MAX,
+    ROUTE_ALL,
     ROUTE_DIRECT,
     ROUTE_EXTERNAL,
     ROUTE_INTERNAL,
     ROUTE_RELAY_PREFIX,
     ROUTE_RELAYS,
+    SERVERS_MAX,
     BundleTemplate,
     Placeholder,
     TemplateMember,
     dump_members,
     dump_placeholders,
+    modern_members,
+    named_servers,
     route_ok,
+    servers_route,
 )
 from services.template_text import normalize_description, template_title, titles_of
 
@@ -79,16 +91,18 @@ __all__ = ["FILE_MAX_BYTES", "PROBLEMS_MAX", "Problem", "decode"]  # as well as 
 
 # How a member is written, then what else is read.
 MEMBER_WORDS: dict[str, tuple[str, ...]] = {
-    "xray_tcp": ("vless", "vless-tcp", "xray-tcp", "tcp"),
-    "xray_http_base": ("xhttp-base", "xray-http-base"),
-    "xray_http_multi": ("xhttp-multi", "xray-http-multi"),
-    "xray_http_antisib": ("xhttp-antisib", "xray-http-antisib"),
+    "xray_tcp": ("vless-tcp", "vless", "xray-tcp", "tcp"),
+    "xray_http_base": ("vless-xhttp-base", "xhttp-base", "xray-http-base"),
+    "xray_http_multi": ("vless-xhttp-multi", "xhttp-multi", "xray-http-multi"),
+    "xray_http_antisib": ("vless-xhttp-antisib", "xhttp-antisib", "xray-http-antisib"),
     "hysteria2": ("hysteria2", "hysteria-2", "hy2"),
 }
 _MEMBER_OF = {word: member for member, words in MEMBER_WORDS.items() for word in words}
-_ROUTE_WORDS = {ROUTE_DIRECT: "direct", ROUTE_RELAYS: "relays", ROUTE_INTERNAL: "internal", ROUTE_EXTERNAL: "external"}
-_FIELDS = ("name", "version", "kind", "visibility", "description", "description_en")
+_ROUTE_WORDS = {ROUTE_ALL: "all", ROUTE_DIRECT: "direct", ROUTE_RELAYS: "relays", ROUTE_INTERNAL: "internal",
+                ROUTE_EXTERNAL: "external"}
+_FIELDS = ("name", "version", "kind", "order", "visibility", "description", "description_en")
 _KIND_WORDS = {"basic": "basic", "extended": "extended"}
+_ORDER_WORDS = {ORDER_SERVER: "server", ORDER_PROTOCOL: "protocol"}
 _VISIBILITY_WORDS = {"approved": "everybody", "admins": "admins"}
 _RELAY_RE = re.compile(r"^relay\s*:\s*(\S+)$")
 _PLACEHOLDER_LINE_RE = re.compile(r"^([^\s=@]{1,64})\s*(?:@\s*([^\s=]{1,64})\s*)?=\s*(.*)$")
@@ -101,6 +115,7 @@ class TemplateDoc:
     name: str | None = None
     version: str | None = None
     kind: str | None = None
+    order: str | None = None
     visibility: str | None = None
     description: str | None = None
     description_en: str | None = None
@@ -136,15 +151,24 @@ def member_word(member: str) -> str:
 
 
 def route_word(route: str) -> str:
-    return _word(f"tpl_doc_route_{_ROUTE_WORDS[route]}") if route in _ROUTE_WORDS else route
+    if route in _ROUTE_WORDS:
+        return _word(f"tpl_doc_route_{_ROUTE_WORDS[route]}")
+    servers = named_servers(route)
+    return " + ".join(route_word(servers_route((server,))) for server in servers) if servers and len(servers) > 1 else route
+
+
+def order_word(order: str) -> str:
+    return _word(f"tpl_doc_order_{_ORDER_WORDS[order]}")
 
 
 # ── versions ─────────────────────────────────────────────────────────────────
 
 
 def template_version(template: BundleTemplate) -> str:
+    # The usual order is left out: a document made before there was a choice is still of this version.
+    order = () if template.order == ORDER_SERVER else (template.order,)
     return _digest(template.name, template.kind, template.visibility, template.description, template.description_en,
-                   dump_members(template.members))
+                   dump_members(template.members), *order)
 
 
 def placeholders_version(items: Sequence[Placeholder]) -> str:
@@ -174,15 +198,18 @@ def _who_word(visibility: str) -> str:
 
 
 def write_template(template: BundleTemplate, relays: Sequence[str], *, version: bool = True) -> str:
-    """The whole template. *relays*: their names, for the comment that lists the routes."""
-    routes = [route_word(ROUTE_DIRECT), *(ROUTE_RELAY_PREFIX + name for name in relays[:3]),
-              *(route_word(route) for route in (ROUTE_RELAYS, ROUTE_INTERNAL, ROUTE_EXTERNAL))]
+    """The whole template. *relays*: their names, for the comment that lists the servers."""
+    routes = [*(route_word(route) for route in (ROUTE_ALL, ROUTE_DIRECT, ROUTE_RELAYS, ROUTE_INTERNAL, ROUTE_EXTERNAL)),
+              *(ROUTE_RELAY_PREFIX + name for name in relays[:3]),
+              *([route_word(servers_route((None, relays[0])))] if relays else [])]
     head = {name: _word(f"tpl_doc_field_{name}") for name in _FIELDS}
     lines = [
-        *_comments("tpl_doc_help_template", members=", ".join(member_word(m) for m in MEMBERS), routes=", ".join(routes)),
+        *_comments("tpl_doc_help_template", members=", ".join(member_word(m) for m in MEMBERS), routes=", ".join(routes),
+                   by_server=order_word(ORDER_SERVER), by_protocol=order_word(ORDER_PROTOCOL)),
         f"{head['name']}: {template_title(template)}",
         *([f"{head['version']}: {template_version(template)}"] if version else []),
         f"{head['kind']}: {_word(f'tpl_doc_kind_{_KIND_WORDS[template.kind]}')}",
+        f"{head['order']}: {order_word(template.order)}",
         f"{head['visibility']}: {_who_word(template.visibility)}",
         *_description_lines(head["description"], template.description),
         *_description_lines(head["description_en"], template.description_en),
@@ -233,6 +260,7 @@ def parse_template(text: str) -> tuple[TemplateDoc, list[Problem]]:
     fields = _reading("tpl_doc_field_", {name: name for name in _FIELDS})
     kinds = _reading("tpl_doc_kind_", _KIND_WORDS)
     who = _reading("tpl_doc_who_", _VISIBILITY_WORDS)
+    orders = _reading("tpl_doc_order_", _ORDER_WORDS)
     routes = _reading("tpl_doc_route_", _ROUTE_WORDS)
     read = _Reader()
     values: dict[str, str | None] = {}
@@ -266,6 +294,9 @@ def parse_template(text: str) -> tuple[TemplateDoc, list[Problem]]:
             elif name == "kind":
                 values[name] = read.choice(no, _word("tpl_doc_field_kind"), head[1], kinds,
                                            [_word(f"tpl_doc_kind_{w}") for w in _KIND_WORDS.values()])
+            elif name == "order":
+                values[name] = read.choice(no, _word("tpl_doc_field_order"), head[1], orders,
+                                           [order_word(o) for o in _ORDER_WORDS])
             elif name == "visibility":
                 values[name] = read.choice(no, _word("tpl_doc_field_visibility"), head[1], who,
                                            [_who_word(v) for v in _VISIBILITY_WORDS])
@@ -288,9 +319,9 @@ def parse_template(text: str) -> tuple[TemplateDoc, list[Problem]]:
         read.wrong(None, "tpl_doc_err_whole", field=_word("tpl_doc_field_name"))
     texts = {name: normalize_description("\n".join(parts)) for name, parts in descriptions.items()}
     return TemplateDoc(
-        name=values.get("name"), version=values.get("version"), kind=values.get("kind"), visibility=values.get("visibility"),
-        description=texts.get("description"), description_en=texts.get("description_en"),
-        members=tuple(members), lines=lines, member_lines=tuple(member_lines),
+        name=values.get("name"), version=values.get("version"), kind=values.get("kind"), order=values.get("order"),
+        visibility=values.get("visibility"), description=texts.get("description"),
+        description_en=texts.get("description_en"), members=tuple(members), lines=lines, member_lines=tuple(member_lines),
     ), read.problems
 
 
@@ -300,16 +331,38 @@ def _member_line(read: _Reader, no: int, body: str, routes: Mapping[str, str]) -
         read.wrong(no, "tpl_doc_err_columns", value=_shown(body))
         return None
     member = read.member(no, parts[0])
-    asked = _norm(parts[1])
-    relay = _RELAY_RE.match(asked)
-    route = ROUTE_RELAY_PREFIX + relay.group(1) if relay else routes.get(asked)
-    if route is None or not route_ok(route):
+    route = _route_of(parts[1], routes)
+    if route is None:
         read.wrong(no, "tpl_doc_err_route", value=_shown(parts[1]),
-                   known=", ".join([*(route_word(r) for r in _ROUTE_WORDS), ROUTE_RELAY_PREFIX + "…"]))
+                   known=", ".join([*(route_word(r) for r in _ROUTE_WORDS), ROUTE_RELAY_PREFIX + "…",
+                                    f"{route_word(ROUTE_DIRECT)} + {ROUTE_RELAY_PREFIX}…"]))
         return None
     if member is None:
         return None
     return TemplateMember(member, route, (parts[2] or None) if len(parts) == 3 else None)
+
+
+def _route_of(written: str, routes: Mapping[str, str]) -> str | None:
+    """The route of the second column; None: it is not one. A list is of single servers only."""
+    parts = [_norm(part) for part in written.split("+")]
+    if len(parts) > SERVERS_MAX:
+        return None
+    found: list[str] = []
+    for part in parts:
+        relay = _RELAY_RE.match(part)
+        route = ROUTE_RELAY_PREFIX + relay.group(1) if relay else routes.get(part)
+        if route is None or not route_ok(route):
+            return None
+        found.append(route)
+    if len(found) == 1:
+        return found[0]
+    servers: list[str | None] = []
+    for route in found:
+        named = named_servers(route)
+        if named is None:
+            return None
+        servers += named
+    return servers_route(servers)
 
 
 def _version_line(body: str) -> str | None:
@@ -402,7 +455,9 @@ def _kept(old: str | None, new: str | None) -> str | None:
 def apply_document(doc: TemplateDoc, old: BundleTemplate | None) -> BundleTemplate:
     """The template *doc* asks for: *old* with its fields, or a new one (id 0) that only the
     admins see unless it says otherwise. What was not changed stays exactly as it is stored,
-    so a document sent back untouched changes nothing."""
+    so a document sent back untouched changes nothing. The factory list as it was written before
+    there was a route for all the servers becomes today's: the same keys in the same order
+    (services/key_templates.modern_members)."""
     base = old if old is not None else BundleTemplate(id=0, name="", kind="extended", members=(), visibility="admins")
     names = {(m.member, m.route): m.name for m in base.members}
     name = base.name if doc.name is None else " ".join(doc.name.split())
@@ -412,10 +467,12 @@ def apply_document(doc: TemplateDoc, old: BundleTemplate | None) -> BundleTempla
     def text(new: str | None, stored: str) -> str:
         return stored if new is None or new == normalize_description(stored) else new
 
+    order = doc.order or base.order
+    members = tuple(replace(m, name=_kept(names.get((m.member, m.route)), m.name)) for m in doc.members)
     return replace(
-        base, name=name, kind=doc.kind or base.kind, visibility=doc.visibility or base.visibility,
+        base, name=name, kind=doc.kind or base.kind, order=order, visibility=doc.visibility or base.visibility,
         description=text(doc.description, base.description), description_en=text(doc.description_en, base.description_en),
-        members=tuple(replace(m, name=_kept(names.get((m.member, m.route)), m.name)) for m in doc.members),
+        members=members if members == base.members else modern_members(members, order),
     )
 
 
@@ -444,6 +501,8 @@ def template_changes(old: BundleTemplate, new: BundleTemplate) -> list[Change]:
         out.append(Change("field", "name", template_title(old), template_title(new)))
     if old.kind != new.kind:
         out.append(Change("field", "kind", *(_word(f"tpl_doc_kind_{_KIND_WORDS[tpl.kind]}") for tpl in (old, new))))
+    if old.order != new.order:
+        out.append(Change("field", "order", order_word(old.order), order_word(new.order)))
     if old.visibility != new.visibility:
         out.append(Change("field", "visibility", _who_word(old.visibility), _who_word(new.visibility)))
     if old.description != new.description:

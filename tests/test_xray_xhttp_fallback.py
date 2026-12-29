@@ -1,4 +1,4 @@
-"""Tests for VLESS (HTTP) riding vless-in's REALITY via the XHTTP fallback dest.
+"""Tests for VLESS XHTTP riding vless-in's REALITY via the XHTTP fallback dest.
 
 In the fallback topology the XHTTP inbound (``vless-xhttp-reality``) is the dest of
 vless-in's REALITY fallback: it listens on loopback, carries ``security: none``

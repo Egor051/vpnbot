@@ -2,7 +2,7 @@
 
 The card used to list every child of the bundle, while the endpoint (sub server,
 port 2096) filters a BASIC subscription by «👁 в базовых»: a basic subscription with
-the main server hidden still listed its direct keys («VLESS (TCP) #306», «Hysteria2
+the main server hidden still listed its direct keys («VLESS TCP #306», «Hysteria2
 #307»). Both now go through ONE function, ``services.key_bundles.served_children``.
 
 Pinned here, on a real database with the real services:

@@ -663,7 +663,7 @@ def test_create_bundle_rolls_back_children_on_midway_failure(tmp_path: Path) -> 
 
 
 def test_create_bundle_never_looks_successful_when_rollback_itself_fails(tmp_path: Path) -> None:
-    """Rollback cannot unwind the VLESS (TCP) child: the bundle must be marked
+    """Rollback cannot unwind the VLESS TCP child: the bundle must be marked
     failed (never left active) and the original error must reach the caller."""
 
     async def run() -> None:

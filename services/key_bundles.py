@@ -113,10 +113,10 @@ def bundle_composition(
     This is the single point where the bundle's composition — and the order the
     subscription presents it in — is decided:
 
-    * **extended** — VLESS (TCP) and Hysteria2 first, then the VLESS (HTTP)
+    * **extended** — VLESS TCP and Hysteria2 first, then the VLESS XHTTP
       profiles from the fastest (``base``) to the slowest (``antisib``): sorted by
       how good a connection the member usually gives;
-    * **basic** — VLESS (TCP), then Hysteria2.
+    * **basic** — VLESS TCP, then Hysteria2.
 
     *relays* names the relays new bundles get members through, in relay order
     (``relays.id``) — the caller passes the relays that are enabled AND marked
@@ -162,14 +162,15 @@ def template_composition(
     """The members an admin's template asks for, in its order (services/key_templates.expand):
     *relays* are the relays enabled and «в подписках». A factory template expands to exactly
     :func:`bundle_composition` of its kind (tests/test_key_templates.py)."""
-    return tuple(member_of(slot.member, slot.relay) for slot in expand(template.members, relays, locations))
+    return tuple(member_of(slot.member, slot.relay)
+                 for slot in expand(template.members, relays, locations, template.order))
 
 
 def member_protocol(member: BundleMember) -> Protocol:
     """The availability switch a composition member depends on.
 
     The same mapping :meth:`KeyBundleService._member_enabled` applies on the
-    provisioning path (a VLESS (HTTP) member needs XHTTP on top of Xray), stated as
+    provisioning path (a VLESS XHTTP member needs XHTTP on top of Xray), stated as
     a :class:`~services.protocol_availability.Protocol` so the texts describing a
     bundle can filter the composition exactly the way creating one does.
     """
@@ -255,14 +256,15 @@ def template_order(
     """*keys* in the order *template* serves them, and {(member, relay): name template}.
 
     An untouched seeded template (:attr:`BundleTemplate.factory`): the seam's order under the
-    kind's names — what its subscriptions served before templates. Any other: the template's slot order (services/key_templates.expand); a child the template does
-    not name (its member was removed, its relay left «в подписках») follows, in the seam's
+    kind's names — what its subscriptions served before templates. Any other: the template's
+    slot order (services/key_templates.expand, :attr:`BundleTemplate.order`); a child the
+    template does not name (its member was removed, its relay left «в подписках») follows, in the seam's
     order, under the kind's name. Shared by the subscription renderer and the question a
     template's save asks (services/key_templates_admin.py), so the two cannot disagree.
     """
     if template.factory is not None:
         return tuple(sorted(keys, key=lambda key: subscription_sort_key(key, relays))), {}
-    slots = expand(template.members, [relay.name for relay in relays.for_subscriptions], relays.locations)
+    slots = expand(template.members, [relay.name for relay in relays.for_subscriptions], relays.locations, template.order)
     position = {(slot.member, slot.relay): i for i, slot in enumerate(slots)}
     names = {(slot.member, slot.relay): slot.name for slot in slots}
     ordered = sorted(

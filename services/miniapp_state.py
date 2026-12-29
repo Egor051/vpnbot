@@ -29,7 +29,9 @@ from services.template_document import template_version
 from services.template_text import template_title
 
 # What a page and a bot must both know; a page says which ones it does (miniapp/miniapp.json).
-PROTOCOL = 1
+# 2: the order of the keys and the routes for all the servers and for a list of them. The page
+# speaks 1 as well, for the bots of v3.9.0: it is published before they are updated.
+PROTOCOL = 2
 # Telegram's limit of sendData.
 SEND_MAX_BYTES = 4096
 # An address longer than this is not tried: the text and the file stay.
@@ -59,7 +61,7 @@ def page_state(
     return {
         "p": PROTOCOL, "l": language, "i": template.id,
         "v": version if version is not None else template_version(template) if template.id else "",
-        "n": template_title(template), "k": template.kind, "a": template.visibility,
+        "n": template_title(template), "k": template.kind, "a": template.visibility, "o": template.order,
         "d": template.description, "e": template.description_en,
         "m": [[m.member, m.route, m.name or ""] for m in template.members],
         "r": [[relay.name, _no_address(relay.label), relay.location or "", int(relay.name in served)] for relay in relays.relays],

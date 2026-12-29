@@ -22,10 +22,14 @@ from models.dto import (
     SUBS_ON,
 )
 from services.key_templates import BundleTemplate
+from services.key_titles import PROTOCOL_TITLES
+from services.protocol_availability import Protocol
 from services.servers import ServerView
 from services.template_text import template_title
 
-PROTOCOL_NAMES = {"vless": "VLESS", "xhttp": "XHTTP", "hysteria2": "Hysteria2"}
+# services/relay.server_protocol → its name on a button.
+PROTOCOL_NAMES = {"vless": PROTOCOL_TITLES[Protocol.XRAY], "xhttp": PROTOCOL_TITLES[Protocol.XHTTP],
+                  "hysteria2": PROTOCOL_TITLES[Protocol.HYSTERIA2]}
 # How many people a page's button may say are waiting; the rest is «99+».
 _COUNT_MAX = 99
 

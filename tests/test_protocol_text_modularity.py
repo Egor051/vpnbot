@@ -1016,10 +1016,10 @@ def test_extended_kind_is_hidden_while_it_would_equal_basic() -> None:
         assert bundle_kinds(with_xhttp) == (KeyBundleKind.BASIC, KeyBundleKind.EXTENDED)
         with use_locale("ru"):
             assert bundle_kind_description(KeyBundleKind.BASIC, with_xhttp) == (
-                "VLESS (TCP) — основной протокол. Подходит большинству."
+                "VLESS TCP — основной протокол. Подходит большинству."
             )
             assert bundle_kind_description(KeyBundleKind.EXTENDED, with_xhttp).startswith(
-                "VLESS (TCP) и три специальных профиля VLESS (HTTP). "
+                "VLESS TCP и три специальных профиля VLESS XHTTP. "
             )
 
     asyncio.run(run())
@@ -1044,7 +1044,7 @@ def test_skipped_members_are_named_only_while_their_protocol_is_visible() -> Non
     with use_locale("ru"):
         text = bundle_created_text(result, viewer_user_id=OWNER, settings=_settings(), available=available)
     assert "Hysteria2" not in text
-    assert "VLESS (TCP)" in text.split(t("bundle_created_skipped", skipped=""))[-1]
+    assert "VLESS TCP" in text.split(t("bundle_created_skipped", skipped=""))[-1]
 
 
 # ── structure guards ──────────────────────────────────────────────────────────

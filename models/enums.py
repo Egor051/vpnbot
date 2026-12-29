@@ -64,7 +64,7 @@ class KeyBundleStatus(StrEnum):
 class KeyBundleKind(StrEnum):
     """Which composition an all-in-one bundle provisions.
 
-    ``basic`` carries VLESS (TCP) and Hysteria2 only — the two members a plain
+    ``basic`` carries VLESS TCP and Hysteria2 only — the two members a plain
     user needs, named like standalone keys (no preference marks). ``extended`` is
     the full set (VLESS TCP, the three XHTTP profiles, Hysteria2) with the
     preference-mark naming. Every bundle created before the kind existed is

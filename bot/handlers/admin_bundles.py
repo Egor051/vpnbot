@@ -63,6 +63,7 @@ from i18n import t
 from services.errors import ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
 from services.key_templates import MEMBERS
+from services.key_titles import member_title
 from services.subscription_switch import MODE as SWITCH_MODE
 from services.subscription_switch import SubscriptionSwitchService
 from services.tracked_ops import TrackedOp
@@ -537,7 +538,7 @@ def lost_members_block(summary: ReconcileSummary) -> list[str]:
     lines = []
     for relay, members in sorted(lost.items()):  # main ('') first
         shown = ", ".join(
-            f"{h(t(f'tpl_member_{member}') if member in MEMBERS else member)} ({count})"
+            f"{h(member_title(member))} ({count})"
             for member, count in sorted(members.items(), key=lambda item: MEMBERS.index(item[0]) if item[0] in MEMBERS else 99)
         )
         lines.append(f"• {t('aio_lost_relay', relay=h(relay)) if relay else t('aio_lost_main')}: {shown}")

@@ -682,7 +682,7 @@ def test_create_confirm_calls_the_bundle_service_and_shows_the_card() -> None:
         assert lifecycle.calls == [("create", (OWNER, "phone", "2030-01-01T00:00:00+00:00", "safari"))]
         text = callback.message.last_text
         assert t("bundle_created_title") in text
-        assert "VLESS (TCP)" in text and "Hysteria2" in text
+        assert "VLESS TCP" in text and "Hysteria2" in text
         # The wizard ends with the credential on screen, like the single-key flow.
         assert f"https://hy2.example.net:2096/sub/{TOKEN}" in text
         assert state.cleared is True
@@ -769,7 +769,7 @@ def test_partial_provisioning_names_what_actually_went_in_and_what_did_not() -> 
         result, viewer_user_id=OWNER, settings=_settings(), available=FULL_AVAILABILITY
     )
 
-    assert "VLESS (TCP)" in text
+    assert "VLESS TCP" in text
     # The omission is spelled out rather than silently missing from the list.
     assert t("bundle_created_skipped", skipped="Hysteria2") in text
 
@@ -860,11 +860,11 @@ def test_composition_is_listed_in_the_order_the_subscription_serves_it() -> None
     listed = [line for line in text.splitlines() if line.startswith("• ")]
 
     assert listed == [
-        "• VLESS (TCP) #4",
+        "• VLESS TCP #4",
         "• Hysteria2 #3",
-        "• VLESS (HTTP) #2",
-        f"• VLESS (HTTP) · {t('xhttp_profile_multi_name')} #5",
-        f"• VLESS (HTTP) · {t('xhttp_profile_antisib_name')} #1",
+        "• VLESS XHTTP · Базовый #2",
+        "• VLESS XHTTP · Мультиподключение #5",
+        "• VLESS XHTTP · Антисибирский #1",
     ]
 
 
@@ -877,7 +877,7 @@ def test_open_bundle_renders_the_card_with_its_contents() -> None:
 
         text = callback.message.last_text
         assert t("bundle_composition") in text
-        assert "VLESS (TCP)" in text and "Hysteria2" in text
+        assert "VLESS TCP" in text and "Hysteria2" in text
         assert ("get", 7) in views.calls
 
     asyncio.run(run())

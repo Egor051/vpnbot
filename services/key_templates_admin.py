@@ -9,8 +9,8 @@ placeholders, the single keys and the visibility by role.
 * A template in use is never changed under its subscriptions: a change of its MEMBERS
   reaches them only through «применить к существующим (N)» (a plan, then each
   subscription atomically through KeyBundleService, a report of the failures). A change
-  of NAMES only reaches them at their next fetch — and the save asks for that
-  confirmation first (:class:`NeedsConfirmation`).
+  of NAMES or of the ORDER only reaches them at their next fetch — and the save asks for
+  that confirmation first (:class:`NeedsConfirmation`).
 * Every template can be changed and deleted. One with subscriptions is deleted together
   with a move of them to another template (the same per-subscription apply, then the
   delete once nothing is left); the default one after another became the default; the
@@ -48,30 +48,34 @@ from services.key_templates import (
     KINDS,
     MEMBERS,
     MEMBERS_MAX,
+    ORDER_SERVER,
+    ORDERS,
     PLACEHOLDERS_MAX,
     RAND_MAX,
+    ROUTE_ALL,
     ROUTE_DIRECT,
     ROUTE_RELAY_PREFIX,
-    ROUTE_RELAYS,
     VISIBILITIES,
     BundleTemplate,
     NameContext,
     Placeholder,
     TemplateError,
     TemplateMember,
+    canonical_route,
     check_name_template,
     check_placeholder,
     expand,
     name_problem,
+    named_servers,
     placeholders_in,
     render_name,
 )
+from services.key_titles import member_title
 from services.relay import RelayCatalog
 from services.routing_profiles import DEFAULT_ROUTING
 from services.template_document import (
     Problem,
     apply_document,
-    member_word,
     parse_placeholders_doc,
     parse_singles_doc,
     parse_template,
@@ -269,17 +273,17 @@ class KeyTemplateService:
     async def create(
         self, actor_user_id: int, *, name: str, description: str = "", description_en: str = "",
         kind: str = "extended", visibility: str = "approved", members: Sequence[TemplateMember] = (),
-        source: BundleTemplate | None = None,
+        order: str = ORDER_SERVER, source: BundleTemplate | None = None,
     ) -> BundleTemplate:
         """*source*: the template this one copies."""
         await self.users.require_superadmin(actor_user_id)
         new = await self._checked(BundleTemplate(
             id=0, name=name, kind=kind, members=tuple(members), description=description,
-            description_en=description_en, visibility=visibility), was=source)
+            description_en=description_en, visibility=visibility, order=order), was=source)
         await self._check_screen(None, new)
         made = await self.repo.create(
             name=new.name, description=new.description, description_en=new.description_en, kind=new.kind,
-            visibility=new.visibility, members=new.members, now=self.clock.now(), actor=actor_user_id,
+            visibility=new.visibility, members=new.members, order=new.order, now=self.clock.now(), actor=actor_user_id,
             routing=source.routing if source is not None else DEFAULT_ROUTING)
         if source is not None and self.copy_hidden is not None:
             await self.copy_hidden(source.id, made.id)
@@ -299,18 +303,20 @@ class KeyTemplateService:
             visibility="admins", members=FACTORY_MEMBERS.get(base, ()))
 
     async def copy(self, actor_user_id: int, template_id: int) -> BundleTemplate:
-        """A copy to edit, descriptions included. A member named «по стилю» stays so."""
+        """A copy to edit, descriptions and the order included. A member named «по стилю» stays so."""
         await self.users.require_superadmin(actor_user_id)
         source = await self._get(template_id)
         name = await self._free_name(f"{template_title(source)[: NAME_MAX - 8]} (copy)")
         return await self.create(actor_user_id, name=name, description=source.description,
                                  description_en=source.description_en, kind=source.kind,
-                                 visibility=source.visibility, members=source.members, source=source)
+                                 visibility=source.visibility, members=source.members, order=source.order,
+                                 source=source)
 
     async def update(
         self, actor_user_id: int, template_id: int, *, name: str | None = None, description: str | None = None,
         description_en: str | None = None, kind: str | None = None, visibility: str | None = None,
-        members: Sequence[TemplateMember] | None = None, confirmed: bool = False, expected: str | None = None,
+        members: Sequence[TemplateMember] | None = None, order: str | None = None, confirmed: bool = False,
+        expected: str | None = None,
     ) -> BundleTemplate:
         """Save a change. In use and the names or the order of the ISSUED keys change:
         :class:`NeedsConfirmation` unless *confirmed* — those subscriptions show it at their
@@ -320,12 +326,12 @@ class KeyTemplateService:
         async with self._saving:
             return await self._update(
                 actor_user_id, template_id, name=name, description=description, description_en=description_en, kind=kind,
-                visibility=visibility, members=members, confirmed=confirmed, expected=expected)
+                visibility=visibility, members=members, order=order, confirmed=confirmed, expected=expected)
 
     async def _update(
         self, actor_user_id: int, template_id: int, *, name: str | None, description: str | None,
         description_en: str | None, kind: str | None, visibility: str | None, members: Sequence[TemplateMember] | None,
-        confirmed: bool, expected: str | None,
+        order: str | None, confirmed: bool, expected: str | None,
     ) -> BundleTemplate:
         old = await self._get(template_id)
         if expected is not None and template_version(old) != expected:
@@ -336,18 +342,19 @@ class KeyTemplateService:
             members=tuple(members) if members is not None else old.members,
             description=description if description is not None else old.description,
             description_en=description_en if description_en is not None else old.description_en,
-            visibility=visibility or old.visibility,
+            visibility=visibility or old.visibility, order=order or old.order,
         ), was=old, in_use=in_use)
         await self._check_screen(old, new)
         if in_use and not confirmed and await self._presentation_changes(old, new):
             raise NeedsConfirmation(in_use)
         await self.repo.update(old.id, name=new.name, description=new.description, description_en=new.description_en,
-                               kind=new.kind, visibility=new.visibility, members=new.members, now=self.clock.now())
+                               kind=new.kind, visibility=new.visibility, members=new.members, order=new.order,
+                               now=self.clock.now())
         saved = await self._get(old.id)
         await self._audit(actor_user_id, "key_template_updated", saved, {
             "subscriptions": in_use, "members_changed": [m.member + "@" + m.route for m in old.members]
             != [m.member + "@" + m.route for m in new.members],
-            "changed": [f for f in ("name", "kind", "visibility", "description", "description_en", "members")
+            "changed": [f for f in ("name", "kind", "visibility", "description", "description_en", "members", "order")
                         if getattr(old, f) != getattr(new, f)],
         })
         return saved
@@ -375,8 +382,8 @@ class KeyTemplateService:
         return await self.update(actor_user_id, template_id, description_en=text)
 
     async def restore(self, actor_user_id: int, template_id: int) -> BundleTemplate:
-        """«↩️ Вернуть заводской вид» of a seeded template: its members, its style and its
-        name (unless another template took that one). Its descriptions, who sees it and the
+        """«↩️ Вернуть заводской вид» of a seeded template: its members, their order, its style
+        and its name (unless another template took that one). Its descriptions, who sees it and the
         default stay. The caller asked for the confirmation: subscriptions show the kind's
         own names at their next fetch, their keys change only through :meth:`apply`."""
         await self.users.require_superadmin(actor_user_id)
@@ -386,7 +393,7 @@ class KeyTemplateService:
         titles = titles_of(replace(old, name=old.slug))
         free = not any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != old.id)
         return await self.update(actor_user_id, old.id, name=old.slug if free else old.name, kind=old.slug,
-                                 members=FACTORY_MEMBERS[old.slug], confirmed=True)
+                                 members=FACTORY_MEMBERS[old.slug], order=ORDER_SERVER, confirmed=True)
 
     async def set_default(self, actor_user_id: int, template_id: int) -> None:
         await self.users.require_superadmin(actor_user_id)
@@ -444,10 +451,11 @@ class KeyTemplateService:
         if not new.id:
             return await self.create(
                 actor_user_id, name=new.name, description=new.description, description_en=new.description_en,
-                kind=new.kind, visibility=new.visibility, members=new.members)
+                kind=new.kind, visibility=new.visibility, members=new.members, order=new.order)
         return await self.update(
             actor_user_id, new.id, name=new.name, description=new.description, description_en=new.description_en,
-            kind=new.kind, visibility=new.visibility, members=new.members, confirmed=True, expected=expected)
+            kind=new.kind, visibility=new.visibility, members=new.members, order=new.order, confirmed=True,
+            expected=expected)
 
     async def draft_placeholders(self, actor_user_id: int, text: str) -> PlaceholdersDraft:
         await self.users.require_superadmin(actor_user_id)
@@ -558,7 +566,7 @@ class KeyTemplateService:
         names = [r.name for r in relays.for_subscriptions]
         placeholders = await self.repo.placeholders()
         out: list[tuple[str, str]] = []
-        for n, slot in enumerate(expand(template.members, names, relays.locations), start=1):
+        for n, slot in enumerate(expand(template.members, names, relays.locations, template.order), start=1):
             marker = next((r.label for r in relays.for_subscriptions if r.name == slot.relay), slot.relay or "")
             label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
             if slot.name is None:
@@ -697,10 +705,10 @@ class KeyTemplateService:
                 except TemplateError as exc:
                     bad.add(ph.name)
                     found.append((ph.name, exc))
-        # Every name template there is: (where, its text, its member, its route, a single key's).
-        names = [(template_title(tpl), m.name, m.member, m.route, False)
+        # Every name template there is: (where, its text, its member, its route).
+        names = [(template_title(tpl), m.name, m.member, m.route)
                  for tpl in await self.repo.list_all() for m in tpl.members if m.name]
-        names += [(member_word(member), st.name, member, ROUTE_RELAYS, True)
+        names += [(member_title(member), st.name, member, ROUTE_ALL)
                   for member, st in (await self.single_types()).items() if st.name]
         for name in sorted(set(before) - now):
             where = sorted({title for title, text, *_ in names if name in placeholders_in(text)})
@@ -710,10 +718,10 @@ class KeyTemplateService:
         for ph in new:
             if before.get(ph.name) == ph or ph.name in bad:
                 continue
-            for _title, text, member, route, single in names:
+            for _title, text, member, route in names:
                 if ph.name in placeholders_in(text):
                     try:
-                        self._check_everywhere(text, member, route, new, with_main=single)
+                        self._check_everywhere(text, member, route, new)
                     except TemplateError as exc:
                         found.append((ph.name, exc))
                         break
@@ -725,7 +733,7 @@ class KeyTemplateService:
         if st.name is not None:
             placeholders = await self.repo.placeholders()
             check_name_template(st.name, [p.name for p in placeholders], in_subscription=False)
-            self._check_everywhere(st.name, st.member, ROUTE_RELAYS, placeholders, with_main=True)
+            self._check_everywhere(st.name, st.member, ROUTE_ALL, placeholders)
 
     async def _store_singles(self, singles: Mapping[str, SingleType]) -> None:
         await self.repo.save_single_types_raw(json.dumps(
@@ -788,16 +796,17 @@ class KeyTemplateService:
                 found.append((place, exc))
                 return text
 
-        name, members = " ".join(new.name.split()), new.members
+        name, members = " ".join(new.name.split()), tuple(replace(m, route=canonical_route(m.route) or m.route) for m in new.members)
         if not name or len(name) > NAME_MAX:
             wrong("name", "tpl_err_tname", max=NAME_MAX)
         checked = replace(
-            new, name=name, description=described("description", new.description, was.description if was else None),
+            new, name=name, members=members,
+            description=described("description", new.description, was.description if was else None),
             description_en=described("description_en", new.description_en, was.description_en if was else None))
         titles = titles_of(checked)
         if name and any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != new.id):
             wrong("name", "tpl_err_tname_taken", name=template_title(checked))
-        if new.kind not in KINDS or new.visibility not in VISIBILITIES:
+        if new.kind not in KINDS or new.visibility not in VISIBILITIES or new.order not in ORDERS:
             wrong(None, "tpl_err_members")
         if not members and (in_use or new.is_default):
             wrong(None, "tpl_err_no_members")
@@ -810,14 +819,15 @@ class KeyTemplateService:
         seen: set[tuple[str, str]] = set()
         for i, m in enumerate(members[:MEMBERS_MAX]):
             if (m.member, m.route) in seen:
-                wrong(i, "tpl_err_duplicate", member=member_word(m.member), route=route_word(m.route))
+                wrong(i, "tpl_err_duplicate", member=member_title(m.member), route=route_word(m.route))
                 continue
             seen.add((m.member, m.route))
             if m.member not in MEMBERS:
                 wrong(i, "tpl_err_member", member=m.member)
-            elif m.route != ROUTE_DIRECT and m.route not in GROUP_ROUTES and not (
-                    m.route.startswith(ROUTE_RELAY_PREFIX) and m.relay in relays):
+            elif canonical_route(m.route) is None:
                 wrong(i, "tpl_err_route", route=m.route)
+            elif gone := [relay for relay in named_servers(m.route) or () if relay is not None and relay not in relays]:
+                wrong(i, "tpl_err_route", route=ROUTE_RELAY_PREFIX + gone[0])
             elif m.name is not None:
                 try:
                     check_name_template(m.name, custom)
@@ -826,19 +836,16 @@ class KeyTemplateService:
                     found.append((i, exc))
         return checked
 
-    def _check_everywhere(
-        self, text: str, member: str, route: str, placeholders: Sequence[Placeholder], *, with_main: bool = False
-    ) -> None:
+    def _check_everywhere(self, text: str, member: str, route: str, placeholders: Sequence[Placeholder]) -> None:
         """:meth:`_check_rendered` on every server the name can be rendered for: a
         placeholder may have its own value per server, and one of them may be too long."""
-        if route == ROUTE_DIRECT:
-            servers: list[str | None] = [None]
+        relays: list[str | None] = [r.name for r in self.relays.snapshot.relays]
+        if route == ROUTE_ALL:
+            servers: Sequence[str | None] = [None, *relays]
         elif route in GROUP_ROUTES:  # whatever their roles now: a role can change after the save
-            servers = [r.name for r in self.relays.snapshot.relays] or [None]
-            if with_main and None not in servers:
-                servers.insert(0, None)
+            servers = relays or [None]
         else:
-            servers = [route[len(ROUTE_RELAY_PREFIX):]]
+            servers = named_servers(route) or ()
         for server in servers:
             self._check_rendered(text, member, server, placeholders)
 
@@ -857,7 +864,7 @@ class KeyTemplateService:
         That is what they show at their NEXT fetch (the renderer reads the template live). A
         member added or removed gets or loses its key only through «применить», but the key of
         a removed one is served until then: last, and without the template's name."""
-        if old.members == new.members and old.kind == new.kind:
+        if (old.members, old.kind, old.order) == (new.members, new.kind, new.order):
             return False
         issued = await self.repo.issued_slots(old.id)
         relays = self.relays.snapshot

@@ -92,14 +92,14 @@ XRAY_MANAGED_LABEL_RE = re.compile(
 
 # XHTTP client transport profiles. All three are clients on the SAME server
 # inbound (:8001, mode auto); they differ ONLY in the client-side xhttpSettings
-# (mode + optional ``extra`` tuning) carried in the VLESS (HTTP) link. ``extra``
+# (mode + optional ``extra`` tuning) carried in the VLESS XHTTP link. ``extra``
 # is emitted as a single percent-encoded JSON value (``extra=``), which
 # v2rayN/v2rayNG/Nekobox/Happ decode back into xhttpSettings. Ranges are
 # preferred (anti-cadence); single ints (e.g. cMaxReuseTimes: 96,
 # hMaxReusableSecs: 45) are the documented fallback if a client/Xray version
 # rejects a range. xmux time-based rotation uses ``hMaxReusableSecs`` (SECONDS);
 # this replaced the removed ``cMaxLifetimeMs`` (MILLISECONDS) in Xray-core
-# v25.3.6 (March 2025), so VLESS (HTTP) clients must be v25.3.6+ — on older or
+# v25.3.6 (March 2025), so VLESS XHTTP clients must be v25.3.6+ — on older or
 # misnamed fields the key would silently drop the rotation tuning. No profile may
 # carry ``maxConcurrency`` — it is mutually exclusive with maxConnections and
 # makes Xray refuse to start. XHTTP_PROFILES / XHTTP_DEFAULT_PROFILE are defined
@@ -177,8 +177,8 @@ class XrayService:
         # freeze it; ``clock`` above yields ISO strings for the DB, not this.
         self.unix_clock = unix_clock
         self.users = users
-        # `adapter` is the primary VLESS (TCP) inbound (vless-in). The optional
-        # xhttp_adapter targets the separate VLESS (HTTP) inbound. Both wrap the
+        # `adapter` is the primary VLESS TCP inbound (vless-in). The optional
+        # xhttp_adapter targets the separate VLESS XHTTP inbound. Both wrap the
         # same config.json and share one ConfigFileLock (keyed by config_path), so
         # they mutate only their own inbound by tag and reload only their own tag.
         self.adapter = adapter
@@ -302,7 +302,7 @@ class XrayService:
         """Return the adapter for *transport* or raise a clear, user-facing error."""
         adapter = self._adapter_optional(transport)
         if adapter is None:
-            raise InvalidOperation("Транспорт VLESS (HTTP) недоступен: XHTTP-inbound не настроен", key="err_xhttp_not_configured")
+            raise InvalidOperation("Транспорт VLESS XHTTP недоступен: XHTTP-inbound не настроен", key="err_xhttp_not_configured")
         return adapter
 
     def _iter_adapters(self) -> list[tuple[str, XrayConfigAdapter]]:
@@ -349,8 +349,8 @@ class XrayService:
         # (revoke/delete/reconcile) is intentionally NOT gated by the flag — it
         # depends only on the inbound's adapter being present (see app.py).
         if transport == "http" and not self.settings.xray_xhttp_enabled:
-            raise InvalidOperation("VLESS (HTTP) сейчас отключён", key="err_vless_http_disabled")
-        # Fail closed with a clear message if VLESS (HTTP) was requested but the
+            raise InvalidOperation("VLESS XHTTP сейчас отключён", key="err_vless_http_disabled")
+        # Fail closed with a clear message if VLESS XHTTP was requested but the
         # XHTTP inbound is not configured — no DB row, no partial apply. Create
         # stays strict.
         adapter = self._adapter_for(transport)
@@ -1093,7 +1093,7 @@ class XrayService:
         return keys
 
     async def _warn_if_unmanaged_http_keys(self) -> None:
-        """Flag at startup any VLESS (HTTP) keys the bot can no longer manage.
+        """Flag at startup any VLESS XHTTP keys the bot can no longer manage.
 
         If http keys exist in the DB while the XHTTP inbound (and thus its
         adapter) is absent, the bot cannot revoke/delete them server-side. Log
@@ -1120,7 +1120,7 @@ class XrayService:
             last_id = new_last
         if unmanaged:
             logger.critical(
-                "%d VLESS (HTTP) key(s) exist in the DB but the XHTTP inbound (tag=%r) is not "
+                "%d VLESS XHTTP key(s) exist in the DB but the XHTTP inbound (tag=%r) is not "
                 "configured; the bot cannot manage them server-side (revoke/delete) until the "
                 "inbound is restored in config.json",
                 unmanaged,
@@ -1524,7 +1524,7 @@ class XrayService:
         )
         fragment = quote(name or "xray")
         if self._normalize_transport(transport) == "http":
-            # VLESS (HTTP) is a *hybrid* of the TCP link: it shares vless-in's
+            # VLESS XHTTP is a *hybrid* of the TCP link: it shares vless-in's
             # REALITY (pbk/sni/sid/fp) and rides the same public :443, differing
             # only in transport. In the fallback topology vless-in (:443) accepts
             # REALITY/TLS and forwards by path to the internal vless-xhttp-reality
