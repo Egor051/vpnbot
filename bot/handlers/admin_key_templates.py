@@ -99,7 +99,7 @@ from services.key_templates_admin import (
     TemplateRow,
     style_name_text,
 )
-from services.key_titles import member_title, slot_title
+from services.key_titles import member_title, own_types, slot_title
 from services.template_document import template_version
 from services.template_text import DESCRIPTION_MAX, LANGUAGES, from_message, own_description, plain, template_title
 from services.tracked_ops import TrackedOp
@@ -195,8 +195,13 @@ def menu_text(rows: list[TemplateRow]) -> str:
 
 
 def _member_line(i: int, template: BundleTemplate, member: TemplateMember) -> str:
-    name = code(member.name) if member.name is not None else t("tpl_name_style", text=code(
-        style_name_text(template.kind, member.member)))
+    own = own_types().of(member.member)
+    text = own.name_template if own is not None else None
+    if member.name is not None:
+        name = code(member.name)
+    else:  # by the type's own name template, else by the style
+        name = t("tpl_name_type", text=code(text)) if text else t("tpl_name_style", text=code(
+            style_name_text(template.kind, own.base if own is not None else member.member)))
     return f"{i}. {h(member_title(member.member))} · {h(kb.route_label(member.route))} — {name}"
 
 
@@ -849,28 +854,30 @@ async def tpl_member_add(callback: CallbackQuery, services: Services) -> None:
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:ma:\d{1,9}:\d{1,2}$"))
+@router.callback_query(F.data.regexp(rf"^tpl:ma:\d{{1,9}}:{kb.MEMBER_WORD}$"))
 async def tpl_member_add_route(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """Add a member, step 2: its servers."""
     try:
         svc = await enter(callback, services)
         if svc is None or callback.from_user is None or callback.data is None:
             return
-        template_id, member_index = callback_ints(callback.data, "tpl:ma:", 2)
-        member = _member_type(member_index)
-        tpl = (await svc.template(callback.from_user.id, template_id)).template
+        _, _, raw_id, word = callback.data.split(":")
+        member = _member_type(word)
+        tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message, t("tpl_member_route_ask", member=h(member_title(member))),
-            reply_markup=kb.member_servers_keyboard(f"tpl:mr:{tpl.id}:{member_index}", f"tpl:ma:{tpl.id}"))
+            reply_markup=kb.member_servers_keyboard(f"tpl:mr:{tpl.id}:{word}", f"tpl:ma:{tpl.id}"))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-def _member_type(index: int) -> str:
-    if index >= len(MEMBERS):
+def _member_type(word: str) -> str:
+    """The key type of a button of kb.member_keys_keyboard; one of the admin's own may be gone."""
+    member = kb.member_of_button(word)
+    if member is None:
         raise InvalidCallbackData(t("invalid_callback_btn"))
-    return MEMBERS[index]
+    return member
 
 
 async def _add_member(
@@ -884,7 +891,7 @@ async def _add_member(
     await _show_members(callback.message, svc, callback.from_user.id, tpl.id)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:mr:\d{1,9}:\d{1,2}:[sdaiec]$"))
+@router.callback_query(F.data.regexp(rf"^tpl:mr:\d{{1,9}}:{kb.MEMBER_WORD}:[sdaiec]$"))
 async def tpl_member_add_done(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """The servers of the new member: a group of them adds it, «Выбрать…» opens the list."""
     try:
@@ -892,7 +899,7 @@ async def tpl_member_add_done(callback: CallbackQuery, services: Services, state
         if svc is None or callback.from_user is None or callback.data is None:
             return
         _, _, raw_id, raw_member, letter = callback.data.split(":")
-        member = _member_type(int(raw_member))
+        member = _member_type(raw_member)
         tpl = (await svc.template(callback.from_user.id, int(raw_id))).template
         if letter == kb.ROUTE_CHOOSE:
             await _pick_servers(callback, state, services, tpl, member, None, f"tpl:ma:{tpl.id}:{raw_member}")
@@ -902,7 +909,7 @@ async def tpl_member_add_done(callback: CallbackQuery, services: Services, state
         await answer_callback_error(callback, exc)
 
 
-@router.callback_query(F.data.regexp(r"^tpl:mk:\d{1,9}:\d{1,3}:[0-9a-f]{8}(:\d{1,2})?$"))
+@router.callback_query(F.data.regexp(rf"^tpl:mk:\d{{1,9}}:\d{{1,3}}:[0-9a-f]{{8}}(:{kb.MEMBER_WORD})?$"))
 async def tpl_member_key(callback: CallbackQuery, services: Services, state: FSMContext | None = None) -> None:
     """«🔑 Сменить ключ»: the key types, then this one in its place — its servers and name stay."""
     try:
@@ -920,7 +927,7 @@ async def tpl_member_key(callback: CallbackQuery, services: Services, state: FSM
                 t("tpl_member_key_ask", n=index + 1, member=h(member_title(now.member)), route=h(kb.route_label(now.route))),
                 reply_markup=kb.member_keys_keyboard(callback.data, f"tpl:mi:{tpl.id}:{index}"))
             return
-        await _replace_member(callback, state, svc, tpl, index, replace(now, member=_member_type(int(chosen[0]))))
+        await _replace_member(callback, state, svc, tpl, index, replace(now, member=_member_type(chosen[0])))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

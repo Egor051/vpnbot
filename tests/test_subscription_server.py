@@ -37,11 +37,13 @@ from db.database import Database
 from models.dto import RelayAgent, TelegramUserProfile, User, VpnKey
 from models.enums import KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.key_bundles import KeyBundleRepository
+from repositories.key_types import KeyTypeRepository
 from repositories.traffic_stats import TrafficStatsRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.hysteria import HysteriaService
 from services.key_bundles import KeyBundleService
+from services.key_types import KeyTypeCatalog, OwnType
 from services.xray import XrayService
 from subscription_server import render as render_module
 from subscription_server.config import SubscriptionConfig, SubscriptionConfigError, build_ssl_context, load_config
@@ -315,7 +317,22 @@ async def test_body_is_standard_base64_of_newline_joined_links(tmp_path: Path) -
         await harness.db.close()
 
 
-async def test_subscription_links_match_the_single_key_view(tmp_path: Path) -> None:
+async def _give_own_types(harness: _Harness) -> KeyTypeCatalog:
+    """The VLESS children become keys of the admin's own types (docs/key-types.md), one with every setting."""
+    repo = KeyTypeRepository(harness.db)
+    settings: dict[str, dict[str, str | int | bool]] = {
+        "xray_tcp": {"fingerprint": "edge", "spiderX": "/own path"}, "xray_http_base": {
+            "mode": "packet-up", "xPaddingBytes": "200-300", "noGRPCHeader": True, "scMaxEachPostBytes": 500_000, "xmux.maxConnections": 2},
+        "xray_http_multi": {}, "xray_http_antisib": {"fingerprint": "ios"}}
+    for number, (base, values) in enumerate(settings.items()):
+        await repo.create(OwnType(f"own-{number}", f"Тип {number}", base, values), now="now", actor=ADMIN)
+        await harness.db.conn.execute("UPDATE vpn_keys SET own_type = ? WHERE email_label GLOB ?", (f"own-{number}", f"{base}_*"))
+    await harness.db.commit()
+    return KeyTypeCatalog(await repo.snapshot())
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["factory", "own_types"])
+async def test_subscription_links_match_the_single_key_view(tmp_path: Path, own: bool) -> None:
     """Drift guard: every connection parameter the endpoint renders must be
     byte-identical to the per-key config view. A subscription link that differs by
     one REALITY/xhttp parameter is a key that works from the bot's message and
@@ -328,10 +345,12 @@ async def test_subscription_links_match_the_single_key_view(tmp_path: Path) -> N
     into the extended subscription), nor vanish from where they belong.
     """
     harness = await _seed(tmp_path)
+    types = await _give_own_types(harness) if own else KeyTypeCatalog()
     client, store = await _client(harness)
     try:
         resp = await client.get(f"/sub/{harness.token}")
         links = _decode(await resp.text())
+        assert sum("fp=edge" in link or "fp=ios" in link or "noGRPCHeader" in link for link in links) == (3 if own else 0)
         by_prefix = {link.split("#")[0]: link.split("#", 1)[1] for link in links}
 
         reference = XrayService(
@@ -343,6 +362,7 @@ async def test_subscription_links_match_the_single_key_view(tmp_path: Path) -> N
             ids=_Ids(),  # type: ignore[arg-type]
             audit=_Audit(),  # type: ignore[arg-type]
             xhttp_adapter=_RecordingAdapter(),  # type: ignore[arg-type]
+            types=types,
         )
         marks = {"xray_tcp": "🟢", "xray_http_base": "🟡", "xray_http_multi": "🟠", "xray_http_antisib": "🔴"}
         for key in await harness.bundles.list_keys_of_bundle(harness.bundle_id):

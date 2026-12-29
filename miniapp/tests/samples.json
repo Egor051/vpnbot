@@ -3,7 +3,7 @@
   {
    "title": "own names and descriptions",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "ru",
     "i": 7,
     "v": "e708aef4",
@@ -85,6 +85,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "names": [
@@ -101,7 +121,7 @@
   {
    "title": "the factory composition",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "ru",
     "i": 2,
     "v": "78c6d1c4",
@@ -173,6 +193,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "names": [
@@ -196,7 +236,7 @@
   {
    "title": "all the servers, by protocol",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "ru",
     "i": 8,
     "v": "9e5b1692",
@@ -268,6 +308,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "names": [
@@ -285,7 +345,7 @@
   {
    "title": "chosen servers, by server",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "ru",
     "i": 9,
     "v": "f3062d3c",
@@ -357,6 +417,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "names": [
@@ -371,9 +451,125 @@
    ]
   },
   {
+   "title": "own key types",
+   "state": {
+    "p": 3,
+    "l": "ru",
+    "i": 10,
+    "v": "87baca0f",
+    "n": "Свои",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "own:vless-edge",
+      "all",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "all",
+      ""
+     ],
+     [
+      "own:tihiy",
+      "direct",
+      ""
+     ],
+     [
+      "own:tihiy",
+      "relay:ru1",
+      "{type}: {proto} {profile} {mark} {n}"
+     ],
+     [
+      "own:hy",
+      "servers:direct,relay:de",
+      ""
+     ],
+     [
+      "hysteria2",
+      "direct",
+      "[{type}] {label}"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_🇳🇱",
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_🇷🇺➜🇳🇱",
+    "🇳🇱 VLESS Edge k3x",
+    "xray_tcp_k3x9p_de 🇳🇱",
+    "xray_http_antisib_k3x9p_🇳🇱",
+    "Тихий | дом: XHTTP antisib 🔴 8",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "hy2_k3x9p_de 🇳🇱(alt.)",
+    "[] hy2_k3x9p"
+   ]
+  },
+  {
    "title": "a new one",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "ru",
     "i": 0,
     "v": "",
@@ -425,6 +621,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "names": [
@@ -436,7 +652,7 @@
   {
    "title": "empty",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "9b69c3d4",
@@ -482,6 +698,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 1
    },
    "problems": [
@@ -494,7 +730,7 @@
   {
    "title": "name",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "cef607ea",
@@ -546,6 +782,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -558,7 +814,7 @@
   {
    "title": "description",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "2c83296d",
@@ -610,6 +866,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -622,7 +898,7 @@
   {
    "title": "twice",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "97a17859",
@@ -679,6 +955,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -691,7 +987,7 @@
   {
    "title": "relay",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "c3ac2ead",
@@ -743,6 +1039,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -753,9 +1069,93 @@
    ]
   },
   {
+   "title": "a type that is gone",
+   "state": {
+    "p": 3,
+    "l": "en",
+    "i": 5,
+    "v": "96279e0e",
+    "n": "T",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "own:gone",
+      "direct",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
+    "u": 0
+   },
+   "problems": [
+    [
+     0,
+     "type"
+    ]
+   ]
+  },
+  {
    "title": "a relay of the list",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "d8d21b29",
@@ -807,6 +1207,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -819,7 +1239,7 @@
   {
    "title": "renders empty on main of all",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "4769ddee",
@@ -871,6 +1291,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -883,7 +1323,7 @@
   {
    "title": "renders empty on main of the list",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "abef0cfd",
@@ -935,6 +1375,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -947,7 +1407,7 @@
   {
    "title": "long",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "77951731",
@@ -999,6 +1459,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1011,7 +1491,7 @@
   {
    "title": "braces",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "c76b2981",
@@ -1063,6 +1543,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1075,7 +1575,7 @@
   {
    "title": "unknown",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "14eb5c37",
@@ -1127,6 +1627,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1139,7 +1659,7 @@
   {
    "title": "rand",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "95edb7d2",
@@ -1191,6 +1711,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1203,7 +1743,7 @@
   {
    "title": "renders empty",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "ab70d43b",
@@ -1255,6 +1795,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1267,7 +1827,7 @@
   {
    "title": "renders empty on one server",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "1c606029",
@@ -1319,6 +1879,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1331,7 +1911,7 @@
   {
    "title": "renders long",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "9469de50",
@@ -1383,6 +1963,26 @@
       {}
      ]
     ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
+     ]
+    ],
     "u": 0
    },
    "problems": [
@@ -1395,7 +1995,7 @@
   {
    "title": "too many bytes",
    "state": {
-    "p": 2,
+    "p": 3,
     "l": "en",
     "i": 5,
     "v": "490d83cd",
@@ -1445,6 +2045,26 @@
       "tail",
       "",
       {}
+     ]
+    ],
+    "t": [
+     [
+      "vless-edge",
+      "VLESS Edge",
+      "xray_tcp",
+      "{flag} {type} {rand:3}"
+     ],
+     [
+      "tihiy",
+      "Тихий | дом",
+      "xray_http_antisib",
+      ""
+     ],
+     [
+      "hy",
+      "Второй",
+      "hysteria2",
+      ""
      ]
     ],
     "u": 0
@@ -1736,7 +2356,285 @@
     "#1 HY"
    ],
    "text": "# id: 0\nname: Новый\nstyle: basic\naccess: admins\ndescription ru:\ndescription en:\n\nhysteria2|relays:internal|#1 {tail}HY"
+  },
+  {
+   "title": "own names and descriptions",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 7,
+    "v": "e708aef4",
+    "n": "Семья | дом",
+    "k": "basic",
+    "a": "approved",
+    "o": "server",
+    "d": "Для **дома**\n\n# не примечание\nстиль: тоже нет | да",
+    "e": "For the [house](https://example.com/a)",
+    "m": [
+     [
+      "xray_tcp",
+      "direct",
+      "{flag} Основной {rand}"
+     ],
+     [
+      "hysteria2",
+      "direct",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "{relay}{city} | {proto} {n}"
+     ],
+     [
+      "hysteria2",
+      "relays:external",
+      "{route} {rand:8}{mark}"
+     ],
+     [
+      "xray_http_multi",
+      "relays",
+      "{city} {profile} {label}"
+     ],
+     [
+      "xray_http_base",
+      "relays",
+      ""
+     ],
+     [
+      "xray_tcp",
+      "relay:off",
+      "никогда"
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "🇳🇱 Основной k3x9p",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "🇷🇺➜Москва | VLESS 3",
+    "de k3x9p2m7🟢",
+    "Москва multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱",
+    "Амстердам multi xray_http_multi_k3x9p",
+    "xray_http_base_k3x9p_de 🇳🇱"
+   ],
+   "text": "# id: 7\nname: Семья | дом\nversion: e708aef4\nstyle: basic\norder: by server\naccess: everybody\ndescription ru: Для **дома**\n\n  # не примечание\n  стиль: тоже нет | да\ndescription en: For the [house](https://example.com/a)\n\nvless-tcp|direct|{flag} Основной {rand}\nhysteria2|direct\nvless-tcp|relay:ru1|{relay}{city} | {proto} {n}\nhysteria2|relays:external|{route} {rand:8}{mark}\nvless-xhttp-multi|relays|{city} {profile} {label}\nvless-xhttp-base|relays\nvless-tcp|relay:off|никогда"
+  },
+  {
+   "title": "all the servers, by protocol",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 8,
+    "v": "9e5b1692",
+    "n": "По протоколам",
+    "k": "basic",
+    "a": "approved",
+    "o": "protocol",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "all",
+      "{proto} {route} {n}"
+     ],
+     [
+      "hysteria2",
+      "all",
+      ""
+     ],
+     [
+      "xray_http_multi",
+      "servers:direct,relay:de,relay:off",
+      "{profile} {n}"
+     ],
+     [
+      "xray_tcp",
+      "relay:ru1",
+      "никогда"
+     ],
+     [
+      "xray_http_base",
+      "relays:internal",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "VLESS main 1",
+    "VLESS ru1 2",
+    "VLESS de 3",
+    "hy2_k3x9p_🇳🇱(alt.)",
+    "hy2_k3x9p_🇷🇺➜🇳🇱(alt.)",
+    "hy2_k3x9p_de 🇳🇱(alt.)",
+    "multi 7",
+    "multi 8",
+    "xray_http_base_k3x9p_🇷🇺➜🇳🇱"
+   ],
+   "text": "# id: 8\nname: По протоколам\nversion: 9e5b1692\nstyle: basic\norder: by protocol\naccess: everybody\ndescription ru:\ndescription en:\n\nvless-tcp|all servers|{proto} {route} {n}\nhysteria2|all servers\nvless-xhttp-multi|direct+relay:de+relay:off|{profile} {n}\nvless-tcp|relay:ru1|никогда\nvless-xhttp-base|relays:internal"
+  },
+  {
+   "title": "chosen servers, by server",
+   "state": {
+    "p": 2,
+    "l": "ru",
+    "i": 9,
+    "v": "f3062d3c",
+    "n": "Выбранные",
+    "k": "extended",
+    "a": "approved",
+    "o": "server",
+    "d": "",
+    "e": "",
+    "m": [
+     [
+      "xray_tcp",
+      "servers:direct,relay:de",
+      "{proto} {route} {n}"
+     ],
+     [
+      "xray_tcp",
+      "all",
+      "все {route}"
+     ],
+     [
+      "hysteria2",
+      "servers:direct,relay:de",
+      ""
+     ],
+     [
+      "hysteria2",
+      "all",
+      "{city} {n}"
+     ],
+     [
+      "xray_http_base",
+      "servers:relay:de,relay:ru1",
+      ""
+     ]
+    ],
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "u": 0
+   },
+   "names": [
+    "VLESS main 1",
+    "hy2_k3x9p_🟢",
+    "VLESS de 3",
+    "hy2_k3x9p_de 🟢",
+    "все ru1",
+    "Москва 6",
+    "xray_http_base_k3x9p_🇷🇺➜🟡",
+    "xray_http_base_k3x9p_de 🟡"
+   ],
+   "text": "# id: 9\nname: Выбранные\nversion: f3062d3c\nstyle: extended\norder: by server\naccess: everybody\ndescription ru:\ndescription en:\n\nvless-tcp|direct+relay:de|{proto} {route} {n}\nvless-tcp|all servers|все {route}\nhysteria2|direct+relay:de\nhysteria2|all servers|{city} {n}\nvless-xhttp-base|relay:de+relay:ru1"
   }
  ],
- "address": "https://app.example.net/x/#t=bVJbbhMxFN2KZX4gikhaIbXyAthEEkXujIcZdV7yeKJEgyXan_5Ugg8-qyJ2EChTStqmW_BsgRWwBM71CEiBD1v3dc59NrzkYn_IUy64rvmQJ1wcDPkCqjoYH0oVvYAxh-o-utbddefdW_aauS9u6-7gOYbnSFZJAFlClmWpi4UKoRZQK6UXSkMJieG9uwV6MOjRbj0YTPNp_oS5e9cy99C9cTcwt92ZW8N049pp3p10p5Buu3PBIG3dNYUivjvty1iDXIH8ZaGZiRWbxEVdqdnT2JiyEqORWsqsTNXzoMhG8hmCMy4mE77UcjU3QUmlJVoFBkITpfKVZe6yO0GGrfvs_2-s0TIPLZ8NJzxeVUbpRO7v4rxnh1CrVK6ErveI0yu2CRKzsqi4wXhMYVmT_0voQyuhlrDkMvXoojbK9hWIQ9tkUh_bP_moyXlWpyb5DSdUn4xSRUlK8FQeqfRvHNamdmH_b6OIIsh-HRtM48qPfDaD28-x7_LHh7OveJvvlxd0QvmvBvaIMqQsoWK0qOUjT8-Nf_7INyb6CDsF5RXeJ3hjn40ao2re4RDpMFqcDOqhS2x8KTiyC7fF_jbY3ppbymJkQrNEiCXimoux_Qk"
+ "address": "https://app.example.net/x/#t=bVPBbtNAEP2V1XKBKJCUIrXyvZy4VeKSRNE2XterOra1XkeJjCVaCfVSCYQ4VkXwBYESSNMSfmH9C3wBn8CbNW1d4ODVzM6-NzNvxgVPubfZ5hH3uM55myvubbX5BK7c6m4LGTzBZQzXfrALe1WdVK_ZC2a_2LW9QuQAkT2RqRFsAVukqU4m0oebwM2knkgNxyeGd_YS6FarRtt5q9WP-_E9Zr_bBbM_qpd2ietFdWznuFraRT-uDqsjWJfVicdgre1Xeor31VFdxhzkEuRPE81MKFkvTPJMDu6HxqSZ1-nIqRinkXw0SsYd8QCPx9zr9fhUi9nQjFIqTWk5MjCKIBL7JbNn1SEyrO1nd16wQovYL_mg3ePhLDNSK_G4iXORBqGWkZh5Ot8gTueUxUiZWYmKC8hjkpIV8b-E7mnmySluYhE5dJIbWdYVeNtlMRb6oLzNR00Ox3lk1A2cUHUyShWoiOCR2JPR3ziMTTZh_28jCQLYbhwrqHHuJB8MEHY61l3-en_8Dd_q59kprVB83cAGUfqUxZeMBjW9E6m5cQ7vxLpEH2CmoDzH9wnR0GWjxqiaN1hEWowFVgb10CYWrhQs2aldY34rTG_OS8pihCIt8aQkYuOYJpHMsofS36finj_b2d1lO7XTUODPQhRmlt4MYbOW0ahQuVI-2mX1CuJcNP-KW5FFbFSm9q7lDR3mLW0ySsdyUWuNFXDK5tzrlr8B"
 }

@@ -9,15 +9,19 @@ from aiosqlite import Row
 
 from db.database import Database
 from models.dto import VpnKey
+from repositories.key_types import KeyTypeRepository
 from repositories.vpn_keys import _row_to_vpn_key
-from services.key_naming import key_member_name
+from services.key_naming import key_slot_name
 from services.key_templates import (
     ORDER_SERVER,
     BundleTemplate,
     Placeholder,
+    TemplateError,
     TemplateMember,
     dump_members,
     dump_placeholders,
+    own_code,
+    own_member,
     parse_members,
     parse_placeholders,
 )
@@ -79,14 +83,15 @@ class KeyTemplateRepository:
         now: str, actor: int, description_en: str = "", routing: RoutingChoice = DEFAULT_ROUTING,
         order: str = ORDER_SERVER,
     ) -> BundleTemplate:
-        cursor = await self.db.conn.execute(
-            "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
-            "created_at, updated_at, created_by, "
-            "routing_none, routing_profile_id, routing_stopped_at, key_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, description, description_en, visibility, kind, dump_members(members), now, now, actor,
-             int(routing.none), routing.profile or None, routing.stopped_at, order),
-        )
-        await self.db.commit()
+        async with self.db.transaction():
+            await self._require_types(members)
+            cursor = await self.db.conn.execute(
+                "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
+                "created_at, updated_at, created_by, "
+                "routing_none, routing_profile_id, routing_stopped_at, key_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, description, description_en, visibility, kind, dump_members(members), now, now, actor,
+                 int(routing.none), routing.profile or None, routing.stopped_at, order),
+            )
         made = await self.get(int(cursor.lastrowid)) if cursor.lastrowid is not None else None
         if made is None:
             raise RuntimeError("template insert failed")
@@ -96,12 +101,28 @@ class KeyTemplateRepository:
         self, template_id: int, *, name: str, description: str, description_en: str, kind: str, visibility: str,
         members: tuple[TemplateMember, ...], order: str, now: str,
     ) -> None:
-        await self.db.conn.execute(
-            "UPDATE bundle_templates SET name = ?, description = ?, description_en = ?, kind = ?, visibility = ?, "
-            "members = ?, key_order = ?, updated_at = ? WHERE id = ?",
-            (name, description, description_en, kind, visibility, dump_members(members), order, now, template_id),
-        )
-        await self.db.commit()
+        async with self.db.transaction():
+            await self._require_types(members)
+            await self.db.conn.execute(
+                "UPDATE bundle_templates SET name = ?, description = ?, description_en = ?, kind = ?, visibility = ?, "
+                "members = ?, key_order = ?, updated_at = ? WHERE id = ?",
+                (name, description, description_en, kind, visibility, dump_members(members), order, now, template_id),
+            )
+
+    async def _require_types(self, members: tuple[TemplateMember, ...]) -> None:
+        """The admin's own key types *members* name are there — in the transaction that writes them, so
+        a type is deleted (:meth:`delete_type`) either before it, or not at all."""
+        gone = await KeyTypeRepository(self.db).missing({code for m in members if (code := own_code(m.member))})
+        if gone:
+            raise TemplateError(f"no key type {gone[0]!r}", key="tpl_err_own_type", params={"code": own_member(gone[0])})
+
+    async def delete_type(self, code: str, *, now: str) -> bool:
+        """Delete a key type of the admin's own that no template and no live key names."""
+        async with self.db.transaction():
+            member = own_member(code)
+            if any(m.member == member for template in await self.list_all() for m in template.members):
+                return False
+            return await KeyTypeRepository(self.db).delete(code, now=now)
 
     async def set_routing(self, template_id: int, choice: RoutingChoice, *, now: str) -> None:
         """The routing rules of its subscriptions (docs/routing.md)."""
@@ -182,7 +203,7 @@ class KeyTemplateRepository:
         return found
 
     async def issued_slots(self, template_id: int) -> tuple[VpnKey, ...]:
-        """One active key per (member, relay) that the active subscriptions of *template_id*
+        """One active key per slot (services/key_naming.key_slot_name, relay) that the active subscriptions of *template_id*
         hold — what a change of it can rename or reorder. Read as a stream."""
         found: dict[tuple[str, str | None], VpnKey] = {}
         cursor = await self.db.conn.execute(
@@ -192,7 +213,7 @@ class KeyTemplateRepository:
         async for row in cursor:
             key = _row_to_vpn_key(row)
             if key is not None:
-                found.setdefault((key_member_name(key), key.relay), key)
+                found.setdefault((key_slot_name(key), key.relay), key)
         return tuple(found.values())
 
     # ── the naming settings ──────────────────────────────────────────────────

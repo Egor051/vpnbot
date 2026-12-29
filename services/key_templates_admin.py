@@ -65,12 +65,14 @@ from services.key_templates import (
     check_name_template,
     check_placeholder,
     expand,
+    member_ok,
     name_problem,
     named_servers,
     placeholders_in,
     render_name,
 )
 from services.key_titles import member_title
+from services.key_types import KeyTypeCatalog, KeyTypes
 from services.relay import RelayCatalog
 from services.routing_profiles import DEFAULT_ROUTING
 from services.template_document import (
@@ -185,6 +187,7 @@ def visible_to(visibility: str, role: UserRole) -> bool:
 
 
 def style_name_text(kind: str, member: str) -> str:
+    """*member*: a factory key type."""
     return STYLE_NAME_TEXT.get((kind, member)) or STYLE_NAME_TEXT[kind, "*"]
 
 
@@ -200,6 +203,7 @@ class KeyTemplateService:
         relays: RelayCatalog,
         single_names: SingleNames,
         flag: str = "",
+        types: KeyTypeCatalog | None = None,
     ) -> None:
         self.repo = repo
         self.bundles = bundles
@@ -209,6 +213,8 @@ class KeyTemplateService:
         self.relays = relays
         self.single_names = single_names
         self.flag = flag
+        # The admin's own key types (services/key_types_admin.py keeps it), which a template names.
+        self.types = types if types is not None else KeyTypeCatalog()
         # How long the choice screen with these templates is (bot/bundle_choice.py, the
         # longest of the languages); None: nobody shows one. Set by bot/app.py.
         self.choice_length: Callable[[Sequence[BundleTemplate]], Awaitable[int]] | None = None
@@ -219,8 +225,9 @@ class KeyTemplateService:
         self.servers_changed: Callable[[], Awaitable[object]] | None = None
         # Whether the page of the editor can be opened (services/miniapp.py), set by bot/app.py.
         self.editor_ready: Callable[[], Awaitable[bool]] | None = None
-        # From the check of a version to the write that relies on it.
-        self._saving = asyncio.Lock()
+        # From the check of a version to the write that relies on it. Held by the saves of the own
+        # key types as well: a template's name and a type's name are checked against each other.
+        self.saving = asyncio.Lock()
 
     # ── reading ──────────────────────────────────────────────────────────────
 
@@ -323,7 +330,7 @@ class KeyTemplateService:
         next fetch. A change of the members themselves reaches them only through :meth:`apply`.
         *expected*: the version it was made from (:class:`StaleVersion` when it is another now)."""
         await self.users.require_superadmin(actor_user_id)
-        async with self._saving:
+        async with self.saving:
             return await self._update(
                 actor_user_id, template_id, name=name, description=description, description_en=description_en, kind=kind,
                 visibility=visibility, members=members, order=order, confirmed=confirmed, expected=expected)
@@ -470,7 +477,7 @@ class KeyTemplateService:
     async def save_placeholders(self, actor_user_id: int, new: Sequence[Placeholder], *, expected: str) -> None:
         """All the placeholders at once: the ones that are not in *new* are deleted."""
         await self.users.require_superadmin(actor_user_id)
-        async with self._saving:
+        async with self.saving:
             old = await self.repo.placeholders()
             if placeholders_version(old) != expected:
                 raise StaleVersion()
@@ -501,7 +508,7 @@ class KeyTemplateService:
 
     async def save_singles(self, actor_user_id: int, new: Mapping[str, tuple[str, str | None]], *, expected: str) -> None:
         await self.users.require_superadmin(actor_user_id)
-        async with self._saving:
+        async with self.saving:
             old = await self.single_types()
             if singles_version(singles_table(old)) != expected:
                 raise StaleVersion()
@@ -534,11 +541,11 @@ class KeyTemplateService:
                 return old  # it has one already
             relays = self.relays.snapshot
             ordered, names = template_order(old, keys, relays) if old is not None else (keys, {})
-            known = {relay.name for relay in relays.relays}
+            known = {None, *(relay.name for relay in relays.relays)}
             slots = [child_slot(key) for key in ordered]
             members = tuple(
                 TemplateMember(member, ROUTE_DIRECT if relay is None else ROUTE_RELAY_PREFIX + relay, names.get((member, relay)))
-                for member, relay in dict.fromkeys(slots) if relay is None or relay in known)
+                for member, relay in dict.fromkeys(slots) if relay in known and self.types.snapshot.base(member) is not None)
             if not members:
                 raise InvalidOperation("no keys to make a template of", key="tpl_err_personal_empty")
             new = await self._checked(BundleTemplate(
@@ -564,19 +571,22 @@ class KeyTemplateService:
         """(slot, the name a sample key of it gets) for every slot of *template* now."""
         relays = self.relays.snapshot
         names = [r.name for r in relays.for_subscriptions]
-        placeholders = await self.repo.placeholders()
+        placeholders, types = await self.repo.placeholders(), self.types.snapshot
         out: list[tuple[str, str]] = []
         for n, slot in enumerate(expand(template.members, names, relays.locations, template.order), start=1):
             marker = next((r.label for r in relays.for_subscriptions if r.name == slot.relay), slot.relay or "")
-            label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
-            if slot.name is None:
+            own, base = types.of(slot.member), types.base(slot.member) or slot.member
+            label = f"{_label_prefix(base)}_{SAMPLE_RAND[:5]}"
+            text = slot.name if slot.name is not None or own is None else own.name_template
+            if text is None:
                 # The style's name: the very rule such a key is named by.
-                name = style_display_name(label, slot.member, marker if slot.relay else None,
+                name = style_display_name(label, base, marker if slot.relay else None,
                                           NameStyle(template.kind), self.flag)
             else:
-                ctx = NameContext(member=slot.member, label=label, rand=SAMPLE_RAND, relay=slot.relay,
-                                  relay_marker=marker, flag=self.flag, mark=PREFERENCE_MARKS.get(slot.member, ""), n=n)
-                name = render_name(slot.name, ctx, placeholders)
+                ctx = NameContext(member=base, label=label, rand=SAMPLE_RAND, relay=slot.relay,
+                                  relay_marker=marker, flag=self.flag, mark=PREFERENCE_MARKS.get(base, ""), n=n,
+                                  type=own.name if own is not None else "")
+                name = render_name(text, ctx, placeholders)
             out.append((f"{slot.member}@{slot.relay or 'main'}", name))
         return out
 
@@ -654,7 +664,7 @@ class KeyTemplateService:
 
     async def save_placeholder(self, actor_user_id: int, ph: Placeholder) -> None:
         await self.users.require_superadmin(actor_user_id)
-        async with self._saving:
+        async with self.saving:
             old = await self.repo.placeholders()
             # In place, so the list keeps its order on the admin's screen.
             new = (tuple(ph if p.name == ph.name else p for p in old) if any(p.name == ph.name for p in old)
@@ -668,7 +678,7 @@ class KeyTemplateService:
     async def delete_placeholder(self, actor_user_id: int, name: str) -> None:
         """Refused while a template or a single key's name uses it."""
         await self.users.require_superadmin(actor_user_id)
-        async with self._saving:
+        async with self.saving:
             old = await self.repo.placeholders()
             new = tuple(p for p in old if p.name != name)
             for _name, error in await self._placeholder_problems(old, new):
@@ -680,7 +690,7 @@ class KeyTemplateService:
     async def save_single(self, actor_user_id: int, st: SingleType) -> None:
         await self.users.require_superadmin(actor_user_id)
         await self._check_single(st)
-        async with self._saving:
+        async with self.saving:
             await self._store_singles({**await self.single_types(), st.member: st})
         await self.refresh()
         await self._audit(actor_user_id, "key_single_type_saved", None, {
@@ -701,7 +711,7 @@ class KeyTemplateService:
         for ph in new:
             if before.get(ph.name) != ph:
                 try:
-                    check_placeholder(ph)
+                    check_placeholder(ph, existing=ph.name in before)
                 except TemplateError as exc:
                     bad.add(ph.name)
                     found.append((ph.name, exc))
@@ -710,6 +720,8 @@ class KeyTemplateService:
                  for tpl in await self.repo.list_all() for m in tpl.members if m.name]
         names += [(member_title(member), st.name, member, ROUTE_ALL)
                   for member, st in (await self.single_types()).items() if st.name]
+        names += [(own.name, own.name_template, own.member, ROUTE_ALL)
+                  for own in self.types.snapshot.items if own.name_template]
         for name in sorted(set(before) - now):
             where = sorted({title for title, text, *_ in names if name in placeholders_in(text)})
             if where:
@@ -721,7 +733,7 @@ class KeyTemplateService:
             for _title, text, member, route in names:
                 if ph.name in placeholders_in(text):
                     try:
-                        self._check_everywhere(text, member, route, new)
+                        self.check_everywhere(text, member, route, new)
                     except TemplateError as exc:
                         found.append((ph.name, exc))
                         break
@@ -733,7 +745,7 @@ class KeyTemplateService:
         if st.name is not None:
             placeholders = await self.repo.placeholders()
             check_name_template(st.name, [p.name for p in placeholders], in_subscription=False)
-            self._check_everywhere(st.name, st.member, ROUTE_ALL, placeholders)
+            self.check_everywhere(st.name, st.member, ROUTE_ALL, placeholders)
 
     async def _store_singles(self, singles: Mapping[str, SingleType]) -> None:
         await self.repo.save_single_types_raw(json.dumps(
@@ -813,7 +825,7 @@ class KeyTemplateService:
         # The reader's own limit (parse_members): a longer list could not be read back.
         if len(members) > MEMBERS_MAX:
             wrong(MEMBERS_MAX, "tpl_err_many_members", max=MEMBERS_MAX)
-        relays = {r.name for r in self.relays.snapshot.relays}
+        relays, types = {r.name for r in self.relays.snapshot.relays}, self.types.snapshot
         placeholders = await self.repo.placeholders()
         custom = [p.name for p in placeholders]
         seen: set[tuple[str, str]] = set()
@@ -822,8 +834,10 @@ class KeyTemplateService:
                 wrong(i, "tpl_err_duplicate", member=member_title(m.member), route=route_word(m.route))
                 continue
             seen.add((m.member, m.route))
-            if m.member not in MEMBERS:
+            if not member_ok(m.member):
                 wrong(i, "tpl_err_member", member=m.member)
+            elif types.base(m.member) is None:
+                wrong(i, "tpl_err_own_type", code=m.member)
             elif canonical_route(m.route) is None:
                 wrong(i, "tpl_err_route", route=m.route)
             elif gone := [relay for relay in named_servers(m.route) or () if relay is not None and relay not in relays]:
@@ -831,14 +845,17 @@ class KeyTemplateService:
             elif m.name is not None:
                 try:
                     check_name_template(m.name, custom)
-                    self._check_everywhere(m.name, m.member, m.route, placeholders)
+                    self.check_everywhere(m.name, m.member, m.route, placeholders)
                 except TemplateError as exc:
                     found.append((i, exc))
         return checked
 
-    def _check_everywhere(self, text: str, member: str, route: str, placeholders: Sequence[Placeholder]) -> None:
+    def check_everywhere(
+        self, text: str, member: str, route: str, placeholders: Sequence[Placeholder], types: KeyTypes | None = None,
+    ) -> None:
         """:meth:`_check_rendered` on every server the name can be rendered for: a
-        placeholder may have its own value per server, and one of them may be too long."""
+        placeholder may have its own value per server, and one of them may be too long. *types*:
+        the admin's own key types as they would be after a save, else as they are."""
         relays: list[str | None] = [r.name for r in self.relays.snapshot.relays]
         if route == ROUTE_ALL:
             servers: Sequence[str | None] = [None, *relays]
@@ -847,13 +864,17 @@ class KeyTemplateService:
         else:
             servers = named_servers(route) or ()
         for server in servers:
-            self._check_rendered(text, member, server, placeholders)
+            self._check_rendered(text, member, server, placeholders, types if types is not None else self.types.snapshot)
 
-    def _check_rendered(self, text: str, member: str, relay: str | None, placeholders: Sequence[Placeholder]) -> None:
+    def _check_rendered(
+        self, text: str, member: str, relay: str | None, placeholders: Sequence[Placeholder], types: KeyTypes,
+    ) -> None:
         """The name a sample key gets — the longest {rand:N} — fits a ``#fragment``."""
         marker = next((r.label for r in self.relays.snapshot.relays if r.name == relay), relay or "")
-        ctx = NameContext(member=member, label=f"{_label_prefix(member)}_{SAMPLE_RAND[:5]}", rand=SAMPLE_RAND[:RAND_MAX],
-                          relay=relay, relay_marker=marker, flag=self.flag, mark=PREFERENCE_MARKS.get(member, ""), n=99)
+        own, base = types.of(member), types.base(member) or member
+        ctx = NameContext(member=base, label=f"{_label_prefix(base)}_{SAMPLE_RAND[:5]}", rand=SAMPLE_RAND[:RAND_MAX],
+                          relay=relay, relay_marker=marker, flag=self.flag, mark=PREFERENCE_MARKS.get(base, ""), n=99,
+                          type=own.name if own is not None else "")
         problem = name_problem(render_name(text, ctx, placeholders))
         if problem is not None:
             raise TemplateError("rendered name", key=problem[0], params=problem[1])

@@ -27,14 +27,18 @@ from services.key_templates import (
     Placeholder,
     members_mark,
     named_servers,
+    own_member,
 )
 from services.key_templates_admin import BASES, SingleType, TemplateRow
-from services.key_titles import member_title
+from services.key_titles import member_title, own_types
 from services.template_text import LANGUAGES, own_description, template_title
 
 # «Серверы» of a key, in the order of the buttons: (the letter in the callback, the route).
 ROUTE_CHOICES: tuple[tuple[str, str], ...] = (
     ("s", ROUTE_ALL), ("d", ROUTE_DIRECT), ("a", ROUTE_RELAYS), ("i", ROUTE_INTERNAL), ("e", ROUTE_EXTERNAL))
+# The key type of a button: the number of a factory one, or one of the admin's own.
+_OWN = "o."
+MEMBER_WORD = r"(?:\d{1,2}|o\.[a-z0-9][a-z0-9-]{0,19})"
 # «Выбрать…»: the servers one by one.
 ROUTE_CHOOSE = "c"
 _ROUTE_WORDS = {ROUTE_ALL: "all", ROUTE_DIRECT: "direct", ROUTE_RELAYS: "relays", ROUTE_INTERNAL: "internal",
@@ -228,10 +232,20 @@ def member_keyboard(template: BundleTemplate, index: int, *, removable: bool = T
 
 
 def member_keys_keyboard(prefix: str, back: str) -> InlineKeyboardMarkup:
-    """The key types, one button each: ``<prefix>:<its number>``."""
+    """The key types, one button each: ``<prefix>:<its number>``; behind the factory ones the
+    admin's own, ``<prefix>:o.<code>`` (:func:`member_of_button`)."""
     buttons = [[_btn(member_title(m), f"{prefix}:{i}")] for i, m in enumerate(MEMBERS)]
+    buttons += [[_btn(own.name, f"{prefix}:{_OWN}{own.code}")] for own in own_types().items]
     buttons.append([_btn(t("btn_back"), back)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def member_of_button(word: str) -> str | None:
+    """The key type a button of :func:`member_keys_keyboard` names; None: there is no such."""
+    if word.startswith(_OWN):
+        member = own_member(word.removeprefix(_OWN))
+        return member if own_types().of(member) is not None else None
+    return MEMBERS[int(word)] if word.isdecimal() and int(word) < len(MEMBERS) else None
 
 
 def member_servers_keyboard(prefix: str, back: str, now: str | None = None) -> InlineKeyboardMarkup:

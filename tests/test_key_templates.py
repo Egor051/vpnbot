@@ -77,8 +77,8 @@ class _TplEstate(_Estate):
         self.service.templates = self.templates
         self.svc = KeyTemplateService(
             repo=self.templates, bundles=self.service, users=_Users(), audit=self.audit,  # type: ignore[arg-type]
-            clock=ClockProvider(), relays=self.catalog, single_names=SingleNames(),
-            flag=self.settings.server_flag_emoji,
+            clock=ClockProvider(), relays=self.catalog, single_names=SingleNames(self.types),
+            flag=self.settings.server_flag_emoji, types=self.types,
         )
         self.svc.copy_hidden = self.relay_repo.copy_hidden
         self.svc.servers_changed = self.relays.reload

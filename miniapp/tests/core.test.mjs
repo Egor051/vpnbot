@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 
 import {
-  MEMBERS, byteLength, documentOf, namedServers, nextMember, orderMatters, previewOf, problemsOf, readAddress, routeOf, serversOf, stateOf,
+  MEMBERS, builtinOf, byteLength, documentOf, membersOf, namedServers, nextMember, orderMatters, previewOf, problemsOf, readAddress, routeOf, serversOf, stateOf,
 } from '../core.js';
 import { inflateRaw } from '../inflate.js';
 import { STRINGS } from '../strings.js';
@@ -41,18 +41,34 @@ test('the address is read, whatever Telegram adds behind it', () => {
 });
 
 test('a bot that was not updated gets the text it can read', () => {
-  assert.equal(samples.old.length, 3);
+  assert.deepEqual(samples.old.map(({ state }) => state.p), [1, 1, 1, 2, 2, 2]);
   for (const one of samples.old) {
     const packed = deflateRawSync(JSON.stringify(one.state)).toString('base64url');
     const state = readAddress(`#t=${packed}`);
-    assert.equal(state.protocol, 1);
+    assert.equal(state.protocol, one.state.p);
     assert.equal(documentOf(state), one.text, one.title);
     assert.deepEqual(previewOf(state).map(({ name }) => name), one.names, one.title);
     for (let i = 0; i < 12; i += 1) state.members.push(nextMember(state));
     assert.deepEqual(problemsOf(state), []);
     const text = documentOf(state);
-    assert.ok(!text.includes('all servers') && !text.includes('order:') && !text.includes('vless-xhttp') && !text.includes('+'), text);
+    assert.ok(!text.includes('own:') && !builtinOf(state).includes('type'), text);
+    if (state.protocol === 1) assert.ok(!text.includes('all servers') && !text.includes('order:') && !text.includes('vless-xhttp') && !text.includes('+'), text);
   }
+});
+
+test('the key types of the admin stand behind the factory ones', () => {
+  const state = stateOf(samples.cases.find(({ title }) => title === 'own key types').state);
+  assert.deepEqual(membersOf(state), [...Object.keys(MEMBERS), 'own:vless-edge', 'own:tihiy', 'own:hy']);
+  assert.ok(documentOf(state).includes('\nown:vless-edge|all servers\n') && documentOf(state).includes('\nown:tihiy|relay:ru1|{type}: '));
+  assert.ok(builtinOf(state).includes('type'));
+  // One type on its base's servers is another key; an own placeholder called «type» is the one that counts.
+  const shown = () => previewOf(state).find(({ slot }) => slot === 'own:vless-edge@main').name;
+  assert.equal(shown(), '🇳🇱 VLESS Edge k3x');
+  state.placeholders.push({ name: 'type', value: 'мой', servers: {} });
+  assert.equal(shown(), '🇳🇱 мой k3x');
+  assert.ok(!builtinOf(state).includes('type'));
+  state.members = Object.keys(MEMBERS).map((member) => ({ member, route: 'all', name: '' }));
+  assert.deepEqual(nextMember(state), { member: 'own:vless-edge', route: 'all', name: '' });
 });
 
 test('servers chosen one by one have one form', () => {

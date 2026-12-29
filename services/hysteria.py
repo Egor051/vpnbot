@@ -21,6 +21,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import SingleNames
+from services.key_types import KeyTypeCatalog, require_type_for_issue
 from services.notes import normalize_note
 from services.protocol_modules import ProtocolModulesService
 from services.relay import RelayCatalog, RelayUnavailable, require_relay_for_issue, require_server_for_issue
@@ -65,8 +66,11 @@ class HysteriaService:
         user_locks: UserLockManager | None = None,
         stats: HysteriaStatsAdapter | None = None,
         relays: RelayCatalog | None = None,
+        types: KeyTypeCatalog | None = None,
     ) -> None:
         self.vpn_keys = vpn_keys
+        # The admin's own key types (docs/key-types.md): on Hysteria2 one is a name only.
+        self.types = types if types is not None else KeyTypeCatalog()
         # The relays a key's link may point at (see services.relay); empty by
         # default, which refuses every relay key and leaves direct keys unchanged.
         self.relays = relays if relays is not None else RelayCatalog()
@@ -98,6 +102,7 @@ class HysteriaService:
         allow_pending_owner: bool = False,
         relay: str | None = None,
         in_bundle: bool = False,
+        own_type: str | None = None,
     ) -> VpnKeyCreateResult:
         """Generate a label + secret, persist the key as ACTIVE, and return its link.
 
@@ -107,7 +112,8 @@ class HysteriaService:
         *relay* (``None`` = direct key) only changes the host in the key's link.
         The row keeps key_type ``hysteria2`` and the ``hy2_*`` label, so hy2_auth
         authenticates it with exactly the same query as any other key. *in_bundle*: a
-        subscription's key — the server's policy is asked about those.
+        subscription's key — the server's policy is asked about those. *own_type*: the code of
+        the admin's own key type (services/key_types.py).
         """
         await self._ensure_module_enabled()
         self.settings.validate_hysteria2_ready()
@@ -120,7 +126,7 @@ class HysteriaService:
                 await self._ensure_can_create(
                     actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner
                 )
-                await self._ensure_server_issues(actor_user_id, relay, "hysteria2", in_bundle=in_bundle)
+                await self._ensure_server_issues(actor_user_id, relay, "hysteria2", in_bundle=in_bundle, own_type=own_type)
                 label = await self._generate_unique_label()
                 # token_hex is deliberate: hex has no '+', '/', '=' or ':' so the
                 # secret drops cleanly into the URI userinfo without escaping.
@@ -141,6 +147,7 @@ class HysteriaService:
                     email_label=label,
                     expires_at=expires_at,
                     relay=relay,
+                    own_type=own_type,
                 )
                 # Flip straight to ACTIVE: mark_active transitions PENDING_APPLY ->
                 # ACTIVE, so the status guard stays intact even though there is no
@@ -179,6 +186,7 @@ class HysteriaService:
                         "owner_username": owner.username,
                         "label": label,
                         "expires_at": expires_at,
+                        **({"own_type": own_type} if own_type is not None else {}),
                     },
                 )
                 active_key = await self._get_key(key.id)
@@ -333,11 +341,15 @@ class HysteriaService:
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
 
-    async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
-        """The policy of the server (docs/servers.md), read under the lock the key is written under."""
+    async def _ensure_server_issues(
+        self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool, own_type: str | None = None,
+    ) -> None:
+        """The policy of the server (docs/servers.md) and the admin's own key type (docs/key-types.md),
+        read under the lock the key is written under."""
         actor = await self.users.require_approved_or_admin(actor_user_id)
-        require_server_for_issue(
-            self.relays.snapshot, relay, member, admin=actor.role is not UserRole.APPROVED_USER, in_bundle=in_bundle)
+        admin = actor.role is not UserRole.APPROVED_USER
+        require_server_for_issue(self.relays.snapshot, relay, member, admin=admin, in_bundle=in_bundle)
+        require_type_for_issue(self.types.snapshot, own_type, member, admin=admin, in_bundle=in_bundle)
 
     async def _get_key_for_manage(self, actor_user_id: int, key_id: int, allow_read: bool = False) -> VpnKey:
         actor = await self.users.require_approved_or_admin(actor_user_id)

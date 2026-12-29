@@ -21,14 +21,13 @@ from dataclasses import dataclass
 
 from bot.availability import Availability, current_availability
 from bot.container import Services
-from bot.formatters import create_type_label
 from bot.messages import TELEGRAM_TEXT_LIMIT
 from bot.protocol_texts import bundle_kind_description, bundle_kinds
 from i18n import t, use_locale
 from models.enums import KeyBundleKind
-from services.key_bundles import BundleMember, member_name, member_protocol, template_composition
+from services.key_bundles import BundleMember, member_name, member_protocol, member_slot_name, template_composition
 from services.key_templates import FACTORY_MEMBERS, BundleTemplate
-from services.key_titles import PROTOCOL_TITLES
+from services.key_titles import PROTOCOL_TITLES, member_title, own_types
 from services.relay import EMPTY_RELAYS, RelaySnapshot, server_protocol
 from services.template_text import LANGUAGES, own_description, template_title, to_html
 from utils.formatting import h
@@ -51,7 +50,8 @@ def members_now(
     if not available.subscription_enabled:
         return ()
     servers = relays.subscription_servers
-    slots = template_composition(template, [server for server in servers if server is not None], relays.locations)
+    names = [server for server in servers if server is not None]
+    slots = template_composition(template, names, relays.locations, own_types())
     return tuple(
         member for member in slots if member.relay in servers and member_protocol(member) in available.protocols
         and relays.policy(member.relay).issues(server_protocol(member_name(member))))
@@ -88,7 +88,7 @@ def automatic_description(
     if template.factory_members is not None:
         return bundle_kind_description(KeyBundleKind(template.factory_members), available)
     return ", ".join(dict.fromkeys(
-        create_type_label(member.key_type.value, member.transport, member.xhttp_profile)
+        member_title(member_slot_name(member))
         for member in members_now(template, available, relays)
     ))
 
@@ -117,7 +117,7 @@ def relay_ways(template: BundleTemplate, available: Availability, relays: RelayS
               if relays.policy(member.relay).serves(server_protocol(member_name(member)), template.id)]
     held: dict[str | None, set[str]] = {}
     for member in served or members:
-        held.setdefault(member.relay, set()).add(member_name(member))
+        held.setdefault(member.relay, set()).add(member_slot_name(member))
     through = [relay for relay in relays.for_subscriptions if relay.name in held]
     direct = held.get(None, set())
     return RelayWays(tuple(relay.label for relay in through),

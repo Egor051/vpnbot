@@ -7,12 +7,10 @@ from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
 from services.key_titles import PROTOCOL_TITLES
+from services.key_types import FINGERPRINTS
 from services.protocol_availability import Protocol
 
-VALID_FINGERPRINTS = [
-    "firefox", "chrome", "safari", "ios", "android", "edge",
-    "360", "qq", "random", "randomized",
-]
+VALID_FINGERPRINTS = list(FINGERPRINTS)
 
 
 def create_key_keyboard(

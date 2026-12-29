@@ -13,7 +13,7 @@ from adapters.https_probe import Answer
 from services.miniapp import APP, MARKER, PAGES_HOST
 
 PAGES_ADDRESS = "198.51.100.10"
-GOOD = json.dumps({"app": APP, "protocols": [1, 2]}).encode()
+GOOD = json.dumps({"app": APP, "protocols": [1, 2, 3]}).encode()
 
 
 class Pages:

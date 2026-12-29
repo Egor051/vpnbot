@@ -30,6 +30,7 @@ from services.key_templates import (
     render_name,
 )
 from services.key_templates_admin import SAMPLE_RAND, _label_prefix
+from services.key_types import KeyTypes, OwnType
 from services.miniapp_state import PROTOCOL, SEND_MAX_BYTES, URL_MAX, page_state, page_url, template_of
 from services.relay import RelaySnapshot
 from services.template_document import apply_document, parse_template, template_changes, template_version, write_template
@@ -47,6 +48,11 @@ RELAYS = RelaySnapshot.of([
     _relay(1, "ru1", "🇷🇺➜", "internal"), _relay(2, "de", "de ", "external"), _relay(3, "off", "off_", "external", served=False),
 ])
 HOLDERS = (Placeholder("city", "Амстердам", {"ru1": "Москва"}), Placeholder("tail", ""))
+TYPES = KeyTypes((
+    OwnType("vless-edge", "VLESS Edge", "xray_tcp", {"fingerprint": "edge"}, "{flag} {type} {rand:3}"),
+    OwnType("tihiy", "Тихий | дом", "xray_http_antisib", {"mode": "packet-up"}, visibility="approved"),
+    OwnType("hy", "Второй", "hysteria2"),
+))
 
 TEMPLATES = {
     "own names and descriptions": BundleTemplate(
@@ -68,6 +74,11 @@ TEMPLATES = {
             TemplateMember("xray_tcp", "servers:direct,relay:de", "{proto} {route} {n}"), TemplateMember("xray_tcp", "all", "все {route}"),
             TemplateMember("hysteria2", "servers:direct,relay:de", None), TemplateMember("hysteria2", "all", "{city} {n}"),
             TemplateMember("xray_http_base", "servers:relay:de,relay:ru1", None))),
+    "own key types": BundleTemplate(
+        id=10, name="Свои", kind="basic", members=(
+            TemplateMember("own:vless-edge", "all", None), TemplateMember("xray_tcp", "all", None),
+            TemplateMember("own:tihiy", "direct", None), TemplateMember("own:tihiy", "relay:ru1", "{type}: {proto} {profile} {mark} {n}"),
+            TemplateMember("own:hy", "servers:direct,relay:de", None), TemplateMember("hysteria2", "direct", "[{type}] {label}"))),
     "a new one": BundleTemplate(id=0, name="Новый", kind="basic", visibility="admins", members=(TemplateMember("hysteria2", "relays:internal", "#1 {tail}HY"),)),
 }
 _ONE = BundleTemplate(id=5, name="T", kind="basic", members=(TemplateMember("xray_tcp"),))
@@ -84,6 +95,7 @@ WRONG: dict[str, tuple[BundleTemplate, list[list[object]]]] = {
     "description": (replace(_ONE, description="о" * 501), [["description", "description"]]),
     "twice": (replace(_ONE, members=(TemplateMember("xray_tcp"), TemplateMember("xray_tcp", name="x"))), [[1, "twice"]]),
     "relay": (_named("x", "relay:gone"), [[0, "route"]]),
+    "a type that is gone": (replace(_ONE, members=(TemplateMember("own:gone"),)), [[0, "type"]]),
     "a relay of the list": (_named("x", "servers:direct,relay:gone,relay:ru1"), [[0, "route"]]),
     "renders empty on main of all": (_named("{relay}", "all"), [[0, "renders_empty"]]),
     "renders empty on main of the list": (_named("{relay}", "servers:direct,relay:ru1"), [[0, "renders_empty"]]),
@@ -104,11 +116,14 @@ def names_of(template: BundleTemplate) -> list[str]:
     for n, slot in enumerate(expand(
             template.members, [r.name for r in RELAYS.for_subscriptions], RELAYS.locations, template.order), start=1):
         marker = next((r.label for r in RELAYS.relays if r.name == slot.relay), "")
-        label = f"{_label_prefix(slot.member)}_{SAMPLE_RAND[:5]}"
+        own, base = TYPES.of(slot.member), TYPES.base(slot.member)
+        assert base is not None
+        label = f"{_label_prefix(base)}_{SAMPLE_RAND[:5]}"
+        text = slot.name if slot.name is not None or own is None else own.name_template
         out.append(
-            style_display_name(label, slot.member, marker if slot.relay else None, NameStyle(template.kind), FLAG)
-            if slot.name is None else
-            render_name(slot.name, NameContext(slot.member, label, SAMPLE_RAND, slot.relay, marker, FLAG, PREFERENCE_MARKS[slot.member], n), HOLDERS))
+            style_display_name(label, base, marker if slot.relay else None, NameStyle(template.kind), FLAG)
+            if text is None else
+            render_name(text, NameContext(base, label, SAMPLE_RAND, slot.relay, marker, FLAG, PREFERENCE_MARKS[base], n, own.name if own else ""), HOLDERS))
     return out
 
 
@@ -125,12 +140,13 @@ def test_the_samples_are_what_the_bot_sends() -> None:
     assert {case["title"] for case in samples["cases"]} == set(TEMPLATES)
     for case in samples["cases"]:
         template = TEMPLATES[case["title"]]
-        assert case["state"] == page_state(template, RELAYS, HOLDERS, flag=FLAG, language="ru")
+        assert case["state"] == page_state(template, RELAYS, HOLDERS, flag=FLAG, language="ru", types=TYPES)
         assert case["names"] == names_of(template)
     for case in samples["wrong"]:
         template, problems = WRONG[case["title"]]
         assert case["problems"] == problems
-        assert case["state"] == page_state(template, RELAYS, HOLDERS, flag=FLAG, language="en", needs_members=case["title"] == "empty")
+        assert case["state"] == page_state(
+            template, RELAYS, HOLDERS, flag=FLAG, language="en", types=TYPES, needs_members=case["title"] == "empty")
 
 
 def _unpacked(url: str) -> dict[str, Any]:
@@ -139,7 +155,7 @@ def _unpacked(url: str) -> dict[str, Any]:
 
 
 def test_the_template_is_behind_the_hash_and_short() -> None:
-    state = page_state(TEMPLATES["own names and descriptions"], RELAYS, HOLDERS, flag=FLAG, language="ru")
+    state = page_state(TEMPLATES["own names and descriptions"], RELAYS, HOLDERS, flag=FLAG, language="ru", types=TYPES)
     url = page_url("https://app.example.net/x/", state)
     # Everything before the «#» is what the hosting sees.
     assert url.startswith("https://app.example.net/x/#t=") and url.count("#") == 1
@@ -214,21 +230,23 @@ OLD_ROUTES = {"direct", "relays", "relays:internal", "relays:external"}
 
 
 def test_the_page_still_speaks_to_a_bot_that_was_not_updated() -> None:
-    """samples.json `old`: states a bot of v3.9.0 sent and the texts its own page answered with. The
-    page writes them still (core.test.mjs) — and this bot reads them as well: the text may come from an
-    editor that was open while the bot was updated."""
+    """samples.json `old`: states the bots of the earlier protocols sent and the texts their own page
+    answered with. The page writes them still (core.test.mjs) — and this bot reads them as well: the
+    text may come from an editor that was open while the bot was updated."""
     old = _samples()["old"]
-    assert {case["state"]["p"] for case in old} == {1} and all("o" not in case["state"] for case in old)
+    assert sorted({case["state"]["p"] for case in old}) == list(range(1, PROTOCOL)) and all("t" not in case["state"] for case in old)
+    assert all(("o" in case["state"]) == (case["state"]["p"] > 1) for case in old)
     for case in old:
+        doc, problems = parse_template(case["text"])
+        assert not problems and doc.order == case["state"].get("o")
+        assert [[m.member, m.route, m.name or ""] for m in doc.members] == case["state"]["m"]
+    for case in [case for case in old if case["state"]["p"] == 1]:
         head, _, keys = case["text"].partition("\n\n" if not case["state"]["d"] else "\n\nvless")
         fields = {line.partition(":")[0] for line in head.split("\n") if line and line[0] not in " #"}
         assert fields <= OLD_FIELDS
         for line in ("vless" + keys if case["state"]["d"] else keys).split("\n"):
             member, route = line.split("|")[:2]
             assert member in OLD_MEMBERS and (route in OLD_ROUTES or route.startswith("relay:"))
-        doc, problems = parse_template(case["text"])
-        assert not problems and doc.order is None
-        assert [[m.member, m.route, m.name or ""] for m in doc.members] == case["state"]["m"]
 
 
 def test_the_page_loads_nothing_foreign() -> None:

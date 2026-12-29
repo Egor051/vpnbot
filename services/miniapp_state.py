@@ -1,8 +1,8 @@
 """What the bot and the page of the template editor say to each other (docs/miniapp.md).
 
 THERE — in the ``#fragment`` of the page's address, which a browser never sends to the hosting: the
-template, the names and labels of the relays, the placeholders. Nothing else: no key, no address of a
-server, nobody's name. ``t=`` is base64url of raw DEFLATE of compact JSON; Telegram adds its own
+template, the names and labels of the relays, the placeholders, the names of the admin's own key types.
+Nothing else: no key, no address of a server, no setting of a type, nobody's name. ``t=`` is base64url of raw DEFLATE of compact JSON; Telegram adds its own
 parameters behind it.
 
 BACK — ``Telegram.WebApp.sendData``: the document of «📝 Редактировать текстом», read by the same
@@ -24,14 +24,16 @@ from collections.abc import Sequence
 from typing import Any
 
 from services.key_templates import BundleTemplate, Placeholder
+from services.key_types import NO_TYPES, KeyTypes
 from services.relay import RelaySnapshot
 from services.template_document import template_version
 from services.template_text import template_title
 
 # What a page and a bot must both know; a page says which ones it does (miniapp/miniapp.json).
-# 2: the order of the keys and the routes for all the servers and for a list of them. The page
-# speaks 1 as well, for the bots of v3.9.0: it is published before they are updated.
-PROTOCOL = 2
+# 2: the order of the keys and the routes for all the servers and for a list of them; 3: the key
+# types of the admin's own. The page speaks the earlier ones as well: it is published before the bots
+# are updated.
+PROTOCOL = 3
 # Telegram's limit of sendData.
 SEND_MAX_BYTES = 4096
 # An address longer than this is not tried: the text and the file stay.
@@ -53,7 +55,7 @@ def _no_address(value: str) -> str:
 
 def page_state(
     template: BundleTemplate, relays: RelaySnapshot, placeholders: Sequence[Placeholder], *, flag: str, language: str,
-    version: str | None = None, needs_members: bool = False,
+    types: KeyTypes = NO_TYPES, version: str | None = None, needs_members: bool = False,
 ) -> dict[str, Any]:
     """The template as the page reads it (core.js ``stateOf``). *version*: of the stored template when
     *template* is a draft over it."""
@@ -68,6 +70,7 @@ def page_state(
         "f": flag,
         "h": [[ph.name, _no_address(ph.value), {server: _no_address(value) for server, value in ph.per_server.items()}]
               for ph in placeholders],
+        "t": [[own.code, own.name, own.base, own.name_template or ""] for own in types.items],
         "u": int(needs_members or template.is_default),
     }
 

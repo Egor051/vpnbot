@@ -20,6 +20,7 @@ A template::
     hysteria2        | напрямую + relay:ru1 |
     vless-xhttp-base | relay:ru1            |
 
+* A key type of the admin's own (docs/key-types.md) is written ``own:<code>``.
 * The words are Russian or English, whatever the reader's language (``tpl_doc_*`` of the
   catalogues: the first word is written, those after ``|`` are read as well).
 * The order of the lines is the order of the keys in the client; how the keys of a line on
@@ -67,6 +68,7 @@ from services.key_templates import (
     MEMBERS,
     ORDER_PROTOCOL,
     ORDER_SERVER,
+    OWN_PREFIX,
     PLACEHOLDERS_MAX,
     ROUTE_ALL,
     ROUTE_DIRECT,
@@ -80,11 +82,14 @@ from services.key_templates import (
     TemplateMember,
     dump_members,
     dump_placeholders,
+    member_ok,
     modern_members,
     named_servers,
+    own_member,
     route_ok,
     servers_route,
 )
+from services.key_types import NO_TYPES, KeyTypes
 from services.template_text import normalize_description, template_title, titles_of
 
 __all__ = ["FILE_MAX_BYTES", "PROBLEMS_MAX", "Problem", "decode"]  # as well as everything defined here
@@ -104,6 +109,7 @@ _FIELDS = ("name", "version", "kind", "order", "visibility", "description", "des
 _KIND_WORDS = {"basic": "basic", "extended": "extended"}
 _ORDER_WORDS = {ORDER_SERVER: "server", ORDER_PROTOCOL: "protocol"}
 _VISIBILITY_WORDS = {"approved": "everybody", "admins": "admins"}
+_OWN_RE = re.compile(rf"^{OWN_PREFIX}\s*(\S+)$")
 _RELAY_RE = re.compile(r"^relay\s*:\s*(\S+)$")
 _PLACEHOLDER_LINE_RE = re.compile(r"^([^\s=@]{1,64})\s*(?:@\s*([^\s=]{1,64})\s*)?=\s*(.*)$")
 
@@ -197,14 +203,18 @@ def _who_word(visibility: str) -> str:
     return _word(f"tpl_doc_who_{_VISIBILITY_WORDS[visibility]}")
 
 
-def write_template(template: BundleTemplate, relays: Sequence[str], *, version: bool = True) -> str:
-    """The whole template. *relays*: their names, for the comment that lists the servers."""
+def write_template(
+    template: BundleTemplate, relays: Sequence[str], *, version: bool = True, types: KeyTypes = NO_TYPES,
+) -> str:
+    """The whole template. *relays* and *types*: the names of the relays and the admin's own key types,
+    for the comment that lists what can be written."""
     routes = [*(route_word(route) for route in (ROUTE_ALL, ROUTE_DIRECT, ROUTE_RELAYS, ROUTE_INTERNAL, ROUTE_EXTERNAL)),
               *(ROUTE_RELAY_PREFIX + name for name in relays[:3]),
               *([route_word(servers_route((None, relays[0])))] if relays else [])]
     head = {name: _word(f"tpl_doc_field_{name}") for name in _FIELDS}
     lines = [
-        *_comments("tpl_doc_help_template", members=", ".join(member_word(m) for m in MEMBERS), routes=", ".join(routes),
+        *_comments("tpl_doc_help_template", routes=", ".join(routes),
+                   members=", ".join([*(member_word(m) for m in MEMBERS), *(f"{own.member} ({own.name})" for own in types.items)]),
                    by_server=order_word(ORDER_SERVER), by_protocol=order_word(ORDER_PROTOCOL)),
         f"{head['name']}: {template_title(template)}",
         *([f"{head['version']}: {template_version(template)}"] if version else []),
@@ -240,15 +250,19 @@ def write_singles(singles: Mapping[str, tuple[str, str | None]]) -> str:
 class _Reader(Reader):
     """The problems of one document, and the keys both kinds of document name."""
 
-    def member(self, line: int, value: str) -> str | None:
-        found = _MEMBER_OF.get(re.sub(r"[ _]+", "-", _norm(value)))
-        if found is None:
+    def member(self, line: int, value: str, *, own: bool = True) -> str | None:
+        """*own*: one of the admin's own type is read too, as it is written: whether there is such a
+        type is the save's to say."""
+        said = _OWN_RE.match(_norm(value)) if own else None
+        found = own_member(said[1]) if said is not None else _MEMBER_OF.get(re.sub(r"[ _]+", "-", _norm(value)))
+        if found is None or not member_ok(found):
             self.wrong(line, "tpl_doc_err_member", value=_shown(value), known=", ".join(member_word(m) for m in MEMBERS))
+            return None
         return found
 
 
 def _starts_with_member(line: str) -> bool:
-    return _norm(line).partition(" ")[0] in _MEMBER_OF
+    return _norm(line).partition(" ")[0] in _MEMBER_OF or _norm(line).startswith(OWN_PREFIX)
 
 
 def _dedent(line: str) -> str:
@@ -430,7 +444,7 @@ def parse_singles_doc(text: str) -> tuple[SettingsDoc, list[Problem]]:
         if len(parts) < 2:
             read.wrong(no, "tpl_doc_err_single", value=_shown(body))
             continue
-        member = read.member(no, parts[0])
+        member = read.member(no, parts[0], own=False)
         seen = read.choice(no, _word("tpl_doc_field_visibility"), parts[1], who, [_who_word(v) for v in _VISIBILITY_WORDS])
         if member is None or seen is None:
             continue
