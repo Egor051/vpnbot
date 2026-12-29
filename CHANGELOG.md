@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
+### Fixed
 
-- **The plan of an update promises no time** (docs/fleet-update.md). «⬆️ Обновить все серверы» shows the versions and the
+- **The plan of an update no longer promises a wrong time** (docs/fleet-update.md). «⬆️ Обновить все серверы» shows the versions and the
   order; «около …» of a server and «Всё вместе — около …» are gone, as well as «несколько минут» and «больше 40 минут» of a
   relay's own «⬆️ Обновить агент». Since v3.9.0 an update takes about a minute when CI is green for the version, and the
   estimate left out everything under two minutes as no update: it went by an old run of an hour, for a server without a
