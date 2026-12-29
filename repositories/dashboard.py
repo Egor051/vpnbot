@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from db.database import Database
 from repositories._helpers import _clamp_limit
-from repositories.traffic_scope import ALL_TIME, TrafficScope, traffic_rows_query
+from repositories.traffic_scope import traffic_rows_query
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,19 +156,17 @@ class DashboardRepository:
             avg_per_user=avg,
         )
 
-    async def traffic_totals(self, scope: TrafficScope = ALL_TIME) -> TrafficTotals:
+    async def traffic_totals(self) -> TrafficTotals:
         """Return aggregate traffic bytes grouped by VPN key protocol.
 
         Both the per-protocol totals and the per-key average are computed over
-        the SAME dataset — one :func:`~repositories.traffic_scope.traffic_rows_query`
-        under one scope — so ``avg_per_key_bytes`` tracks ``total_bytes`` (deleted
-        keys count toward both) instead of drifting because they counted toward
-        the total but not the average. Narrowing the scope narrows both together,
-        which is the only way the average stays the average OF the total shown
-        beside it. Note ``avg_per_key_bytes`` is truncated to a whole number
+        the SAME dataset — one :func:`~repositories.traffic_scope.traffic_rows_query` —
+        so ``avg_per_key_bytes`` tracks ``total_bytes`` (deleted keys count toward
+        both) instead of drifting because they counted toward the total but not the
+        average. Note ``avg_per_key_bytes`` is truncated to a whole number
         (``int(AVG(...))``), so ``avg * key_count`` only approximates ``total``.
         """
-        rows_sql, params = traffic_rows_query(scope)
+        rows_sql, params = traffic_rows_query()
         row = await self.db.conn.execute_fetchone(
             f"""
             SELECT
@@ -228,17 +226,14 @@ class DashboardRepository:
             first_hour_utc=int(first_hour) if first_hour is not None else None,
         )
 
-    async def top_users_by_traffic(
-        self, limit: int = 5, scope: TrafficScope = ALL_TIME
-    ) -> list[TopUserTraffic]:
+    async def top_users_by_traffic(self, limit: int = 5) -> list[TopUserTraffic]:
         """Return top N users sorted by total traffic bytes descending.
 
-        One sorted number per user — a ↓/↑ split would make the row unreadable —
-        so the scope has to be named where it is rendered. It is the all-time
-        scope: a top that dropped deleted keys would hide exactly the accounts
-        that churn through them.
+        One sorted number per user — a ↓/↑ split would make the row unreadable. It is
+        the figure the user's own cabinet shows, deleted keys included: a top that
+        dropped them would hide exactly the accounts that churn through them.
         """
-        rows_sql, params = traffic_rows_query(scope)
+        rows_sql, params = traffic_rows_query()
         cursor = await self.db.conn.execute(
             f"""
             SELECT owner_user_id, MAX(username) AS username, SUM(total_bytes) AS total_bytes

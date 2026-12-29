@@ -1,5 +1,5 @@
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from datetime import datetime
@@ -15,7 +15,7 @@ from models.dto import (
     AccessRequest,
     KeyBundle,
     KeyTrafficStatsView,
-    OwnerTrafficSummary,
+    OwnerTrafficTotals,
     ProxyAccessStatsItem,
     ProxyAdminStats,
     ProxyAccess,
@@ -58,6 +58,7 @@ from utils.formatting import (
     code,
     format_bytes,
     format_expiry_date,
+    format_traffic,
     format_greeting_name,
     format_user_display,
     h,
@@ -175,31 +176,21 @@ def settings_intro_text() -> str:
     return f"{t('settings_title')}\n\n{t('settings_intro')}"
 
 
-def owner_traffic_lines(traffic: OwnerTrafficSummary) -> list[str]:
-    """An owner's traffic as BOTH scopes, each split into ↓ / ↑ / sum.
+def owner_traffic_lines(traffic: OwnerTrafficTotals) -> list[str]:
+    """The traffic of an account: one figure of all time, deleted keys included, and its ↓ / ↑.
 
-    One number could not be right for both readers. The personal cabinet counted
-    only downloads over the keys a user still has; the dashboard counted ↓ + ↑
-    over every key plus the deleted-key archive. Both were correct answers to
-    different questions, and neither said which question it answered — so the
-    same account read as two different figures depending on the screen. The fix
-    is to print both, each labelled, from one query
-    (:mod:`repositories.traffic_scope`).
+    The cabinet, the user card and a subscription's screen print these very lines, and a client
+    app shows the same number (``Subscription-Userinfo``). There used to be two figures here,
+    «по текущим ключам» above this one: both correct, and together they read as a mistake.
     """
     return [
-        t("traffic_scopes_title"),
         t(
-            "traffic_scope_current",
-            down=format_bytes(traffic.current_keys.downloaded_bytes),
-            up=format_bytes(traffic.current_keys.uploaded_bytes),
-            total=format_bytes(traffic.current_keys.total_bytes),
+            "traffic_all_time",
+            total=format_traffic(traffic.total_bytes),
+            down=format_traffic(traffic.downloaded_bytes),
+            up=format_traffic(traffic.uploaded_bytes),
         ),
-        t(
-            "traffic_scope_all_time",
-            down=format_bytes(traffic.all_time.downloaded_bytes),
-            up=format_bytes(traffic.all_time.uploaded_bytes),
-            total=format_bytes(traffic.all_time.total_bytes),
-        ),
+        t("traffic_all_time_note"),
     ]
 
 
@@ -209,7 +200,7 @@ def personal_cabinet_text(
     active_xray: int,
     active_awg: int,
     active_hysteria2: int,
-    traffic: OwnerTrafficSummary,
+    traffic: OwnerTrafficTotals,
     proxy_count: int,
     available: "Availability",
 ) -> str:
@@ -488,11 +479,14 @@ def traffic_stale_mark(figures: TrafficFigures) -> str:
     return t("stats_stale_mark_no_time")
 
 
-def traffic_figures_inline(figures: TrafficFigures) -> str:
-    """One-line form: `↓ X · ↑ Y` plus the staleness note. For lists and rows."""
+def traffic_figures_inline(figures: TrafficFigures, size: Callable[[int | None], str] = format_bytes) -> str:
+    """One-line form: `↓ X · ↑ Y` plus the staleness note. For lists and rows.
+
+    *size* writes the bytes: a subscription's screen, whose rows stand under the traffic of the
+    account, passes :func:`~utils.formatting.format_traffic`."""
     if not figures.known:
         return t("stats_unavailable_short")
-    body = f"↓ {format_bytes(figures.downloaded_bytes)} · ↑ {format_bytes(figures.uploaded_bytes)}"
+    body = f"↓ {size(figures.downloaded_bytes)} · ↑ {size(figures.uploaded_bytes)}"
     mark = traffic_stale_mark(figures)
     return f"{body} · {mark}" if mark else body
 
@@ -1110,7 +1104,7 @@ def user_card_text(
     stats_by_key_id: dict[int, TrafficStats] | None = None,
     *,
     viewer_user_id: int | None = None,
-    traffic: OwnerTrafficSummary | None = None,
+    traffic: OwnerTrafficTotals | None = None,
 ) -> str:
     username = f"@{user.username}" if user.username else t("not_specified")
     lines = [
@@ -1123,8 +1117,8 @@ def user_card_text(
     if user.note:
         lines.append(f"{t('field_note')}: {h(user.note)}")
     if traffic is not None:
-        # Both scopes, over ALL of the owner's keys — the per-key list below is
-        # paginated and its figures do not add up to these on purpose.
+        # Over ALL of the owner's keys, deleted ones included — the per-key list below is
+        # paginated and its figures do not add up to this on purpose.
         lines.append("")
         lines.extend(owner_traffic_lines(traffic))
     if keys is not None:
@@ -1278,20 +1272,19 @@ def dashboard_traffic_lines(snap: DashboardSnapshot) -> list[str]:
     Every figure is ↓ + ↑ and includes deleted keys: the lifetime total, the
     average and the top come from the totals plus deleted_key_traffic_archive,
     the windows from traffic_hourly (whose buckets outlive their keys). Each
-    figure names its period — "all time" or "Nд" — because the personal cabinet
-    shows the same account under other scopes, and an unlabelled number is what
-    once made the two screens look like they disagreed. The top is one sorted
-    number per user (a ↓/↑ split would make the row unreadable).
+    figure names its period — "all time" or "Nд". The top is one sorted number per
+    user (a ↓/↑ split would make the row unreadable), the same one the user's
+    cabinet and client app show — hence the same units (format_traffic).
     """
     t_ = snap.traffic
     lines = [
         t("dashboard_traffic_title"),
         t(
             "dashboard_traffic_total",
-            total=h(format_bytes(t_.total_bytes)),
-            xray=h(format_bytes(t_.xray_bytes)),
-            awg=h(format_bytes(t_.awg_bytes)),
-            hy2=h(format_bytes(t_.hysteria2_bytes)),
+            total=h(format_traffic(t_.total_bytes)),
+            xray=h(format_traffic(t_.xray_bytes)),
+            awg=h(format_traffic(t_.awg_bytes)),
+            hy2=h(format_traffic(t_.hysteria2_bytes)),
         ),
         t("dashboard_traffic_period"),
     ]
@@ -1304,18 +1297,18 @@ def dashboard_traffic_lines(snap: DashboardSnapshot) -> list[str]:
             lines.append(
                 "    "
                 + " · ".join(
-                    t("dashboard_traffic_window", days=d, value=h(format_bytes(windows.bytes_by_days[d])))
+                    t("dashboard_traffic_window", days=d, value=h(format_traffic(windows.bytes_by_days[d])))
                     for d in days[start : start + 3]
                 )
             )
         if windows.history_starts_inside and windows.first_hour_utc is not None:
             lines.append(t("dashboard_traffic_since", since=h(when(windows.first_hour_utc * 3600))))
-    lines.append(t("dashboard_traffic_avg", avg=h(format_bytes(t_.avg_per_key_bytes))))
+    lines.append(t("dashboard_traffic_avg", avg=h(format_traffic(t_.avg_per_key_bytes))))
     if snap.top_users:
         lines.append(t("dashboard_traffic_top"))
         for entry in snap.top_users:
             name = f"@{entry.username}" if entry.username else f"id{entry.user_id}"
-            lines.append(f"    {h(name)} {h(format_bytes(entry.total_bytes))}")
+            lines.append(f"    {h(name)} {h(format_traffic(entry.total_bytes))}")
     return lines
 
 

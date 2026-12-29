@@ -6,6 +6,7 @@ from utils.formatting import (
     code,
     format_bytes,
     format_greeting_name,
+    format_traffic,
     format_user_display,
     h,
     pre,
@@ -69,6 +70,22 @@ def test_format_bytes_gigabytes() -> None:
 
 def test_format_bytes_terabytes() -> None:
     assert format_bytes(1024 ** 4) == "1.00 TB"
+
+
+def test_format_traffic_from_one_gigabyte_on_is_always_gigabytes() -> None:
+    """As a client app prints it: one decimal, never TB."""
+    gb = 1024**3
+    assert format_traffic(round(1148.49 * gb)) == "1148.5 GB"
+    assert format_traffic(3 * 1024 * gb) == "3072.0 GB"
+    assert format_traffic(gb) == "1.0 GB"
+
+
+def test_format_traffic_below_one_gigabyte_is_format_bytes() -> None:
+    for value in (None, 0, -100, 500, 2048, 300 * 1024**2, 1024**3 - 1):
+        assert format_traffic(value) == format_bytes(value)
+    assert format_traffic(None) == "нет данных"
+    assert format_traffic(0) == "0 B"
+    assert format_traffic(300 * 1024**2) == "300.00 MB"
 
 
 def test_format_bytes_negative_treated_as_zero() -> None:

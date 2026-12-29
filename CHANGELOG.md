@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The traffic of an account is one number everywhere**: all time, deleted keys included, in GB, as the client app
+  shows it. The personal cabinet and the user card had two figures (the second one was «По текущим ключам»), and the
+  subscription's screen showed only the subscription's own. Now all three start with «Трафик за всё время: 1148.5 GB»; on the
+  subscription's screen what went through its own keys stands below, under «Из них через ключи этой подписки». The
+  dashboard writes its traffic in the same units: 3072.0 GB, not 3.00 TB. The count itself is as it was.
 - **An update no longer repeats the tests that CI has passed.** For a commit with a green run on GitHub a server skips
   the suite (more than 40 minutes on 1 vCPU) and only checks that the new version loads there: the bot's modules on the
   main server, the helpers on a relay, which needs neither the test venv nor PyPI any more. While CI still runs the update

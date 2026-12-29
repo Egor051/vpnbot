@@ -64,7 +64,7 @@ class _Env:
             clock=ClockProvider(), bundle_for=self.views.get_for_actor, key_for=self.keys.get_for_actor,
             in_bundle=estate.vpn_keys.is_bundle_member)
         self.services = SimpleNamespace(users=users, routing=self.svc, key_templates=estate.svc, settings=estate.settings,
-                                        relays=estate.relays, key_bundle_views=self.views)
+                                        relays=estate.relays, key_bundle_views=self.views, vpn_keys=self.keys)
 
     async def saved(self, profile_id: int = 1) -> dict[str, Any]:
         profile = await self.repo.get(profile_id)

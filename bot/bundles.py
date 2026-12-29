@@ -30,6 +30,7 @@ from bot.formatters import (
     bundle_status_text,
     bundle_title,
     create_type_label,
+    owner_traffic_lines,
     sum_traffic_figures,
     traffic_figures_inline,
     traffic_stale_mark,
@@ -37,7 +38,7 @@ from bot.formatters import (
 from bot.protocol_texts import bundle_awg_notice
 from config.settings import Settings
 from i18n import t
-from models.dto import KeyBundle, KeyTrafficStatsView, VpnKey
+from models.dto import KeyBundle, KeyTrafficStatsView, OwnerTrafficTotals, VpnKey
 from models.enums import KeyBundleKind, UserRole, VpnKeyType
 from services.errors import InvalidOperation
 from services.key_bundles import (
@@ -50,7 +51,7 @@ from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.template_text import template_title
 from utils.display_time import DATETIME_S, when
-from utils.formatting import code, format_bytes, format_expiry_date, h
+from utils.formatting import code, format_expiry_date, format_traffic, h
 
 if TYPE_CHECKING:
     from services.key_templates_admin import KeyTemplateService
@@ -239,6 +240,7 @@ def bundle_detail_text(
     viewer_user_id: int,
     available: Availability,
     views: list[KeyTrafficStatsView] | None = None,
+    traffic: OwnerTrafficTotals | None = None,
     relays: RelaySnapshot = EMPTY_RELAYS,
     template_name: str | None = None,
     routing: PersonRouting | None = None,
@@ -256,7 +258,9 @@ def bundle_detail_text(
     ``views`` carries the children's traffic, rendered here rather than behind a
     «Статистика» button — the same move the per-key screen makes. ``None`` means the
     figures could not be sampled at all, and the block says so instead of showing
-    zeroes.
+    zeroes. ``traffic`` is the traffic of the bundle's OWNER, whoever looks
+    (:func:`bot.handlers.common.owner_traffic_for_screen`); None: the viewer may not
+    see it, the block starts with the subscription's own.
     """
     note = bundle_note_for_viewer(bundle, viewer_user_id)
     lines = [
@@ -276,7 +280,7 @@ def bundle_detail_text(
     lines.append("")
     lines.append(_composition_block(bundle, keys, relays))
     lines.append("")
-    lines.extend(bundle_stats_block(views))
+    lines.extend(bundle_stats_block(views, traffic))
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
     return "\n".join(lines)
 
@@ -417,8 +421,14 @@ _STATS_BUCKETS: tuple[tuple[VpnKeyType, str], ...] = (
 )
 
 
-def bundle_stats_block(views: list[KeyTrafficStatsView] | None) -> list[str]:
-    """Bundle totals WITH a per-protocol split, as lines of the bundle screen.
+def bundle_stats_block(
+    views: list[KeyTrafficStatsView] | None, traffic: OwnerTrafficTotals | None = None
+) -> list[str]:
+    """The owner's traffic, then the bundle's part of it WITH a per-protocol split.
+
+    A client app shows the traffic of the whole account beside this very subscription
+    (``Subscription-Userinfo``), so the block starts with that number — the cabinet's own
+    line — and says of the rest that it went through the keys of this subscription.
 
     The split is not decoration: the two numbers come from different sources
     (Xray's stats API vs. the Hysteria2 trafficStats endpoint) and one of them can
@@ -433,6 +443,8 @@ def bundle_stats_block(views: list[KeyTrafficStatsView] | None) -> list[str]:
     listed under it showed their real figures.
     """
     lines = [t("stats_block_title")]
+    if traffic is not None:
+        lines.extend([*owner_traffic_lines(traffic), ""])
     if not views:
         lines.append(t("bundle_stats_empty") if views is not None else t("stats_not_available_yet"))
         return lines
@@ -446,14 +458,14 @@ def bundle_stats_block(views: list[KeyTrafficStatsView] | None) -> list[str]:
         if not figures.known:
             breakdown.append(f"• {h(label)}: {h(t('bundle_stats_unavailable'))}")
             continue
-        breakdown.append(f"• {h(label)}: {h(traffic_figures_inline(figures))}")
+        breakdown.append(f"• {h(label)}: {h(traffic_figures_inline(figures, format_traffic))}")
 
     total = sum_traffic_figures(view.stats for view in views)
     lines.extend(
         [
-            t("bundle_stats_total"),
-            f"{t('field_downloaded')}: {h(format_bytes(total.downloaded_bytes))}",
-            f"{t('field_uploaded')}: {h(format_bytes(total.uploaded_bytes))}",
+            t("bundle_stats_total" if traffic is not None else "bundle_stats_total_alone"),
+            f"{t('field_downloaded')}: {h(format_traffic(total.downloaded_bytes))}",
+            f"{t('field_uploaded')}: {h(format_traffic(total.uploaded_bytes))}",
             *([h(traffic_stale_mark(total))] if total.stale else []),
             "",
             t("bundle_stats_by_protocol"),

@@ -44,6 +44,7 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    owner_traffic_for_screen,
     parse_int_callback,
     recipient_locale,
     service_error_text,
@@ -1044,10 +1045,7 @@ async def user_card_view(services: Services, actor_user_id: int, user_id: int) -
     stats_by_key_id = await services.traffic_stats.cached_for_keys(keys)
     # Aggregated over ALL of the user's keys, not just the ten listed above —
     # the limit bounds the list, never the total.
-    try:
-        traffic = await services.vpn_keys.traffic_summary_for_actor(actor_user_id, user_id)
-    except AccessDenied:
-        traffic = None
+    traffic = await owner_traffic_for_screen(services, actor_user_id, user_id)
     has_used_trial = not await services.trial_access.can_request_trial(user_id)
     return (
         user_card_text(user, keys, stats_by_key_id, viewer_user_id=actor_user_id, traffic=traffic),

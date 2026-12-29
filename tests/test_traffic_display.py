@@ -96,7 +96,8 @@ def test_bundle_card_prints_stale_figures_instead_of_hiding_them() -> None:
     """The headline bug: a subscription showed «недоступно» and 0 B for real traffic."""
     views = [KeyTrafficStatsView(key=_key(1), owner=None, stats=_stale_stats(1))]
     text = "\n".join(bundle_stats_block(views))
-    assert _has_figures(text)
+    # The units of the account's line above them (format_traffic): in the total and in the row.
+    assert text.count("3.0 GB") == 2 and text.count("1.0 GB") == 2
     assert t("bundle_stats_unavailable") not in text
     assert t("stats_stale_mark", at="").split("(")[0].strip() in text
 
@@ -133,7 +134,7 @@ def test_a_bundle_total_is_the_sum_of_the_keys_listed_under_it() -> None:
     ]
     text = "\n".join(bundle_stats_block(views))
     # 3 GB (stale VLESS) + 1 GB (fresh hy2) down, 1 GB up.
-    assert "4.00 GB" in text
+    assert "4.0 GB" in text
     total = sum_traffic_figures(view.stats for view in views)
     assert total.downloaded_bytes == 3_221_225_472 + 1_073_741_824
     assert total.uploaded_bytes == 1_073_741_824

@@ -14,7 +14,12 @@ from bot.bundles import (
 from bot.container import Services
 from bot.formatters import key_screen_text
 from bot.handlers.admin import group_view_for_actor, staff_panel_view, user_card_view, users_list_view
-from bot.handlers.common import admin_owner_context, parse_int_callback, stats_views_for_screen
+from bot.handlers.common import (
+    admin_owner_context,
+    owner_traffic_for_screen,
+    parse_int_callback,
+    stats_views_for_screen,
+)
 from bot.handlers.keys import create_key_menu_view
 from bot.keyboards.common import back_to_menu
 from bot.keyboards.key_bundles import bundle_actions_keyboard
@@ -106,6 +111,7 @@ async def cancel_callback(
                     viewer_user_id=user_id,
                     available=await current_availability(services),
                     views=views,
+                    traffic=await owner_traffic_for_screen(services, user_id, bundle.user_id),
                     relays=services.relays.snapshot,
                     template_name=await bundle_template_name(services, bundle),
                 ),

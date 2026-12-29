@@ -37,6 +37,7 @@ from bot.fsm.states import EditFpStates, EditNoteStates
 from bot.handlers.common import (
     InvalidCallbackData,
     answer_callback_error,
+    owner_traffic_for_screen,
     parse_int_callback,
     stats_views_for_screen,
 )
@@ -97,6 +98,7 @@ async def show_bundle_card(callback: CallbackQuery, services: Services, rate_lim
             viewer_user_id=actor,
             available=await current_availability(services),
             views=views,
+            traffic=await owner_traffic_for_screen(services, actor, bundle.user_id),
             relays=services.relays.snapshot,
             template_name=await bundle_template_name(services, bundle),
             routing=routing,

@@ -24,7 +24,7 @@ from bot.protocol_texts import faq_answer, faq_topics
 from bot.rate_limit import RateLimiter, RateLimitExceeded
 from config.settings import SettingsError
 from i18n import t
-from models.dto import KeyTrafficStatsView, Relay, TelegramUserProfile, VpnKey
+from models.dto import KeyTrafficStatsView, OwnerTrafficTotals, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.notices import with_ok
@@ -202,6 +202,20 @@ async def stats_views_for_screen(
     except Exception:
         logger.warning("Live traffic sample failed; falling back to cached figures", exc_info=True)
         return await _cached_stats_views(services, keys)
+
+
+async def owner_traffic_for_screen(
+    services: Services, actor_user_id: int, owner_user_id: int
+) -> OwnerTrafficTotals | None:
+    """The all-time traffic of the account a screen is about — the owner's, not the viewer's.
+
+    None when the actor may not see it: the screen is shown without the line. Read it AFTER
+    :func:`stats_views_for_screen`, which writes fresh counters to the database.
+    """
+    try:
+        return await services.vpn_keys.traffic_summary_for_actor(actor_user_id, owner_user_id)
+    except AccessDenied:
+        return None
 
 
 async def _cached_stats_views(services: Services, keys: list[VpnKey]) -> list[KeyTrafficStatsView] | None:

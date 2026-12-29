@@ -1216,7 +1216,9 @@ STRINGS: dict[str, str] = {
         "the link can only be issued once the endpoint is published."
     ),
     "bundle_stats_title": "<b>Statistics for {title}</b>",
-    "bundle_stats_total": "<b>Subscription total</b>",
+    # Under the account's traffic; the second one when that line is not shown.
+    "bundle_stats_total": "<b>Of it, through this subscription's keys</b>",
+    "bundle_stats_total_alone": "<b>Through this subscription's keys</b>",
     "bundle_stats_by_protocol": "<b>By protocol</b>",
     "bundle_stats_unavailable": "statistics unavailable",
     "bundle_stats_empty": "The subscription has no keys.",
@@ -1325,10 +1327,9 @@ STRINGS: dict[str, str] = {
     "field_registered": "Registered",
     "cabinet_active_keys": "Active keys: {total}",
     "cabinet_active_keys_by_protocol": "Active keys: {total} ({protocols})",
-    # Two scopes, always both, always labelled — see bot.formatters.owner_traffic_lines.
-    "traffic_scopes_title": "<b>Traffic</b>",
-    "traffic_scope_current": "  Current keys: ↓ {down} · ↑ {up} · total {total}",
-    "traffic_scope_all_time": "  All time (including deleted keys): ↓ {down} · ↑ {up} · total {total}",
+    # The one figure of an account — see bot.formatters.owner_traffic_lines.
+    "traffic_all_time": "All-time traffic: {total} (↓ {down} · ↑ {up})",
+    "traffic_all_time_note": "including deleted keys",
     "cabinet_proxy_count": "Proxy accesses: {count}",
     "settings_language_changed": "Language changed",
     "settings_notifications_on": "Expiry notifications enabled",

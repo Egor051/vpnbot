@@ -9,10 +9,10 @@ from aiosqlite import Row
 from config.validators import RELAY_NAME_PATTERN
 from db.database import Database
 from db.exceptions import ConcurrentModificationError
-from models.dto import TrafficScopeTotals, VpnKey
+from models.dto import OwnerTrafficTotals, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
-from repositories.traffic_scope import CURRENT_KEYS, TrafficScope, traffic_rows_query
+from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
 from services.relay import RelayUnavailable
 from utils.spider_x import pick_spider_x
@@ -457,22 +457,18 @@ class VpnKeyRepository:
         row = await cursor.fetchone()
         return int(row["cnt"]) if row is not None else 0
 
-    async def sum_traffic_for_owner(
-        self, owner_user_id: int, scope: TrafficScope = CURRENT_KEYS
-    ) -> TrafficScopeTotals:
-        """Return an owner's ↓/↑ totals within *scope*, plus how many rows fed them.
+    async def sum_traffic_for_owner(self, owner_user_id: int) -> OwnerTrafficTotals:
+        """Return an owner's ↓/↑ totals of all time, deleted keys included, plus how many
+        rows fed them.
 
-        The scope is explicit because the answer depends on it and the caller is
-        the only one who knows which question it is asking — see
-        :mod:`repositories.traffic_scope`. The dashboard's per-user totals and the
-        subscription endpoint's ``Subscription-Userinfo`` header run this very
-        query with a scope of their own, so the same account cannot read as three
-        different figures again.
+        The one figure of an account (:mod:`repositories.traffic_scope`): the cabinet, the
+        user card, a subscription's screen and the ``Subscription-Userinfo`` header take it
+        from here, and the dashboard's top aggregates the same rows.
 
         ``measured_keys`` is what lets a caller tell a real zero from an absence:
         the subscription header claims a counter only when one exists.
         """
-        rows_sql, params = traffic_rows_query(scope, owner_user_id=owner_user_id)
+        rows_sql, params = traffic_rows_query(owner_user_id=owner_user_id)
         cursor = await self.db.conn.execute(
             f"""
             SELECT
@@ -485,8 +481,8 @@ class VpnKeyRepository:
         )
         row = await cursor.fetchone()
         if row is None:
-            return TrafficScopeTotals(downloaded_bytes=0, uploaded_bytes=0, measured_keys=0)
-        return TrafficScopeTotals(
+            return OwnerTrafficTotals(downloaded_bytes=0, uploaded_bytes=0, measured_keys=0)
+        return OwnerTrafficTotals(
             downloaded_bytes=int(row["down"]),
             uploaded_bytes=int(row["up"]),
             measured_keys=int(row["rows_counted"]),

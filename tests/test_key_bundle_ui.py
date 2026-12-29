@@ -53,7 +53,7 @@ from bot.keyboards.key_bundles import bundle_actions_keyboard
 from bot.protocol_texts import bundle_kind_description
 from bot.rate_limit import RateLimiter
 from i18n import t, use_locale
-from models.dto import KeyBundle, KeyTrafficStatsView, TrafficStats, User, VpnKey
+from models.dto import KeyBundle, KeyTrafficStatsView, OwnerTrafficTotals, TrafficStats, User, VpnKey
 from models.enums import KeyBundleKind, KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
 from services.errors import InvalidOperation
 from services.key_bundles import BundleMember, KeyBundleCreateResult
@@ -314,6 +314,10 @@ class _VpnKeys:
         self._keys = keys or []
         self._bundled = bundled or []
         self.exclude_bundled_calls: list[bool] = []
+        self.traffic = OwnerTrafficTotals(0, 0)
+
+    async def traffic_summary_for_actor(self, actor_user_id: int, owner_user_id: int | None = None) -> OwnerTrafficTotals:
+        return self.traffic
 
     def _visible(self, exclude_bundled: bool) -> list[VpnKey]:
         self.exclude_bundled_calls.append(exclude_bundled)
@@ -988,6 +992,36 @@ def test_bundle_stats_split_traffic_per_protocol() -> None:
     assert "4.00 KB" in text
     # ... and the total is the sum of both sources.
     assert "6.00 KB" in text
+
+
+def test_bundle_stats_start_with_the_account_and_name_the_part_of_this_subscription() -> None:
+    """The first figure is the one a client app shows beside this subscription; what went through
+    its own keys is below and says so — in the same units."""
+    gb = 1024**3
+    views = [
+        KeyTrafficStatsView(key=_key(1), owner=None, stats=_stats(1, 1100 * gb, 5 * gb)),
+        KeyTrafficStatsView(key=_key(3, VpnKeyType.HYSTERIA2), owner=None, stats=_stats(3, 50 * gb, 1024)),
+    ]
+    account = OwnerTrafficTotals(2000 * gb, 100 * gb)
+
+    with use_locale("ru"):
+        assert bundle_stats_block(views, account) == [
+            "<b>Статистика</b>",
+            "Трафик за всё время: 2100.0 GB (↓ 2000.0 GB · ↑ 100.0 GB)",
+            "с учётом удалённых ключей",
+            "",
+            "<b>Из них через ключи этой подписки</b>",
+            "Скачано: 1150.0 GB",
+            "Отправлено: 5.0 GB",
+            "",
+            "<b>По протоколам</b>",
+            "• VLESS: ↓ 1100.0 GB · ↑ 5.0 GB",
+            "• Hysteria2: ↓ 50.0 GB · ↑ 1.00 KB",
+        ]
+        # Not shown to this viewer: nothing above the subscription's own part to be «из них».
+        assert bundle_stats_block(views)[:2] == ["<b>Статистика</b>", "<b>Через ключи этой подписки</b>"]
+        assert bundle_stats_block(None, account)[1].startswith("Трафик за всё время: 2100.0 GB")
+        assert bundle_stats_block([], account)[-1] == t("bundle_stats_empty")
 
 
 def test_bundle_stats_marks_a_source_that_is_unavailable() -> None:

@@ -11,14 +11,13 @@ import aiosqlite
 
 from db.database import Database
 from hy2_auth.store import readonly_uri
-from models.dto import KeyBundle, TrafficScopeTotals, VpnKey
+from models.dto import KeyBundle, OwnerTrafficTotals, VpnKey
 from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
 from repositories.failover import FailoverRepository
 from repositories.key_templates import KeyTemplateRepository
 from repositories.relays import RelayRepository
 from repositories.routing_profiles import RoutingRepository
-from repositories.traffic_scope import ALL_TIME
 from repositories.vpn_keys import VpnKeyRepository
 from services.key_templates import BundleTemplate, Placeholder
 from services.relay import EMPTY_RELAYS, RelaySnapshot
@@ -130,26 +129,22 @@ class BundleView:
 
     bundle: KeyBundle
     keys: tuple[VpnKey, ...]
-    # The OWNER's «за всё время» totals, not this bundle's children — the same
-    # scope and the same query the personal cabinet and the admin card print on
-    # their all-time line (repositories/traffic_scope.py, ALL_TIME). This used to
-    # be a third, independent definition: the children of this bundle, and only
-    # those a poll had confirmed. So one account had three different traffic
-    # figures — cabinet, dashboard, and whatever a VPN client showed from this
-    # header.
+    # The OWNER's traffic of all time, not this bundle's children — the very figure
+    # the personal cabinet, the user card, this subscription's screen in the bot and
+    # the dashboard's top show (repositories/traffic_scope.py). This used to be an
+    # independent definition: the children of this bundle, and only those a poll had
+    # confirmed. So one account had three different traffic figures — cabinet,
+    # dashboard, and whatever a VPN client showed from this header.
     #
-    # Why ALL_TIME and not CURRENT_KEYS (which is what #285 chose): the number a
-    # client app prints is read as "what this account has used", and the only
-    # figure that keeps growing monotonically is the all-time one. Under
-    # «current keys» a deleted key made the client's counter go DOWN — traffic
-    # that happened does not un-happen — and the user comparing the app against
-    # the cabinet's all-time line saw two different numbers again, which is the
-    # exact confusion traffic_scope.py exists to end. The archive-vs-deleted-row
-    # double-count guard lives in that scope, not here.
+    # Deleted keys count: the number a client app prints is read as "what this
+    # account has used". Summing only the keys that exist (#285) made the client's
+    # counter go DOWN with every deleted key — traffic that happened does not
+    # un-happen. The archive-vs-deleted-row double-count guard lives in that query,
+    # not here.
     #
     # None when nothing has ever been measured for the owner: the header claims
     # no counter it does not have.
-    traffic: TrafficScopeTotals | None
+    traffic: OwnerTrafficTotals | None
     # The ``relays`` table as it stands at this request — read in the same locked
     # pass as the bundle, so a relay the admin just switched off, re-pointed or
     # deleted is served that way on the very next fetch, with no restart. Defaults
@@ -251,7 +246,7 @@ class ReadOnlyBundleStore:
                     return None
                 children = await self._bundles.list_keys_of_bundle(bundle.id)
                 active = tuple(key for key in children if key.status is VpnKeyStatus.ACTIVE)
-                totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id, ALL_TIME)
+                totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id)
                 relays = RelaySnapshot.of(
                     await self._relays.list_all(), direct_host=await self._relays.direct_host(),
                     main=await self._relays.main_policy(), failover=await self._relays.failover(),

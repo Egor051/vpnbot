@@ -109,8 +109,8 @@ page in «🖥 Серверы» ([servers.md](servers.md)).
   subscription (`404`).
 - The subscription's card in the bot lists under «Состав» exactly what the endpoint serves: the
   same function decides for both (`services.key_bundles.served_children`), so the card does
-  not list the keys of a hidden server (and lists them again once it is shown); when nothing is served it says so. Its traffic figures («Всего по подписке», «По
-  протоколам») still count every child — that is what was really used. «Конфиг» hands out the
+  not list the keys of a hidden server (and lists them again once it is shown); when nothing is served it says so. Its traffic figures («Из них через ключи этой
+  подписки», «По протоколам») still count every child — that is what was really used. «Конфиг» hands out the
   sub-URL (and its QR) only, never a key of its own.
 
 A standalone key's link is named `<label>_[<relay label>]<SERVER_FLAG_EMOJI>` everywhere the
@@ -200,7 +200,7 @@ bucket only.
 |---|---|
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours). |
-| `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic under the **«за всё время» (all time, deleted keys included)** scope — the same second line the personal cabinet and the admin user card print, off the same query (`repositories/traffic_scope.py`, `ALL_TIME`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. |
+| `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 | `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
@@ -276,7 +276,10 @@ guard before any service is reached; a superadmin sees one screen, «🔗 All-in
   library in the dependency tree and this feature is not a reason to add one; the URL is a
   tap-to-copy `<code>` block. The token reaches the chat and nothing else: no log line
   formats it.
-- **Stats** are the bundle total **plus a per-protocol split** (VLESS, Hysteria2). The numbers
+- **Stats** start with the owner's «Трафик за всё время»: the number the client app shows beside
+  this subscription ([response headers](#response-headers)), in the same units (GB from 1 GB on).
+  Below it, «Из них через ключи этой подписки»: the bundle total **plus a per-protocol split**
+  (VLESS, Hysteria2). An admin who opens someone's subscription sees its owner's traffic. The numbers
   come from two different sources — Xray's stats API and the Hysteria2 trafficStats endpoint —
   either of which can be unavailable on its own, so the split is what makes a gap (or a spike)
   attributable. Per-key figures stay one tap away on each child key.

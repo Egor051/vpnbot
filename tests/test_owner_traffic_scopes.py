@@ -1,13 +1,10 @@
-"""The personal cabinet and the dashboard must not answer different questions.
+"""An account has one traffic figure: all time, deleted keys included, every byte once.
 
-They used to. The cabinet summed ↓ over an owner's non-deleted keys; the
-dashboard summed ↓ + ↑ over every key plus the deleted-key archive. Neither was
-wrong and neither said what it was counting, so the same account read as two
-different gigabyte figures depending on the screen — and the difference resolved
-with a remainder of exactly zero once both were written out.
-
-There is now one query behind both (:mod:`repositories.traffic_scope`), taking
-the scope as a parameter, and every screen prints the scope it is showing.
+The screens used to answer different questions — the cabinet summed the keys a user
+still has, the dashboard every key plus the deleted-key archive — and later the cabinet
+printed both answers. There is one query behind every figure now
+(:mod:`repositories.traffic_scope`) and nothing to choose. The screens themselves, side
+by side with the header of the subscription endpoint: tests/test_account_traffic.py.
 """
 from __future__ import annotations
 
@@ -15,13 +12,12 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
+from bot.formatters import owner_traffic_lines, user_card_text
 from db.database import Database
-from models.dto import TelegramUserProfile
+from i18n import use_locale
+from models.dto import OwnerTrafficTotals, TelegramUserProfile, User
 from models.enums import UserRole, VpnKeyStatus, VpnKeyType
 from repositories.dashboard import DashboardRepository
-from repositories.traffic_scope import ALL_TIME, CURRENT_KEYS, TrafficScope
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.vpn_keys import VpnKeyQueryService
@@ -94,8 +90,7 @@ async def _fixture(tmp_path: Path) -> tuple[Database, VpnKeyRepository]:
     await repo.hard_delete_with_stats(doomed, "2026-01-01T00:00:00+00:00")
 
     # A key left in status='deleted' WITH a stats row — the state the anti
-    # double-count guard exists for. It is not what the archive covers, and no
-    # scope may count it.
+    # double-count guard exists for. No figure may count it.
     soft = await _key_with_traffic(
         repo, db, owner=100, uuid="00000000-0000-4000-8000-000000000003",
         label="soft-deleted", down=70, up=30,
@@ -107,41 +102,59 @@ async def _fixture(tmp_path: Path) -> tuple[Database, VpnKeyRepository]:
     return db, repo
 
 
-def test_current_keys_scope_excludes_the_archive_and_deleted_keys(tmp_path: Path) -> None:
+# What the fixture's owner has moved: the active key and the archived one. The key parked in
+# status='deleted' (70 ↓ / 30 ↑) is in neither.
+ACTIVE = (1000, 400)
+ARCHIVED = (500, 100)
+ALL_TIME = (ACTIVE[0] + ARCHIVED[0], ACTIVE[1] + ARCHIVED[1])
+
+
+def test_the_total_is_the_live_keys_plus_the_archive(tmp_path: Path) -> None:
     async def run() -> None:
         db, repo = await _fixture(tmp_path)
         try:
-            totals = await repo.sum_traffic_for_owner(100, CURRENT_KEYS)
-            assert (totals.downloaded_bytes, totals.uploaded_bytes) == (1000, 400)
-            # One row fed it — the active key. That count is what lets the
-            # subscription header tell a real zero from an absence.
-            assert totals.measured_keys == 1
+            totals = await repo.sum_traffic_for_owner(100)
+            assert (totals.downloaded_bytes, totals.uploaded_bytes) == ALL_TIME == (1500, 500)
+            # Two rows fed it — the active key and the archived one. That count is what lets
+            # the subscription header tell a real zero from an absence.
+            assert totals.measured_keys == 2
+            assert await repo.sum_traffic_for_owner(999) == OwnerTrafficTotals(0, 0, measured_keys=0)
         finally:
             await db.close()
 
     asyncio.run(run())
 
 
-def test_all_time_scope_is_current_keys_plus_the_archive(tmp_path: Path) -> None:
+def test_a_key_both_archived_and_parked_as_deleted_is_counted_once(tmp_path: Path) -> None:
+    """The guard itself: the archive holds the key's bytes and its row is still there with
+    status='deleted'. The owner's sum, the dashboard's total and its top count them once."""
+
     async def run() -> None:
         db, repo = await _fixture(tmp_path)
         try:
-            current = await repo.sum_traffic_for_owner(100, CURRENT_KEYS)
-            all_time = await repo.sum_traffic_for_owner(100, ALL_TIME)
-            # Archive holds 500/100 on top of the current keys.
-            assert all_time.downloaded_bytes == current.downloaded_bytes + 500
-            assert all_time.uploaded_bytes == current.uploaded_bytes + 100
-            # And the soft-deleted key (70/30) is in neither: counting it in the
-            # all-time scope would double it against the archive.
-            assert (all_time.downloaded_bytes, all_time.uploaded_bytes) == (1500, 500)
+            dash = DashboardRepository(db)
+            cursor = await db.conn.execute("SELECT id FROM vpn_keys WHERE status = ?", (VpnKeyStatus.DELETED.value,))
+            (soft,) = [int(row["id"]) for row in await cursor.fetchall()]
+            await db.conn.execute(
+                "INSERT INTO deleted_key_traffic_archive "
+                "(key_id, owner_user_id, key_type, downloaded_bytes, uploaded_bytes, deleted_at) "
+                "VALUES (?, 100, 'xray', 70, 30, '2026-01-02T00:00:00+00:00')",
+                (soft,),
+            )
+            await db.commit()
+
+            totals = await repo.sum_traffic_for_owner(100)
+            assert (totals.downloaded_bytes, totals.uploaded_bytes) == (ALL_TIME[0] + 70, ALL_TIME[1] + 30)
+            assert (await dash.traffic_totals()).total_bytes == totals.total_bytes == 2100
+            assert [entry.total_bytes for entry in await dash.top_users_by_traffic()] == [2100]
         finally:
             await db.close()
 
     asyncio.run(run())
 
 
-def test_the_personal_cabinet_agrees_with_the_shared_query(tmp_path: Path) -> None:
-    """The cabinet's figure IS the shared query's figure — same code path, both scopes."""
+def test_the_personal_cabinet_and_the_user_card_take_the_shared_figure(tmp_path: Path) -> None:
+    """The cabinet's figure IS the shared query's figure — same code path."""
 
     async def run() -> None:
         db, repo = await _fixture(tmp_path)
@@ -149,15 +162,29 @@ def test_the_personal_cabinet_agrees_with_the_shared_query(tmp_path: Path) -> No
             service = VpnKeyQueryService(vpn_keys=repo, users=_Users())  # type: ignore[arg-type]
             _x, _a, _h, traffic = await service.personal_summary_for_actor(100)
 
-            assert traffic.current_keys == await repo.sum_traffic_for_owner(100, CURRENT_KEYS)
-            assert traffic.all_time == await repo.sum_traffic_for_owner(100, ALL_TIME)
-            # The sum shown next to each scope is exactly ↓ + ↑.
-            assert traffic.current_keys.total_bytes == 1400
-            assert traffic.all_time.total_bytes == 2000
+            assert (traffic.downloaded_bytes, traffic.uploaded_bytes) == ALL_TIME
+            # The sum shown is exactly ↓ + ↑.
+            assert traffic.total_bytes == 2000
+            assert await service.traffic_summary_for_actor(100) == traffic
         finally:
             await db.close()
 
     asyncio.run(run())
+
+
+def test_the_account_line_is_one_number_in_the_units_of_a_client_app() -> None:
+    gb = 1024**3
+    traffic = OwnerTrafficTotals(downloaded_bytes=round(1018.27 * gb), uploaded_bytes=round(130.22 * gb))
+    with use_locale("ru"):
+        assert owner_traffic_lines(traffic) == [
+            "Трафик за всё время: 1148.5 GB (↓ 1018.3 GB · ↑ 130.2 GB)",
+            "с учётом удалённых ключей",
+        ]
+    with use_locale("en"):
+        assert owner_traffic_lines(traffic) == [
+            "All-time traffic: 1148.5 GB (↓ 1018.3 GB · ↑ 130.2 GB)",
+            "including deleted keys",
+        ]
 
 
 def test_the_admin_card_aggregate_is_not_capped_by_the_key_list_page(tmp_path: Path) -> None:
@@ -186,9 +213,12 @@ def test_the_admin_card_aggregate_is_not_capped_by_the_key_list_page(tmp_path: P
             traffic = await service.traffic_summary_for_actor(1, 100)
 
             # 11 keys, 110 bytes each. The old code summed the ten keys the card lists.
-            assert traffic.current_keys.total_bytes == 11 * 110
+            assert traffic.total_bytes == 11 * 110
             listed = await service.list_for_actor(1, owner_user_id=100, limit=10)
             assert len(listed) == 10, "the displayed list is still capped"
+            user = User(100, "user", "User", UserRole.APPROVED_USER, "now", "now", None)
+            card = user_card_text(user, listed, viewer_user_id=1, traffic=traffic).splitlines()
+            assert owner_traffic_lines(OwnerTrafficTotals(11 * 100, 11 * 10))[0] in card
         finally:
             await db.close()
 
@@ -202,10 +232,9 @@ def test_dashboard_totals_and_top_run_the_same_query_as_the_cabinet(tmp_path: Pa
             dash = DashboardRepository(db)
 
             top = await dash.top_users_by_traffic(limit=5)
-            owner_all_time = await repo.sum_traffic_for_owner(100, ALL_TIME)
-            assert [(entry.user_id, entry.total_bytes) for entry in top] == [
-                (100, owner_all_time.total_bytes)
-            ]
+            owner = await repo.sum_traffic_for_owner(100)
+            assert [(entry.user_id, entry.total_bytes) for entry in top] == [(100, owner.total_bytes)]
+            assert owner.total_bytes == sum(ALL_TIME)
 
             totals = await dash.traffic_totals()
             # Same dataset for the sum and the average: 1400 (live xray) + 600
@@ -219,9 +248,3 @@ def test_dashboard_totals_and_top_run_the_same_query_as_the_cabinet(tmp_path: Pa
             await db.close()
 
     asyncio.run(run())
-
-
-def test_the_double_counting_scope_cannot_be_constructed() -> None:
-    """Counting the archive AND status='deleted' rows would count deleted bytes twice."""
-    with pytest.raises(ValueError, match="double-count"):
-        TrafficScope(include_archive=True, include_deleted_keys=True)

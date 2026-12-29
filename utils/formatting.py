@@ -5,6 +5,8 @@ from html import escape, unescape
 from i18n import t
 from utils.display_time import moment, zone
 
+_GB = 1024**3
+
 
 def h(value: object) -> str:
     return escape(str(value), quote=False)
@@ -35,6 +37,15 @@ def format_bytes(value: int | None) -> str:
     if unit == "B":
         return f"{size} B"
     return f"{amount:.2f} {unit}"
+
+
+def format_traffic(value: int | None) -> str:
+    """The traffic of an account, as the client apps print it: from 1 GB on always GB with one
+    decimal, never TB, so the bot and the app show the same number. Below 1 GB (and for None)
+    as :func:`format_bytes`."""
+    if value is None or value < _GB:
+        return format_bytes(value)
+    return f"{value / _GB:.1f} GB"
 
 
 def format_expiry_date(value: str | None) -> str:
