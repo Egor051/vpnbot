@@ -92,7 +92,7 @@ def plan_text(plan: Plan, *, needs_code: bool = False) -> str:
             lines.append(t("fleet_plan_there", name=_name(server), now=h(server.now)))
             continue
         number += 1
-        lines.append(t("fleet_plan_line", n=number, name=_name(server), now=h(server.now), then=h(server.then), time=took(server.minutes)))
+        lines.append(t("fleet_plan_line", n=number, name=_name(server), now=h(server.now), then=h(server.then)))
     main = next((s for s in plan.due if s.main), None)
     if main is not None:
         if plan.after_tag:
@@ -101,7 +101,7 @@ def plan_text(plan: Plan, *, needs_code: bool = False) -> str:
             lines += ["", t("fleet_plan_ahead_unknown", tag=h(plan.target))]
     if not plan.due:
         return "\n".join([*lines, "", t("fleet_err_nothing", tag=h(plan.target))])
-    lines += ["", t("fleet_plan_time", time=took(plan.minutes)), t("fleet_plan_note")]
+    lines += ["", t("fleet_plan_note")]
     if main is not None:
         lines.append(t("fleet_plan_main"))
     lines += ["", t("fleet_plan_code") if needs_code else t("fleet_plan_confirm")]

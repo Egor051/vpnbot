@@ -16,12 +16,10 @@ A server that is there already has ✅ in the plan and is left out.
 
 ## The plan
 
-«⬆️ Обновить все», or «Выбрать серверы» → «📋 План для выбранных». For every server: now → then, its place in the order
-and about how long it takes:
-
-- a relay — as long as its last real update, by its `update.json`;
-- the main server — as long as the last «⬆️ Обновить бота» that succeeded;
-- a server without a history — as long as the slowest of the others; 15 minutes when none is known.
+«⬆️ Обновить все», or «Выбрать серверы» → «📋 План для выбранных». For every server: now → then, and its place in the
+order. The plan promises no time: that depends on whether GitHub confirms the tests of this version, and earlier updates
+do not tell. How long an update did take stands beside every finished server in the run's message:
+«✅ he2: v3.10.0 — 1 мин».
 
 The tests of the new version have passed in CI on GitHub, and a server does not repeat them
 ([deployment.md](deployment.md#cis-verdict-instead-of-the-suite)). When GitHub does not answer, the server runs them
@@ -58,9 +56,10 @@ others, last of the relays the one that carries the others' traffic. The main se
   very end. When the server differs from the repository the wizard sends a message of its own,
   [«⚠️ Что разошлось»](drift.md). Once the update goes through from there, the run finishes by itself.
 - **A restart of the bot** does not break the run, the one in the main server's step included: the bot goes on in the same
-  message. The state is in `schema_meta` `fleet_run`. A relay that was being updated then is not started again: the bot
-  waits for how it ends. When its update had not begun yet, the bot first looks again whether the code is still the one
-  you confirmed.
+  message. The state is in `schema_meta` `fleet_run`. The main server is updated in the middle of the run, so the new
+  version goes on with what the previous one wrote: the estimate (`minutes`) that v3.10.0 and older kept is left out. A
+  relay that was being updated then is not started again: the bot waits for how it ends. When its update had not begun
+  yet, the bot first looks again whether the code is still the one you confirmed.
 - **«⏸ Остановить после текущего»** — the next server does not start until «▶️ Продолжить».
 
 Opened from the menu again, the run and its result move to that message.
