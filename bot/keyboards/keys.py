@@ -1,4 +1,6 @@
 
+from collections.abc import Sequence
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.formatters import key_type_label, status_text, xhttp_profile_label
@@ -6,8 +8,8 @@ from bot.keyboards.key_bundles import bundle_list_row
 from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
-from services.key_titles import PROTOCOL_TITLES
-from services.key_types import FINGERPRINTS
+from services.key_titles import PROTOCOL_TITLES, type_fingerprint
+from services.key_types import FINGERPRINTS, OwnType
 from services.protocol_availability import Protocol
 
 VALID_FINGERPRINTS = list(FINGERPRINTS)
@@ -20,6 +22,7 @@ def create_key_keyboard(
     xhttp_enabled: bool = False,
     hysteria2_enabled: bool = False,
     bundle_enabled: bool = False,
+    own: Sequence[OwnType] = (),
     back_data: str = "keys:list",
 ) -> InlineKeyboardMarkup:
     """Build the protocol selection keyboard for creating a new key (step 1).
@@ -36,7 +39,8 @@ def create_key_keyboard(
     honour its entry point (the main menu vs. the «My keys» list).
 
     Order is VLESS · Hysteria2 · AmneziaWG · All-in-One: the two protocols that ride
-    a subscription first, then the one that cannot, then the bundle of them all.
+    a subscription first, then the one that cannot, then the bundle of them all. *own*: the
+    admin's own key types this user may issue, behind everything there always was.
     """
     rows: list[list[InlineKeyboardButton]] = []
     if xray_enabled:
@@ -48,6 +52,7 @@ def create_key_keyboard(
         rows.append([InlineKeyboardButton(text="AmneziaWG 2.0", callback_data="keys:create:awg")])
     if bundle_enabled:
         rows.append([InlineKeyboardButton(text=t("btn_all_in_one"), callback_data="keys:create:bundle")])
+    rows.extend([InlineKeyboardButton(text=kt.name, callback_data=f"keys:create:own:{kt.code}")] for kt in own)
     rows.append([InlineKeyboardButton(text=t("btn_back"), callback_data=back_data)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -175,7 +180,8 @@ def key_actions_keyboard(
         rows.append([InlineKeyboardButton(text=t("btn_config"), callback_data=f"key:show:{key.id}")])
     if key.status != VpnKeyStatus.DELETED and owner_user_id is None:
         rows.append([InlineKeyboardButton(text=t("btn_edit_note_key"), callback_data=f"key:note:{key.id}")])
-    if key.status == VpnKeyStatus.ACTIVE and key.key_type == VpnKeyType.XRAY and owner_user_id is None:
+    if (key.status == VpnKeyStatus.ACTIVE and key.key_type == VpnKeyType.XRAY and owner_user_id is None
+            and type_fingerprint(key) is None):  # set by its type: the card says so instead
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"key:fp:{key.id}")])
     if key.status == VpnKeyStatus.ACTIVE and routing and owner_user_id is None:
         rows.append([InlineKeyboardButton(text=t("btn_rt_key"), callback_data=f"key:rules:{key.id}")])

@@ -16,7 +16,7 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 
 | Screen | What it does |
 |---|---|
-| the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи» |
+| the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи», [«🔧 Свои типы ключей»](key-types.md) |
 | a template | its style, its order, who sees it, the keys as listed, **the names a sample of each key gets now** (with the servers that are handed out now); rename, description, members, [order](#the-order-of-the-keys), style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |

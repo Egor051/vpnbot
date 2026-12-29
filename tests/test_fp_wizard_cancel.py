@@ -66,7 +66,7 @@ class _State:
 
 
 def _key(key_id: int = 42) -> SimpleNamespace:
-    return SimpleNamespace(id=key_id, owner_user_id=100, key_type=SimpleNamespace(value="xray"))
+    return SimpleNamespace(id=key_id, owner_user_id=100, key_type=SimpleNamespace(value="xray"), own_type=None)
 
 
 def _services(*, key_id: int = 42, bundle_id: int = 5) -> SimpleNamespace:

@@ -40,7 +40,7 @@ from repositories.announcements import AnnouncementBatch
 from services.dashboard import DashboardSnapshot
 from services.health import HealthCheckResult
 from services.key_naming import NameStyle, key_display_name, normalize_profile, normalize_transport
-from services.key_titles import key_type_title, member_title
+from services.key_titles import key_type_title, member_title, own_types, type_fingerprint, type_sets_fingerprint
 from services.online_clients import OnlineClients
 from services.relay import RelaySnapshot, RelayUnavailable, relay_link_host
 from services.protocol_availability import Protocol
@@ -366,6 +366,9 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
         lines.append(f"{t('field_expires')}: {h(format_expiry_date(key.expires_at))}")
     if not note or label != note:
         lines.append(f"{t('field_note')}: {h(note or t('none'))}")
+    own = own_types().get(key.own_type)
+    if own is not None:
+        lines.append(t("kt_card_base", base=h(member_title(own.base))))
     if key.key_type == VpnKeyType.AWG:
         mtu = key.payload.get("mtu")
         if mtu is not None:
@@ -373,8 +376,10 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
             # (the config read reports that one as corrupted).
             lines.append(f"MTU: {h(str(mtu).strip())}")
     else:
-        fp = key.payload.get("fingerprint")
-        if fp:
+        fp, fixed = key.payload.get("fingerprint"), type_fingerprint(key)
+        if fixed is not None:
+            lines.append(t("kt_fingerprint_fixed", fingerprint=h(fixed)))
+        elif fp:
             lines.append(f"Fingerprint: {h(str(fp))}")
         if key.client_ip:
             lines.append(f"{t('field_ip')}: {code(key.client_ip)}")
@@ -596,16 +601,23 @@ def create_confirm_text(
     transport: str | None = None,
     profile: str | None = None,
     relay: str | None = None,
+    own_type: str | None = None,
 ) -> str:
+    """*own_type*: the code of the admin's own key type (docs/key-types.md): its name stands for the
+    type of the key, and the fingerprint it sets for the one a person would have chosen."""
+    own = own_types().get(own_type)
     lines = [
         t("create_confirm_title"),
-        f"{t('field_type')}: {h(create_type_label(key_type, transport, profile, relay=relay))}",
+        f"{t('field_type')}: {h(relay_label(own.name, relay) if own is not None else create_type_label(key_type, transport, profile, relay=relay))}",
         f"{t('field_note')}: {h(note or t('none'))}",
         f"{t('field_expires_at')}: {h(format_expiry_date(expires_at))}",
     ]
     if mtu is not None:
         lines.append(f"MTU: {h(str(mtu))}")
-    if fingerprint is not None:
+    fixed = type_sets_fingerprint(own_type)
+    if fixed is not None:
+        lines.append(t("kt_fingerprint_fixed", fingerprint=h(fixed)))
+    elif fingerprint is not None:
         lines.append(f"Fingerprint: {h(fingerprint)}")
     if owner is not None:
         lines.append(f"{t('field_owner')}: {format_user_display(owner.telegram_user_id, owner.username)}")

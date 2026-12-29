@@ -26,6 +26,7 @@ from bot.bundles import (
     bundle_create_confirm_text,
     bundle_created_text,
     bundle_detail_text,
+    bundle_fp_updated_text,
     bundle_has_vless,
     subscription_backup_host,
     bundle_note_confirm_text,
@@ -45,10 +46,13 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    own_types_offered,
     owner_traffic_for_screen,
     parse_int_callback,
     profile_from_tg,
+    require_own_type_offered,
     stats_views_for_screen,
+    wizard_parts,
 )
 from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
 from bot.keyboards.key_bundles import (
@@ -97,8 +101,9 @@ from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
 from services.awg import is_valid_awg_mtu
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_bundles import KeyBundleCreateResult
-from services.key_templates import BundleTemplate
+from services.key_templates import BundleTemplate, own_code
 from services.key_templates_admin import SINGLE_MEMBERS, KeyTemplateService
+from services.key_titles import own_types, type_fingerprint, type_sets_fingerprint
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import Protocol
 from services.template_text import template_title
@@ -242,6 +247,7 @@ async def create_key_menu_view(
             xhttp_enabled=http_offered,
             hysteria2_enabled=Protocol.HYSTERIA2 in available and "hysteria2" in offered,
             bundle_enabled=available.bundle_offered,
+            own=await own_types_offered(services, user_id, available) if user_id is not None else (),
             back_data=back_data,
         ),
     )
@@ -391,6 +397,7 @@ async def _to_bundle_note(
         bundle_kind=kind.value,
         bundle_template=template_id,
         bundle_label=label,
+        fingerprint=None,
         cancel_target="keys:create",
     )
     await safe_edit_message_text(
@@ -455,6 +462,22 @@ async def create_key_choose(callback: CallbackQuery, state: FSMContext, services
                 services, callback.from_user.id, "hysteria2" if key_type == VpnKeyType.HYSTERIA2.value else "xray_tcp"
             )
         await _prompt_route_or_note(callback, state, services, key_type=key_type, transport=transport)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^keys:create:own:[a-z0-9][a-z0-9-]{0,19}$"))
+async def create_key_choose_own(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """A key type of the admin's own (docs/key-types.md): the wizard of its base, with its name. The
+    code comes from a button, so it is asked again whether this user may issue it — here and at the end."""
+    if not await ensure_private_callback(callback):
+        return
+    if callback.from_user is None or callback.message is None or callback.data is None:
+        return
+    try:
+        await _ensure_can_enter_create(callback.from_user.id, services)
+        own = await require_own_type_offered(services, callback.from_user.id, callback.data.rsplit(":", 1)[-1])
+        await _prompt_route_or_note(callback, state, services, **wizard_parts(own), own_type=own.code)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
@@ -530,6 +553,7 @@ async def _prompt_route_or_note(
     key_type: str,
     transport: str,
     xhttp_profile: str | None = None,
+    own_type: str | None = None,
 ) -> None:
     """After the protocol (and XHTTP profile) step: the relay step or the note.
 
@@ -537,15 +561,16 @@ async def _prompt_route_or_note(
     user (docs/servers.md); it offers «Напрямую», if the main server does too, plus one
     button per relay. Otherwise the wizard goes straight to the note, exactly as before
     relays existed; when no server issues the key it is refused, before the button is
-    answered. ``relay`` is reset either way so a value left over from an abandoned wizard
-    can never leak into this one.
+    answered. ``relay``, ``own_type`` and the fingerprint are reset either way so a value left
+    over from an abandoned wizard can never leak into this one.
     """
     assert callback.message is not None
     direct, relays = single_key_routes(
         services, single_member(key_type, transport, xhttp_profile),
         admin=await issues_as_staff(services, callback.from_user.id))
     await safe_callback_answer(callback)
-    await state.update_data(key_type=key_type, transport=transport, cancel_target="keys:create", relay=None)
+    await state.update_data(key_type=key_type, transport=transport, cancel_target="keys:create", relay=None,
+                            own_type=own_type, fingerprint=None)
     if xhttp_profile is not None:
         await state.update_data(xhttp_profile=xhttp_profile)
     if relays:
@@ -619,15 +644,17 @@ async def create_key_note(message: Message, state: FSMContext, services: Service
         if key_type == VpnKeyType.AWG.value:
             await state.set_state(CreateKeyStates.waiting_mtu)
             await message.answer(t("mtu_prompt"), reply_markup=mtu_choice_keyboard())
-        elif key_type == VpnKeyType.XRAY.value:
+        elif key_type == VpnKeyType.XRAY.value and type_sets_fingerprint(data.get("own_type")) is None:
             await state.set_state(CreateKeyStates.waiting_fp)
             await message.answer(t("fp_prompt"), reply_markup=fp_choice_keyboard())
-        elif key_type == BUNDLE_KEY_TYPE and await services.modules.is_enabled("xray"):
+        elif (key_type == BUNDLE_KEY_TYPE and await services.modules.is_enabled("xray")
+              and await _bundle_takes_fingerprint(services, message.from_user.id, data)):
             # One choice for all of the bundle's VLESS children at once — asking
             # four times for what is a single client-side setting would be worse
             # than the old behaviour of silently using the global default. Skipped
             # when Xray is off, because then the bundle has no VLESS child to apply
-            # it to. Hysteria2 has no fingerprint and ignores the value.
+            # it to. Hysteria2 has no fingerprint and ignores the value. Skipped too
+            # when every VLESS key of the template has it from its type.
             await state.set_state(CreateKeyStates.waiting_fp)
             await message.answer(t("bundle_fp_prompt"), reply_markup=fp_choice_keyboard())
         else:
@@ -865,17 +892,20 @@ async def create_key_confirm(callback: CallbackQuery, state: FSMContext, service
         await _require_server(services, callback.from_user.id, data, relay)
         # So may an admin have hidden this type of single key.
         member = _single_member(key_type, transport, xhttp_profile)
-        if member is not None:
+        own_type: str | None = data.get("own_type")
+        if own_type is not None:
+            await require_own_type_offered(services, callback.from_user.id, own_type)
+        elif member is not None:
             await _require_single_offered(services, callback.from_user.id, member)
         await state.clear()
         await safe_callback_answer(callback)
         async with working(callback.message, t("key_run_title"), t("key_step_create")) as view:
             if key_type == VpnKeyType.XRAY.value:
-                result = await services.xray.create_xray_key(callback.from_user.id, profile, note, expires_at=expires_at, fingerprint=fingerprint, transport=transport, xhttp_profile=xhttp_profile, relay=relay)
+                result = await services.xray.create_xray_key(callback.from_user.id, profile, note, expires_at=expires_at, fingerprint=fingerprint, transport=transport, xhttp_profile=xhttp_profile, relay=relay, own_type=own_type)
             elif key_type == VpnKeyType.AWG.value:
                 result = await services.awg.create_awg_key(callback.from_user.id, profile, note, expires_at=expires_at, mtu=mtu)
             elif key_type == VpnKeyType.HYSTERIA2.value:
-                result = await services.hysteria.issue(callback.from_user.id, profile, note, expires_at=expires_at, relay=relay)
+                result = await services.hysteria.issue(callback.from_user.id, profile, note, expires_at=expires_at, relay=relay, own_type=own_type)
             else:
                 await view.result(t("key_unknown_type"), with_ok())
                 return
@@ -1255,6 +1285,14 @@ async def edit_note_confirm(callback: CallbackQuery, state: FSMContext, services
         await answer_callback_error(callback, exc)
 
 
+def _require_own_fingerprint(key: VpnKey) -> None:
+    """Refuse to change the fingerprint of a key whose type sets it (docs/key-types.md): the link
+    would not change. For the button of a card drawn before the type did."""
+    fixed = type_fingerprint(key)
+    if fixed is not None:
+        raise InvalidOperation("the type sets the fingerprint", key="kt_err_fingerprint_fixed", params={"fingerprint": fixed})
+
+
 @router.callback_query(F.data.regexp(r"^key:fp:\d+$"))
 async def edit_fp_prompt(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """Show the fingerprint selection keyboard for changing an existing Xray key's fingerprint."""
@@ -1268,7 +1306,7 @@ async def edit_fp_prompt(callback: CallbackQuery, state: FSMContext, services: S
         if key_id is None:
             await safe_callback_answer(callback, t("invalid_callback_btn"), show_alert=True)
             return
-        await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
+        _require_own_fingerprint(await services.vpn_keys.get_for_actor(callback.from_user.id, key_id))
         await state.set_state(EditFpStates.waiting_fp)
         # bundle_id is cleared explicitly: the same states serve both entities and
         # update_data merges, so a leftover id would re-target a whole subscription.
@@ -1314,7 +1352,7 @@ async def edit_fp_select(
             views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, keys, message=callback.message)
             await safe_edit_message_text(
                 callback.message,
-                f"{t('bundle_fp_updated', count=changed)}\n\n"
+                f"{bundle_fp_updated_text(keys, changed)}\n\n"
                 + bundle_detail_text(
                     bundle, keys, viewer_user_id=callback.from_user.id,
                     available=await current_availability(services), views=views,
@@ -1327,6 +1365,7 @@ async def edit_fp_select(
             return
         key_id = int(data["key_id"])
         await safe_callback_answer(callback)
+        _require_own_fingerprint(await services.vpn_keys.get_for_actor(callback.from_user.id, key_id))
         await services.xray.change_fingerprint(callback.from_user.id, key_id, fp)
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         await safe_edit_message_text(
@@ -1506,6 +1545,7 @@ def _create_confirm_screen(data: dict[str, Any], expires_at: str | None, availab
         transport=str(data.get("transport") or "tcp"),
         profile=str(data.get("xhttp_profile") or "base"),
         relay=str(data.get("relay") or "") or None,
+        own_type=data.get("own_type"),
     )
 
 
@@ -1525,6 +1565,19 @@ def _bundle_template(data: dict[str, Any]) -> int | None:
     """The template the wizard chose, None for none (the seeded one of the kind then)."""
     value = data.get("bundle_template")
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+async def _bundle_takes_fingerprint(services: Services, user_id: int, data: dict[str, Any]) -> bool:
+    """Whether a fingerprint chosen for the subscription being made reaches any key of it: not when
+    every VLESS key of its template is of a type that sets one (docs/key-types.md)."""
+    templates: KeyTemplateService | None = getattr(services, "key_templates", None)
+    template_id = _bundle_template(data)
+    if templates is None or template_id is None:
+        return True
+    chosen = next((tpl for tpl in await templates.offered(user_id) if tpl.id == template_id), None)
+    types = own_types()
+    vless = [m.member for m in chosen.members if (types.base(m.member) or "").startswith("xray")] if chosen is not None else []
+    return not vless or any(type_sets_fingerprint(own_code(member)) is None for member in vless)
 
 
 async def _create_bundle(

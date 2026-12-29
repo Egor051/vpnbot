@@ -318,7 +318,7 @@ async def test_confirm_screen_and_create_carry_the_relay() -> None:
 
     confirm = _Callback("create:confirm")
     await create_key_confirm(confirm, state, services, RateLimiter())  # type: ignore[arg-type]
-    assert creator.calls == [("hy2", {"expires_at": None, "relay": "ru1"})]
+    assert creator.calls == [("hy2", {"expires_at": None, "relay": "ru1", "own_type": None})]
 
 
 async def test_confirm_without_relay_passes_none() -> None:

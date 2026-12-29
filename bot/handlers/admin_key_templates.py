@@ -247,7 +247,7 @@ def card_text(row: TemplateRow, preview: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def _placeholders_help(custom: list[Placeholder]) -> str:
+def placeholders_help(custom: list[Placeholder]) -> str:
     names = ", ".join(code("{" + p + "}") for p in (*BUILTIN_PLACEHOLDERS, "rand:N"))
     own = ", ".join(code("{" + p.name + "}") for p in custom) or t("none")
     return t("tpl_name_help", builtin=names, own=own)
@@ -784,7 +784,7 @@ async def _show_member(message: Message | InaccessibleMessage | None, svc: KeyTe
         "",
         _member_line(index + 1, tpl, member),
         "",
-        _placeholders_help(custom),
+        placeholders_help(custom),
     ])
     removable = len(tpl.members) > 1 or not (tpl.is_default or row.subscriptions)
     await safe_edit_message_text(message, text, reply_markup=kb.member_keyboard(tpl, index, removable=removable))
@@ -1052,7 +1052,7 @@ async def tpl_member_name_ask(callback: CallbackQuery, state: FSMContext, servic
         await state.update_data(tpl_id=tpl.id, tpl_member=index, tpl_list=members_mark(tpl.members))
         await safe_callback_answer(callback)
         await safe_edit_message_text(
-            callback.message, f"{t('tpl_member_name_ask')}\n\n{_placeholders_help(list(await svc.placeholders()))}",
+            callback.message, f"{t('tpl_member_name_ask')}\n\n{placeholders_help(list(await svc.placeholders()))}",
             reply_markup=kb.input_cancel_keyboard(f"tpl:mi:{tpl.id}:{index}"),
         )
     except Exception as exc:
@@ -1429,6 +1429,11 @@ def singles_text(singles: dict[str, SingleType]) -> str:
             continue
         name = code(single.name) if single.name else t("tpl_sg_name_today")
         lines.append(f"• {h(member_title(member))} — {t(f'tpl_vis_{single.visibility}')}; {name}")
+    own = own_types().items
+    if own:  # who may issue one and its name are the type's own: its card has them
+        lines += ["", t("tpl_sg_own"), *(
+            f"• {h(kt.name)} — {t(f'tpl_vis_{kt.visibility}')}; {code(kt.name_template) if kt.name_template else t('tpl_sg_name_today')}"
+            for kt in own)]
     return "\n".join(lines)
 
 
@@ -1445,7 +1450,7 @@ async def _show_single(message: Message | InaccessibleMessage | None, svc: KeyTe
     text = "\n".join([
         t("tpl_sg_one", member=h(member_title(single.member)), who=t(f"tpl_vis_{single.visibility}"), name=name),
         "",
-        _placeholders_help(list(await svc.placeholders())),
+        placeholders_help(list(await svc.placeholders())),
         t("tpl_sg_no_n"),
     ])
     await safe_edit_message_text(message, text, reply_markup=kb.single_keyboard(index, single))
@@ -1514,7 +1519,7 @@ async def tpl_single_name_ask(callback: CallbackQuery, state: FSMContext, servic
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message,
-            f"{t('tpl_member_name_ask')}\n\n{_placeholders_help(list(await svc.placeholders()))}\n{t('tpl_sg_no_n')}",
+            f"{t('tpl_member_name_ask')}\n\n{placeholders_help(list(await svc.placeholders()))}\n{t('tpl_sg_no_n')}",
             reply_markup=kb.input_cancel_keyboard(f"tpl:sgm:{index}"),
         )
     except Exception as exc:

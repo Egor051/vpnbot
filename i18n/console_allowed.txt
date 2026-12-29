@@ -20,6 +20,7 @@ notice_delete_by_hand | удалить сообщение в чате
 fb_token_delete_by_hand | удалить сообщение с токеном в чате
 cert_token_delete_by_hand | удалить сообщение с токеном в чате
 bkp_restore_key_delete_by_hand | удалить сообщение с ключом в чате
+kt_imp_delete_by_hand | удалить сообщение со ссылкой в чате
 
 # Модель прав helper-nonroot: на проде не используется, бот там без root и без хелпера на это действие.
 warp_config_saved_observer_manual | только helper-nonroot: туннель поднимает администратор

@@ -57,6 +57,8 @@ from bot.private_chat import ensure_private_callback
 from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
+from models.enums import VpnKeyType
+from services.errors import InvalidOperation
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -186,8 +188,11 @@ async def change_bundle_fp_prompt(callback: CallbackQuery, state: FSMContext, se
     try:
         require_subscription_ui(services)
         bundle_id = _bundle_id(callback.data)
-        await safe_callback_answer(callback)
         bundle = await services.key_bundle_views.get_for_actor(callback.from_user.id, bundle_id)
+        keys = await services.key_bundle_views.list_keys_for_actor(callback.from_user.id, bundle_id)
+        if any(key.key_type is VpnKeyType.XRAY for key in keys) and not bundle_has_vless(keys):
+            raise InvalidOperation("no key takes a fingerprint", key="err_bundle_fp_nothing")
+        await safe_callback_answer(callback)
         await state.set_state(EditFpStates.waiting_fp)
         await state.update_data(bundle_id=bundle.id, key_id=None, cancel_target=f"bundle:open:{bundle.id}")
         await safe_edit_message_text(

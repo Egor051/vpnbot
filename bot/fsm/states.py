@@ -272,3 +272,14 @@ class KeyTemplateStates(StatesGroup):
     member_name = State()
     placeholder = State()
     single_name = State()
+
+
+class KeyTypeStates(StatesGroup):
+    """«🔧 Свои типы ключей»: the typed inputs (which type and which setting is in the FSM data)."""
+
+    new_name = State()
+    name = State()
+    name_template = State()
+    value = State()
+    document = State()
+    source = State()

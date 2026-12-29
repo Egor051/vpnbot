@@ -40,7 +40,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -1780,6 +1780,8 @@ async def _build_app(
     dp.include_router(admin_geo.router)
     dp.include_router(admin_key_templates.router)
     dp.include_router(admin_template_text.router)
+    dp.include_router(admin_key_types.router)
+    dp.include_router(admin_key_type_sources.router)
     dp.include_router(routing_rules.router)
     dp.include_router(keys.router)
     dp.include_router(key_bundles.router)

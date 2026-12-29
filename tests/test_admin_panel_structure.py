@@ -54,6 +54,8 @@ from bot.handlers import (
     admin_miniapp,
     admin_routing,
     admin_key_templates,
+    admin_key_type_sources,
+    admin_key_types,
     admin_template_text,
     admin_maintenance,
     admin_modules,
@@ -163,7 +165,8 @@ ROUTERS = [
     ssh_port, relay_hardening, relay_sshd, relay_watch, backend_buttons, ufw,
     admin_wizard, admin_fleet, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue, first_setup,
-    admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, routing_rules, keys,
+    admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
+    admin_key_type_sources, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -757,7 +760,8 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_relay_setup, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
-                 admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_miniapp, admin_resilience]
+                 admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
+                 admin_key_type_sources, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 
 
@@ -768,7 +772,7 @@ def _calls_a_guard(fn: ast.AST, helpers: dict[str, ast.AST], depth: int = 0) -> 
         name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
         if name in GUARDS:
             return True
-        if depth < 2 and isinstance(node.func, ast.Name) and name in helpers and _calls_a_guard(helpers[name], helpers, depth + 1):
+        if depth < 3 and isinstance(node.func, ast.Name) and name in helpers and _calls_a_guard(helpers[name], helpers, depth + 1):
             return True
     return False
 
@@ -783,15 +787,23 @@ def _handlers(module: object) -> Iterator[ast.AsyncFunctionDef]:
             yield node
 
 
-def _functions(module: object) -> dict[str, ast.AST]:
-    """The functions of *module* by name, with those it imports from another handler module."""
-    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))  # type: ignore[attr-defined]
+def _functions(module: object, *, deep: bool = True) -> dict[str, ast.AST]:
+    """The functions of *module* by name, with those it imports from another handler module — and
+    those the other one imports for them."""
+    return _functions_of(Path(module.__file__), deep=deep)  # type: ignore[attr-defined]
+
+
+def _functions_of(path: Path, *, deep: bool) -> dict[str, ast.AST]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     found: dict[str, ast.AST] = {}
     for node in tree.body:
         if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("bot.handlers."):
-            source = ast.parse((REPO / (node.module.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
             names = {alias.name for alias in node.names}
-            found |= {n.name: n for n in source.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names}
+            source = REPO / (node.module.replace(".", "/") + ".py")
+            own = ast.parse(source.read_text(encoding="utf-8"))
+            if deep:
+                found = _functions_of(source, deep=False) | found
+            found |= {n.name: n for n in own.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names}
     return found | {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 

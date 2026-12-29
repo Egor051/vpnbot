@@ -67,6 +67,7 @@ FINGERPRINT, SPIDER_X, MODE = "fingerprint", "spiderX", "mode"
 PADDING, NO_GRPC, POST_BYTES, POST_INTERVAL = "xPaddingBytes", "noGRPCHeader", "scMaxEachPostBytes", "scMinPostsIntervalMs"
 XMUX = "xmux."
 CONNECTIONS, CONCURRENCY = XMUX + "maxConnections", XMUX + "maxConcurrency"
+KEEP_ALIVE = XMUX + "hKeepAlivePeriod"
 
 # Everything there is, in the order it is shown, written and put into a link.
 SETTINGS: dict[str, Setting] = {s.name: s for s in (
@@ -83,7 +84,7 @@ SETTINGS: dict[str, Setting] = {s.name: s for s in (
     Setting(XMUX + "cMaxReuseTimes", "range", low=1, high=10_000),
     Setting(XMUX + "hMaxRequestTimes", "range", low=1, high=100_000),
     Setting(XMUX + "hMaxReusableSecs", "range", low=10, high=86_400),
-    Setting(XMUX + "hKeepAlivePeriod", "number", low=0, high=3600),
+    Setting(KEEP_ALIVE, "number", low=0, high=3600),
 )}
 _TCP_SETTINGS = (FINGERPRINT, SPIDER_X)
 _RANGE_RE = re.compile(r"^(\d{1,9})(?:\s*[-–]\s*(\d{1,9}))?$", re.ASCII)
@@ -194,6 +195,12 @@ def require_type_for_issue(
     if own is None or own.base != base or not (in_bundle or admin or own.visibility == "approved"):
         raise OwnTypeGone(code)
     return own
+
+
+def offered_types(types: KeyTypes, *, admin: bool) -> tuple[OwnType, ...]:
+    """The types a person may issue a single key of; asked again when they do
+    (:func:`require_type_for_issue`)."""
+    return tuple(own for own in types.items if admin or own.visibility == "approved")
 
 
 # ── values ───────────────────────────────────────────────────────────────────

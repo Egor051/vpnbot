@@ -122,6 +122,7 @@ EXCEPTIONS: dict[str, tuple[int, str]] = {
     "bot/handlers/admin_routing.routing_export": (1, COPY),
     "bot/handlers/admin_routing.routing_text_ask": (1, COPY),
     "bot/handlers/admin_template_text._ask": (1, COPY),
+    "bot/handlers/admin_key_type_sources._send_text": (1, COPY),
     "bot/handlers/admin_template_text.review_template": (1, COPY),
     "bot/handlers/first_setup.setup_ask": (1, "«Отправьте …»: bot/input_prompt.py deletes it once it is answered"),
     "bot/handlers/admin_fallback.fallback_proxy_notice_send": (

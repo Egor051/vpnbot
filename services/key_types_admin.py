@@ -26,7 +26,7 @@ from adapters.clock import ClockProvider
 from config.settings import Settings
 from i18n import use_locale
 from models.enums import AuditEntityType
-from repositories.key_types import KeyTypeRepository
+from repositories.key_types import KeyHolder, KeyTypeRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound
 from services.key_templates import (
@@ -38,8 +38,9 @@ from services.key_templates import (
     check_name_template,
     placeholders_in,
 )
-from services.key_templates_admin import KeyTemplateService, StaleVersion
+from services.key_templates_admin import KeyTemplateService, StaleVersion, by_line
 from services.key_titles import member_title
+from services.key_type_document import apply_type, parse_type
 from services.key_types import Settings as TypeSettings
 from services.key_types import (
     TYPE_NAME_MAX,
@@ -53,7 +54,7 @@ from services.key_types import (
     limits_of,
     type_version,
 )
-from services.template_document import MEMBER_WORDS
+from services.template_document import MEMBER_WORDS, Problem, member_word
 from services.template_text import LANGUAGES
 from services.users import UserService
 from services.xray import profile_settings
@@ -74,6 +75,19 @@ class TypeUsage:
     singles: int = 0
     subscriptions: int = 0
     templates: tuple[BundleTemplate, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TypeDraft:
+    """A document read over what is stored (:meth:`KeyTypeService.draft`): *new* as it would be saved
+    over *old* (None: a new type), or the *problems* that keep it from that. *version*: of *old*,
+    what the save expects. *stale*: the document was made from another state."""
+
+    new: OwnType
+    problems: tuple[Problem, ...] = ()
+    old: OwnType | None = None
+    version: str = ""
+    stale: bool = False
 
 
 class TypeInUse(InvalidOperation):
@@ -110,6 +124,11 @@ def reserved_names() -> set[str]:
     return names
 
 
+def usual_settings(base: str) -> TypeSettings:
+    """What the links of the factory type *base* say now: the settings a new type on it starts from."""
+    return profile_settings(base.removeprefix("xray_http_")) if base.startswith("xray_http_") else {}
+
+
 class KeyTypeService:
     def __init__(
         self, *, repo: KeyTypeRepository, templates: KeyTemplateService, users: UserService, audit: AuditService,
@@ -136,11 +155,30 @@ class KeyTypeService:
     async def get(self, actor_user_id: int, code: str) -> OwnType:
         return self._found(await self.types(actor_user_id), code)
 
+    async def overview(self, actor_user_id: int) -> list[tuple[OwnType, int]]:
+        """Every type with the number of its live keys, the oldest first."""
+        types, usage = await self.types(actor_user_id), await self.repo.usage()
+        return [(own, usage.get(own.code, (0, 0, 0))[0]) for own in types.items]
+
     async def usage(self, code: str) -> TypeUsage:
         keys, singles, subscriptions = (await self.repo.usage()).get(code, (0, 0, 0))
         member = OwnType(code=code, name="", base="").member
         asking = tuple(tpl for tpl in await self.templates.repo.list_all() if any(m.member == member for m in tpl.members))
         return TypeUsage(keys=keys, singles=singles, subscriptions=subscriptions, templates=asking)
+
+    async def holders(self, code: str, limit: int) -> list[KeyHolder]:
+        return await self.repo.holders(code, limit)
+
+    async def shown_to_clients(self, old: OwnType, new: OwnType) -> bool:
+        """Whether saving *new* over *old* changes anything a client gets: a name of the type alone does
+        only where a name template says ``{type}``."""
+        if old.settings != new.settings or old.name_template != new.name_template or old.damaged:
+            return True
+        if old.name == new.name:
+            return False
+        said = [old.name_template, *(m.name for tpl in await self.templates.repo.list_all() for m in tpl.members
+                                     if m.member == old.member)]
+        return any(text is not None and "type" in placeholders_in(text) for text in said)
 
     async def limits(self) -> ServerLimits:
         """What the server's XHTTP inbound takes now."""
@@ -159,7 +197,7 @@ class KeyTypeService:
             raise TemplateError("unknown base", key="tpl_err_member", params={"member": base})
         copied = settings is None
         if settings is None:
-            settings = profile_settings(base.removeprefix("xray_http_")) if base.startswith("xray_http_") else {}
+            settings = usual_settings(base)
         limits = await self.limits()
         async with self.templates.saving:
             types = await self.repo.snapshot()
@@ -193,6 +231,37 @@ class KeyTypeService:
         types, limits = await self.types(actor_user_id), await self.limits()
         clean = self._clean(new)
         return clean, await self._problems(clean, types, limits)
+
+    async def draft(self, actor_user_id: int, code: str | None, text: str, *, base: str | None = None) -> TypeDraft:
+        """Read *text* as the type *code* (None: a new one) and check it whole, like a save. Nothing is
+        written. *base*: the version it was made from when it says none."""
+        await self.users.require_superadmin(actor_user_id)
+        doc, problems = parse_type(text)
+        old = await self.get(actor_user_id, code) if code is not None else None
+        if old is not None:
+            if doc.base is not None and doc.base != old.base:
+                problems.append(Problem(TemplateError("the base stays", key="kt_err_base_stays", params={
+                    "base": member_word(old.base)}), doc.lines.get("base")))
+            start = old
+        else:
+            if "base" not in doc.lines:
+                problems.append(Problem(TemplateError("no base", key="kt_err_no_base", params={
+                    "known": ", ".join(member_word(m) for m in MEMBERS)})))
+            if len((await self.repo.snapshot()).items) >= TYPES_MAX:
+                problems.append(Problem(TemplateError("too many key types", key="kt_err_many", params={"max": TYPES_MAX})))
+            start_base = doc.base or MEMBERS[0]
+            start = OwnType(code=code_for(doc.name or "", await self.repo.codes()), name="", base=start_base,
+                            settings=usual_settings(start_base))
+        new = apply_type(doc, start)
+        # Without its base nothing can be said about the settings of a new type.
+        if old is not None or doc.base is not None:
+            new, found = await self.problems(actor_user_id, new)
+            problems += [Problem(error, doc.lines.get(place)) for place, error in found if new.name or place != "name"
+                         or "name" in doc.lines]  # that the name is not there has been said
+        version = type_version(old) if old is not None else ""
+        given = doc.version or base
+        return TypeDraft(new=new, old=old, version=version, problems=by_line(problems),
+                         stale=old is not None and bool(given) and str(given).casefold() != version)
 
     async def save(self, actor_user_id: int, new: OwnType, *, expected: str) -> OwnType:
         """*new* in place of the type of its code. *expected*: the version it was made from

@@ -44,10 +44,13 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    own_types_offered,
     owner_traffic_for_screen,
     parse_int_callback,
     recipient_locale,
+    require_own_type_offered,
     service_error_text,
+    wizard_parts,
 )
 from bot.keyboards.admin import (
     ADMIN_GROUPS,
@@ -92,6 +95,7 @@ from models.dto import BlockUserResult, RecipientFilter, TelegramUserProfile, Us
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
+from services.key_titles import type_sets_fingerprint
 from services.notes import NoteValidationError, normalize_note
 from services.notices import with_ok
 from services.protocol_availability import Protocol
@@ -1613,6 +1617,7 @@ async def admin_issue_user_selected(callback: CallbackQuery, state: FSMContext, 
                 awg_enabled=Protocol.AWG in available,
                 xhttp_enabled=Protocol.XHTTP in available,
                 hysteria2_enabled=Protocol.HYSTERIA2 in available,
+                own=await own_types_offered(services, callback.from_user.id, available),
             ),
         )
     except Exception as exc:
@@ -1716,6 +1721,33 @@ async def admin_issue_type_selected(callback: CallbackQuery, state: FSMContext, 
         await answer_callback_error(callback, exc)
 
 
+@router.callback_query(AdminCreateKeyStates.choosing_type, F.data.regexp(r"^admin:cown:[a-z0-9][a-z0-9-]{0,19}:\d+$"))
+async def admin_issue_own_type(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """A key type of the admin's own (docs/key-types.md) for the chosen user: the wizard of its base."""
+    if not await ensure_private_callback(callback, t("admin_private_only_text")):
+        return
+    if callback.from_user is None or callback.message is None or callback.data is None:
+        return
+    try:
+        await require_superadmin(services, callback.from_user.id)
+        _, _, type_code, raw_user_id = callback.data.split(":", 3)
+        owner_user_id = int(raw_user_id)
+        expected_owner_id = (await state.get_data()).get("owner_user_id")
+        if expected_owner_id is None or int(expected_owner_id) != owner_user_id:
+            await state.clear()
+            await safe_callback_answer(callback, t("action_stale"), show_alert=True)
+            await safe_edit_message_text(
+                callback.message,
+                t("action_stale_msg"),
+                reply_markup=admin_panel_keyboard(subscription_enabled=services.settings.subscription_enabled),
+            )
+            return
+        own = await require_own_type_offered(services, callback.from_user.id, type_code)
+        await _admin_prompt_route_or_note(callback, state, services, owner_user_id, **wizard_parts(own), own_type=own.code)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
 def _wizard_member(data: dict[str, Any]) -> str:
     return single_member(
         str(data.get("key_type") or ""), str(data.get("transport") or "tcp"), str(data.get("xhttp_profile") or "base"))
@@ -1730,6 +1762,7 @@ async def _admin_prompt_route_or_note(
     key_type: str,
     transport: str,
     xhttp_profile: str | None = None,
+    own_type: str | None = None,
 ) -> None:
     """The admin twin of the user wizard's step: «Подключение» or straight to the note.
 
@@ -1740,7 +1773,8 @@ async def _admin_prompt_route_or_note(
     assert callback.message is not None
     direct, relays = single_key_routes(services, single_member(key_type, transport, xhttp_profile), admin=True)
     await safe_callback_answer(callback)
-    await state.update_data(owner_user_id=owner_user_id, key_type=key_type, transport=transport, relay=None)
+    await state.update_data(owner_user_id=owner_user_id, key_type=key_type, transport=transport, relay=None,
+                            own_type=own_type, fingerprint=None)
     if xhttp_profile is not None:
         await state.update_data(xhttp_profile=xhttp_profile)
     if relays:
@@ -1868,7 +1902,7 @@ async def admin_issue_note(message: Message, state: FSMContext, services: Servic
         if key_type == VpnKeyType.AWG.value:
             await state.set_state(AdminCreateKeyStates.waiting_mtu)
             await message.answer(t("mtu_prompt"), reply_markup=mtu_choice_keyboard())
-        elif key_type == VpnKeyType.XRAY.value:
+        elif key_type == VpnKeyType.XRAY.value and type_sets_fingerprint(data.get("own_type")) is None:
             await state.set_state(AdminCreateKeyStates.waiting_fp)
             await message.answer(t("fp_prompt"), reply_markup=fp_choice_keyboard())
         else:
@@ -2004,7 +2038,7 @@ async def admin_issue_expiry(callback: CallbackQuery, state: FSMContext, service
         await safe_callback_answer(callback)
         await safe_edit_message_text(
             callback.message,
-            create_confirm_text(key_type, note, owner=owner, expires_at=expires_at, mtu=mtu, fingerprint=fingerprint, transport=transport, profile=xhttp_profile, relay=relay),
+            create_confirm_text(key_type, note, owner=owner, expires_at=expires_at, mtu=mtu, fingerprint=fingerprint, transport=transport, profile=xhttp_profile, relay=relay, own_type=data.get("own_type")),
             reply_markup=confirm_cancel_keyboard("admin:cconfirm"),
         )
     except Exception as exc:
@@ -2065,7 +2099,7 @@ async def admin_issue_custom_days(message: Message, state: FSMContext, services:
         relay = str(data.get("relay") or "") or None
         await state.set_state(AdminCreateKeyStates.confirming)
         await message.answer(
-            create_confirm_text(key_type, note, owner=owner, expires_at=expires_at, mtu=mtu, fingerprint=fingerprint, transport=transport, profile=xhttp_profile, relay=relay),
+            create_confirm_text(key_type, note, owner=owner, expires_at=expires_at, mtu=mtu, fingerprint=fingerprint, transport=transport, profile=xhttp_profile, relay=relay, own_type=data.get("own_type")),
             reply_markup=confirm_cancel_keyboard("admin:cconfirm"),
         )
     except Exception as exc:
@@ -2097,6 +2131,7 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
             fingerprint: str | None = data.get("fingerprint")
             xhttp_profile = str(data.get("xhttp_profile") or "base")
             relay: str | None = str(data.get("relay") or "") or None
+            own_type: str | None = data.get("own_type")
             owner_is_pending = bool(data.get("owner_is_pending", False))
             owner = await services.users.get_user(owner_user_id)
             await require_superadmin(services, callback.from_user.id)
@@ -2107,6 +2142,8 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
             # A relay switched off or deleted, or a server closed, while the confirm screen
             # was open is refused before the wizard is cleared, so the admin sees why.
             require_server_for_issue(services.relays.snapshot, relay, _wizard_member(data), admin=True)
+            if own_type is not None:
+                await require_own_type_offered(services, callback.from_user.id, own_type)
             await state.clear()
             await safe_callback_answer(callback)
             async with working(callback.message, t("key_run_title"), t("key_step_create")) as view:
@@ -2119,6 +2156,7 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                         transport=transport,
                         xhttp_profile=xhttp_profile,
                         relay=relay,
+                        own_type=own_type,
                     )
                 elif key_type == VpnKeyType.AWG.value:
                     result = await services.awg.create_awg_key(
@@ -2133,6 +2171,7 @@ async def admin_issue_confirm(callback: CallbackQuery, state: FSMContext, servic
                         expires_at=expires_at,
                         allow_pending_owner=owner_is_pending,
                         relay=relay,
+                        own_type=own_type,
                     )
                 else:
                     await view.result(t("key_unknown_type"), with_ok())

@@ -1,4 +1,6 @@
 
+from collections.abc import Sequence
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import nav
@@ -9,6 +11,7 @@ from models.dto import AccessRequest, Relay, User
 from models.enums import UserRole
 from repositories.announcements import AnnouncementBatch
 from services.key_titles import PROTOCOL_TITLES
+from services.key_types import OwnType
 from services.protocol_availability import Protocol
 from utils.formatting import format_user_display
 
@@ -545,12 +548,13 @@ def admin_key_type_keyboard(
     awg_enabled: bool = True,
     xhttp_enabled: bool = False,
     hysteria2_enabled: bool = False,
+    own: Sequence[OwnType] = (),
 ) -> InlineKeyboardMarkup:
     """Build the protocol selection keyboard for issuing a key to a user (step 1).
 
     With XHTTP disabled the VLESS button goes straight to TCP key creation,
     skipping the redundant single-option transport step; the transport step is
-    offered only when XHTTP is enabled.
+    offered only when XHTTP is enabled. *own*: the admin's own key types, last.
     """
     rows: list[list[InlineKeyboardButton]] = []
     if xray_enabled:
@@ -560,6 +564,7 @@ def admin_key_type_keyboard(
         rows.append([InlineKeyboardButton(text="AmneziaWG 2.0", callback_data=f"admin:ctype:awg:{user_id}")])
     if hysteria2_enabled:
         rows.append([InlineKeyboardButton(text="Hysteria2", callback_data=f"admin:ctype:hy2:{user_id}")])
+    rows.extend([InlineKeyboardButton(text=kt.name, callback_data=f"admin:cown:{kt.code}:{user_id}")] for kt in own)
     rows.append([InlineKeyboardButton(text=t("btn_cancel"), callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
