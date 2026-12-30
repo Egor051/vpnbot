@@ -131,8 +131,9 @@ behind it. That is the list `acl.inline` in `deploy/hysteria/config.yaml`: a `re
 - **Names.** Hysteria finds the address of a name first and then reads the rules, so a name that points at a closed
   network does not open either.
 - **UDP needs a new core.** TCP is closed with any version. Over UDP the list holds completely from Hysteria2 v2.9.2 on;
-  of Xray, v26.6.27 is checked, while v25.10.15 is not enough. The cores are updated in «🧙 Мастер настройки →
-  ⬆️ Xray / Hysteria2» ([core-update.md](core-update.md)). SOCKS5 needs no new version.
+  of Xray, v26.6.27 and newer are checked, while v25.10.15 is not enough. A new server gets such versions from the
+  bot. A deploy does not change the ones installed before: «🧙 Мастер настройки → ⬆️ Xray / Hysteria2» updates them
+  ([core-update.md](core-update.md)). SOCKS5 needs no new version.
 - **Delivery.** The file on the server is yours, so the deploy stops and shows the difference. «🔧 Привести» in the bot
   installs the repository's file.
 - **The rules do not close the server's own public address.** A client reaches it over `lo`, past UFW. So only public

@@ -101,10 +101,19 @@ if NAME == "xray" and args[:2] == ["run", "-test"]:
     sys.exit(rc)
 if NAME == "xray" and args[:2] == ["run", "-config"]:
     client = json.loads(reroot(args[2]).read_text())
+    settings = client["outbounds"][0]["settings"]
+    version = tuple(int(n) for n in meta().get("version", "25.10.15").split("."))
+    # Like the real ones: the flat form came with v25.9.11, `vnext` went with v26.12.22.
+    if "vnext" not in settings and version < (25, 9, 11):
+        print('Failed to start: main: failed to load config files > VLESS settings: "vnext" is empty')
+        sys.exit(23)
+    if "vnext" in settings and version >= (26, 12, 22):
+        print('Failed to start: main: failed to load config files > VLESS outbound "settings.vnext" has been removed')
+        sys.exit(23)
     n = len(list(SD.glob("probe-*.json")))
     (SD / f"probe-{n}.json").write_text(json.dumps(client))
     rs = client["outbounds"][0]["streamSettings"]["realitySettings"]
-    user = client["outbounds"][0]["settings"]["vnext"][0]["users"][0]
+    user = settings["vnext"][0]["users"][0] if "vnext" in settings else settings
     server = json.loads((ROOT / "usr/local/etc/xray/config.json").read_text())
     reality = server["inbounds"][0]["streamSettings"]["realitySettings"]
     clients = server["inbounds"][0]["settings"]["clients"]
@@ -119,6 +128,8 @@ if NAME == "xray" and args[:2] == ["run", "-config"]:
     print("Xray started")
     if verdict == "refused":
         print("transport/internet/reality: REALITY: received real certificate (potential MITM or redirection)")
+    elif not (SD / "probe-silent").exists():
+        print(f"proxy/vless/outbound: tunneling request to tcp:127.0.0.1:443 via 127.0.0.1:443")
     sys.stdout.flush()
     # Last, and in one piece: once it is there the helper may stop this process at any moment.
     port = client["inbounds"][0]["port"]

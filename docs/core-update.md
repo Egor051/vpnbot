@@ -198,8 +198,10 @@ The **new-version notice** («🔔 Новые версии: уведомлять
 - a version counts as announced only when at least one admin received the message. When Telegram is down, it is
   tried again at the next check.
 
-`vpn-bot-protocol-install` still installs its own pinned release (`XRAY_VERSION`, `HY2_VERSION`). A reinstall or a
-restore may put an older binary back; the self-check then shows the mismatch with the pin.
+`vpn-bot-protocol-install` installs its own pinned release (`XRAY_VERSION`, `HY2_VERSION`), and only where the core is
+not installed: neither a deploy nor the installer replaces a binary that is there. After an uninstall and a reinstall,
+or a restore on a new server, the version can differ from the one that was; the self-check then shows the mismatch
+with the pin.
 
 Audit (entity `wizard`): `core_version_pinned`, `core_update_settings`.
 

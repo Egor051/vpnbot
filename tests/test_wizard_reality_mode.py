@@ -130,8 +130,9 @@ def test_key_and_short_id_with_a_grace(host: CoreHost) -> None:
     used = [(p["outbounds"][0]["streamSettings"]["realitySettings"]["publicKey"],
              p["outbounds"][0]["streamSettings"]["realitySettings"]["shortId"]) for p in probes]
     assert used == [(new_pub, new_sid), (new_pub, SID)]
-    assert probes[0]["outbounds"][0]["settings"]["vnext"][0]["users"][0] == {
-        "id": CLIENT_UUID, "encryption": "none", "flow": "xtls-rprx-vision"}
+    settings = probes[0]["outbounds"][0]["settings"]
+    assert settings == {"address": "127.0.0.1", "port": settings["port"], "id": CLIENT_UUID, "encryption": "none",
+                        "flow": "xtls-rprx-vision"}
     levels = {(lvl, key) for lvl, key, _t in items(events)}
     assert ("green", "s_client") in levels and ("green", "handshake") in levels and ("green", "listen") in levels
     # The readers of .env restart after a green verify; the dead-man was disarmed.
@@ -230,8 +231,27 @@ def test_a_refused_handshake_rolls_everything_back(host: CoreHost) -> None:
     assert f"XRAY_REALITY_PUBLIC_KEY={PUB}\n" in env and f"XRAY_SHORT_ID={SID}" in env
 
 
-def test_a_probe_a_routing_rule_blocks_is_yellow_not_a_rollback(host: CoreHost) -> None:
+def test_a_probe_the_servers_rules_close_is_proven_by_the_clients_log(host: CoreHost) -> None:
+    """The closed networks (tests/test_closed_networks.py) hold for the probe's tunnel as well."""
     host.set("probe-blocked", "1")
+    events = _rotate(host, 44, "key=1", "sid=0")
+    assert outcome(events) == "succeeded", events
+    [(level, text)] = [(lvl, t) for lvl, key, t in items(events) if key == "handshake"]
+    assert level == "green" and "the handshake passed (the server's rules close 127.0.0.1 to the tunnel)" in text
+
+
+@pytest.mark.parametrize("version", ["25.6.8", "25.9.11", "26.12.22"])
+def test_the_probe_speaks_the_form_its_core_knows(host: CoreHost, version: str) -> None:
+    host.file("/usr/local/bin/xray").write_text(f"version={version}\ntest=0\n")
+    events = _rotate(host, 45, "key=1", "sid=0")
+    assert outcome(events) == "succeeded", events
+    assert ("green", "handshake") in {(lvl, key) for lvl, key, _t in items(events)}
+    assert ["vnext" in p["outbounds"][0]["settings"] for p in host.probes()] == [version == "25.6.8"]
+
+
+def test_a_probe_that_proves_nothing_is_yellow_not_a_rollback(host: CoreHost) -> None:
+    host.set("probe-blocked", "1")
+    host.set("probe-silent", "1")
     events = _rotate(host, 42, "key=1", "sid=0")
     assert outcome(events) == "succeeded", events
     assert ("yellow", "handshake") in {(lvl, key) for lvl, key, _t in items(events)}

@@ -722,6 +722,7 @@ def test_reinstall_after_uninstall(host: InstallHost) -> None:
 # --------------------------------------------------------------------------- #
 def test_parse_x25519_reads_both_output_formats() -> None:
     priv, pub = "iLNMs3bFQNewI21767HiJf-9UlGHyLWyX9p3LirWJXw", "zVECifX1_gxZpC9A--sqbV1TZ1LLSIiVh92Vi6Y-4HQ"
+    assert PI.parse_x25519(f"PrivateKey: {priv}\nPassword (PublicKey): {pub}\nHash32: x\n") == (priv, pub)  # v26.3.27+
     assert PI.parse_x25519(f"PrivateKey: {priv}\nPassword: {pub}\nHash32: x\n") == (priv, pub)
     assert PI.parse_x25519(f"Private key: {priv}\nPublic key: {pub}\n") == (priv, pub)
     with pytest.raises(PI.Cannot):
@@ -790,6 +791,32 @@ def test_the_pinned_release_is_a_version_with_two_architectures() -> None:
     for name, sha in PI.XRAY_ASSETS.values():
         assert name.endswith(".zip") and re.fullmatch(r"[0-9a-f]{64}", sha)
     assert ASSET == PI.XRAY_ASSETS["x86_64"][0]
+
+
+def test_the_pinned_cores_close_udp_completely() -> None:
+    """docs/hysteria.md «Closed networks»: older ones let a later datagram of a session past the rules."""
+    def number(tag: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in tag.rpartition("v")[2].split("."))
+
+    assert number(PI.XRAY_VERSION) >= (26, 6, 27) and number(PI.HY2_VERSION) >= (2, 9, 2)
+    assert set(PI.HY2_ASSETS) == {"x86_64", "aarch64"}
+
+
+@pytest.mark.parametrize(("proto", "binary"), [("xray", PI.XRAY_BIN), ("hysteria2", PI.HY2_BIN)])
+def test_a_core_that_is_installed_is_never_replaced(host: InstallHost, proto: str, binary: str) -> None:
+    """The pins are for a server without the core. An update is the owner's own step (docs/core-update.md)."""
+    host.file(binary).write_text("the owner's version")
+    [change] = [c for c in host.plan(proto)["changes"] if c["target"] == binary]
+    assert change["action"] == "keep"
+    host.install(proto)
+    assert host.file(binary).read_text() == "the owner's version"
+
+
+@pytest.mark.parametrize("script", ["deploy.sh", "redeploy.sh"])
+def test_a_deploy_does_not_know_the_cores_binaries(script: str) -> None:
+    text = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+    for name in (PI.XRAY_BIN, PI.HY2_BIN, "XTLS/Xray-core", "apernet/hysteria"):
+        assert name not in text, f"{script} names {name}: a deploy leaves the installed cores alone"
 
 
 def test_the_helper_refuses_a_real_tool_under_the_seam(host: InstallHost) -> None:
