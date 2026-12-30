@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.11.1](https://github.com/Egor051/vpnbot/releases/tag/v3.11.1) — 2026-12-30
+
 ### Changed
 
 - Xray: a name the core's own DNS does not know, one from the server's `/etc/hosts` for example, no longer opens through
@@ -5472,7 +5474,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
-[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.11.0...HEAD
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.11.1...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0
