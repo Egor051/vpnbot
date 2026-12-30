@@ -167,7 +167,7 @@ use one or the other. With `masquerade.type: file`, Hysteria2's own copy shows t
 mirroring.
 
 The engine is `scripts/vpn-bot-site-events` (it checks and makes the pages and never writes to the docroot);
-`vpn-bot-site` runs it. The check has 90 seconds: a schedule too big for that is refused with this reason.
+`vpn-bot-site` runs it. The check has 90 seconds and 200 MiB of memory: a schedule or pages too big for that are refused with this reason.
 
 ## spiderX follows the site
 

@@ -251,6 +251,54 @@ def test_the_calendar_after_the_last_event_is_checked_too(tmp_path: Path, events
     assert codes(base) == ["ev_dead_link"]
 
 
+@pytest.mark.parametrize(("fmt", "names", "missing"), [
+    pytest.param("%d", range(1, 32), "31", id="day"),
+    pytest.param("%H", range(24), "23", id="hour"),
+    pytest.param("%M", range(60), "59", id="minute"),
+])
+def test_every_day_hour_and_minute_of_the_calendar_is_checked(tmp_path: Path, fmt: str, names: range, missing: str) -> None:
+    base = make(tmp_path / "s", [], f'{PAGE}<a href="<!--ev:now format="{fmt}"--><!--ev:end-->.html">x</a>')
+    for n in names:
+        (base / f"{n:02d}.html").write_text("x", encoding="utf-8")
+    found = EV.survey(EV.load_site(base), EV.parse_time(NOW, "now"))
+    assert found.changes == 0 and EV.iso(found.last_change) == NOW.replace("Z", ":00Z")    # no change of the schedule
+    (base / f"{missing}.html").unlink()
+    assert codes(base) == ["ev_dead_link"]
+
+
+@pytest.mark.parametrize(("body", "code"), [
+    pytest.param('<a href="x%d.html">x</a>', "ev_dead_link", id="dead links"),
+    pytest.param('<a href="#a%d">x</a>', "ev_dead_anchor", id="dead anchors"),
+    pytest.param('<a href="http://[%d">x</a>', "ev_bad_link", id="bad links"),
+])
+def test_mistakes_are_kept_only_as_far_as_they_are_told(tmp_path: Path, body: str, code: str) -> None:
+    base = make(tmp_path / "s", [])
+    (base / "plain.html").write_text("".join(body % n for n in range(1000)), encoding="utf-8")
+    assert codes(base) == [code] * EV.MAX_FOUND
+    rc, answer = run("check", str(base))
+    assert rc == EV.EXIT_REFUSED and len(answer["blocking"]) == EV.MAX_ERRORS + 1
+    assert answer["blocking"][-1] == "and at least 180 more like these"
+
+
+def test_warnings_of_the_pages_do_not_crowd_out_those_of_the_site(tmp_path: Path) -> None:
+    base = make(tmp_path / "s", [])
+    (base / "plain.html").write_text("".join(f'<img src="https://example.com/{n}">' for n in range(1000)), encoding="utf-8")
+    said = EV.survey(EV.load_site(base), EV.parse_time(NOW, "now")).warnings
+    assert len(said) == EV.MAX_ERRORS + 2 and "less than a year" in said[0] and said[-1] == "and at least 180 more like these"
+
+
+def test_a_site_that_needs_too_much_memory_is_refused_in_words(tmp_path: Path) -> None:
+    base = make(tmp_path / "s", [])
+    (base / "_events/schedule.json").write_text('{"version":1,"events":[' + "{}," * 500_000 + "{}]}", encoding="utf-8")
+    text = EVENTS_HELPER.read_text(encoding="utf-8")
+    small = tmp_path / "helper"
+    assert text.count("MAX_MEMORY = 200 << 20") == 1
+    small.write_text(text.replace("MAX_MEMORY = 200 << 20", "MAX_MEMORY = 40 << 20"), encoding="utf-8")
+    proc = subprocess.run([sys.executable, "-I", str(small), "check", str(base), "--json"], capture_output=True, text=True, timeout=60, check=False)
+    assert proc.returncode == EV.EXIT_REFUSED, proc.stderr
+    assert json.loads(proc.stdout)["blocking"] == ["the site with its schedule needs more than 40 MiB of memory: fewer or smaller pages are needed"]
+
+
 @pytest.mark.parametrize("link", ["#part-1", "#part%2D1", "#%D1%87%D0%B0%D1%81%D1%82%D1%8C", "#часть", "#100%", "#top"])
 def test_an_anchor_is_found_as_a_browser_finds_it(tmp_path: Path, link: str) -> None:
     base = make(tmp_path / "s", [one()], f'<a href="{link}">x</a><p id="part-1"></p><p id="часть"></p><p id="100%"></p>{PAGE}')

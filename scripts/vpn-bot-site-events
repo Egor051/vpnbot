@@ -34,12 +34,13 @@ import html
 import json
 import os
 import re
+import resource
 import shutil
 import stat
 import sys
 import time
 from calendar import monthrange
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -127,7 +128,9 @@ MAX_SCHEDULE = 4 << 20
 MAX_EVENTS = 5000
 MAX_CALENDAR = 1200     # moments of <!--ev:now--> the check looks at: a hundred years of months
 LOOK_AHEAD = 200        # moments render() looks at for the next change
-MAX_ERRORS = 20
+MAX_ERRORS = 20         # told; the rest are counted
+MAX_FOUND = 200         # kept while the check runs
+MAX_MEMORY = 200 << 20  # of the whole process: the timer gives it and vpn-bot-site 256 MiB
 STATES = ("upcoming", "active", "past")
 MONTHS = {
     "en": "January,February,March,April,May,June,July,August,September,October,November,December".split(","),
@@ -744,8 +747,7 @@ def now_ends(fmt: str, sch: Schedule, t: datetime) -> datetime | None:
 
 
 def calendar_moments(site: Site, now: datetime, until: datetime) -> set[datetime]:
-    """When the year or the month of <!--ev:now--> turns between *now* and *until*. Days, hours and
-    minutes are left out: they come round again and say nothing new to a check."""
+    """When the year or the month of <!--ev:now--> turns between *now* and *until*."""
     out: set[datetime] = set()
     for fmt in now_formats(site):
         coarse = "".join(p for p in re.findall(r"%-?.", fmt) if p in ("%Y", "%m", "%B", "%b"))
@@ -753,6 +755,23 @@ def calendar_moments(site: Site, now: datetime, until: datetime) -> set[datetime
         while at is not None and at <= until and len(out) < MAX_CALENDAR:
             out.add(at)
             at = now_ends(coarse, site.schedule, at)
+    return out
+
+
+CLOCK = ((frozenset({"%M"}), 60), (frozenset({"%H"}), 24), (frozenset({"%d", "%-d", "%A", "%a"}), 62))
+
+
+def clock_moments(site: Site, now: datetime) -> set[datetime]:
+    """The hour, the day and the two months ahead, by what <!--ev:now--> shows: every minute, hour
+    and day of a month comes in them, and later they only come round again."""
+    out: set[datetime] = set()
+    for fmt in now_formats(site):
+        shows = set(re.findall(r"%-?.", fmt))
+        for parts, turns in CLOCK:
+            at = now_ends(min(shows & parts), site.schedule, now) if shows & parts else None
+            while at is not None and turns:
+                out.add(at)
+                at, turns = now_ends(min(shows & parts), site.schedule, at), turns - 1
     return out
 
 
@@ -800,38 +819,52 @@ class _Tags(HTMLParser):
 
 @dataclass
 class Links:
-    """What one page links to: the anchors to look at (target, anchor, link), and what is wrong already."""
+    """The anchors of one page and those it links to: (target, anchor, link)."""
 
     ids: set[str]
     anchors: set[tuple[str, str, str]] = field(default_factory=set)
-    errors: set[str] = field(default_factory=set)
-    warnings: set[str] = field(default_factory=set)
+
+
+def note(found: set[str], new: Iterable[str]) -> None:
+    """Keep no more than is worth telling: one page may have a hundred thousand dead links."""
+    for text in new:
+        if len(found) >= MAX_FOUND:
+            return
+        found.add(text)
+
+
+def told(found: Sequence[str]) -> list[str]:
+    if len(found) <= MAX_ERRORS:
+        return list(found)
+    return [*found[:MAX_ERRORS], phrase("ev_more", "and at least {count} more like these", count=len(found) - MAX_ERRORS)]
 
 
 HERE = "site.invalid"   # in place of the site's own name, which this helper does not know
 
 
-def read_links(rel: str, body: bytes, known: set[str]) -> Links:
-    """The links of a page, resolved the way a browser and nginx (index, try_files) do it."""
+def read_links(rel: str, body: bytes, known: set[str], errors: set[str], warnings: set[str]) -> Links:
+    """The links of a page, resolved the way a browser and nginx (index, try_files) do it. What
+    is wrong already goes to *errors* and *warnings*."""
     tags = _Tags()
     try:
         tags.feed(body.decode())
     except AssertionError:
-        return Links(set(), errors={phrase("ev_bad_html", "{page}: the HTML of the page cannot be read", page=rel)})
+        note(errors, [phrase("ev_bad_html", "{page}: the HTML of the page cannot be read", page=rel)])
+        return Links(set())
     out = Links(tags.ids)
     if tags.secrets:
-        out.warnings.add(phrase("ev_password", "{page}: a password field. The site is static: it has nothing to take a password with, and no need to", page=rel))
+        note(warnings, [phrase("ev_password", "{page}: a password field. The site is static: it has nothing to take a password with, and no need to", page=rel)])
     for tag, link in tags.links:
         try:
             u = urlsplit(urljoin(urljoin(f"https://{HERE}/{rel}", tags.base.strip()), link.strip()))
         except ValueError:
-            out.errors.add(phrase("ev_bad_link", "{page}: a link that cannot be read: {link}", page=rel, link=link[:80]))
+            note(errors, [phrase("ev_bad_link", "{page}: a link that cannot be read: {link}", page=rel, link=link[:80])])
             continue
         if u.scheme not in ("http", "https"):
             continue
         if u.netloc != HERE:
             if tag != "a":
-                out.warnings.add(phrase("ev_foreign", "{page}: the tag {tag} asks another site: {link}", page=rel, tag=tag[:20], link=link[:80]))
+                note(warnings, [phrase("ev_foreign", "{page}: the tag {tag} asks another site: {link}", page=rel, tag=tag[:20], link=link[:80])])
             continue
         target = re.sub(r"/{2,}", "/", unquote(u.path)).lstrip("/")
         if not target or target.endswith("/"):
@@ -839,18 +872,18 @@ def read_links(rel: str, body: bytes, known: set[str]) -> Links:
         elif target not in known and f"{target}/index.html" in known:
             target += "/index.html"
         if target not in known:
-            out.errors.add(phrase("ev_dead_link", "{page}: a link to nowhere: {link}", page=rel, link=link[:80]))
+            note(errors, [phrase("ev_dead_link", "{page}: a link to nowhere: {link}", page=rel, link=link[:80])])
         elif u.fragment and u.fragment != "top":
             out.anchors.add((target, u.fragment, link[:80]))    # as written: dead_anchors() decodes it
     return out
 
 
-def dead_anchors(links: dict[str, Links], fresh: set[str]) -> set[str]:
+def dead_anchors(links: dict[str, Links], fresh: set[str]) -> Iterator[str]:
     """The anchors that are missing, looked at where one of the two pages is *fresh*. A browser
     looks for the anchor as it is written and then decoded."""
-    return {phrase("ev_dead_anchor", "{page}: the page has no anchor {link}", page=rel, link=link)
+    return (phrase("ev_dead_anchor", "{page}: the page has no anchor {link}", page=rel, link=link)
             for rel, page in links.items() for target, anchor, link in page.anchors
-            if (rel in fresh or target in fresh) and target in links and not {anchor, unquote(anchor)} & links[target].ids}
+            if (rel in fresh or target in fresh) and target in links and not {anchor, unquote(anchor)} & links[target].ids)
 
 
 @dataclass
@@ -872,7 +905,8 @@ def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Surve
     points = moments(site) | {now}
     end = max(points)
     # <!--ev:now--> goes on after the last event: a year more shows every month and a new year.
-    ordered = sorted(points | calendar_moments(site, now, end + timedelta(days=366)))
+    counted = points | calendar_moments(site, now, end)
+    ordered = sorted(counted | calendar_moments(site, now, end + timedelta(days=366)) | clock_moments(site, now))
     known = set(site.files)
     links: dict[str, Links] = {}
     used: set[str] = set()
@@ -885,7 +919,7 @@ def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Surve
         if rel.lower().endswith(HTML_EXT) and rel not in site.pages:
             body = (site.base / rel).read_bytes()
             unfinished |= b"Example Brand" in body
-            links[rel] = read_links(rel, body, known)
+            links[rel] = read_links(rel, body, known, errors, warnings)
     changes = 0
     last: dict[str, bytes] = {}
     upcoming: datetime | None = None
@@ -899,31 +933,29 @@ def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Surve
                 if isinstance(part, Block) and part.name == "each":
                     used |= {e.id for e, _ in select(part, sch, t)}
         if done != last:
-            if t <= end:
+            if t in counted:
                 changes += bool(last)
                 last_change = t
             if upcoming is None and t > now and done != current:
                 upcoming = t
             fresh = {rel for rel in done if rel.lower().endswith(HTML_EXT) and done[rel] != last.get(rel)}
-            for rel in fresh:
-                links[rel] = read_links(rel, done[rel], known)
+            for rel in sorted(fresh):
+                links[rel] = read_links(rel, done[rel], known, errors, warnings)
             if not last:
                 fresh = set(links)
-            for rel in fresh:
-                errors |= links[rel].errors
-                warnings |= links[rel].warnings
-            errors |= dead_anchors(links, fresh)
+            note(errors, dead_anchors(links, fresh))
         last = done
     if errors:
         raise Bad(*sorted(errors))
+    note(warnings, (phrase("ev_bare", "{where}: the block is empty at times, and it has no <!--ev:empty-->", where=w) for w in sorted(bare)))
+    whole: list[str] = []
     if unused := [e.id for e in sch.events if e.id not in used]:
-        warnings.add(phrase("ev_unused", "events that no page ever shows: {count} ({names})", count=len(unused), names=", ".join(unused[:10])))
-    warnings |= {phrase("ev_bare", "{where}: the block is empty at times, and it has no <!--ev:empty-->", where=w) for w in bare}
+        whole.append(phrase("ev_unused", "events that no page ever shows: {count} ({names})", count=len(unused), names=", ".join(unused[:10])))
     if last_change is None or last_change < now + timedelta(days=365):
-        warnings.add(phrase("ev_short", "the schedule has new events for less than a year ahead: time to add more"))
+        whole.append(phrase("ev_short", "the schedule has new events for less than a year ahead: time to add more"))
     if unfinished:
-        warnings.add(phrase("ev_example", "the site still says Example Brand: it is the template, put your own name, texts and look there"))
-    return Survey(len(sch.events), len(ordered), changes, upcoming, last_change, sorted(warnings))
+        whole.append(phrase("ev_example", "the site still says Example Brand: it is the template, put your own name, texts and look there"))
+    return Survey(len(sch.events), len(ordered), changes, upcoming, last_change, [*whole, *told(sorted(warnings))])
 
 
 # --------------------------------------------------------------------------- #
@@ -1010,10 +1042,14 @@ def main(argv: Sequence[str]) -> int:
             result = do_render(site, now, ns.out)
     except Bad as exc:
         return _fail(ns.json, EXIT_REFUSED, "refused", list(exc.args))
+    except MemoryError:
+        result = {}     # told below: until this block ends, the error holds on to the memory
     except OverflowError:
         return _fail(ns.json, EXIT_REFUSED, "refused", [phrase("ev_overflow", "the schedule goes past the end of the calendar")])
     except OSError as exc:
         return _fail(ns.json, EXIT_CANNOT, "cannot", [f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")])
+    if not result:
+        return _fail(ns.json, EXIT_REFUSED, "refused", [phrase("ev_memory", "the site with its schedule needs more than {max} MiB of memory: fewer or smaller pages are needed", max=MAX_MEMORY >> 20)])
     print(json.dumps(coded(result), sort_keys=True) if ns.json else _said(result))
     return EXIT_OK
 
@@ -1023,8 +1059,7 @@ def _said(result: Mapping[str, Any]) -> str:
 
 
 def _fail(as_json: bool, code: int, kind: str, errors: list[str]) -> int:
-    if len(errors) > MAX_ERRORS:
-        errors = [*errors[:MAX_ERRORS], phrase("ev_more_errors", "and {count} more mistakes", count=len(errors) - MAX_ERRORS)]
+    errors = told(errors)
     if as_json:
         print(json.dumps(coded({"ok": False, "error": kind, "detail": errors[0], "blocking": errors})))
     else:
@@ -1033,4 +1068,6 @@ def _fail(as_json: bool, code: int, kind: str, errors: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # A refusal in words, and not a server out of memory with the bot and the VPN on it.
+    resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEMORY, MAX_MEMORY))
     sys.exit(main(sys.argv[1:]))

@@ -654,83 +654,84 @@ scripts/vpn-bot-site:2403	rollback_incomplete	«🌐 Сайт»	rollback incompl
 scripts/vpn-bot-site:2428	nothing_2		nothing: {why}	—
 scripts/vpn-bot-site:2512	events_updated	«🌐 Сайт»	{count} page(s) updated, the next change {next}	обновлено страниц: {count}, следующее изменение {next}
 scripts/vpn-bot-site:2577	run_as_root		run as root	—
-scripts/vpn-bot-site-events:165	ev_bad_time	«🌐 Сайт»	{where}: a time like 2027-03-02T02:00Z is needed (with Z or an offset), not {value}	{where}: нужно время вида 2027-03-02T02:00Z (с Z или смещением), а указано {value}
-scripts/vpn-bot-site-events:170	ev_no_such_time	«🌐 Сайт»	{where}: the calendar has no {value}	{where}: такой даты или времени нет: {value}
-scripts/vpn-bot-site-events:254	ev_key_twice	«🌐 Сайт»	{file}: the key {key} stands twice in one object	{file}: ключ {key} повторяется в одном объекте
-scripts/vpn-bot-site-events:261	ev_text_needed	«🌐 Сайт»	{where}: a text is needed here, not an empty one	{where}: нужен непустой текст
-scripts/vpn-bot-site-events:268	ev_schedule_too_big	«🌐 Сайт»	{file}: bigger than {max} MiB	{file}: файл больше {max} МиБ
-scripts/vpn-bot-site-events:272	ev_no_schedule	«🌐 Сайт»	there is no {file}	нет файла {file}
-scripts/vpn-bot-site-events:274	ev_not_json	«🌐 Сайт»	{file} is not JSON in UTF-8: {exc}	{file} не читается как JSON в UTF-8: {exc}
-scripts/vpn-bot-site-events:276	ev_schedule_shape	«🌐 Сайт»	"{file}: an object with ""version"": 1 and a list ""events"" is needed"	{file}: нужен объект, в котором есть 'version': 1 и список 'events'
-scripts/vpn-bot-site-events:278	ev_unknown_top_keys	«🌐 Сайт»	{file}: keys nobody knows: {keys}	{file}: неизвестные ключи: {keys}
-scripts/vpn-bot-site-events:281	ev_lang	«🌐 Сайт»	"{file}: ""lang"" is one of {names}"	{file}: 'lang' может быть только {names}
-scripts/vpn-bot-site-events:285	ev_offset	«🌐 Сайт»	"{file}: ""utc_offset"" is written like ""+03:00"""	{file}: 'utc_offset' пишется так: '+03:00'
-scripts/vpn-bot-site-events:290	ev_event_number	«🌐 Сайт»	event number {n}	событие № {n}
-scripts/vpn-bot-site-events:293	ev_too_many_events	«🌐 Сайт»	{file}: more than {max} events (each repeat counts)	{file}: событий больше {max} (каждый повтор считается)
-scripts/vpn-bot-site-events:295	ev_past_calendar	«🌐 Сайт»	event number {n} goes past the end of the calendar	событие № {n}: дата выходит за пределы календаря
-scripts/vpn-bot-site-events:299	ev_id_twice	«🌐 Сайт»	{file}: the id {id} stands twice	{file}: id {id} встречается дважды
-scripts/vpn-bot-site-events:310	ev_not_object	«🌐 Сайт»	{where}: an object is needed	{where}: нужен объект
-scripts/vpn-bot-site-events:313	ev_bad_id	«🌐 Сайт»	"{where}: ""id"" is lowercase Latin letters, digits and hyphens"	{where}: 'id' состоит из строчных латинских букв, цифр и дефиса
-scripts/vpn-bot-site-events:314	ev_event	«🌐 Сайт»	event {id}	событие {id}
-scripts/vpn-bot-site-events:317	ev_event_key	«🌐 Сайт»	event {id}, {key}	событие {id}, {key}
-scripts/vpn-bot-site-events:320	ev_unknown_keys	«🌐 Сайт»	"{where}: keys nobody knows: {keys}. Fields of your own go into ""fields"""	{where}: неизвестные ключи: {keys}. Свои поля кладите в 'fields'
-scripts/vpn-bot-site-events:323	ev_kind	«🌐 Сайт»	"{where}: ""kind"" is a Latin word, for example maintenance or news"	{where}: 'kind' — слово латиницей, например 'maintenance' или 'news'
-scripts/vpn-bot-site-events:328	ev_text_states	«🌐 Сайт»	"{where}: ""text"" as an object needs all three keys: {names}"	{where}: если 'text' — объект, нужны все три ключа: {names}
-scripts/vpn-bot-site-events:333	ev_text_type	«🌐 Сайт»	"{where}: ""text"" is a string or an object with the keys {names}"	{where}: 'text' — строка или объект с ключами {names}
-scripts/vpn-bot-site-events:340	ev_end	«🌐 Сайт»	{where}: end is not after start	{where}: конец ('end') не позже начала ('start')
-scripts/vpn-bot-site-events:342	ev_announce	«🌐 Сайт»	{where}: announce is after start	{where}: анонс ('announce') позже начала ('start')
-scripts/vpn-bot-site-events:344	ev_hide	«🌐 Сайт»	{where}: hide is not after the end of the event	{where}: скрытие ('hide') не позже конца события
-scripts/vpn-bot-site-events:347	ev_components	«🌐 Сайт»	"{where}: ""components"" is a list of Latin words"	{where}: 'components' — список слов латиницей
-scripts/vpn-bot-site-events:351	ev_fields	«🌐 Сайт»	"{where}: ""fields"" is an object of ""name"": ""text""; these names are taken: {names}"	{where}: 'fields' — объект из пар «имя: текст». Эти имена заняты: {names}
-scripts/vpn-bot-site-events:354	ev_updates	«🌐 Сайт»	"{where}: ""updates"" is a list"	{where}: 'updates' — список
-scripts/vpn-bot-site-events:358	ev_update	«🌐 Сайт»	"{where}: an entry of ""updates"" has exactly ""at"" and ""text"""	{where}: у записи в 'updates' ровно два ключа, 'at' и 'text'
-scripts/vpn-bot-site-events:361	ev_updates_order	«🌐 Сайт»	"{where}: ""updates"" must go in the order of time"	{where}: записи в 'updates' должны идти по порядку времени
-scripts/vpn-bot-site-events:369	ev_repeat	«🌐 Сайт»	"{where}: ""repeat"" needs ""every"" (like ""3 months"") and ""until"" (like ""2036-12-31T00:00Z"")"	{where}: в 'repeat' нужны 'every' (например '3 months') и 'until' (например '2036-12-31T00:00Z')
-scripts/vpn-bot-site-events:373	ev_every	«🌐 Сайт»	"{where}: repeat.every is like ""10 days"", ""2 weeks"", ""3 months"" or ""1 year""; same_weekday is true or false, with months and years only"	{where}: 'every' пишется как '10 days', '2 weeks', '3 months' или '1 year'. 'same_weekday' — true или false, только для месяцев и лет
-scripts/vpn-bot-site-events:376	ev_until	«🌐 Сайт»	{where}: repeat.until is before start	{where}: конец повторов ('until') раньше начала ('start')
-scripts/vpn-bot-site-events:409	ev_line	«🌐 Сайт»	page {page}, line {line}	страница {page}, строка {line}
-scripts/vpn-bot-site-events:428	ev_attr_twice	«🌐 Сайт»	{where}: the attribute {attr} stands twice	{where}: атрибут {attr} указан дважды
-scripts/vpn-bot-site-events:432	ev_attr	«🌐 Сайт»	"{where}: cannot read {value}. An attribute is written like kind=""news"""	"{where}: не удалось прочитать {value}. Атрибут пишется так: 'kind=""news""'"
-scripts/vpn-bot-site-events:436	ev_misplaced	«🌐 Сайт»	{where}: the mark ev:{name} is out of place	{where}: метка 'ev:{name}' не на своём месте
-scripts/vpn-bot-site-events:451	ev_unknown_mark	«🌐 Сайт»	{where}: there is no mark ev:{name} (there are each, empty, updates, now and end)	{where}: метки 'ev:{name}' нет. Есть 'each', 'empty', 'updates', 'now' и 'end'
-scripts/vpn-bot-site-events:453	ev_bad_attrs	«🌐 Сайт»	{where}: the mark ev:{name} is out of place or has wrong attributes	{where}: метка 'ev:{name}' не на своём месте или с неверными атрибутами
-scripts/vpn-bot-site-events:456	ev_state	«🌐 Сайт»	{where}: the attribute state is one of {names}	{where}: атрибут 'state' может быть только {names}
-scripts/vpn-bot-site-events:459	ev_number	«🌐 Сайт»	{where}: the attribute {attr} is a whole number from 1 to 9999	{where}: атрибут {attr} — целое число от 1 до 9999
-scripts/vpn-bot-site-events:461	ev_order	«🌐 Сайт»	{where}: the attribute order is asc or desc	{where}: атрибут 'order' может быть только 'asc' или 'desc'
-scripts/vpn-bot-site-events:467	ev_not_closed	«🌐 Сайт»	{where}: the mark ev:{name} has no <!--ev:end-->	{where}: у метки 'ev:{name}' нет закрывающей '<!--ev:end-->'
-scripts/vpn-bot-site-events:471	ev_empty_values	«🌐 Сайт»	{where}: after ev:empty there is no event, so nothing can stand in double braces there	{where}: после 'ev:empty' события нет, поэтому двойные фигурные скобки там не работают
-scripts/vpn-bot-site-events:473	ev_open_mark	«🌐 Сайт»	{page}: a mark <!--ev: is not closed	{page}: метка '<!--ev:' не закрыта
-scripts/vpn-bot-site-events:500	ev_format	«🌐 Сайт»	the time format {value} is not known (there are {names})	формат времени {value} не поддерживается, есть {names}
-scripts/vpn-bot-site-events:529	ev_no_value	«🌐 Сайт»	{where}: the event has no value for {name}	{where}: у события нет значения для {name}
-scripts/vpn-bot-site-events:532	ev_format_text	«🌐 Сайт»	{where}: a format after | is for a time, and {name} is a text	{where}: формат после | бывает только у времени, а {name} — текст
-scripts/vpn-bot-site-events:595	ev_line_event	«🌐 Сайт»	the event {id} on the {where}	событие {id}, {where}
-scripts/vpn-bot-site-events:599	ev_placed	«🌐 Сайт»	{where}: {exc}	{where}: {exc}
-scripts/vpn-bot-site-events:623	ev_not_directory	«🌐 Сайт»	{path}: this is not a directory	{path}: это не папка
-scripts/vpn-bot-site-events:635	ev_not_regular	«🌐 Сайт»	{rel}: only regular files and directories fit, no links	{rel}: подходят только обычные файлы и папки, без ссылок
-scripts/vpn-bot-site-events:637	ev_bad_name	«🌐 Сайт»	{rel}: the name does not fit: Latin letters, digits and . _ ~ -, no dot at the start	{rel}: имя не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без точки в начале
-scripts/vpn-bot-site-events:639	ev_too_deep	«🌐 Сайт»	{rel}: deeper than {max} levels or a path too long	{rel}: глубже {max} папок или слишком длинный путь
-scripts/vpn-bot-site-events:642	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
-scripts/vpn-bot-site-events:647	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
-scripts/vpn-bot-site-events:650	ev_too_big	«🌐 Сайт»	{rel}: the file is bigger than {file} MiB or the site bigger than {total} MiB	{rel}: файл больше {file} МиБ или весь сайт больше {total} МиБ
-scripts/vpn-bot-site-events:653	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
-scripts/vpn-bot-site-events:655	ev_no_index	«🌐 Сайт»	there is no index.html at the top of the site	в корне сайта нет index.html
-scripts/vpn-bot-site-events:668	ev_not_utf8	«🌐 Сайт»	{page}: the file is not in UTF-8	{page}: файл не в UTF-8
-scripts/vpn-bot-site-events:681	ev_page_too_big	«🌐 Сайт»	{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short	{page}: готовая страница станет слишком большой к {at}. Ограничьте архив событий атрибутом limit= или days=
-scripts/vpn-bot-site-events:820	ev_bad_html	«🌐 Сайт»	{page}: the HTML of the page cannot be read	{page}: HTML страницы не читается
-scripts/vpn-bot-site-events:823	ev_password	«🌐 Сайт»	{page}: a password field. The site is static: it has nothing to take a password with, and no need to	{page}: поле для пароля. Сайт статический, принимать пароль ему нечем и незачем
-scripts/vpn-bot-site-events:828	ev_bad_link	«🌐 Сайт»	{page}: a link that cannot be read: {link}	{page}: ссылка не читается: {link}
-scripts/vpn-bot-site-events:834	ev_foreign	«🌐 Сайт»	{page}: the tag {tag} asks another site: {link}	{page}: тег {tag} обращается к другому сайту: {link}
-scripts/vpn-bot-site-events:842	ev_dead_link	«🌐 Сайт»	{page}: a link to nowhere: {link}	{page}: ссылка ведёт в никуда: {link}
-scripts/vpn-bot-site-events:851	ev_dead_anchor	«🌐 Сайт»	{page}: the page has no anchor {link}	{page}: на странице нет якоря {link}
-scripts/vpn-bot-site-events:870	ev_no_marks	«🌐 Сайт»	no page has a mark <!--ev:...-->: there is nowhere to show the schedule	ни на одной странице нет меток <!--ev:...-->, показывать расписание негде
-scripts/vpn-bot-site-events:895	ev_too_slow	«🌐 Сайт»	the schedule cannot be run through within {seconds} s: fewer events are needed, or limit= and days= on the blocks with the archive	расписание не удалось проверить за {seconds} с. Уменьшите число событий или ограничьте архив атрибутом limit= или days=
-scripts/vpn-bot-site-events:920	ev_unused	«🌐 Сайт»	events that no page ever shows: {count} ({names})	события, которых не покажет ни одна страница: {count} ({names})
-scripts/vpn-bot-site-events:921	ev_bare	«🌐 Сайт»	{where}: the block is empty at times, and it has no <!--ev:empty-->	{where}: блок иногда пустой, а <!--ev:empty--> в нём нет
-scripts/vpn-bot-site-events:923	ev_short	«🌐 Сайт»	the schedule has new events for less than a year ahead: time to add more	новых событий в расписании меньше чем на год: пора добавить
-scripts/vpn-bot-site-events:925	ev_example	«🌐 Сайт»	the site still says Example Brand: it is the template, put your own name, texts and look there	на сайте осталось название 'Example Brand'. Это шаблон: поставьте свои название, тексты и оформление
-scripts/vpn-bot-site-events:1014	ev_overflow	«🌐 Сайт»	the schedule goes past the end of the calendar	расписание выходит за пределы календаря
-scripts/vpn-bot-site-events:1027	ev_more_errors	«🌐 Сайт»	and {count} more mistakes	и ещё ошибок: {count}
-scripts/vpn-bot-site-events:1031	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
+scripts/vpn-bot-site-events:168	ev_bad_time	«🌐 Сайт»	{where}: a time like 2027-03-02T02:00Z is needed (with Z or an offset), not {value}	{where}: нужно время вида 2027-03-02T02:00Z (с Z или смещением), а указано {value}
+scripts/vpn-bot-site-events:173	ev_no_such_time	«🌐 Сайт»	{where}: the calendar has no {value}	{where}: такой даты или времени нет: {value}
+scripts/vpn-bot-site-events:257	ev_key_twice	«🌐 Сайт»	{file}: the key {key} stands twice in one object	{file}: ключ {key} повторяется в одном объекте
+scripts/vpn-bot-site-events:264	ev_text_needed	«🌐 Сайт»	{where}: a text is needed here, not an empty one	{where}: нужен непустой текст
+scripts/vpn-bot-site-events:271	ev_schedule_too_big	«🌐 Сайт»	{file}: bigger than {max} MiB	{file}: файл больше {max} МиБ
+scripts/vpn-bot-site-events:275	ev_no_schedule	«🌐 Сайт»	there is no {file}	нет файла {file}
+scripts/vpn-bot-site-events:277	ev_not_json	«🌐 Сайт»	{file} is not JSON in UTF-8: {exc}	{file} не читается как JSON в UTF-8: {exc}
+scripts/vpn-bot-site-events:279	ev_schedule_shape	«🌐 Сайт»	"{file}: an object with ""version"": 1 and a list ""events"" is needed"	{file}: нужен объект, в котором есть 'version': 1 и список 'events'
+scripts/vpn-bot-site-events:281	ev_unknown_top_keys	«🌐 Сайт»	{file}: keys nobody knows: {keys}	{file}: неизвестные ключи: {keys}
+scripts/vpn-bot-site-events:284	ev_lang	«🌐 Сайт»	"{file}: ""lang"" is one of {names}"	{file}: 'lang' может быть только {names}
+scripts/vpn-bot-site-events:288	ev_offset	«🌐 Сайт»	"{file}: ""utc_offset"" is written like ""+03:00"""	{file}: 'utc_offset' пишется так: '+03:00'
+scripts/vpn-bot-site-events:293	ev_event_number	«🌐 Сайт»	event number {n}	событие № {n}
+scripts/vpn-bot-site-events:296	ev_too_many_events	«🌐 Сайт»	{file}: more than {max} events (each repeat counts)	{file}: событий больше {max} (каждый повтор считается)
+scripts/vpn-bot-site-events:298	ev_past_calendar	«🌐 Сайт»	event number {n} goes past the end of the calendar	событие № {n}: дата выходит за пределы календаря
+scripts/vpn-bot-site-events:302	ev_id_twice	«🌐 Сайт»	{file}: the id {id} stands twice	{file}: id {id} встречается дважды
+scripts/vpn-bot-site-events:313	ev_not_object	«🌐 Сайт»	{where}: an object is needed	{where}: нужен объект
+scripts/vpn-bot-site-events:316	ev_bad_id	«🌐 Сайт»	"{where}: ""id"" is lowercase Latin letters, digits and hyphens"	{where}: 'id' состоит из строчных латинских букв, цифр и дефиса
+scripts/vpn-bot-site-events:317	ev_event	«🌐 Сайт»	event {id}	событие {id}
+scripts/vpn-bot-site-events:320	ev_event_key	«🌐 Сайт»	event {id}, {key}	событие {id}, {key}
+scripts/vpn-bot-site-events:323	ev_unknown_keys	«🌐 Сайт»	"{where}: keys nobody knows: {keys}. Fields of your own go into ""fields"""	{where}: неизвестные ключи: {keys}. Свои поля кладите в 'fields'
+scripts/vpn-bot-site-events:326	ev_kind	«🌐 Сайт»	"{where}: ""kind"" is a Latin word, for example maintenance or news"	{where}: 'kind' — слово латиницей, например 'maintenance' или 'news'
+scripts/vpn-bot-site-events:331	ev_text_states	«🌐 Сайт»	"{where}: ""text"" as an object needs all three keys: {names}"	{where}: если 'text' — объект, нужны все три ключа: {names}
+scripts/vpn-bot-site-events:336	ev_text_type	«🌐 Сайт»	"{where}: ""text"" is a string or an object with the keys {names}"	{where}: 'text' — строка или объект с ключами {names}
+scripts/vpn-bot-site-events:343	ev_end	«🌐 Сайт»	{where}: end is not after start	{where}: конец ('end') не позже начала ('start')
+scripts/vpn-bot-site-events:345	ev_announce	«🌐 Сайт»	{where}: announce is after start	{where}: анонс ('announce') позже начала ('start')
+scripts/vpn-bot-site-events:347	ev_hide	«🌐 Сайт»	{where}: hide is not after the end of the event	{where}: скрытие ('hide') не позже конца события
+scripts/vpn-bot-site-events:350	ev_components	«🌐 Сайт»	"{where}: ""components"" is a list of Latin words"	{where}: 'components' — список слов латиницей
+scripts/vpn-bot-site-events:354	ev_fields	«🌐 Сайт»	"{where}: ""fields"" is an object of ""name"": ""text""; these names are taken: {names}"	{where}: 'fields' — объект из пар «имя: текст». Эти имена заняты: {names}
+scripts/vpn-bot-site-events:357	ev_updates	«🌐 Сайт»	"{where}: ""updates"" is a list"	{where}: 'updates' — список
+scripts/vpn-bot-site-events:361	ev_update	«🌐 Сайт»	"{where}: an entry of ""updates"" has exactly ""at"" and ""text"""	{where}: у записи в 'updates' ровно два ключа, 'at' и 'text'
+scripts/vpn-bot-site-events:364	ev_updates_order	«🌐 Сайт»	"{where}: ""updates"" must go in the order of time"	{where}: записи в 'updates' должны идти по порядку времени
+scripts/vpn-bot-site-events:372	ev_repeat	«🌐 Сайт»	"{where}: ""repeat"" needs ""every"" (like ""3 months"") and ""until"" (like ""2036-12-31T00:00Z"")"	{where}: в 'repeat' нужны 'every' (например '3 months') и 'until' (например '2036-12-31T00:00Z')
+scripts/vpn-bot-site-events:376	ev_every	«🌐 Сайт»	"{where}: repeat.every is like ""10 days"", ""2 weeks"", ""3 months"" or ""1 year""; same_weekday is true or false, with months and years only"	{where}: 'every' пишется как '10 days', '2 weeks', '3 months' или '1 year'. 'same_weekday' — true или false, только для месяцев и лет
+scripts/vpn-bot-site-events:379	ev_until	«🌐 Сайт»	{where}: repeat.until is before start	{where}: конец повторов ('until') раньше начала ('start')
+scripts/vpn-bot-site-events:412	ev_line	«🌐 Сайт»	page {page}, line {line}	страница {page}, строка {line}
+scripts/vpn-bot-site-events:431	ev_attr_twice	«🌐 Сайт»	{where}: the attribute {attr} stands twice	{where}: атрибут {attr} указан дважды
+scripts/vpn-bot-site-events:435	ev_attr	«🌐 Сайт»	"{where}: cannot read {value}. An attribute is written like kind=""news"""	"{where}: не удалось прочитать {value}. Атрибут пишется так: 'kind=""news""'"
+scripts/vpn-bot-site-events:439	ev_misplaced	«🌐 Сайт»	{where}: the mark ev:{name} is out of place	{where}: метка 'ev:{name}' не на своём месте
+scripts/vpn-bot-site-events:454	ev_unknown_mark	«🌐 Сайт»	{where}: there is no mark ev:{name} (there are each, empty, updates, now and end)	{where}: метки 'ev:{name}' нет. Есть 'each', 'empty', 'updates', 'now' и 'end'
+scripts/vpn-bot-site-events:456	ev_bad_attrs	«🌐 Сайт»	{where}: the mark ev:{name} is out of place or has wrong attributes	{where}: метка 'ev:{name}' не на своём месте или с неверными атрибутами
+scripts/vpn-bot-site-events:459	ev_state	«🌐 Сайт»	{where}: the attribute state is one of {names}	{where}: атрибут 'state' может быть только {names}
+scripts/vpn-bot-site-events:462	ev_number	«🌐 Сайт»	{where}: the attribute {attr} is a whole number from 1 to 9999	{where}: атрибут {attr} — целое число от 1 до 9999
+scripts/vpn-bot-site-events:464	ev_order	«🌐 Сайт»	{where}: the attribute order is asc or desc	{where}: атрибут 'order' может быть только 'asc' или 'desc'
+scripts/vpn-bot-site-events:470	ev_not_closed	«🌐 Сайт»	{where}: the mark ev:{name} has no <!--ev:end-->	{where}: у метки 'ev:{name}' нет закрывающей '<!--ev:end-->'
+scripts/vpn-bot-site-events:474	ev_empty_values	«🌐 Сайт»	{where}: after ev:empty there is no event, so nothing can stand in double braces there	{where}: после 'ev:empty' события нет, поэтому двойные фигурные скобки там не работают
+scripts/vpn-bot-site-events:476	ev_open_mark	«🌐 Сайт»	{page}: a mark <!--ev: is not closed	{page}: метка '<!--ev:' не закрыта
+scripts/vpn-bot-site-events:503	ev_format	«🌐 Сайт»	the time format {value} is not known (there are {names})	формат времени {value} не поддерживается, есть {names}
+scripts/vpn-bot-site-events:532	ev_no_value	«🌐 Сайт»	{where}: the event has no value for {name}	{where}: у события нет значения для {name}
+scripts/vpn-bot-site-events:535	ev_format_text	«🌐 Сайт»	{where}: a format after | is for a time, and {name} is a text	{where}: формат после | бывает только у времени, а {name} — текст
+scripts/vpn-bot-site-events:598	ev_line_event	«🌐 Сайт»	the event {id} on the {where}	событие {id}, {where}
+scripts/vpn-bot-site-events:602	ev_placed	«🌐 Сайт»	{where}: {exc}	{where}: {exc}
+scripts/vpn-bot-site-events:626	ev_not_directory	«🌐 Сайт»	{path}: this is not a directory	{path}: это не папка
+scripts/vpn-bot-site-events:638	ev_not_regular	«🌐 Сайт»	{rel}: only regular files and directories fit, no links	{rel}: подходят только обычные файлы и папки, без ссылок
+scripts/vpn-bot-site-events:640	ev_bad_name	«🌐 Сайт»	{rel}: the name does not fit: Latin letters, digits and . _ ~ -, no dot at the start	{rel}: имя не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без точки в начале
+scripts/vpn-bot-site-events:642	ev_too_deep	«🌐 Сайт»	{rel}: deeper than {max} levels or a path too long	{rel}: глубже {max} папок или слишком длинный путь
+scripts/vpn-bot-site-events:645	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
+scripts/vpn-bot-site-events:650	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
+scripts/vpn-bot-site-events:653	ev_too_big	«🌐 Сайт»	{rel}: the file is bigger than {file} MiB or the site bigger than {total} MiB	{rel}: файл больше {file} МиБ или весь сайт больше {total} МиБ
+scripts/vpn-bot-site-events:656	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
+scripts/vpn-bot-site-events:658	ev_no_index	«🌐 Сайт»	there is no index.html at the top of the site	в корне сайта нет index.html
+scripts/vpn-bot-site-events:671	ev_not_utf8	«🌐 Сайт»	{page}: the file is not in UTF-8	{page}: файл не в UTF-8
+scripts/vpn-bot-site-events:684	ev_page_too_big	«🌐 Сайт»	{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short	{page}: готовая страница станет слишком большой к {at}. Ограничьте архив событий атрибутом limit= или days=
+scripts/vpn-bot-site-events:839	ev_more	«🌐 Сайт»	and at least {count} more like these	и ещё не меньше {count} таких же
+scripts/vpn-bot-site-events:852	ev_bad_html	«🌐 Сайт»	{page}: the HTML of the page cannot be read	{page}: HTML страницы не читается
+scripts/vpn-bot-site-events:856	ev_password	«🌐 Сайт»	{page}: a password field. The site is static: it has nothing to take a password with, and no need to	{page}: поле для пароля. Сайт статический, принимать пароль ему нечем и незачем
+scripts/vpn-bot-site-events:861	ev_bad_link	«🌐 Сайт»	{page}: a link that cannot be read: {link}	{page}: ссылка не читается: {link}
+scripts/vpn-bot-site-events:867	ev_foreign	«🌐 Сайт»	{page}: the tag {tag} asks another site: {link}	{page}: тег {tag} обращается к другому сайту: {link}
+scripts/vpn-bot-site-events:875	ev_dead_link	«🌐 Сайт»	{page}: a link to nowhere: {link}	{page}: ссылка ведёт в никуда: {link}
+scripts/vpn-bot-site-events:884	ev_dead_anchor	«🌐 Сайт»	{page}: the page has no anchor {link}	{page}: на странице нет якоря {link}
+scripts/vpn-bot-site-events:903	ev_no_marks	«🌐 Сайт»	no page has a mark <!--ev:...-->: there is nowhere to show the schedule	ни на одной странице нет меток <!--ev:...-->, показывать расписание негде
+scripts/vpn-bot-site-events:929	ev_too_slow	«🌐 Сайт»	the schedule cannot be run through within {seconds} s: fewer events are needed, or limit= and days= on the blocks with the archive	расписание не удалось проверить за {seconds} с. Уменьшите число событий или ограничьте архив атрибутом limit= или days=
+scripts/vpn-bot-site-events:950	ev_bare	«🌐 Сайт»	{where}: the block is empty at times, and it has no <!--ev:empty-->	{where}: блок иногда пустой, а <!--ev:empty--> в нём нет
+scripts/vpn-bot-site-events:953	ev_unused	«🌐 Сайт»	events that no page ever shows: {count} ({names})	события, которых не покажет ни одна страница: {count} ({names})
+scripts/vpn-bot-site-events:955	ev_short	«🌐 Сайт»	the schedule has new events for less than a year ahead: time to add more	новых событий в расписании меньше чем на год: пора добавить
+scripts/vpn-bot-site-events:957	ev_example	«🌐 Сайт»	the site still says Example Brand: it is the template, put your own name, texts and look there	на сайте осталось название 'Example Brand'. Это шаблон: поставьте свои название, тексты и оформление
+scripts/vpn-bot-site-events:1048	ev_overflow	«🌐 Сайт»	the schedule goes past the end of the calendar	расписание выходит за пределы календаря
+scripts/vpn-bot-site-events:1052	ev_memory	«🌐 Сайт»	the site with its schedule needs more than {max} MiB of memory: fewer or smaller pages are needed	сайту с расписанием нужно больше {max} МиБ памяти. Уменьшите число страниц или их размер
+scripts/vpn-bot-site-events:1066	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
 scripts/vpn-bot-ssh-port:266	not_found_3		{argv}: not found	—
 scripts/vpn-bot-ssh-port:268	timed_out_after_2		{argv}: timed out after {timeout}s	—
 scripts/vpn-bot-ssh-port:300	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—

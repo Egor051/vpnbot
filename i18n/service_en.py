@@ -889,7 +889,8 @@ PHRASES: dict[str, str] = {
     "svc_ev_short": "the schedule has new events for less than a year ahead: time to add more",
     "svc_ev_example": "the site still says Example Brand: it is the template, put your own name, texts and look there",
     "svc_ev_overflow": "the schedule goes past the end of the calendar",
-    "svc_ev_more_errors": "and {count} more mistakes",
+    "svc_ev_more": "and at least {count} more like these",
+    "svc_ev_memory": "the site with its schedule needs more than {max} MiB of memory: fewer or smaller pages are needed",
     # scripts/vpn-bot-ssh-port
     "svc_cannot_read_2": "cannot read {path}: {exc}",
     "svc_template_not_found": "template {repo} not found",
