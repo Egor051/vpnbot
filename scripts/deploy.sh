@@ -448,9 +448,9 @@ NETWORKD_DROPIN_DST="${NETWORKD_DROPIN_DST:-/etc/systemd/networkd.conf.d/10-keep
 # gated by SUBSCRIPTION_ENABLED and a host that has not deployed it is normal.
 SUBSCRIPTION_UNIT="${SUBSCRIPTION_UNIT:-vpn-bot-subscription.service}"
 # How long the Phase 1 port check keeps re-testing a port that is not listening
-# yet, while the unit is ACTIVE. The endpoint takes ~20s from start to bind (it
+# yet, while the unit is ACTIVE. The endpoint takes a few seconds from start to bind (it
 # imports services.xray + bot.formatters before binding — see the unit header and
-# docs/subscription.md), so a deploy that lands inside that window would otherwise
+# docs/subscription.md; ~20s up to v3.11.2, and a rollback goes there), so a deploy that lands inside that window would otherwise
 # print a false "NOT listening" for a perfectly healthy service. Only ever costs
 # wall-clock on the path that was about to warn; the check stays never-fatal.
 SUBSCRIPTION_BIND_WAIT="${SUBSCRIPTION_BIND_WAIT:-30}"
@@ -1641,6 +1641,7 @@ cleanup() {
   git worktree prune >/dev/null 2>&1
   [[ -n "$STAGE" && -d "$STAGE" ]] && rm -rf "$STAGE"
   if [[ -n "${MH_CAND_DIR:-}" && -d "${MH_CAND_DIR:-}" ]]; then rm -rf "$MH_CAND_DIR"; fi
+  if [[ -n "${PHASE1_TMP:-}" && -d "${PHASE1_TMP:-}" ]]; then rm -rf "$PHASE1_TMP"; fi
   db_check_remove
   # Always 0. A function called with an ERR trap set gets that trap back when it
   # returns, whatever it did to it inside — so a disarm() run from inside a function
@@ -5291,7 +5292,7 @@ networkd_foreign_rules_ok() {
 # Start-to-bind wait — shared by the subscription and hy2-auth port checks
 # --------------------------------------------------------------------------- #
 # A Type=simple unit reads `active` the moment its process is exec'd; the process
-# holds its socket only later (~2s for hy2_auth, ~20s for the subscription
+# holds its socket only later (~2s for hy2_auth, a few seconds for the subscription
 # endpoint). This is the ONE implementation of waiting that window out — both port
 # checks call it instead of carrying a copy each.
 #
@@ -5374,7 +5375,7 @@ subscription_endpoint_status() {
   if ! command -v ss >/dev/null 2>&1; then
     echo "${SUBSCRIPTION_UNIT} ${states}; listening state UNKNOWN (ss not found)"; return 0
   fi
-  # Start-to-bind tolerance: the process needs ~20s to import services.xray +
+  # Start-to-bind tolerance: the process needs seconds to import services.xray +
   # bot.formatters before it binds, so an ACTIVE unit with no socket yet is the
   # normal look of a service that was just (re)started — not a fault. Re-test every
   # 2s for up to SUBSCRIPTION_BIND_WAIT seconds before saying anything. Gated on the
@@ -5387,10 +5388,10 @@ subscription_endpoint_status() {
     # by word-splitting the blob.
     local -a missing_list=()
     mapfile -t missing_list <<< "$LISTEN_MISSING"
-    echo "${SUBSCRIPTION_UNIT} ${states}, but NOT listening on: ${missing_list[*]}$( ((LISTEN_RETRIES)) && printf ' (still absent after %ss — the ~20s start-to-bind window has passed)' "$SUBSCRIPTION_BIND_WAIT")"
+    echo "${SUBSCRIPTION_UNIT} ${states}, but NOT listening on: ${missing_list[*]}$( ((LISTEN_RETRIES)) && printf ' (still absent after %ss — the start-to-bind window has passed)' "$SUBSCRIPTION_BIND_WAIT")"
     return 1
   fi
-  echo "${SUBSCRIPTION_UNIT} ${states}, listening on ${bind_host}:${bind_port}$([[ "$public_port" != "0" ]] && printf ' and :%s' "$public_port")$( ((LISTEN_RETRIES)) && printf ' (bound after %ss, ~20s start-to-bind delay)' "$LISTEN_ELAPSED")"
+  echo "${SUBSCRIPTION_UNIT} ${states}, listening on ${bind_host}:${bind_port}$([[ "$public_port" != "0" ]] && printf ' and :%s' "$public_port")$( ((LISTEN_RETRIES)) && printf ' (bound after %ss, start-to-bind delay)' "$LISTEN_ELAPSED")"
   return 0
 }
 
@@ -5456,7 +5457,7 @@ hy2_auth_missing_port() {
 # actually held? Called only once wait_unit_active has read the unit back as
 # `active` — which for this Type=simple unit means "exec'd", not "bound". hy2_auth
 # needs ~2s more to hold its socket (no bot.formatters import, so far less than the
-# subscription endpoint's ~20s, but not zero: the single check that used to sit
+# subscription endpoint's, but not zero: the single check that used to sit
 # here warned on every deploy). So the port is re-tested once a second for up to
 # HY2_AUTH_BIND_TIMEOUT through the same wait_for_listen as the subscription check.
 # Informational exactly like subscription_endpoint_status: echoes one phrase,
@@ -5577,7 +5578,7 @@ restart_sidecar_units() {
 # (it was active before the deploy; restarting it on PREV_SHA is what puts it back). An
 # absent or inactive sidecar was never restarted and is never touched here.
 # The same checks as the deploy's restart: wait_unit_active, then the port —
-# subscription_endpoint_status (its ~20s start-to-bind window, SUBSCRIPTION_BIND_WAIT)
+# subscription_endpoint_status (its start-to-bind window, SUBSCRIPTION_BIND_WAIT)
 # or hy2_auth_listen_status (HY2_AUTH_BIND_TIMEOUT). A unit that does not come back is a
 # loud report line and nothing more: no second rollback, no retry, no loop — this IS
 # the last resort. rollback() calls it after the tree, the venv, the DB and its
@@ -7831,13 +7832,22 @@ def pytest_runtest_logreport(report):
             fh.write(report.nodeid + "\n")
 '
 
+# The private directory of phase1_pytest, "" while none runs: the plugin, the ids, and in tmp/
+# every temporary file of the tests. A full run writes ~120 000 files (1.5 GB) and pytest keeps
+# the directories of the last three: left in /tmp, they waited for systemd-tmpfiles-setup, which
+# deletes them one by one at the next boot, before xray and the bot start.
+# cleanup() removes it whichever way this script ends.
+PHASE1_TMP=""
+
 # pytest in $WT with the plugin from $1 (a directory), the failed ids into $2, the started
 # ids into $3, through phase1_limited with the state file $4; then pytest's own arguments.
+# The tests' temporary files go to $1/tmp.
 phase1_pytest_run() {
   local dir="$1" ids="$2" started="$3" state="$4"
   shift 4
+  mkdir -p "${dir}/tmp"
   ( export -n "${PHASE1_TESTS_UNEXPORT[@]}"
-    cd "$WT" && PYTHONPATH="${dir}${PYTHONPATH:+:${PYTHONPATH}}" VPNBOT_PHASE1_FAILED_IDS="$ids" \
+    cd "$WT" && TMPDIR="${dir}/tmp" PYTHONPATH="${dir}${PYTHONPATH:+:${PYTHONPATH}}" VPNBOT_PHASE1_FAILED_IDS="$ids" \
       VPNBOT_PHASE1_STARTED_IDS="$started" \
       phase1_limited "$state" "${TEST_VENV}/bin/python" -m pytest -q -p no:cacheprovider -p "$PHASE1_PLUGIN_NAME" "$@" )
 }
@@ -7847,6 +7857,7 @@ phase1_pytest() {   # $1: the collected total ("" when unknown)
   local -a failed=()
   phase1_mem_probe   # here, not in phase1_pytest_run's subshell: the verdict must stay
   dir="$(mktemp -d)"
+  PHASE1_TMP="$dir"
   printf '%s' "$PHASE1_FAILED_IDS_PLUGIN" > "${dir}/${PHASE1_PLUGIN_NAME}.py"
   phase1_pytest_run "$dir" "${dir}/failed" "${dir}/started" "${dir}/state" || rc=$?
   if phase1_oom_seen "${dir}/state"; then

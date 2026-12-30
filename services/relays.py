@@ -134,8 +134,10 @@ from services.relay_operator_keys import KEY_REASONS, RSA_MIN_BITS, OperatorKey,
 from services.relay_reboot import (
     REBOOT_OFFSET_MAX,
     RebootStatus,
+    SlotPlan,
     last_slot,
     pairing_slot,
+    plan_slots,
     reboot_slots,
     reboot_status_of,
 )
@@ -3195,8 +3197,13 @@ class RelayService:
 
     async def set_reboot_offset(self, actor_user_id: int, relay_id: int, minutes: int) -> RebootOutcome:
         """``reboot-offset-set``: RELAY_REBOOT_OFFSET_MIN on the relay, and the timer moved
-        where its release installed it. The answer's ``reboot`` replaces the stored one."""
+        where its release installed it. The answer's ``reboot`` replaces the stored one.
+        A slot the admin chose: the bot leaves it alone from now on (:meth:`reboot_plan`)."""
         await self.users.require_superadmin(actor_user_id)
+        return await self._set_reboot_offset(actor_user_id, relay_id, minutes, own=False)
+
+    async def _set_reboot_offset(self, actor_user_id: int | None, relay_id: int, minutes: int, *, own: bool) -> RebootOutcome:
+        """*own*: the slot is the bot's choice, not the admin's. No actor: the bot by itself."""
         if not 0 <= minutes <= REBOOT_OFFSET_MAX:
             raise InvalidOperation("сдвиг 0..360", key="relay_reboot_bad_offset",
                                    params={"value": str(minutes), "max": REBOOT_OFFSET_MAX})
@@ -3210,11 +3217,12 @@ class RelayService:
             if reply.ok and isinstance(reply.payload.get("reboot"), Mapping):
                 async with self._lock:
                     await self.relays.patch_agent_status(relay.id, "reboot", dict(reply.payload["reboot"]))
+                    await self.relays.set_own_reboot_slot(relay.id, minutes if own else None)
         finally:
             self._busy.discard(relay.id)
         applied = reply.payload.get("reboot_applied") is True
         await self._audit(actor_user_id, "relay_reboot_offset_set", relay.id,
-                          {"name": relay.name, "minutes": minutes, "ok": reply.ok,
+                          {"name": relay.name, "minutes": minutes, "ok": reply.ok, **({"auto": True} if own else {}),
                            **({"applied": applied} if reply.ok else {"error": reply.error[:300]})})
         if not reply.ok:
             if unknown_request(reply):
@@ -3230,18 +3238,40 @@ class RelayService:
         relays = await self.managed(actor_user_id)
         slots = reboot_slots(relays, await self._last_to_reboot())
         pushes: list[RebootPush] = []
+        # From here on they are the bot's, also those that are there already.
         for number, relay in enumerate(sorted(relays, key=lambda r: slots[r.id])):
             on_stage("relays", number, len(relays))
             minutes = slots[relay.id]
             current = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
             if current is not None and current.offset_min == minutes and current.source == "env" and not current.pending:
+                await self.relays.set_own_reboot_slot(relay.id, minutes)
                 pushes.append(RebootPush(relay, minutes, unchanged=True))
                 continue
             try:
                 pushes.append(RebootPush(relay, minutes,
-                                         outcome=await self.set_reboot_offset(actor_user_id, relay.id, minutes)))
+                                         outcome=await self._set_reboot_offset(actor_user_id, relay.id, minutes, own=True)))
             except ServiceError as exc:
                 pushes.append(RebootPush(relay, minutes, error=exc))
+        return pushes
+
+    async def reboot_plan(self) -> SlotPlan:
+        """The slots the bot would set by itself now (services.relay_reboot.plan_slots)."""
+        return plan_slots(await self.managed_relays(), await self._last_to_reboot(), await self.relays.own_reboot_slots())
+
+    async def give_reboot_slots(self, slots: Mapping[int, int]) -> list[RebootPush]:
+        """The slots of :meth:`reboot_plan`, set by the bot itself (services/relay_reboot_slots.py):
+        one after another, audited without a user. A relay that fails does not stop the rest."""
+        pushes: list[RebootPush] = []
+        for relay in sorted((r for r in await self.managed_relays() if r.id in slots), key=lambda r: slots[r.id]):
+            before = reboot_status_of(relay.agent.last_status if relay.agent is not None else None)
+            minutes = slots[relay.id]
+            try:
+                outcome = await self._set_reboot_offset(None, relay.id, minutes, own=True)
+            except ServiceError as exc:
+                logger.warning("Relay %s: reboot slot %s not set: %s", relay.name, minutes, exc)
+                pushes.append(RebootPush(relay, minutes, error=exc))
+                continue
+            pushes.append(RebootPush(relay, minutes, outcome=outcome, unchanged=before is not None and before.offset_min == minutes))
         return pushes
 
     async def _push_reboot_slots(self, actor_user_id: int, relay: Relay) -> dict[str, Any] | None:
@@ -3287,10 +3317,11 @@ class RelayService:
                 failed[other.name] = reply.error[:200]
                 continue
             done[other.name] = minutes
-            if other.id == relay.id:
-                fresh = dict(reboot)
-            else:
-                async with self._lock:
+            async with self._lock:
+                await self.relays.set_own_reboot_slot(other.id, minutes)
+                if other.id == relay.id:
+                    fresh = dict(reboot)
+                else:
                     await self.relays.patch_agent_status(other.id, "reboot", dict(reboot))
         if done or failed:
             await self._audit(actor_user_id, "relay_reboot_slots_pushed", relay.id,

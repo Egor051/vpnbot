@@ -15,9 +15,7 @@ import re
 import time
 from contextlib import suppress
 from pathlib import Path
-
-from aiogram import Bot
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from typing import TYPE_CHECKING
 
 from i18n import t
 from adapters.privileged_helpers import (
@@ -39,6 +37,10 @@ from warp.interface import WarpInterface
 from warp.proxy_egress import read_tunnel_address
 from warp.routes import WarpRoutes
 from warp.state import WarpState
+
+if TYPE_CHECKING:
+    # Not at run time: the subscription's process imports this module (services/notices.py).
+    from aiogram import Bot
 
 logger = logging.getLogger(__name__)
 
@@ -563,6 +565,8 @@ class WarpManager:
     async def _broadcast_admins(self, text: str, kind: str) -> None:
         if self.bot is None:
             return
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
         rows = []
         if kind in TROUBLES:  # the text names them: the check, then its repair
             rows = [[InlineKeyboardButton(text=t("wizard_mode_selfcheck"), callback_data="wiz:start:selfcheck")],

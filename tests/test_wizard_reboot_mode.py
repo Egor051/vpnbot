@@ -84,6 +84,7 @@ case "$*" in
   "is-enabled warp-failsafe.timer") cat "$SD/failsafe-timer-enabled" 2>/dev/null || echo disabled ;;
   "is-enabled warp-failsafe.service") cat "$SD/failsafe-enabled" 2>/dev/null || echo disabled ;;
   "--failed"*) cat "$SD/failed" 2>/dev/null || true ;;
+  "show -p ActiveState -p ActiveEnterTimestampMonotonic xray.service") cat "$SD/xray-active" ;;
   "show -p LoadState -p NRestarts "*) unit="${@: -1}"; cat "$SD/nrestarts.$unit" 2>/dev/null || printf 'LoadState=not-found\nNRestarts=0\n' ;;
   *) : ;;
 esac
@@ -368,10 +369,25 @@ def _postboot(host: RebootHost, run_id: int) -> dict[str, dict[str, Any]]:
     return _items(events)
 
 
+LOOPBACK = "2026-12-20 01:01:20,000 INFO subscription_server subscription endpoint listening on 127.0.0.1:8445 (db=x, read-only, enabled=True)"
+PUBLIC = "2026-12-20 01:01:20,200 INFO subscription_server subscription endpoint listening on :2096 (HTTPS, cert=/etc/x.pem)"
+
+
+def _journal(*lines: tuple[float, str]) -> str:
+    """journalctl -o json: one object per entry, the monotonic time in microseconds."""
+    return "".join(json.dumps({"__MONOTONIC_TIMESTAMP": str(int(at * 1e6)), "MESSAGE": text}) + "\n" for at, text in lines)
+
+
 def _healthy(host: RebootHost) -> None:
     host.file("/sys/module/amneziawg").mkdir(parents=True, exist_ok=True)
     host.stub("ip", 'case "$*" in "-4 route get 1.1.1.1") echo "1.1.1.1 via 203.0.113.1 dev eth0 src 203.0.113.10 uid 0";; esac\n')
-    host.stub("journalctl", 'cat "$SD/failsafe-log" 2>/dev/null || true\n')
+    host.stub("journalctl", 'case "$*" in *"-u vpn-bot-subscription.service"*) cat "$SD/subscription-log" ;; '
+                            '*) cat "$SD/failsafe-log" 2>/dev/null || true ;; esac\n')
+    host.stub("ss", 'cat "$SD/ss"\n')
+    host.set("ss", "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:8445 0.0.0.0:*\nLISTEN 0 128 *:2096 *:*\n")
+    host.write("/opt/vpn-service/.env", "SUBSCRIPTION_ENABLED=true\nSUBSCRIPTION_PUBLIC_PORT=2096\n")
+    host.set("xray-active", "ActiveState=active\nActiveEnterTimestampMonotonic=41200000\n")
+    host.set("subscription-log", _journal((40.9, "Started vpn-bot-subscription.service"), (43.4, LOOPBACK), (43.6, PUBLIC)))
     for unit in ("vpn-bot.service", "xray.service", "awg-quick@awg0.service"):
         host.set(f"nrestarts.{unit}", "NRestarts=0\nLoadState=loaded\n")
 
@@ -380,13 +396,13 @@ def test_a_healthy_boot_is_all_green(host: RebootHost) -> None:
     _healthy(host)
     items = _postboot(host, 40)
     assert {k: v["level"] for k, v in items.items()} == {
-        "boot": "green", "module": "green", "listeners": "green", "warp": "green", "egress": "green",
+        "boot": "green", "ports": "green", "module": "green", "listeners": "green", "warp": "green", "egress": "green",
         "failed_units": "green", "failsafe": "green", "restarts": "green"}
     assert items["boot"]["text"].startswith(f"boot 0a1b2c3d, kernel {OLD}, up 10 min")
     assert items["egress"]["text"].startswith("the host leaves via eth0")
     assert items["restarts"]["text"] == "no restart since the boot (3 unit(s): NRestarts=0)"
     summary = [e for e in host.events(40) if e["event"] == "summary"][-1]
-    assert (summary["green"], summary["yellow"], summary["red"]) == (8, 0, 0)
+    assert (summary["green"], summary["yellow"], summary["red"]) == (9, 0, 0)
 
 
 def test_the_report_flags_every_deviation(host: RebootHost) -> None:
@@ -412,6 +428,51 @@ def test_the_report_flags_every_deviation(host: RebootHost) -> None:
     assert items["restarts"]["text"] == "restarted since the boot: vpn-bot.service ×4, xray.service ×1"
     assert items["listeners"]["level"] == "red"
     assert items["warp"]["level"] == "red", "WARP turned on (no warp_settings) without its interface"
+
+
+def test_the_ports_are_timed_from_the_kernels_start(host: RebootHost) -> None:
+    _healthy(host)
+    item = _postboot(host, 47)["ports"]
+    assert (item["level"], item["text"]) == (
+        "green", "from the kernel's start to the open port: VPN 443 — 41 s, subscription 2096 — 44 s")
+    assert item["args"]["vpn_said"]["args"] == {"seconds": "41"}
+
+
+@pytest.mark.parametrize(("change", "level", "text"), [
+    # Not the unit's start (40.9 s), nor the loopback port: the public one, and its first time.
+    ({"subscription-log": _journal((40.9, "Started"), (91.0, LOOPBACK), (91.2, PUBLIC), (140.0, PUBLIC))},
+     "yellow", "VPN 443 — 41 s, subscription 2096 — 91 s (longer than 90 s)"),
+    ({"xray-active": "ActiveState=active\nActiveEnterTimestampMonotonic=90600000\n"},
+     "yellow", "VPN 443 — 91 s, subscription 2096 — 44 s (longer than 90 s)"),
+    ({"xray-active": "ActiveState=active\nActiveEnterTimestampMonotonic=90000000\n"},
+     "green", "VPN 443 — 90 s, subscription 2096 — 44 s"),
+    ({"ss": "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:12096 0.0.0.0:*\n"},
+     "yellow", "VPN 443 — 41 s, subscription 2096 — still closed (longer than 90 s)"),
+    ({"subscription-log": "-- No entries --\n[1]\n{}\n", "xray-active": "ActiveState=active\nActiveEnterTimestampMonotonic=\n"},
+     "green", "VPN 443 — open, since when is not known, subscription 2096 — open, since when is not known"),
+], ids=["subscription-late", "xray-late", "just-in-time", "closed", "no-evidence"])
+def test_a_port_that_opened_late_is_yellow(host: RebootHost, change: dict[str, str], level: str, text: str) -> None:
+    _healthy(host)
+    for name, value in change.items():
+        host.set(name, value)
+    item = _postboot(host, 48)["ports"]
+    assert (item["level"], item["text"]) == (level, f"from the kernel's start to the open port: {text}")
+
+
+@pytest.mark.parametrize(("env", "xray", "text"), [
+    ("SUBSCRIPTION_ENABLED=false\nSUBSCRIPTION_PUBLIC_PORT=2096\nXRAY_SERVER_PORT=443\n", True,
+     "from the kernel's start to the open port: VPN 443 — 41 s"),
+    ("SUBSCRIPTION_ENABLED=true\nSUBSCRIPTION_PUBLIC_PORT=2096\n", False,
+     "from the kernel's start to the open port: subscription 2096 — 44 s"),
+    ("SUBSCRIPTION_ENABLED=true\nSUBSCRIPTION_PUBLIC_PORT=0\n", False, "neither the VPN nor the subscription has a public port here"),
+], ids=["no-subscription", "no-xray", "neither"])
+def test_only_the_ports_this_host_has_are_timed(host: RebootHost, env: str, xray: bool, text: str) -> None:
+    _healthy(host)
+    host.write("/opt/vpn-service/.env", env)
+    if not xray:
+        host.write("/etc/vpn-bot/uninstalled/xray", "")
+    item = _postboot(host, 49)["ports"]
+    assert (item["level"], item["text"]) == ("green", text)
 
 
 def test_a_failsafe_that_has_not_run_yet_is_yellow(host: RebootHost) -> None:
@@ -456,7 +517,7 @@ def test_another_kernel_than_the_gate_expected_is_yellow(host: RebootHost) -> No
 def test_the_checks_after_the_boot_are_counted(host: RebootHost) -> None:
     _healthy(host)
     _postboot(host, 46)
-    assert shown_steps(host.events(46)) == [*(f"checks run {i}/8" for i in range(9)), "checks ok 8/8"]
+    assert shown_steps(host.events(46)) == [*(f"checks run {i}/9" for i in range(10)), "checks ok 9/9"]
 
 
 def test_the_report_changes_nothing(host: RebootHost) -> None:
