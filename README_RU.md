@@ -224,7 +224,7 @@ data/                      # Каталог базы SQLite (/opt/vpn-service/da
 - **[docs/wizard.ru.md](docs/wizard.ru.md)** — мастер настройки в админ-панели (самопроверка, диагностический дамп, обновление) и второй фактор TOTP.
 - **[docs/certificate.ru.md](docs/certificate.ru.md)** — TLS-сертификат (выпускает acme.sh, по реестру потребителей раскладывает бот), один токен Cloudflare бота и DNS-записи, которыми он владеет.
 - **[docs/dns.ru.md](docs/dns.ru.md)** — «🌐 DNS-записи»: зоны токена и их записи из чата (A, AAAA, CNAME, TXT, MX), план → применение → проверка → откат, защита записей бота, что зависит от записи.
-- **[docs/site.ru.md](docs/site.ru.md)** — сайт-приманка за REALITY self-steal и маскировкой Hysteria2: выкладка архива из бота, хранение и откат версий, пул spiderX, который следует за его страницами.
+- **[docs/site.ru.md](docs/site.ru.md)** — сайт-приманка за REALITY self-steal и маскировкой Hysteria2: выкладка архива из бота, хранение и откат версий, события по расписанию, пул spiderX, который следует за его страницами.
 - **[docs/ip-change.ru.md](docs/ip-change.ru.md)** — хостер перенёс основной сервер на другой IPv4: детектор смены адреса, «🌐 Смена IP» мастера (plan → apply → verify снаружи → rollback), прямые ссылки на DNS-имя.
 - **[docs/deployment.ru.md](docs/deployment.ru.md)** — установка, обе модели, Xray API mode.
 - **[docs/operations.ru.md](docs/operations.ru.md)** — runbook: health-проверки, backup/restore, восстановление из degraded, rollback.

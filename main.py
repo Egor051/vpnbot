@@ -65,6 +65,7 @@ async def main() -> None:
     from services.key_expiry import key_expiry_loop
     from services.relay_health import relay_health_loop
     from services.scheduled_announcements import scheduled_announcements_loop
+    from services.site_events import site_events_loop
     from services.warp_split_feeds import warp_split_feeds_loop
 
     with SingleInstanceLock(settings.bot_lock_path):
@@ -88,6 +89,7 @@ async def main() -> None:
         relay_health_task: asyncio.Task[None] | None = None
         backend_recovery_task: asyncio.Task[None] | None = None
         host_check_task: asyncio.Task[None] | None = None
+        site_events_task: asyncio.Task[None] | None = None
         ssh_port_task: asyncio.Task[None] | None = None
         ufw_deadman_task: asyncio.Task[None] | None = None
         wizard_task: asyncio.Task[None] | None = None
@@ -214,6 +216,9 @@ async def main() -> None:
                     name="host-check-alerts",
                 )
                 logger.info("Host check alerts started (interval=%ds)", settings.host_check_interval)
+            # The decoy site's events (/var/lib/vpn-bot-site/state.json): a pause, the coming end.
+            if services.site_events is not None:
+                site_events_task = asyncio.create_task(site_events_loop(services.site_events), name="site-events-alerts")
             # The SSH port migration (/var/lib/vpn-bot/ssh-migration.json): one
             # message per step, on the host check's interval.
             if settings.host_check_interval > 0 and services.ssh_port is not None:
@@ -369,6 +374,9 @@ async def main() -> None:
             if host_check_task is not None:
                 host_check_task.cancel()
                 await asyncio.gather(host_check_task, return_exceptions=True)
+            if site_events_task is not None:
+                site_events_task.cancel()
+                await asyncio.gather(site_events_task, return_exceptions=True)
             if ssh_port_task is not None:
                 ssh_port_task.cancel()
                 await asyncio.gather(ssh_port_task, return_exceptions=True)

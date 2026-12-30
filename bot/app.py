@@ -52,6 +52,7 @@ from bot.relay_setup_notifier import TelegramSetupScreen
 from bot.fleet_views import notice_keyboard as release_notice_keyboard, notice_text as release_notice_text
 from bot.messages import cap_telegram_html, send_html_or_plain
 from bot.progress import current_timer
+from bot import site_views
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
 from bot.packages_notice_views import notice_keyboard as packages_notice_keyboard
 from bot.packages_notice_views import notice_text as packages_notice_text
@@ -158,6 +159,7 @@ from services.drift import DriftService
 from services.repair import RepairService
 from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
+from services.site_events import SiteEventsMonitor
 from services.dns import DnsService
 from services.dns_impact import DnsImpact
 from services.fallback import FallbackService
@@ -948,6 +950,8 @@ async def _build_app(
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
     host_check_monitor = HostCheckMonitor(store=db, admin_ids=settings.admin_ids, keyboard=host_alert_keyboard)
+    # The decoy site's schedule of events: a pause and its coming end, each told once.
+    site_events_monitor = SiteEventsMonitor(store=db, admin_ids=settings.admin_ids, keyboard=site_views.notice_keyboard)
     # The SSH port migration (docs/host-state.md#the-ssh-port): one message per step
     # to the superadmins; «Подтвердить» runs the root helper — through sudo in the
     # helper model (exact-path grant), directly as root otherwise.
@@ -1511,6 +1515,7 @@ async def _build_app(
         hysteria_health_probe=hysteria_health_probe,
         protocol_uninstall=protocol_uninstall_service,
         host_check=host_check_monitor,
+        site_events=site_events_monitor,
         backend_recovery=backend_recovery,
         ssh_port=ssh_port_monitor,
         relay_hardening=relay_hardening_monitor,
@@ -1634,6 +1639,7 @@ async def _build_app(
     ip_change_service.bot = bot
     compromise_service.bot = bot
     host_check_monitor.bot = bot
+    site_events_monitor.bot = bot
     backend_recovery.notifier = TelegramRecoveryNotifier(
         bot=bot, admin_ids=settings.admin_ids, can_start=not settings.privilege_helpers_enabled
     )

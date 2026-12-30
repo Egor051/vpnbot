@@ -55,6 +55,7 @@ from services.main_watch import MainWatchService
 from services.rescue import RescueService
 from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
+from services.site_events import SiteEventsMonitor
 from services.dns import DnsService
 from services.fallback import FallbackService
 from services.failover_start import FailoverStart
@@ -142,6 +143,9 @@ class Services:
     # reads /var/lib/vpn-bot-host-check/last.json, alerts on a change. None only in
     # lightweight test doubles; HOST_CHECK_INTERVAL gates the loop in main.py.
     host_check: HostCheckMonitor | None = None
+    # The decoy site's schedule of events (services/site_events.py): one notice when it
+    # pauses, one 60 days before it ends. None only in lightweight test doubles.
+    site_events: SiteEventsMonitor | None = None
     # Brings Xray, AWG and SOCKS5 back after a fault (services/backend_recovery.py); the
     # «🔁 Проверить сейчас» of the diagnostics. None only in lightweight test doubles.
     backend_recovery: BackendRecovery | None = None

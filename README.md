@@ -223,7 +223,7 @@ checklist, and day-2 operations live in:
 - **[docs/wizard.md](docs/wizard.md)** — the setup wizard in the admin panel (self-check, diagnostic dump, update) and the TOTP second factor.
 - **[docs/certificate.md](docs/certificate.md)** — the TLS certificate (acme.sh issues, the bot lays it out to a registry of readers), the bot's one Cloudflare token and the DNS records it owns.
 - **[docs/dns.md](docs/dns.md)** — «🌐 DNS-записи»: the token's zones and their records from the chat (A, AAAA, CNAME, TXT, MX), plan → apply → verify → rollback, the bot's own records protected, what depends on a record.
-- **[docs/site.md](docs/site.md)** — the decoy site behind the REALITY self-steal and the Hysteria2 masquerade: deploy an archive from the bot, keep and revert versions, the spiderX pool that follows its pages.
+- **[docs/site.md](docs/site.md)** — the decoy site behind the REALITY self-steal and the Hysteria2 masquerade: deploy an archive from the bot, keep and revert versions, events that appear by a schedule, the spiderX pool that follows its pages.
 - **[docs/ip-change.md](docs/ip-change.md)** — the hoster moved the main server to another IPv4: the drift detector, the wizard's «🌐 Смена IP» (plan → apply → verify from outside → rollback), direct links on a DNS name.
 - **[docs/deployment.md](docs/deployment.md)** — install, both models, Xray API mode.
 - **[docs/operations.md](docs/operations.md)** — runbook: health checks, backup/restore, degraded recovery, rollback.

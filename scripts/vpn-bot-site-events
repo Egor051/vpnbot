@@ -29,12 +29,12 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import html
 import json
 import os
 import re
-import resource
 import shutil
 import stat
 import sys
@@ -1055,7 +1055,10 @@ def main(argv: Sequence[str]) -> int:
 
 
 def _said(result: Mapping[str, Any]) -> str:
-    return "\n".join(f"{key}: {value}" for key, value in result.items())
+    """For a person who checks the site at home: the numbers, then each warning on its own line."""
+    lines = [f"{key}: {', '.join(value) if isinstance(value, list) else value}"
+             for key, value in result.items() if key != "warnings" and not isinstance(value, dict)]
+    return "\n".join([*lines, *(": ".join(("warning", w)) for w in result.get("warnings", []))])
 
 
 def _fail(as_json: bool, code: int, kind: str, errors: list[str]) -> int:
@@ -1069,5 +1072,8 @@ def _fail(as_json: bool, code: int, kind: str, errors: list[str]) -> int:
 
 if __name__ == "__main__":
     # A refusal in words, and not a server out of memory with the bot and the VPN on it.
-    resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEMORY, MAX_MEMORY))
+    # Windows and macOS, where a person runs this file from the kit, may have no such limit.
+    with contextlib.suppress(ImportError, OSError, ValueError):
+        import resource
+        resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEMORY, MAX_MEMORY))
     sys.exit(main(sys.argv[1:]))
