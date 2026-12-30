@@ -129,6 +129,27 @@ class SiteStatus:
         return self._dict("limits")
 
     @property
+    def knows_events(self) -> bool:
+        """The installed helper has schedules at all (docs/site.md#events-by-a-schedule)."""
+        return "events" in self.raw
+
+    @property
+    def events(self) -> dict[str, Any]:
+        """The schedule of the live site; {} — it has none."""
+        return self._dict("events")
+
+    @property
+    def paused(self) -> dict[str, Any]:
+        """Why the schedule stands (``code``, ``text``); {} — it does not."""
+        value = self.events.get("paused")
+        return value if isinstance(value, dict) else {}
+
+    @property
+    def resumable(self) -> bool:
+        """«▶️ Вернуть расписание» can help: the stored schedule is there."""
+        return self.ok and bool(self.paused) and self.paused.get("code") != "source"
+
+    @property
     def ok(self) -> bool:
         return bool(self.raw.get("ok"))
 

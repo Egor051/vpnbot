@@ -22,6 +22,8 @@ SUPERADMIN only. The screen reads `vpn-bot-site status --json` and shows:
   files and size. A tree that changed after the deploy is marked 🟡. This is expected
   when `deploy/vpn-bot-decoy-freshen.sh` advances the site's timestamps;
 * **the kept versions** and which one «Откатить» brings back;
+* **the schedule of events**: how many events, when the pages change next and for the last time, whether it runs
+  or is paused, and why ([below](#events-by-a-schedule)). The screen never names an event;
 * **spiderX**: whether `XRAY_SPIDER_X_POOL` names pages of the site (below);
 * **Hysteria2**: whether its masquerade shows the same site.
 
@@ -31,6 +33,8 @@ Buttons:
 |---|---|
 | **⬆️ Загрузить архив** | TOTP, then send the archive as a **document**. The bot stages it for root and starts a run of the wizard's `site` mode. The run's plan unpacks and checks the archive in isolation and shows what changes. **✅ Применить** (TOTP again) deploys it. |
 | **↩️ Откатить на предыдущую** | The same run with the newest kept version instead of an archive. |
+| **▶️ Вернуть расписание** | Only while the schedule is paused. The same run: the plan makes the pages anew from the stored schedule and shows whose edits are lost. |
+| **⬇️ Шаблон сайта** | The kit of a site with events, `site-events.zip`: a template, the script that checks it, the format, a prompt for an AI agent. |
 | **📄 Список страниц** | The pages of the live site (`/`, `/about.html`, `/blog/` for `blog/index.html`), 40 per screen; a path longer than 80 characters is shown cut («…»). |
 
 Every run is in «📜 История» with its log. The audit log records `wizard_run_*` (entity
@@ -136,7 +140,8 @@ symlinks, modes and owners.
 
 An archive with `_events/schedule.json` at its top and marks `<!--ev:...-->` in its pages is a site that
 changes by itself: maintenance and news appear, go on and end at their time, for years ahead. An archive
-without a folder `_events/` goes through exactly as before.
+without a folder `_events/` goes through exactly as before. The format of the schedule and of the marks, and how to
+work with them, are in the kit: [README.md](../deploy/site-events-kit/README.md), the button «⬇️ Шаблон сайта».
 
 * **What a visitor can see.** nginx only ever serves finished HTML. The schedule, the marks and the future
   events never reach the docroot. The source (the pages with marks and the schedule) is kept apart, root 0700.
@@ -159,6 +164,10 @@ without a folder `_events/` goes through exactly as before.
   the edit stays. So does a site nginx serves from another directory now, or a damaged source. A run of the
   `site` mode with `action=resume` ends the pause (an ordinary plan with the diff, because it overwrites the
   edits), and so does a new archive.
+* **The notices to the superadmins** (`services/site_events.py`): one when the schedule paused and one 60 days before
+  its last change. The bot reads `state.json` every 5 minutes and keeps what it told in `schema_meta`
+  (`site_events_told`), so a restart repeats nothing. An edited page is noticed when its update is due; the screen
+  shows the pause at once.
 * **The clock.** When the server's time is more than an hour behind the last update, the update refuses and
   changes nothing.
 
@@ -167,7 +176,7 @@ use one or the other. With `masquerade.type: file`, Hysteria2's own copy shows t
 mirroring.
 
 The engine is `scripts/vpn-bot-site-events` (it checks and makes the pages and never writes to the docroot);
-`vpn-bot-site` runs it. The check has 90 seconds and 200 MiB of memory: a schedule or pages too big for that are refused with this reason.
+`vpn-bot-site` runs it. The same file is in the kit as `site_events.py`: there is no second engine. The check has 90 seconds and 200 MiB of memory: a schedule or pages too big for that are refused with this reason.
 
 ## spiderX follows the site
 
@@ -230,4 +239,4 @@ rolled back, with and without `RENAME_EXCHANGE`, the pool following the site),
 upgraded from the newest production snapshot). There is no network: `curl`, `openssl` and
 `systemctl` are stubs (`tests/site_fakes.py`). The schedule: `tests/test_site_events_helper.py` (the engine) and
 `tests/test_site_events_host.py` (deploy, revert, updates and the pause on the same fake host, ten years of
-updates of the template).
+updates of the template), `tests/test_site_events_bot.py` (the screen, the buttons, the kit, the notices).

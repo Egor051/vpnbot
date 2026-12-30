@@ -3266,16 +3266,44 @@ STRINGS: dict[str, str] = {
     "site_hy2_proxy": "Hysteria2: the masquerade proxies to 127.0.0.1:8443 — the same site",
     "site_hy2_file": "Hysteria2: 🟡 the masquerade reads its own copy {dir} (type: file) — the new site gets there only through vpn-bot-decoy-freshen.sh",
     "site_hy2_other": "Hysteria2: 🟡 the masquerade proxies to {target}, not to this site",
+    "site_events_none": "📅 Schedule of events: none. The kit of such a site is «⬇️ Site template»",
+    "site_events_on": "📅 Schedule of events: ✅ on · events: {n}",
+    "site_events_next": "The next change of the pages: {next} · the last one: {last}",
+    "site_events_over": "Every event is over, the pages do not change any more. Add to the schedule and upload the archive again.",
+    "site_events_late": "🟡 The pages were not updated in time: the timer vpn-bot-site-events.timer did not run.",
+    "site_events_paused": "📅 Schedule of events: ⏸ paused · events: {n}\nThe reason: {why}",
+    "site_events_paused_hint": "«▶️ Resume the schedule» makes the pages anew. Edits by others in them are lost: the plan shows which.",
+    "site_events_paused_notice": (
+        "⏸ <b>The decoy site: the schedule of events is paused</b>\n"
+        "\n"
+        "The reason: {why}\n"
+        "\n"
+        "The site opens, but its pages are not updated any more. The screen «🌐 Site» shows what to do."
+    ),
+    "site_events_ending_notice": (
+        "📅 <b>The decoy site: the schedule of events is ending</b>\n"
+        "\n"
+        "The last change of the pages is on {when}. So that the site does not freeze, upload the archive with new events in "
+        "its <code>_events/schedule.json</code>."
+    ),
     "site_unfinished_line": "🟡 The previous deploy did not finish — the next run rolls it back first.",
     "site_problems_title": "<b>Why a deploy is not possible now</b>",
     "btn_site_upload": "⬆️ Upload an archive",
     "btn_site_revert": "↩️ Revert to the previous version",
+    "btn_site_resume": "▶️ Resume the schedule",
     "btn_site_pages": "📄 List of pages",
+    "btn_site_kit": "⬇️ Site template",
+    "site_kit_caption": (
+        "The kit of a site where maintenance and news appear by themselves on a schedule: a template, the script that checks it "
+        "and a prompt for an AI agent. Start with <code>README.md</code>. Send the finished site's folder with its "
+        "<code>_events/</code> as an archive through «⬆️ Upload an archive»."
+    ),
     "site_upload_prompt": "⬆️ <b>A new version of the site</b>\n\nSend the archive <b>as a document</b>: zip or tar.gz, up to {max_mb} MiB. index.html must be at the top of the archive (or in its one folder). Static files only: {ext}; no symlinks, hard links or hidden files, at most {depth} levels deep, up to {files} files and {total_mb} MiB unpacked.\n\nRoot unpacks the archive into an isolated directory and checks every entry. Then comes the plan: which files and pages change and how the spiderX pool changes. The deploy happens only after a confirmation.",
     "site_upload_not_document": "An archive is needed as a document (zip or tar.gz), not text or a photo.",
     "site_pages_title": "📄 <b>Pages of the site</b> {domain}: {total}",
     "site_pages_more": "… and {n} more (the full list is in the plan of the next deploy)",
     "site_nothing_to_revert": "No kept version — nothing to revert to.",
+    "site_nothing_to_resume": "The schedule is not paused, or its source is gone: there is nothing to resume.",
     "site_size_b": "{n} B",
     "site_size_kib": "{n} KiB",
     "site_size_mib": "{n} MiB",
@@ -3285,6 +3313,7 @@ STRINGS: dict[str, str] = {
     "site_err_too_large": "The archive is bigger than {max} MiB — the Bot API does not hand such a file to the bot.",
     "site_err_not_archive": "This is neither a zip nor a tar.gz (the type is told by the file's first bytes, not its name).",
     "site_err_staging": "The upload directory {path} is a symlink; the bot does not write there.",
+    "site_err_kit": "The bot's directory has no site kit — update the bot.",
     "site_err_no_upload": "No archive to deploy — send it again.",
     "install_step_site_stage": "the new version next to the site's directory",
     "install_step_site_swap": "atomic swap of the directory",

@@ -731,7 +731,7 @@ scripts/vpn-bot-site-events:955	ev_short	«🌐 Сайт»	the schedule has new 
 scripts/vpn-bot-site-events:957	ev_example	«🌐 Сайт»	the site still says Example Brand: it is the template, put your own name, texts and look there	на сайте осталось название 'Example Brand'. Это шаблон: поставьте свои название, тексты и оформление
 scripts/vpn-bot-site-events:1048	ev_overflow	«🌐 Сайт»	the schedule goes past the end of the calendar	расписание выходит за пределы календаря
 scripts/vpn-bot-site-events:1052	ev_memory	«🌐 Сайт»	the site with its schedule needs more than {max} MiB of memory: fewer or smaller pages are needed	сайту с расписанием нужно больше {max} МиБ памяти. Уменьшите число страниц или их размер
-scripts/vpn-bot-site-events:1066	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
+scripts/vpn-bot-site-events:1069	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
 scripts/vpn-bot-ssh-port:266	not_found_3		{argv}: not found	—
 scripts/vpn-bot-ssh-port:268	timed_out_after_2		{argv}: timed out after {timeout}s	—
 scripts/vpn-bot-ssh-port:300	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—
@@ -3022,10 +3022,10 @@ services/compromise.py:332	totp_secret_do_not_decrypt	Мастер настро�
 services/compromise.py:333	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
 services/compromise.py:336	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
 services/compromise.py:344	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
-services/site.py:208	vpn_bot_site_status		vpn-bot-site status	—
-services/site.py:209	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
-services/site.py:302	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
-services/site.py:315	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
+services/site.py:229	vpn_bot_site_status		vpn-bot-site status	—
+services/site.py:230	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
+services/site.py:323	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
+services/site.py:336	spiderx_key_moved_paths_new_site	Мастер настройки: сайт	spiderX: {moved} key(s) moved to paths of the new site	spiderX: ключей переведено на пути нового сайта: {moved}
 services/first_setup.py:289	cancelled_superadmin	Первичная настройка	cancelled by a superadmin	отменено суперадмином
 services/first_setup.py:479	run_ended_as	Первичная настройка	the run #{id} ended as {run_state}: {summary}	запуск #{id} закончился {run_state}: {summary}
 services/first_setup.py:485	waiting_run	Первичная настройка	waiting for the run #{id} ({run_mode})	жду, пока закончится запуск #{id} ({run_mode})

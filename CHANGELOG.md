@@ -19,6 +19,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The schedule moves with its version: an ordinary archive turns the events off, «↩️ Откатить» brings a version back
   together with its schedule, and a failure at any step undoes both. A full backup has it too. An archive without
   `_events/` is planned, checked and deployed exactly as before.
+- **The schedule on «🌐 Сайт»**: how many events, the next and the last change of the pages, whether it runs or is paused
+  and why. **«▶️ Вернуть расписание»** while it is paused: the usual run with the diff and TOTP. The screen, the notices
+  and the log name no future event.
+- **«⬇️ Шаблон сайта»**: a zip with a site to start from, the script that checks and previews it (the engine of the server
+  itself), the format of the schedule and a prompt for an AI agent, in Russian and in English (deploy/site-events-kit/).
+- One notice to the superadmins when the schedule pauses and one 60 days before it ends.
 
 ### Changed
 

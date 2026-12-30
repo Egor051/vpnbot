@@ -12,7 +12,10 @@ rollback:
                                   root reads it (services/site.py), the run's plan unpacks
                                   and checks it in isolation and shows what changes
   «↩️ Откатить на предыдущую»    the newest kept version back, the same run
+  «▶️ Вернуть расписание»         only while the schedule of events is paused: the pages made
+                                  anew from it, over somebody's edits, so the same run too
   «📄 Список страниц»            the pages of the live site (what the spiderX pool follows)
+  «⬇️ Шаблон сайта»              the kit of a site with events, a zip (services/site_events.py)
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from typing import cast
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
 from bot.fsm.states import SiteStates
@@ -49,6 +52,7 @@ from i18n import t
 from models.dto import WizardRun
 from services.errors import InvalidOperation, ServiceError
 from services.site import MAX_ARCHIVE_BYTES, SiteService, SiteStatus
+from services.site_events import KIT_FILE, build_kit
 from services.wizard import WizardService
 from utils.formatting import h
 
@@ -209,12 +213,38 @@ async def site_archive_input(message: Message, state: FSMContext, services: Serv
         await answer_message_error(message, exc)
 
 
-# ── «↩️ Откатить на предыдущую» ────────────────────────────────────────────────
+# ── «⬇️ Шаблон сайта» ──────────────────────────────────────────────────────────
+
+
+@router.callback_query(F.data == "site:kit")
+async def site_kit(callback: CallbackQuery, services: Services) -> None:
+    """The kit from the bot's own checkout: nothing of the live site is in it."""
+    try:
+        if not await _guard(callback, services):
+            return
+        data = await asyncio.to_thread(build_kit)
+        await safe_callback_answer(callback)
+        await cast(Message, callback.message).answer_document(BufferedInputFile(data, filename=KIT_FILE), caption=t("site_kit_caption"))
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+# ── «↩️ Откатить на предыдущую», «▶️ Вернуть расписание» ───────────────────────
 
 
 @router.callback_query(F.data == "site:revert")
 async def site_revert(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """A run of the «site» mode back to the newest kept version: its plan on this message."""
+    await _run_here(callback, state, services, "revert")
+
+
+@router.callback_query(F.data == "site:resume")
+async def site_resume(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
+    """The same run with the pages made anew from the stored schedule."""
+    await _run_here(callback, state, services, "resume")
+
+
+async def _run_here(callback: CallbackQuery, state: FSMContext, services: Services, action: str) -> None:
     try:
         if not await _guard(callback, services):
             return
@@ -226,12 +256,13 @@ async def site_revert(callback: CallbackQuery, state: FSMContext, services: Serv
             return
         async with reading(callback.message, run_title("site")):
             status, _ = await _status(services, callback.from_user.id)
-        if status is None or not status.revert_to:
-            await safe_callback_answer(callback, t("site_nothing_to_revert"), show_alert=True)
+        if status is None or not (status.resumable if action == "resume" else status.revert_to):
+            nothing = "site_nothing_to_resume" if action == "resume" else "site_nothing_to_revert"
+            await safe_callback_answer(callback, t(nothing), show_alert=True)
             return
         async with wizard.exclusive():
             run = await _site(services).start(
-                callback.from_user.id, "revert", chat_id=callback.message.chat.id, message_id=callback.message.message_id,
+                callback.from_user.id, action, chat_id=callback.message.chat.id, message_id=callback.message.message_id,
             )
             await safe_callback_answer(callback, t("wizard_started", id=run.id))
             text, markup = run_view(run, await wizard.snapshot(run.id))

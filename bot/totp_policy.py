@@ -459,6 +459,7 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     # ── decoy site ──────────────────────────────────────────────────────────────
     "admin_site.site_menu": "view: the site screen",
     "admin_site.site_pages": "view: the site's pages",
+    "admin_site.site_kit": "view: the kit of a site with events, the same for everybody; nothing of the live site",
     # ── WARP: screens; every change is gated (warp_*) ───────────────────────────
     "admin_warp.warp_panel": "view: the WARP screen",
     "admin_warp.warp_settings": "view: the WARP settings",
