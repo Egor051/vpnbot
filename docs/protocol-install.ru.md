@@ -139,7 +139,7 @@ Verify: оба юнита активны, слушают UDP `:443`, `127.0.0.1:
 
 **SOCKS5** — `socks_pkg` (`apt-get install dante-server`, удерживается `policy-rc.d`; при откате —
 purge), `socks_config` (`/etc/danted.conf` из `deploy/danted.conf.example`, проверка `danted -V`;
-собственный файл оператора остаётся), `socks_dropin`, `env`, `marker`, `socks_start` (`enable`,
+собственный файл оператора остаётся, [закрытые сети](proxy.ru.md#закрытые-сети) в него вставит следующий деплой), `socks_dropin`, `env`, `marker`, `socks_start` (`enable`,
 `restart`, active). Verify: `danted -V`, юнит активен, слушает `SOCKS5_PORT`.
 
 ### WARP

@@ -9,14 +9,37 @@ relevant env flags (see [Configuration](configuration.md)).
 - Authentication is Linux username/password.
 - The bot process does not call account-management tools directly in production. It uses `sudo -n /usr/local/sbin/vpn-bot-socks5-user ...`; the helper is the only code allowed to call `getent`, `useradd`, `chpasswd`, `passwd -l`, and `userdel`.
 - The bot refuses to manage Linux users whose login does not start with `SOCKS5_LOGIN_PREFIX`.
-- **The daemon config is yours, but there is now a template.** `/etc/danted.conf` is
-  hand-maintained and deliberately outside auto-deploy — the bot owns SOCKS5 *users*, never the
-  daemon config. `deploy/danted.conf.example` tracks its shape with placeholders (listener port,
-  egress `external:`, the `socksmethod: username` the user-provisioning path depends on). Fill the
-  placeholders into a copy; do **not** `cp` it. The `internal:` port must match `SOCKS5_PORT` in
+- **The daemon config is yours, but for one block.** In `/etc/danted.conf` the deploy keeps only the
+  rules between two markers ([closed networks](#closed-networks)). The rest is yours: the listener
+  port, `external:`, rules of your own. The shape of the file with placeholders is
+  `deploy/danted.conf.example`; the [protocol installer of the bot](protocol-install.md) writes the
+  file from it too. When you set it up yourself, fill the placeholders into a copy; do **not** `cp` it.
+  Leave `socksmethod: username` as it is: the users the bot creates depend on it. The `internal:` port must match `SOCKS5_PORT` in
   `.env`, and `external:` is the WARP proxy-egress switch — see
   [WARP → WARP proxy egress](warp.md#warp-proxy-egress-masking-the-proxies-outbound-ip) and
   `deploy/danted-warp.conf` before changing it.
+
+### Closed networks
+
+A SOCKS5 client goes out to the internet, but reaches neither the server itself nor a private network
+behind it. Those are the `socks block` rules between the markers `# >>> vpn-bot: closed networks` and
+`# <<< vpn-bot: closed networks`: one for every IPv4 network of the
+[common list](hysteria.md#closed-networks-acl).
+
+- **Who keeps it.** The deploy: it takes the block from `deploy/danted.conf.example`, checks the result
+  with `danted -V` and restarts danted if it was running. There is nothing to do by hand. The next
+  deploy replaces whatever was edited between the markers.
+- **The place.** Into a file without markers the block goes before the first `socks pass`. After that its
+  place stays: a rule of yours may stand above it. Danted acts on the first rule that matches, so **a
+  block moved below the general `socks pass` closes nothing**. The deploy does not notice that.
+- **When the block does not go in.** The file has no `socks pass`, the markers are damaged, or `danted -V`
+  refuses the file. Most often the `external:` address is not on the server now: the WARP tunnel is down.
+  The deploy prints a warning with the reason, leaves the file and danted alone and goes on. The next
+  deploy puts the block in by itself; until then the daily [host check](host-state.md) names the difference.
+- **`command:` in the rules is not optional.** Without it a rule also takes the replies to a client whose
+  own address is private, and that client loses UDP.
+- **The rules do not close the server's public address** — why, and what to do about it:
+  [hysteria.md](hysteria.md#closed-networks-acl).
 
 ## Through an internal relay
 

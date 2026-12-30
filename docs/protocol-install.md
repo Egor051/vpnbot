@@ -137,7 +137,7 @@ self-steal checks.
 
 **SOCKS5** — `socks_pkg` (`apt-get install dante-server`, `policy-rc.d` holding it; purged on a
 rollback), `socks_config` (`/etc/danted.conf` from `deploy/danted.conf.example`, checked with
-`danted -V`; an operator's own file is kept), `socks_dropin`, `env`, `marker`, `socks_start`
+`danted -V`; an operator's own file is kept, and the next deploy puts the [closed networks](proxy.md#closed-networks) into it), `socks_dropin`, `env`, `marker`, `socks_start`
 (`enable`, `restart`, active). Verify: `danted -V`, the unit active, `SOCKS5_PORT` listening.
 
 ### WARP

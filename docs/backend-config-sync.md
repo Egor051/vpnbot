@@ -31,6 +31,12 @@ Hysteria2 needs no skeleton — being operator-owned end to end, the tracked
 it is compared in full (no region is excluded, because none is runtime state), and its
 repair route is a whole-file install rather than a merge.
 
+A fourth file, `/etc/danted.conf` of the SOCKS5 proxy, is the other way round: it is yours, and one block
+of rules between two markers in it belongs to the repository. `backend-config-sync.py render-danted
+--config PATH` prints that file with the block of `deploy/danted.conf.example`, the rest byte for byte. It
+writes nothing: `scripts/deploy.sh` checks and installs the result, and only warns when it cannot
+([proxy.md](proxy.md#closed-networks)). So this file is in neither `check` nor the Phase 1 gate.
+
 ## The ownership split, exactly
 
 This is the single definition everything else derives from. It is pinned by
@@ -49,6 +55,17 @@ a peer marker fails the suite instead of failing in production.
 Everything else in `config.json` is operator structure: inbound tags and ports, the
 REALITY `target` and `serverNames`, the fallback topology, `routing`, `dns`, `policy`,
 `api`, `log`.
+
+**Closed networks.** The skeleton's `outbounds` and `routing` keep clients out of the server's own and private
+networks ([the list](hysteria.md#closed-networks-acl)):
+
+- `freedom` is first and has no tag: everything no rule names goes out through it, and it is the only one the bot
+  puts `sendThrough` on. `domainStrategy: ForceIPv4` — a name Xray's own DNS does not know (`localhost`, a line of
+  the server's `/etc/hosts`) does not open; with `UseIPv4` the system resolver found it after the rules;
+- `blocked` and `torrent` are two `blackhole`s, so the log tells which rule it was;
+- `domainStrategy: IPIfNonMatch` — a name becomes an address first and is then compared with the list;
+- the `api` rule stands first, or the bot loses the core's API. The `bittorrent` rule catches only the plain
+  handshake: the core does not recognise encrypted torrents.
 
 **AmneziaWG — the bot owns:**
 
