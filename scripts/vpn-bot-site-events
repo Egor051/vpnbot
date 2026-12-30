@@ -378,11 +378,13 @@ def _expand(item: Any, where: str) -> Iterator[Event]:
     if until < start:
         raise Bad(phrase("ev_until", "{where}: repeat.until is before start", where=where))
     n, unit = int(m[1]), m[2]
+    # Months and years go by the calendar the start is written in: 00:30+03:00 is the day before in UTC.
+    own = start.astimezone(datetime.fromisoformat(item["start"].replace("Z", "+00:00")).tzinfo)
     for k in range(MAX_EVENTS + 1):
         if unit in ("day", "week"):
             at = start + timedelta(days=n * k * (7 if unit == "week" else 1))
         else:
-            at = add_months(start, n * k * (12 if unit == "year" else 1), same)
+            at = add_months(own, n * k * (12 if unit == "year" else 1), same).astimezone(timezone.utc)
         if at > until:
             return
         d = at - start
