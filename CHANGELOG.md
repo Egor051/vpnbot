@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **A new server gets Xray v26.12.22 and Hysteria2 v2.14.1** (were v25.10.15 and v2.8.2): with them the closed networks
+  hold over UDP completely (docs/hysteria.md#closed-networks-acl). **An installed core stays as it is**: neither a deploy
+  nor the installer replaces it, «🧙 Мастер настройки → ⬆️ Xray / Hysteria2» does.
+
+### Fixed
+
+- The REALITY probe of the key rotation and of a core's update answers green again on a server with the closed networks:
+  it reads from its own client's log that the handshake passed. It also speaks the client form Xray v26.12.22 asks for.
+- The installer reads the key pair as Xray v26.3.27 and newer print it.
+
 ## [3.11.1](https://github.com/Egor051/vpnbot/releases/tag/v3.11.1) — 2026-12-30
 
 ### Changed

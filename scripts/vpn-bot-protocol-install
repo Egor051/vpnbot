@@ -200,11 +200,11 @@ CERT_MIN_DAYS = 7
 # checked when the pin was set); the .dgst is downloaded again on every install and
 # must agree — a release re-published under the same tag is refused.
 # --------------------------------------------------------------------------- #
-XRAY_VERSION = "v25.10.15"
+XRAY_VERSION = "v26.12.22"
 XRAY_RELEASE_BASE = f"https://github.com/XTLS/Xray-core/releases/download/{XRAY_VERSION}"
 XRAY_ASSETS: Mapping[str, tuple[str, str]] = {
-    "x86_64": ("Xray-linux-64.zip", "df22ad60c1251c9fb63d7f85b3677872edf61c6715eba64b06adbfec658f4938"),
-    "aarch64": ("Xray-linux-arm64-v8a.zip", "67ea391812f90fa17e29a60c8faa834bcf30ead0f84eb6b2bbd2d398d56b759e"),
+    "x86_64": ("Xray-linux-64.zip", "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e"),
+    "aarch64": ("Xray-linux-arm64-v8a.zip", "8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6"),
 }
 XRAY_BIN = "/usr/local/bin/xray"
 XRAY_SHARE = "/usr/local/share/xray"
@@ -250,11 +250,11 @@ REPO_SITE = "deploy/site/default"
 # Hysteria2: the pinned official release (apernet/hysteria). Its sha256 pinned here AND
 # equal to the release's own hashes.txt line for the asset.
 # --------------------------------------------------------------------------- #
-HY2_VERSION = "app/v2.8.2"
+HY2_VERSION = "app/v2.14.1"
 HY2_RELEASE_BASE = f"https://github.com/apernet/hysteria/releases/download/{HY2_VERSION}"
 HY2_ASSETS: Mapping[str, tuple[str, str]] = {
-    "x86_64": ("hysteria-linux-amd64", "b11bf0fb5f84a3f5c6baff3696e899539e68af4cee868c9203cfb896784ad3b0"),
-    "aarch64": ("hysteria-linux-arm64", "802d77ae3ca37bdc235ec848edfaaa7cb9109007d9044f50b0746239269cb8cf"),
+    "x86_64": ("hysteria-linux-amd64", "365d2ad2c8c3c5318930ed85f9ed2c204154af4159da327d44253f66fc200115"),
+    "aarch64": ("hysteria-linux-arm64", "01dc94b66fbe0b59e8ccfcc9884bf86436f705aa85d5ad91b41e4392edc2ac18"),
 }
 HY2_HASHES = "hashes.txt"
 HY2_BIN = "/usr/local/bin/hysteria"
@@ -889,14 +889,14 @@ def check_skeleton(skeleton: dict[str, Any]) -> list[str]:
 
 
 def parse_x25519(out: str) -> tuple[str, str]:
-    """(private, public) from `xray x25519`: v25.10+ prints PrivateKey / Password (the
-    public key), older releases Private key / Public key."""
+    """(private, public) from `xray x25519`: v26.3+ prints PrivateKey / Password (PublicKey),
+    v25.10 PrivateKey / Password, older releases Private key / Public key."""
     priv = pub = ""
     for line in out.splitlines():
         name, sep, value = line.partition(":")
         if not sep:
             continue
-        name, value = name.strip().lower(), value.strip()
+        name, value = name.partition("(")[0].strip().lower(), value.strip()
         if name in ("privatekey", "private key"):
             priv = value
         elif name in ("password", "publickey", "public key"):

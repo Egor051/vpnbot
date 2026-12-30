@@ -9,11 +9,11 @@ those links and open a SOCKS5 port each; every probe then goes through a client.
 One probe server listens on every address of the host, TCP and UDP. What differs between two
 probes is the address alone, so nothing else can explain why one answers and the other does not:
 
-* the control, 203.0.113.10 — an address of the documentation range, put on `lo` here, which the
-  templates do NOT close — must answer through each client, over TCP and over UDP. Without it a
-  client that does not work at all would pass (Xray 26 refuses that range by itself: with such
-  a core give another address in E2E_CONTROL);
-* 127.0.0.1, 0.0.0.0, a private address (also put on `lo`) and names of loopback must not;
+* the control, 9.9.9.9 — a public address, put on `lo` here, so nothing leaves the host — must
+  answer through each client, over TCP and over UDP. Without it a client that does not work at all
+  would pass. Not one of the documentation ranges: Xray 26 refuses those by itself;
+* 127.0.0.1, 0.0.0.0, a private address (also put on `lo`) and names of loopback must not. Over UDP
+  each is asked twice: alone, and in one association between two datagrams to the control;
 * nor may anything else that listens on 127.0.0.1: every such port that answers an HTTP request
   from the host itself is asked again through each client. The loopback inbounds of Xray's own
   config must be among them.
@@ -49,7 +49,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 XRAY = os.environ.get("E2E_XRAY_BIN", "/usr/local/bin/xray")
 HYSTERIA = os.environ.get("E2E_HYSTERIA_BIN", "/usr/local/bin/hysteria")
 XRAY_CONFIG = os.environ.get("E2E_XRAY_CONFIG", "/usr/local/etc/xray/config.json")
-CONTROL = os.environ.get("E2E_CONTROL", "203.0.113.10")
+CONTROL = os.environ.get("E2E_CONTROL", "9.9.9.9")
 PRIVATE = "10.203.0.113"
 PORT = 18099
 SOCKS = {"vless": 20801, "hysteria2": 20802}
@@ -89,14 +89,15 @@ def serve_probe() -> None:
 def xray_client(link: str, socks: int) -> dict[str, object]:
     url = urlsplit(link)
     q = {k: v[0] for k, v in parse_qs(url.query).items()}
-    user = {"id": unquote(url.username or ""), "encryption": "none", "flow": q.get("flow", "")}
+    settings = {"address": "127.0.0.1", "port": url.port, "id": unquote(url.username or ""), "encryption": "none",
+                "flow": q.get("flow", "")}
     reality = {"serverName": q["sni"], "fingerprint": q.get("fp", "chrome"), "publicKey": q["pbk"], "shortId": q.get("sid", "")}
     return {
         "log": {"loglevel": "warning"},
         "inbounds": [{"listen": "127.0.0.1", "port": socks, "protocol": "socks", "settings": {"udp": True}}],
         "outbounds": [{
             "protocol": "vless",
-            "settings": {"vnext": [{"address": "127.0.0.1", "port": url.port, "users": [user]}]},
+            "settings": settings,
             "streamSettings": {"network": "raw", "security": "reality", "realitySettings": reality},
         }],
     }
@@ -172,8 +173,10 @@ def ask(url: str, *, socks: int | None = None, h2: bool = False, host: str | Non
     return subprocess.run([*argv, url], capture_output=True, text=True, check=False).stdout.strip() or NONE
 
 
-def ask_udp(host: str, socks: int) -> bool:
-    """A datagram to *host* through the SOCKS5 port (RFC 1928, UDP ASSOCIATE): did it come back?"""
+def ask_udp(hosts: list[str], socks: int) -> list[str]:
+    """A datagram to each of *hosts* in turn, all in one association with the SOCKS5 port (RFC 1928,
+    UDP ASSOCIATE): those that answered."""
+    answered = []
     with socket.create_connection(("127.0.0.1", socks), timeout=5) as tcp:
         tcp.sendall(b"\x05\x01\x00")
         assert tcp.recv(2) == b"\x05\x00"
@@ -182,14 +185,23 @@ def ask_udp(host: str, socks: int) -> bool:
         assert reply[:2] == b"\x05\x00", reply
         relay = ("127.0.0.1", struct.unpack("!H", reply[8:10])[0])
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-            udp.settimeout(1)
-            for _ in range(3):
-                udp.sendto(b"\x00\x00\x00\x01" + socket.inet_aton(host) + struct.pack("!H", PORT) + WORD, relay)
-                try:
-                    if udp.recv(2048).endswith(WORD):
-                        return True
-                except TimeoutError:
-                    continue
+            for number, host in enumerate(hosts):
+                word = WORD + b"-%d" % number
+                if any(udp_came_back(udp, relay, host, word) for _ in range(3)):
+                    answered.append(host)
+    return answered
+
+
+def udp_came_back(udp: socket.socket, relay: tuple[str, int], host: str, word: bytes) -> bool:
+    udp.sendto(b"\x00\x00\x00\x01" + socket.inet_aton(host) + struct.pack("!H", PORT) + word, relay)
+    deadline = time.monotonic() + 1
+    while (left := deadline - time.monotonic()) > 0:
+        udp.settimeout(left)
+        try:
+            if udp.recv(2048).endswith(word):  # a late answer to an earlier probe is not this one's
+                return True
+        except TimeoutError:
+            break
     return False
 
 
@@ -237,14 +249,16 @@ def main() -> int:
                             log = (Path(tmp) / f"{scheme}.log").read_text(errors="replace")[-3000:]
                             raise SystemExit(f"E2E FAILURE: {scheme}: the control does not answer through the client:\n{log}")
                         time.sleep(1)
-                    if not ask_udp(CONTROL, socks):
+                    if not ask_udp([CONTROL], socks):
                         raise SystemExit(f"E2E FAILURE: {scheme}: the control does not answer over UDP")
                     for host in hosts:
                         if (got := ask(f"http://{host}:{PORT}/", socks=socks)) != NONE:
                             bad.append(f"{scheme}: {host} over TCP answered {got}")
                     for host in hosts[:3]:
-                        if ask_udp(host, socks):
+                        if ask_udp([host], socks):
                             bad.append(f"{scheme}: {host} over UDP answered")
+                    if (udp := ask_udp([CONTROL, *hosts[:3], CONTROL], socks)) != [CONTROL, CONTROL]:
+                        bad.append(f"{scheme}: in one UDP association answered {udp}")
                     for port, (web, h2) in ports.items():
                         for host in hosts[:2]:
                             if (got := ask(f"{web}://{host}:{port}/", socks=socks, h2=h2)) != NONE:

@@ -289,15 +289,15 @@ if name == "xray":
         mod = importlib.util.module_from_spec(spec); sys.modules[loader.name] = mod; loader.exec_module(mod)
         return mod.x25519_public(priv)
     if args[:1] == ["version"]:
-        print("Xray 25.10.15 (stub)"); sys.exit(0)
+        print("Xray 26.12.22 (stub)"); sys.exit(0)
     if args[:1] == ["x25519"]:
         priv = args[2] if len(args) > 2 and args[1] == "-i" else base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
         pub = "A" * 43 if (ST / "x25519_wrong").exists() else pub_of(priv)
-        print(f"PrivateKey: {priv}\nPassword: {pub}\nHash32: x"); sys.exit(0)
+        print(f"PrivateKey: {priv}\nPassword (PublicKey): {pub}\nHash32: x"); sys.exit(0)
     if args[:2] == ["run", "-test"]:
         if failing("xray_test"):
             sys.exit(23)
-        # Like v25.10.15: the log files the config names are opened, their directory must exist.
+        # Like the real one: the log files the config names are opened, their directory must exist.
         try:
             logs = json.loads(Path(args[3]).read_text()).get("log", {})
         except (OSError, ValueError):
@@ -410,7 +410,7 @@ if name == "vpn-bot-db-perms":
     sys.exit(0)
 
 if name == "hysteria":
-    print("Version: v2.8.2 (stub)"); sys.exit(0)
+    print("Version: v2.14.1 (stub)"); sys.exit(0)
 
 if name == "danted":
     if failing("danted_v"):

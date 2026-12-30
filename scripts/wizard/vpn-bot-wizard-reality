@@ -115,6 +115,9 @@ _SID_RE = re.compile(r"^(?:[0-9a-f]{2}){1,8}$")
 # The xray client's own words when the server did not take the REALITY handshake: the
 # server could not authenticate it and handed it to the target, whose real certificate the
 # client refuses (transport/internet/reality).
+# The client's own line once the REALITY handshake is through and before it hears from the tunnel;
+# after a refused handshake there is none (Xray v25.9.11 … v26.12.22).
+_REALITY_PASSED_RE = re.compile(r"tunneling request to tcp:")
 _REALITY_FAILED_RE = re.compile(r"REALITY: (?:received real certificate|processed invalid connection)|reality.*verify", re.I)
 
 
@@ -671,17 +674,42 @@ def handshake(ctx: Any, *, binary: str, port: int, sni: str, public: str, sid: s
     """xray (*binary*) AS A CLIENT on loopback: a dokodemo-door on a free port, a VLESS+REALITY
     outbound to 127.0.0.1:<port> with *public* / *sid*; then s_client THROUGH it to the REALITY
     port again — the tunnel's freedom outbound reaches Xray from inside, Xray hands the plain
-    TLS to its target, and the target's certificate must verify. ("green"|"yellow"|"red", why):
+    TLS to its target, and the target's certificate must verify. The server's rules may close
+    127.0.0.1 to the tunnel (deploy/xray/config.skeleton.json does, and so does Xray 26 by itself):
+    the client's log then tells whether the handshake passed. ("green"|"yellow"|"red", why):
     red when the client says the server refused the REALITY handshake, yellow when the probe
-    could not prove it either way (no client to authenticate with, a routing rule in the way)."""
+    could not prove it either way."""
+    user = {"id": client["id"], "encryption": "none", "flow": client["flow"]}
+    server = {"address": "127.0.0.1", "port": port}
+    # The second form is for a core older than v25.9.11: it does not know the first one, and
+    # v26.12.22 refuses the second.
+    for settings in ({**server, **user}, {"vnext": [{**server, "users": [user]}]}):
+        started, ok, why, out = _probe_client_run(ctx, binary=binary, port=port, sni=sni, public=public, sid=sid,
+                                                  settings=settings)
+        if started:
+            break
+    if ok:
+        return "green", phrase("xray_as_client_pbk_sid_handshake", "xray as a client with pbk {public}… sid {sid}: the handshake passed, the tunnel reached the target",
+                               public=public[:8], sid=sid)
+    if _REALITY_FAILED_RE.search(out):
+        return "red", phrase("xray_as_client_pbk_sid_server", "xray as a client with pbk {public}… sid {sid}: the server refused the REALITY handshake",
+                             public=public[:8], sid=sid)
+    if _REALITY_PASSED_RE.search(out):
+        return "green", phrase("xray_as_client_pbk_sid_handshake_closed", "xray as a client with pbk {public}… sid {sid}: the handshake passed (the server's rules close 127.0.0.1 to the tunnel)",
+                               public=public[:8], sid=sid)
+    return "yellow", phrase("xray_as_client_sid_could_not", "xray as a client with sid {sid}: could not prove the handshake ({why})",
+                            sid=sid, why=why)
+
+
+def _probe_client_run(ctx: Any, *, binary: str, port: int, sni: str, public: str, sid: str,
+                      settings: dict[str, Any]) -> tuple[bool, bool, str, str]:
+    """One client with *settings* of its VLESS outbound: (it kept running, TLS through it verified, why, its log)."""
     lport = free_port()
     conf = {
         "log": {"loglevel": "info"},
         "inbounds": [{"tag": "probe-in", "listen": "127.0.0.1", "port": lport, "protocol": "dokodemo-door",
                       "settings": {"address": "127.0.0.1", "port": port, "network": "tcp"}}],
-        "outbounds": [{"protocol": "vless", "settings": {"vnext": [{"address": "127.0.0.1", "port": port, "users": [
-            {"id": client["id"], "encryption": "none", "flow": client["flow"]}]}]},
-            "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {
+        "outbounds": [{"protocol": "vless", "settings": settings, "streamSettings": {"network": "raw", "security": "reality", "realitySettings": {
                 "serverName": sni, "fingerprint": "chrome", "publicKey": public, "shortId": sid, "spiderX": "/"}}}],
     }
     tmpdir = lib.host_path(f"{lib.STATE_DIR}/probe")
@@ -693,13 +721,14 @@ def handshake(ctx: Any, *, binary: str, port: int, sni: str, public: str, sid: s
             json.dump(conf, fh)
         proc = lib.spawn([binary, "run", "-config", unroot(Path(tmp))], log=ctx.log)
         if proc is None:
-            return "yellow", phrase("could_not_start_as_client", "{binary} could not start as a client", binary=binary)
-        out = ""
+            return False, False, phrase("could_not_start_as_client", "{binary} could not start as a client", binary=binary), ""
+        started, out = True, ""
         try:
             time.sleep(PROBE_START)
             ok, why = False, phrase("client_did_not_start", "the client did not start")
             for _ in range(PROBE_TRIES):
                 if proc.poll() is not None:
+                    started = False
                     break
                 ok, why = tls_through(ctx, lport, sni)
                 if ok:
@@ -710,14 +739,7 @@ def handshake(ctx: Any, *, binary: str, port: int, sni: str, public: str, sid: s
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-    if ok:
-        return "green", phrase("xray_as_client_pbk_sid_handshake", "xray as a client with pbk {public}… sid {sid}: the handshake passed, the tunnel reached the target",
-                               public=public[:8], sid=sid)
-    if _REALITY_FAILED_RE.search(out):
-        return "red", phrase("xray_as_client_pbk_sid_server", "xray as a client with pbk {public}… sid {sid}: the server refused the REALITY handshake",
-                             public=public[:8], sid=sid)
-    return "yellow", phrase("xray_as_client_sid_could_not", "xray as a client with sid {sid}: could not prove the handshake ({why})",
-                            sid=sid, why=why)
+    return started, ok, why, out
 
 
 def verify_host(ctx: Any, plan: dict[str, Any], *, binary: str = "xray") -> bool:

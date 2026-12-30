@@ -1824,6 +1824,7 @@ PHRASES: dict[str, str] = {
     "svc_could_not_start_as_client": "{binary} could not start as a client",
     "svc_client_did_not_start": "the client did not start",
     "svc_xray_as_client_pbk_sid_handshake": "xray as a client with pbk {public}… sid {sid}: the handshake passed, the tunnel reached the target",
+    "svc_xray_as_client_pbk_sid_handshake_closed": "xray as a client with pbk {public}… sid {sid}: the handshake passed (the server's rules close 127.0.0.1 to the tunnel)",
     "svc_xray_as_client_pbk_sid_server": "xray as a client with pbk {public}… sid {sid}: the server refused the REALITY handshake",
     "svc_xray_as_client_sid_could_not": "xray as a client with sid {sid}: could not prove the handshake ({why})",
     "svc_xray_reality_key_shortids_not_as": "Xray {tag}: the REALITY key or shortIds are not as planned",

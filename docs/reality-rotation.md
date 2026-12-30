@@ -54,9 +54,11 @@ Every button and «✅ Применить» ask for the TOTP code (`wizard_reali
   the REALITY port (a plain TLS client is handed to the target: its certificate must verify), and **a
   handshake of xray as a client on loopback**: a dokodemo-door on a free loopback port, a VLESS+REALITY
   outbound to `127.0.0.1:<port>` with the new `pbk` and `sid` (and, in the grace, the old `sid`) and a VLESS
-  client of the inbound, then `s_client` through it. Red — the client says the server refused the REALITY
+  client of the inbound, then `s_client` through it. Green — the target answered, or the client's log says
+  the handshake passed: the server's rules close `127.0.0.1` to the tunnel
+  ([hysteria.md](hysteria.md#closed-networks-acl)). Red — the client says the server refused the REALITY
   handshake (`REALITY: received real certificate`); yellow — the probe could not prove it either way (no
-  client in the inbound, a routing rule in the way); only red fails the run. Then the bot checks no key
+  client in the inbound); only red fails the run. Then the bot checks no key
   stores the old shortId, and the bot and the subscription endpoint restart to read `.env`.
 * **rollback** — `privateKey` and `shortIds` back (from the journal, Xray restarted), `.env` back; the bot
   puts the keys' shortId back when it sees the run end. The dead-man does the same if the run's unit dies.

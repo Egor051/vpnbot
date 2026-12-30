@@ -1827,6 +1827,7 @@ PHRASES: dict[str, str] = {
     "svc_could_not_start_as_client": "пробный клиент {binary} не запустился",
     "svc_client_did_not_start": "клиент не запустился",
     "svc_xray_as_client_pbk_sid_handshake": "пробное подключение с ключом {public}… и shortId {sid} прошло",
+    "svc_xray_as_client_pbk_sid_handshake_closed": "пробное подключение с ключом {public}… и shortId {sid} прошло",
     "svc_xray_as_client_pbk_sid_server": "пробное подключение с ключом {public}… и shortId {sid}: сервер его отклонил",
     "svc_xray_as_client_sid_could_not": "пробное подключение с shortId {sid} не удалось проверить ({why})",
     "svc_xray_reality_key_shortids_not_as": "Xray, вход {tag}: ключ REALITY или shortIds не совпадают с планом",
