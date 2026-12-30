@@ -25,7 +25,8 @@
 #             the files give, for a key a repo-managed file sets; a repo unit that is
 #             shadowed, masked, waiting for daemon-reload or (a timer) not running;
 #             an entry of deploy/host/invariants.list that does not hold; a unit the
-#             repo keeps masked (class masked) that is not masked or still running.
+#             repo keeps masked (class masked) that is not masked or still running; a
+#             danted.conf without the repo's closed networks (class danted).
 #   LATENT    right now, but a loser that is neither repo-managed nor vendor holds
 #             another value: remove the winner and the value silently flips.
 #   ACCEPTED  a LATENT that deploy/host/accepted-overrides.list accepts.
@@ -351,6 +352,7 @@ declare -a REG_ABSENT=()     # retired dsts of this role
 declare -a REG_MASKED=()     # class masked dsts of this role: <unit dir>/<unit> -> /dev/null
 declare -A PRISTINE_SRC=()   # class pristine dst -> its source (dpkg:<pkg> | ucf:<template>)
 declare -A PRISTINE_COPY=()  # --pristine: dst -> the package default Phase 2 restores
+declare -A DANTED_WHY=()     # class danted dst the repo's rules cannot go into -> the reason
 declare -a UNITS_DEPLOY=()   # "src|dst": unit files deploy.sh installs verbatim
 declare -a UNITS_SHIPPED=()  # "src|dst": deploy/*.service|*.timer the operator installs
 
@@ -366,6 +368,24 @@ render_service_env() {   # $1 checkout-relative allowlist (deploy/service-env/<n
   out="${SVC_TMP}/${name}.env"
   python3 -I "${APP_DIR}/deploy/service-env.py" render "$name" "${APP_DIR}/${1}" "$ENV_FILE" > "$out" 2>/dev/null \
     || { rm -f "$out"; return 1; }
+  printf '%s' "$out"
+}
+
+# opts render=danted without --registry (the timer): the host's danted.conf with the
+# checkout's closed networks in place, as deploy.sh would render it — never the bare
+# template, of which the host has nothing but that region. Prints the path; on a refusal
+# the reason, and returns 1. danted itself is not asked: that is the deploy's step.
+render_danted() {   # $1 checkout-relative template, $2 logical dst
+  local out why
+  [[ -n "$SVC_TMP" && -d "$SVC_TMP" ]] || { printf 'no temporary directory to render it in'; return 1; }
+  out="${SVC_TMP}/danted.conf"
+  if ! why="$(python3 -I "${APP_DIR}/deploy/backend-config-sync.py" render-danted \
+                --template "${APP_DIR}/$1" --config "$(fs "$2")" 2>&1 >"$out")"; then
+    rm -f "$out"
+    why="${why##*$'\n'}"; why="${why#"[backend-config-sync] FAIL: "}"
+    printf '%s' "${why:-deploy/backend-config-sync.py could not render it}"
+    return 1
+  fi
   printf '%s' "$out"
 }
 
@@ -385,7 +405,7 @@ registry_lines() {
 }
 
 load_registry() {
-  local line src dst class role opts legacy n=0
+  local line src dst class role opts render legacy n=0
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
     line="${line#\"}"; line="${line%\"}"
@@ -404,10 +424,13 @@ load_registry() {
     # An absolute src is a copy deploy.sh rendered (opts render=ssh-port) for this run;
     # without --registry the template itself stands in (its @SSH_PORT@ lines carry
     # only Port, a multi-value keyword this check never judges).
-    if [[ "$src" != /* && "$(opt_of "${opts:-}" render)" == service-env ]]; then
-      if [[ -z "$SVC_TMP" ]]; then
-        SVC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/vpn-bot-host-check-env.XXXXXX" 2>/dev/null)" || SVC_TMP=""
-      fi
+    render="$(opt_of "${opts:-}" render)"
+    if [[ "$src" != /* && ( "$render" == service-env || "$render" == danted ) && -z "$SVC_TMP" ]]; then
+      SVC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/vpn-bot-host-check-env.XXXXXX" 2>/dev/null)" || SVC_TMP=""
+    fi
+    if [[ "$src" != /* && "$render" == danted ]]; then
+      if ! src="$(render_danted "$src" "$dst")"; then DANTED_WHY["$dst"]="$src"; continue; fi
+    elif [[ "$src" != /* && "$render" == service-env ]]; then
       if ! src="$(render_service_env "$src")"; then
         row WARN registry "${APP_DIR}/${line%%|*}" "$dst" "deploy/service-env.py could not render ${dst} from ${ENV_FILE} — ${dst} is not judged"
         continue
@@ -1474,6 +1497,34 @@ masked_rows() {
 }
 
 # --------------------------------------------------------------------------- #
+# Class danted — the closed networks in the operator's danted.conf (MANAGED_HOST_FILES)
+# --------------------------------------------------------------------------- #
+# The deploy leaves the file alone when the rules cannot go in (a WARN of its own, and
+# this entry is then not in --registry), so this is what keeps the difference in sight:
+#   OK        the rules between the markers are the checkout's
+#   PENDING   (--pre-install) Phase 2 puts them in
+#   MISMATCH  they are not there, or not these; or the file takes none (no `pass` rule,
+#             damaged markers). A WARN with --pre-install: that never stops a deploy.
+danted_rows() {
+  local entry src dst class verdict
+  for entry in "${REG[@]}"; do
+    IFS='|' read -r src dst class _ <<< "$entry"
+    [[ "$class" == danted ]] || continue
+    if cmp -s "$src" "$(fs "$dst")"; then
+      row OK danted closed-networks "$dst" "the closed networks between the markers are the repo's"
+    elif (( PRE_INSTALL )); then
+      row PENDING danted closed-networks "$dst" "the deploy puts the closed networks in now — checked after the install"
+    else
+      row MISMATCH danted closed-networks "$dst" "${dst} does not have the repo's closed networks: SOCKS5 clients may reach addresses they should not — the next deploy puts them in"
+    fi
+  done
+  verdict=MISMATCH; (( PRE_INSTALL )) && verdict=WARN
+  for dst in "${!DANTED_WHY[@]}"; do
+    row "$verdict" danted closed-networks "$dst" "the repo's closed networks cannot go into ${dst}: ${DANTED_WHY[$dst]}"
+  done
+}
+
+# --------------------------------------------------------------------------- #
 # deploy/host/invariants.list and deploy/host/accepted-overrides.list
 # --------------------------------------------------------------------------- #
 INV_PROBE_RE='^(sshd|sysctl|systemd-conf:[a-z]+|unit-prop:[A-Za-z0-9@._-]+:[A-Za-z]+|path-present|path-absent|path-regular|tcp-listen:[0-9]+)$'
@@ -2182,6 +2233,7 @@ main() {
   live_rows
   unit_rows
   masked_rows
+  danted_rows
   invariant_rows
   ssh_port_rows
   ufw_rows

@@ -92,6 +92,41 @@ auth:
   http:
     url: http://127.0.0.1:8444/auth
 
+# Closed networks: a client goes out to the internet through this server and never to
+# the server itself or to a private network behind it (docs/hysteria.md).
+#
+#   - The list is the same in three templates: here, deploy/xray/config.skeleton.json and
+#     deploy/danted.conf.example (its IPv4 part). tests/test_closed_networks.py holds them
+#     together: change all three or none.
+#   - A name is resolved first and its address is checked, so a domain that points at a
+#     closed network is refused as well. TCP and UDP alike.
+#   - 0.0.0.0/8 is not a formality: Linux connects 0.0.0.0 to loopback.
+#   - Plain CIDRs only, no `geoip:private`: the rule must not depend on a geo file.
+#   - `direct(all)` stays last: the first rule that matches decides.
+#   - The auth request (127.0.0.1:8444) and the masquerade (127.0.0.1:8443) are the
+#     server's own connections and do not go through the ACL.
+#   - The server's own PUBLIC address is not in the list: what must not be reachable
+#     through the VPN listens on 127.0.0.1, not on 0.0.0.0.
+acl:
+  inline:
+    - reject(0.0.0.0/8)
+    - reject(10.0.0.0/8)
+    - reject(100.64.0.0/10)
+    - reject(127.0.0.0/8)
+    - reject(169.254.0.0/16)
+    - reject(172.16.0.0/12)
+    - reject(192.0.0.0/24)
+    - reject(192.168.0.0/16)
+    - reject(198.18.0.0/15)
+    - reject(224.0.0.0/4)
+    - reject(240.0.0.0/4)
+    - reject(::/128)
+    - reject(::1/128)
+    - reject(fc00::/7)
+    - reject(fe80::/10)
+    - reject(ff00::/8)
+    - direct(all)
+
 # Per-key traffic counters, online-clients count and revoke-kick. listen must
 # match HYSTERIA2_STATS_LISTEN (loopback only — never expose to the internet);
 # secret must match HYSTERIA2_STATS_SECRET.

@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Xray: a name the core's own DNS does not know, one from the server's `/etc/hosts` for example, no longer opens through
+  the VPN (`domainStrategy: ForceIPv4`). Torrents with the plain BitTorrent handshake go nowhere; encrypted ones are not
+  recognised.
+
+### Security
+
+- **Clients of the VPN and of the SOCKS5 proxy no longer reach the server's own addresses and private networks**
+  (docs/hysteria.md#closed-networks-acl). Hysteria2, Xray and danted refuse one list of networks, by address and by a
+  name that points there. AmneziaWG is not part of this change. **Update at once.** The update stops and shows two
+  differences, Xray and Hysteria2: press «🔧 Привести» for both, not «➡️ Оставить как есть и обновить», then
+  go on with the update.
+- **Then update the cores** in «🧙 Мастер настройки → ⬆️ Xray / Hysteria2»: TCP is closed with any version, UDP completely
+  only from Hysteria2 v2.9.2 on and with a new Xray (v26.6.27 is checked, v25.10.15 is not enough).
+- **SOCKS5 needs nothing**: the deploy puts its rules into `/etc/danted.conf` between two markers, leaves the rest of the
+  file as it is and restarts danted if it was running (docs/proxy.md#closed-networks). When the rules cannot go in, the
+  deploy says why, changes nothing in SOCKS5 and goes on; the daily host check names the difference until they are there.
+
 ## [3.11.0](https://github.com/Egor051/vpnbot/releases/tag/v3.11.0) — 2026-12-30
 
 ### Added

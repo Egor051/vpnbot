@@ -65,10 +65,11 @@ RELAY_MANIFEST = [
 # updates (vpn-pkg-security.service / .timer) and the scheduled
 # reboot's guard while an upgrade runs (even-day-reboot.service.d/10-vpn-bot-guard.conf), the
 # rescue bot (vpn-bot-rescue.service, docs/rescue-bot.md), the events of the decoy site
-# (vpn-bot-site-events.service / .timer, docs/site.md).
+# (vpn-bot-site-events.service / .timer, docs/site.md), the closed networks of danted.conf
+# (docs/proxy.md).
 # A deliberate change of main's manifest updates this pin in the same PR.
-MAIN_MANIFEST_COUNT = 65
-MAIN_MANIFEST_SHA256 = "4e4b78154631899f6a9bfbededc24b8a9b233a2f2f465644d2e182e9f3e77382"
+MAIN_MANIFEST_COUNT = 66
+MAIN_MANIFEST_SHA256 = "b3f4745fd9a951b57051e40fba5364e75db69c97b3ee3e00b7ecc2d0327cd175"
 # What a relay must NOT get of main's: it terminates no client TCP and has no UFW/WARP.
 MAIN_ONLY = {
     "/etc/sysctl.d/99-network-buffers.conf",  # socket buffers, tcp_rmem/wmem, somaxconn

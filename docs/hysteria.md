@@ -116,6 +116,30 @@ No `listenHTTP`/`listenHTTPS` are configured, since those would open separate pl
 `:80`/`:443` listeners and TCP/443 is already held by Xray REALITY on this host — the decoy is
 served over the existing UDP/443 path instead.
 
+### Closed networks (`acl`)
+
+A client goes out to the internet through the server, but reaches neither the server itself nor a private network
+behind it. That is the list `acl.inline` in `deploy/hysteria/config.yaml`: a `reject` for every closed network and
+`direct(all)` last. The rules are read from the top to the first match, so add nothing after `direct(all)`.
+
+- **The list.** IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
+  `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`. IPv6: `::/128`, `::1/128`,
+  `fc00::/7`, `fe80::/10`, `ff00::/8`.
+- **The same list** is in `deploy/xray/config.skeleton.json` ([backend-config-sync.md](backend-config-sync.md)) and, its
+  IPv4 part, in `deploy/danted.conf.example` ([proxy.md](proxy.md#closed-networks)). `tests/test_closed_networks.py`
+  holds the three together: change all three at once.
+- **Names.** Hysteria finds the address of a name first and then reads the rules, so a name that points at a closed
+  network does not open either.
+- **UDP needs a new core.** TCP is closed with any version. Over UDP the list holds completely from Hysteria2 v2.9.2 on;
+  of Xray, v26.6.27 is checked, while v25.10.15 is not enough. The cores are updated in «🧙 Мастер настройки →
+  ⬆️ Xray / Hysteria2» ([core-update.md](core-update.md)). SOCKS5 needs no new version.
+- **Delivery.** The file on the server is yours, so the deploy stops and shows the difference. «🔧 Привести» in the bot
+  installs the repository's file.
+- **The rules do not close the server's own public address.** A client reaches it over `lo`, past UFW. So only public
+  services may listen on `0.0.0.0`; the rest belong on `127.0.0.1`.
+- **Torrents.** There is no rule for them here. The one in Xray catches only the plain BitTorrent handshake, not an
+  encrypted one. It does not block torrents completely.
+
 ### Keeping the decoy in step (`vpn-bot-decoy-freshen.sh`)
 
 Two data planes on this host answer a probe with a website rather than a reset, and they must

@@ -232,7 +232,8 @@ drop them). The fix makes the inner source equal to the tunnel IP
     field is lost; instead set `WARP_PROXY_EGRESS_ENABLED=true` and the config writer emits
     `"sendThrough": "<tunnel-ip>"` on the **freedom outbound** on every write (only
     the outbound is touched — the hybrid REALITY/XHTTP inbounds are untouched).
-  - **Dante** — *not* bot-managed (a prerequisite). Edit `/etc/danted.conf` and set
+  - **Dante** — the bot does not keep this line (a prerequisite; of the file the deploy
+    keeps only the [closed networks](proxy.md#closed-networks)). Edit `/etc/danted.conf` and set
     `external: 172.16.0.2` (the tunnel IP) in place of the WAN device, then install
     the ordering drop-in `deploy/danted-warp.conf` so it starts after the tunnel is
     up.

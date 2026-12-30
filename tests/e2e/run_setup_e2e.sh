@@ -181,13 +181,17 @@ print("self-check:", row)
 assert row is not None and row[0] == "succeeded" and "red=0" in row[1], row
 PY
 # --------------------------------------------------------------------------- #
+step "two keys through the bot's dialog"
+python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" issue "$OPERATOR" | tee "${WORK}/issue.out" \
+  || fail "the keys were not issued"
+grep '^RESULT ' "${WORK}/issue.out" | cut -d' ' -f2- >"${WORK}/links.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d) == 2, d' "${WORK}/links.json" \
+  || fail "not two links"
 if [[ -n "${E2E_FULL_BACKUP_OUT:-}" ]]; then
-  step "two keys through the bot's dialog, then «💾 → 📥 Скачать полный бэкап» (the restore job's input)"
+  step "«💾 → 📥 Скачать полный бэкап» (the restore job's input)"
   OUT="$E2E_FULL_BACKUP_OUT"
   mkdir -p "$OUT"
-  python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" issue "$OPERATOR" | tee "${WORK}/issue.out" \
-    || fail "the keys were not issued"
-  grep '^RESULT ' "${WORK}/issue.out" | cut -d' ' -f2- >"$OUT/links.json"
+  cp "${WORK}/links.json" "$OUT/links.json"
   python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" backup "$OPERATOR" "$OUT/backup.enc" || fail "no full backup"
   python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" dump-keys >"$OUT/vpn_keys.json"
   sha256sum /usr/local/etc/xray/config.json /etc/hysteria/config.yaml >"$OUT/configs.sha256"
@@ -197,11 +201,14 @@ if [[ -n "${E2E_FULL_BACKUP_OUT:-}" ]]; then
   tar -C / -czf "$OUT/e2e-acme.tar.gz" var/lib/vpn-bot-e2e-acme usr/local/share/ca-certificates/vpnbot-e2e-ca.crt
   [[ "$(head -c 7 "$OUT/backup.enc")" == "gAAAAAB" ]] || fail "the backup is not a Fernet token"
   ! grep -qa 'BOT_TOKEN' "$OUT/backup.enc" || fail "the backup carries plaintext"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d) == 2, d' "$OUT/links.json" \
-    || fail "not two links"
   chmod -R a+rX "$OUT"
   ls -l "$OUT"
 fi
+# --------------------------------------------------------------------------- #
+# After the backup: the traffic of these clients must not get into the restore job's input.
+step "through those keys: the internet, not the server itself (real xray and hysteria clients)"
+E2E_LOOPBACK_NAMES="$DOMAIN" python3 "${REPO_ROOT}/tests/e2e/check_closed_networks.py" "${WORK}/links.json" \
+  || fail "the closed networks are not closed"
 for secret in "$TOKEN" "$CF_TOKEN" "$code" ${KEY:+"$KEY"}; do
   for f in /var/log/vpn-bot-install.* "$APP_DIR"/logs/bot.log* /var/log/vpn-bot-wizard/*.log /var/log/vpn-bot-protocol-install.log; do
     [[ -f "$f" ]] || continue

@@ -305,7 +305,7 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
         ("ok", "not-modified", "cached", "error", "empty")),
     "host_verdict": ("scripts/vpn-bot-host-check", "Проверка хоста: что не так", ("BEATEN", "MISMATCH", "LATENT")),
     "host_family": ("scripts/vpn-bot-host-check", "Проверка хоста: о чём находка",
-        ("sshd", "sysctl", "unit", "masked", "ufw", "ssh-port", "account", "conffile", "invariant",
+        ("sshd", "sysctl", "unit", "masked", "danted", "ufw", "ssh-port", "account", "conffile", "invariant",
          "logrotate", "pristine", "proc", "registry", "sudo", "accepted", "security")),
     "dns_purpose": ("repositories/dns_records.py", "Смена домена: зачем нужна A-запись", ("host", "fallback_origin")),
     "split_mode": ("services/warp_split_feeds.py", "WARP split: режим обновления", ("off", "review", "auto")),

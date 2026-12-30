@@ -821,9 +821,24 @@ HY2_MARK_UNIT="vpnbot-hy2-warp-mark.service"
 #                copy, installs the default atomically (tmp + mv in the same dir), then
 #                the family's post-action: journald.conf -> restart systemd-journald,
 #                resolved.conf -> as class resolved, sshd_config -> as class ssh.
-#                THE ONE EXCEPTION to "deploy.sh never writes a conffile"
+#                ONE OF THE TWO EXCEPTIONS to "deploy.sh never writes a conffile"
 #                (CONFFILE_REPORT_PATHS): only a pristine entry, and only with a copy
-#                the package manager's own md5 vouches for.
+#                the package manager's own md5 vouches for. The other is class danted.
+#     danted     /etc/danted.conf, the operator's file with one region of the repo's:
+#                the rules between the two markers of deploy/danted.conf.example (the
+#                networks a SOCKS5 client may not reach). Only with render=danted: the
+#                candidate is the HOST's file with that region put in, every other byte
+#                as it is. `danted -V` reads a copy of it (its log lines turned to
+#                stderr, or the reason would go to syslog). Then restart=@gate restarts
+#                the SOCKS5 unit if it was active; a rollback puts the file back and
+#                restarts it again.
+#                THE OTHER EXCEPTION to "deploy.sh never writes a conffile" (it is one of
+#                dante-server): the deploy owns the region, the operator the rest.
+#                No candidate — the file has no `pass` rule or damaged markers, danted
+#                refuses the result (an `external:` address that is not on the host now
+#                included), there is no danted — is a WARN with the reason: the file and
+#                the daemon are left alone and the deploy goes on. The next deploy tries
+#                again; until then scripts/vpn-bot-host-check names the difference daily.
 #     masked     the UNIT must stay masked: <dst> is ${SYSTEMD_UNIT_DIR}/<unit> and must be
 #                a symlink to /dev/null — exactly what `systemctl mask <unit>` writes.
 #                src/mode/owner are "-", no opts. Reversible by design (mask, never
@@ -846,7 +861,9 @@ HY2_MARK_UNIT="vpnbot-hy2-warp-mark.service"
 #     restart=<u>[,<u>]  more units a change of this file restarts (a top-level
 #                     *.service of class unit restarts itself; a template never does) —
 #                     each only if it was active before the deploy, waited for like a
-#                     sidecar (mh_restart_changed_units), restarted again on a rollback
+#                     sidecar (mh_restart_changed_units), restarted again on a rollback.
+#                     @gate is the unit .env runs the protocol of gate= as
+#                     (*_SERVICE_NAME), for a protocol whose unit may be renamed
 #     render=service-env  src is deploy/service-env/<name>.keys, an allowlist: the
 #                     candidate is the .env entries of those keys, copied verbatim, under
 #                     a generated header with VPNBOT_SERVICE_ENV=<name>
@@ -872,6 +889,11 @@ HY2_MARK_UNIT="vpnbot-hy2-warp-mark.service"
 #                     RELAY_REBOOT_OFFSET_MIN of .env (scripts/vpn-relay-reboot render;
 #                     the agent's reboot-offset-set writes the same bytes). A value
 #                     outside 0..360 reads cannot-render, which stops Phase 1.
+#     render=danted   (class danted) src is a TEMPLATE of which only the region between
+#                     the markers is taken: the candidate is <dst> itself with that
+#                     region put in or replaced (deploy/backend-config-sync.py
+#                     render-danted). No candidate, or one danted refuses, reads
+#                     cannot-apply: a WARN, never a stop.
 #
 # Files are installed VERBATIM (render=ssh-port: rendered, then verbatim): keep the
 # repo copy byte-identical to the host copy you mean, or the first deploy reinstalls it. Completeness and the byte-for-byte pins of
@@ -920,6 +942,10 @@ MANAGED_HOST_FILES=(
   # "did not exist before -> enable + start" branch would try to start a danted that
   # is not installed any more.
   "deploy/danted-warp.conf|/etc/systemd/system/danted.service.d/vpn-bot-warp.conf|0644|root:root|unit|main|gate=SOCKS5"
+  # The rules that keep SOCKS5 clients out of the server's own and private networks; the
+  # rest of the file is the operator's (docs/proxy.md). Only where the file is: a new
+  # installation gets it from the protocol installer.
+  "deploy/danted.conf.example|/etc/danted.conf|0644|root:root|danted|main|gate=SOCKS5;when=/etc/danted.conf;render=danted;restart=@gate"
   # Only where MTProxy is enabled; vpnbot-managed.conf is the drop-in's old name.
   # (Replaces the mtproxy half of the Phase 1 unit-drift gate, which only reported.)
   "deploy/mtproxy-vpn-bot-managed.conf|/etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf|0644|root:root|unit|main|gate=MTPROTO;legacy=/etc/systemd/system/mtproxy.service.d/vpnbot-managed.conf"
@@ -1168,8 +1194,9 @@ UNMANAGED_SCAN_DIRS=(
 # recursively, plus ${ENV_FILE}. /var/spool/cron covers root's crontab.
 ABSENT_REF_PATHS=(/etc/crontab /etc/cron.d /var/spool/cron /etc/systemd/system /usr/lib/systemd/system)
 # dpkg conffiles the report says are locally modified. The deploy never writes a
-# conffile — with ONE exception: a class pristine entry, and only with a copy of the
-# package default that dpkg's own md5 vouches for (never content written in the repo).
+# conffile — with TWO exceptions: a class pristine entry, and only with a copy of the
+# package default that dpkg's own md5 vouches for (never content written in the repo);
+# and the repo's own region of /etc/danted.conf (class danted), the rest byte for byte.
 CONFFILE_REPORT_PATHS=(/etc/systemd/journald.conf /etc/systemd/resolved.conf)
 # Class pristine: where the package default comes from (paths overridable for the
 # DEPLOY_SELFTEST suites only). `apt-get download` runs under `timeout` for this many
@@ -1994,21 +2021,24 @@ dropin_unit() {
   printf '%s' "${d%.d}"
 }
 
-# A gated drop-in must sit next to the unit its protocol is configured to run as
-# (*_SERVICE_NAME in .env), or it would configure a unit that does not exist.
+# The unit the protocol of gate $1 is configured to run as (*_SERVICE_NAME in .env), or
+# nothing for a gate that is not a protocol with a unit of its own.
+mh_gate_unit() {
+  case "$1" in
+    MTPROTO)   printf '%s' "${MTPROTO_SERVICE_NAME_V:-mtproxy}.service" ;;
+    SOCKS5)    printf '%s' "${SOCKS5_SERVICE_NAME_V:-danted}.service" ;;
+    HYSTERIA2) printf '%s' "${HY2_SERVICE_NAME_V:-hysteria-server}.service" ;;
+  esac
+}
+
+# A gated drop-in must sit next to the unit its protocol is configured to run as, or it
+# would configure a unit that does not exist.
 mh_gate_unit_ok() {
-  local gate unit want
-  gate="$(mh_opt "$1" gate)"
-  [[ -n "$gate" ]] || return 0
+  local unit want
   unit="$(dropin_unit "$2")"
   [[ -n "$unit" ]] || return 0
-  case "$gate" in
-    MTPROTO)   want="${MTPROTO_SERVICE_NAME_V:-mtproxy}.service" ;;
-    SOCKS5)    want="${SOCKS5_SERVICE_NAME_V:-danted}.service" ;;
-    HYSTERIA2) want="${HY2_SERVICE_NAME_V:-hysteria-server}.service" ;;
-    *)         return 0 ;;
-  esac
-  [[ "$unit" == "$want" ]]
+  want="$(mh_gate_unit "$(mh_opt "$1" gate)")"
+  [[ -z "$want" || "$unit" == "$want" ]]
 }
 
 # Content matches, but do mode and owner? $1 path, $2 mode (0644), $3 owner:group.
@@ -2035,6 +2065,8 @@ mh_meta_matches() {
 #   gate-unit-mismatch  gated drop-in for a unit .env does not name -> Phase 1 stops
 #   cannot-restore  class pristine: no verified package default (mh_pristine_prepare
 #                 says why) -> WARN, the file is left alone, the deploy goes on
+#   cannot-apply  class danted: no candidate, or danted refuses it (MH_DETAIL says why)
+#                 -> WARN, the file is left alone, the deploy goes on
 #   masked        class masked: <dst> is the /dev/null symlink -> nothing to do
 #   unmasked      class masked: nothing at <dst> -> Phase 2 masks the unit
 #   mask-conflict class masked: something else sits at <dst> -> Phase 1 stops
@@ -2074,6 +2106,11 @@ mh_entry_state() {
     if ! MH_SRCPATH="$(mh_render_service_env "$root" "$MH_SRC")"; then
       MH_SRCPATH="-"; MH_STATE="cannot-render"
       MH_DETAIL="deploy/service-env.py refused ${MH_SRC} or ${ENV_FILE} (the line above) — left as it is"
+      return 0
+    fi
+  elif [[ "$(mh_opt "$MH_OPTS" render)" == "danted" ]] && mh_gate_open "$MH_OPTS"; then
+    if ! MH_SRCPATH="$(mh_render_danted "$root" "$MH_SRC" "$MH_DST")"; then
+      MH_DETAIL="$MH_SRCPATH"; MH_SRCPATH="-"; MH_STATE="cannot-apply"
       return 0
     fi
   else
@@ -2284,6 +2321,53 @@ mh_render_reboot_offset() {
     fi
   fi
   printf '%s' "$out"
+}
+
+# --- render=danted: the repo's region of the host's danted.conf ---------------------
+# <dst> with the region of <root>/<src> put in (deploy/backend-config-sync.py
+# render-danted), checked with danted itself, under MH_CAND_DIR; prints the path. On a
+# refusal prints the reason, one line without "|" (it goes into a row), and returns 1.
+# One rendering and one verdict per <root> and run, both kept in files: this runs in
+# command substitutions, and the file it reads is the one Phase 2 replaces.
+DANTED_CHECK_WAIT=20   # seconds `danted -V` gets
+mh_render_danted() {
+  local root="${1%/}" dir out why
+  mh_candidate_dir_init
+  dir="${MH_CAND_DIR}/danted${root}"; out="${dir}/danted.conf"
+  if [[ ! -f "$out" && ! -f "${dir}/why" ]]; then
+    mkdir -p "$dir" || { printf 'cannot create %s' "$dir"; return 1; }
+    if ! why="$(python3 -I "${root}/deploy/backend-config-sync.py" render-danted \
+                  --template "${root}/${2}" --config "$3" 2>&1 >"${out}.new")"; then
+      why="${why##*$'\n'}"; why="${why#"[backend-config-sync] FAIL: "}"
+      printf '%s' "${why:-deploy/backend-config-sync.py could not render ${3}}" > "${dir}/why"
+    elif ! cmp -s "${out}.new" "$3" && ! why="$(mh_danted_refusal "${out}.new")"; then
+      printf '%s' "$why" > "${dir}/why"
+    else
+      mv -f "${out}.new" "$out" || { printf 'cannot write %s' "$out"; return 1; }
+    fi
+  fi
+  if [[ -f "${dir}/why" ]]; then tr '|\n' '/ ' < "${dir}/why"; return 1; fi
+  printf '%s' "$out"
+}
+
+# Does danted read the candidate $1? 0 = yes; otherwise prints its reason in one line.
+# It reads a copy whose log goes to stderr: with `logoutput: syslog` the reason would be
+# in the journal only. -V also tries to bind `external:`, so a config that is right is
+# refused while that address is not on the host (the WARP tunnel is down).
+mh_danted_refusal() {
+  local copy="${1}.check" text rc
+  command -v danted >/dev/null 2>&1 || { printf 'there is no danted on this host to check the new rules with'; return 1; }
+  { printf 'logoutput: stderr\n'; sed -E '/^[[:space:]]*logoutput[[:space:]]*:/d' "$1"; } > "$copy" \
+    || { printf 'cannot write %s' "$copy"; return 1; }
+  text="$(timeout "$DANTED_CHECK_WAIT" danted -V -f "$copy" 2>&1)" && return 0 || rc=$?
+  # "Dec 30 12:00:00 (1767096000.1) danted[42]: error: ..." -> "error: ..."
+  text="$(printf '%s\n' "$text" | sed -E 's/^.*danted\[[0-9]+\]: //' | awk '
+    /^error: / && err == "" { err = $0 } NF { last = $0 } END { print (err != "" ? err : last) }')"
+  printf 'danted -V refuses the file with the new rules (exit %s): %s' "$rc" "${text:-no reason given}"
+  if [[ "$text" == *"cannot bind external address"* ]]; then
+    printf ' — the address of external: is not on this host now (is its tunnel down?)'
+  fi
+  return 1
 }
 
 # The keys whose entries differ between the host copy and the candidate — Phase 1
@@ -2720,6 +2804,7 @@ mh_validate() {
     hook)      mh_validate_hook "$2" "$3" ;;
     ssh)       mh_validate_ssh "$2" "$3" ;;
     plain)     echo "plain file — installed verbatim, nothing to validate" ;;
+    danted)    echo "danted -V reads it (checked with the rendering)" ;;
     resolved)  mh_validate_section "$2" Resolve ;;
     pristine)  mh_validate_pristine "$2" "$3" ;;
     *)         echo "unknown class '${1}'"; return 1 ;;
@@ -2788,6 +2873,7 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
     legacy-drift)       echo "legacy name with DIFFERENT content — reconcile by hand (Phase 1 stops)" ;;
     gate-unit-mismatch) echo "drop-in for a unit .env does not run — fix MANAGED_HOST_FILES (Phase 1 stops)" ;;
     cannot-restore)     echo "left exactly as it is (WARN, not fatal)" ;;
+    cannot-apply)       echo "left exactly as it is (WARN, not fatal) — the next deploy tries again" ;;
     cannot-render)      echo "left exactly as it is (no SSH port plan — a real deploy stops in Phase 1)" ;;
     masked)             echo "masked — in sync" ;;
     unmasked)           echo "Phase 2 masks it (symlink to /dev/null, as systemctl mask), daemon-reload, stops it if it runs" ;;
@@ -2816,6 +2902,7 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
         journald) echo "Phase 2 ${verb}, then restarts systemd-journald" ;;
         networkd) echo "Phase 2 ${verb} (effective at the next systemd-networkd restart)" ;;
         plain)    echo "Phase 2 ${verb} (nothing is reloaded)" ;;
+        danted)   echo "Phase 2 puts the repo's rules in (diff above; the rest of the file stays), then restarts $(mh_restart_units danted "$3" "$(mh_entry_opts "$3")" | paste -sd, -) if it was active" ;;
         resolved) echo "Phase 2 ${verb}, then try-reload-or-restart ${RESOLVED_UNIT} + getent ahosts ${RESOLVED_PROBE_HOST}" ;;
         *)        echo "Phase 2 ${verb}" ;;
       esac ;;
@@ -2833,8 +2920,8 @@ mh_action_text() {   # $1 class, $2 state, $3 dst
 #   * an ssh file that differs from the repo, unless ALLOW_SSH_CHANGE=1;
 #   * a pristine file whose package default would change sshd -T (the effect of the
 #     other families is proven by the host check, host_invariants_phase1).
-# A pristine entry without a verified package default is a WARN ("cannot restore"),
-# never a stop. PHASE1_ONLY=1 reports the legacy and ssh drift instead of stopping,
+# A pristine entry without a verified package default is a WARN ("cannot restore"), and
+# so is a danted.conf the repo's rules cannot go into ("cannot apply"): never a stop. PHASE1_ONLY=1 reports the legacy and ssh drift instead of stopping,
 # like the other drift gates. Fills MH_ROWS for the report.
 managed_host_phase1() {
   local root="${1%/}" row dst src class state mode owner detail cand msg rc line refs t blocked=0
@@ -2854,7 +2941,7 @@ managed_host_phase1() {
   log "host files (MANAGED_HOST_FILES, role ${NODE_ROLE:-main}):"
   for row in "${MH_ROWS[@]}"; do
     IFS='|' read -r dst src class state mode owner detail <<< "$row"
-    if [[ "$state" == "cannot-restore" ]]; then
+    if [[ "$state" == "cannot-restore" || "$state" == "cannot-apply" ]]; then
       warn "  $(printf '%-9s %-12s %s' "$class" "$state" "$dst") — ${detail} — left as it is"
     elif [[ "$state" == "cannot-render" || "$state" == "mask-conflict" ]]; then
       warn "  $(printf '%-9s %-12s %s' "$class" "$state" "$dst") — ${detail}"
@@ -3069,7 +3156,8 @@ scan_unaccounted_host_files() {
 }
 
 # A dpkg conffile's state, for the report. deploy.sh never writes a conffile, except
-# through a class pristine entry (back to the package default) — mh_conffile_note.
+# through a class pristine entry (back to the package default) — mh_conffile_note — and
+# its own region of /etc/danted.conf (class danted).
 conffile_state() {
   local path="$1" pkg want have
   [[ -e "$path" ]] || { echo "absent"; return 0; }
@@ -3584,8 +3672,9 @@ mh_is_unit_file() { [[ "$1" == "${SYSTEMD_UNIT_DIR}/"* && "$1" =~ \.(service|tim
 # The units a change of the entry <dst> restarts, one per line — Phase 2 restarts those
 # that were ACTIVE before the deploy (mh_restart_changed_units). A *.service file of
 # class unit restarts itself; opts restart=<unit>[,<unit>] names more (the unit an
-# environment file feeds, a drop-in whose change needs a restart). A timer, a drop-in
-# without the opt and every other class restart nothing.
+# environment file feeds, a drop-in whose change needs a restart), @gate among them the
+# unit of the entry's protocol (mh_gate_unit). A timer, a drop-in without the opt and
+# every other class restart nothing.
 mh_restart_units() {   # $1 class, $2 dst, $3 opts
   local extra u
   local -a list=() more=()
@@ -3597,7 +3686,10 @@ mh_restart_units() {   # $1 class, $2 dst, $3 opts
   # restart=- : a change restarts nothing (the unit reads the file at its next start).
   if [[ "$extra" == "-" ]]; then return 0; fi
   if [[ -n "$extra" ]]; then IFS=',' read -r -a more <<< "$extra"; list+=("${more[@]}"); fi
-  for u in "${list[@]}"; do [[ -n "$u" ]] && printf '%s\n' "$u"; done
+  for u in "${list[@]}"; do
+    if [[ "$u" == "@gate" ]]; then u="$(mh_gate_unit "$(mh_opt "$3" gate)")"; fi
+    [[ -n "$u" ]] && printf '%s\n' "$u"
+  done
   return 0
 }
 
@@ -3894,7 +3986,7 @@ install_managed_host_files() {
       synced)    log "  ${MH_DST}: in sync" ;;
       gone)      log "  ${MH_DST}: retired, already gone" ;;
       gated-off) log "  ${MH_DST}: skipped (${MH_DETAIL})" ;;
-      cannot-restore) warn "  ${MH_DST}: ${MH_DETAIL} — left as it is" ;;
+      cannot-restore|cannot-apply) warn "  ${MH_DST}: ${MH_DETAIL} — left as it is" ;;
       cannot-render)
         rollback_now "${MH_DST}: ${MH_DETAIL} (Phase 1 should have stopped here)" ;;
       legacy-drift)
@@ -3951,7 +4043,11 @@ install_managed_host_files() {
         mh_install_atomic "$MH_SRCPATH" "$MH_DST" "$MH_MODE" "$MH_OWNER" \
           || rollback_now "failed to install ${MH_SRCPATH} to ${MH_DST}"
         MH_CHANGED+=("${MH_CLASS}|${MH_DST}|${MH_STATE}")
-        log "  ${MH_DST}: ${MH_STATE} -> installed from ${MH_SRC} (${MH_MODE} ${MH_OWNER})" ;;
+        if [[ "$MH_CLASS" == "danted" ]]; then
+          log "  ${MH_DST}: the rules between its markers are ${MH_SRC}'s now, the rest is as it was"
+        else
+          log "  ${MH_DST}: ${MH_STATE} -> installed from ${MH_SRC} (${MH_MODE} ${MH_OWNER})"
+        fi ;;
       *)
         rollback_now "${MH_DST}: unexpected host-file state '${MH_STATE}'" ;;
     esac
@@ -4124,7 +4220,7 @@ host_files_rollback() {
     # A unit this deploy masked has its file elsewhere (/usr/lib): the restore removed
     # only the mask, so its pre-deploy state is put back like any other unit's.
     if [[ ! -e "${SYSTEMD_UNIT_DIR}/${u}" ]] && ! mh_masked_by_us "$u"; then
-      echo "${u}: no unit file after the restore (as before the deploy)"; continue
+      echo "${u}: no unit file of the deploy after the restore (none, or the package's own)"; continue
     fi
     now="$(systemctl is-enabled "$u" 2>/dev/null || true)"
     if [[ "${MH_UNIT_PRE_ENABLED[$u]}" == "enabled" && "$now" != "enabled" ]]; then
@@ -4186,7 +4282,9 @@ host_files_rollback() {
 # This role's MANAGED_HOST_FILES entries with their gates evaluated HERE, the way
 # every other host-file step sees them: open entries and retired ones.
 # A render=ssh-port entry goes with the copy rendered from checkout <root> for the SSH
-# port plan as its (absolute) src: the check overlays and reads what Phase 2 installs.
+# port plan as its (absolute) src: the check overlays and reads what Phase 2 installs. A
+# danted.conf left as it is (cannot-apply) is not passed at all: that WARN is said
+# above, and a MISMATCH here would stop the deploy or roll it back over it.
 hc_registry_lines() {
   local entry rendered
   for entry in "${MANAGED_HOST_FILES[@]}"; do
@@ -4201,6 +4299,9 @@ hc_registry_lines() {
       entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
     elif [[ "$(mh_opt "$MH_OPTS" render)" == "reboot-offset" ]] \
          && rendered="$(mh_render_reboot_offset "${1:-$APP_DIR}" "$MH_SRC")"; then
+      entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
+    elif [[ "$(mh_opt "$MH_OPTS" render)" == "danted" ]]; then
+      rendered="$(mh_render_danted "${1:-$APP_DIR}" "$MH_SRC" "$MH_DST")" || continue
       entry="${rendered}|${MH_DST}|${MH_MODE}|${MH_OWNER}|${MH_CLASS}|${MH_ROLE}|${MH_OPTS}"
     fi
     printf '%s\n' "$entry"

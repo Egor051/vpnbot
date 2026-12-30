@@ -140,6 +140,9 @@ def _dump_block_mapping(mapping: dict[str, Any], indent: int = 0) -> list[str]:
         if isinstance(value, dict):
             out.append(f"{pad}{key}:")
             out.extend(_dump_block_mapping(value, indent + 2))
+        elif isinstance(value, list):
+            out.append(f"{pad}{key}:")
+            out.extend(f"{pad}  - {item}" for item in value)
         else:
             out.append(f"{pad}{key}: {value}")
     return out
@@ -504,6 +507,16 @@ def test_hysteria_comments_and_key_order_are_invisible(hy2, tmp_path: Path) -> N
             lambda t: t.replace("listen: 127.0.0.1:9999", "listen: 0.0.0.0:9999"),
             "hy2.trafficStats.listen",
             id="stats-api-exposed-off-loopback",
+        ),
+        pytest.param(
+            lambda t: t.replace("    - reject(127.0.0.0/8)\n", ""),
+            "hy2.acl.inline",
+            id="a-closed-network-dropped-on-the-host",
+        ),
+        pytest.param(
+            lambda t: t[: t.index("acl:\n")] + t[t.index("# Per-key traffic counters"):],
+            "MISSING on host   hy2.acl",
+            id="no-acl-on-the-host",
         ),
         pytest.param(
             lambda t: t.replace("    insecure: true\n", "    insecure: true\n    something: else\n"),
