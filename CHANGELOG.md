@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **No «neither main nor any spare server answers» after a scheduled reboot of the main server**
+  (docs/failover.md#in-the-bot). The bot used to send the report the relay had written while main was down. Now
+  it tells the trouble only when it lasts for 2 minutes and in two different reports; meanwhile it asks the
+  relay once a minute, so «works again» comes 1–2 minutes after a recovery, not 10. The bot alone is enough for this.
+- **A reboot of main no longer moves a relay in Russia to the spare server** (docs/failover.md#on-the-relay-vpn-relay-failover).
+  Failures counted while every upstream was dead, that is while main itself was down, no longer count for a switch, and the relay asks main
+  once more right before it leaves. A block of main with a live spare server switches as fast as before. This
+  part comes with the relay's update.
+
+### Changed
+
+- The alert about dead upstreams says that it is most likely main itself: the spare servers lead to it too. When only the
+  subscription's port is closed, it says that the VPN port answers.
+
 ## [3.11.2](https://github.com/Egor051/vpnbot/releases/tag/v3.11.2) — 2026-12-30
 
 ### Changed

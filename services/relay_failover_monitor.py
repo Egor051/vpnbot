@@ -9,7 +9,12 @@ what nobody did is told again on a later pass.
 :class:`RelayFailoverMonitor`
 
 * a relay switched its upstream by itself (or returned to main by itself); it finds no live
-  upstream; it could not switch — from its report, a listener of the kept statuses;
+  upstream; it could not switch — from its report, a listener of the kept statuses. «No live
+  upstream» is told only when it lasts: :data:`CONFIRM_SECONDS` under the eyes of THIS process and
+  in :data:`CONFIRM_REPORTS` different reports. A bot that starts together with main reads what
+  the relay saw while main was down, and that is over within the next pass of the relay. Until it
+  is told, and until a told trouble is over, the relay is asked every :data:`WATCH_SECONDS` in the
+  background, not once a health pass;
 * an internal relay is DEAD: neither its agent (directly, then through an external relay) nor its
   traffic port answered :data:`DEAD_PASSES` passes in a row, and no other internal relay
   reaches it — from Russia it may be fine while main's own way to it is cut. Then its names
@@ -26,6 +31,7 @@ keys it HAS: a relay added to a template is a way only once «применить
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import time
@@ -56,6 +62,8 @@ logger = logging.getLogger(__name__)
 
 META_ALERTS = "relay_failover_alerts"
 META_RU = "relay_ru_checks"
+# What the relay's own status says is wrong with its way (scripts/vpn-relay-failover).
+TROUBLES = ("dead", "switch_failed")
 MAX_TRACKED = 64
 # The texts about one dead relay's names that wait for an admin to be reachable.
 MAX_UNTOLD = 4
@@ -63,6 +71,12 @@ MAX_UNTOLD = 4
 # answers nothing before it counts as dead; passes in a row it answers before it is back.
 DEAD_PASSES = 5
 BACK_PASSES = 2
+# «Neither main nor a spare server answers»: how long it lasts, as this process sees it, and in how
+# many reports of different passes of the relay, before it is told.
+CONFIRM_SECONDS = 120.0
+CONFIRM_REPORTS = 2
+# How often a relay in trouble is asked for its report, whatever RELAY_HEALTH_INTERVAL is.
+WATCH_SECONDS = 60.0
 # The names of a dead relay that Cloudflare did not take: asked again after this, twice as
 # long each time, up to the limit — for as long as the relay is dead.
 RETRY_SECONDS = 300
@@ -101,6 +115,35 @@ def upstreams_text(state: FailoverState) -> str:
         + (t("rf_probe_ok") if ok else t("rf_probe_none") if ok is None else stage_text(stage))
         for name, ok, stage in state.upstreams
     ) or "—"
+
+
+def dead_text(relay: Relay, state: FailoverState, subscription_port: int) -> str:
+    """No upstream lives. The external relays forward to main, so all of them dead is most likely
+    main itself; and since a probe asks the VPN port before any other (scripts/vpn-relay-failover),
+    «the subscription's port is closed» everywhere means that the VPN port answered everywhere."""
+    common = {"label": h(relay.label), "name": h(relay.name), "upstreams": upstreams_text(state)}
+    stages = {stage if ok is False else "" for _, ok, stage in state.upstreams}
+    if subscription_port and stages == {f"port:{subscription_port}"}:
+        text = t("rf_alert_dead_subscription", port=subscription_port, **common)
+    else:
+        text = t("rf_alert_dead", **common)
+    return text + "\n\n" + t("rf_alert_dead_main") if len(state.upstreams) > 1 and "" not in stages else text
+
+
+@dataclass(slots=True)
+class _Dead:
+    """A «no live upstream» this process watches and has not told yet."""
+
+    since: float  # monotonic
+    at: int | None = None  # the relay's pass the last report was made in
+    reports: int = 0
+
+    def seen(self, at: int | None) -> None:
+        if at is not None and at != self.at:
+            self.at, self.reports = at, self.reports + 1
+
+    def confirmed(self, now: float) -> bool:
+        return self.reports >= CONFIRM_REPORTS and now - self.since >= CONFIRM_SECONDS
 
 
 class _Alerts:
@@ -149,12 +192,28 @@ class RelayFailoverMonitor(_Alerts):
         send: Sender | None = None,
         clock: Callable[[], float] = time.time,
         probe: Probe = tls_probe,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         super().__init__(store=store, admin_ids=admin_ids, bot=bot, send=send, clock=clock)
         self.failover = failover
         self.relays = relays
         self.settings = settings
         self._probe = probe
+        self._monotonic = monotonic
+        self._sleep = sleep
+        # By relay id; both only of relays in trouble. Not stored: a restart begins anew.
+        self._dead: dict[int, _Dead] = {}
+        self._watches: dict[int, asyncio.Task[None]] = {}
+        self._closed = False
+
+    async def shutdown(self) -> None:
+        self._closed = True
+        tasks = list(self._watches.values())
+        self._watches.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _entries(self) -> dict[str, dict[str, Any]]:
         return {k: v for k, v in (await self._load(META_ALERTS)).items() if isinstance(v, dict)}
@@ -170,13 +229,52 @@ class RelayFailoverMonitor(_Alerts):
     async def relay_status(self, relay: Relay, payload: Mapping[str, Any]) -> None:
         """A kept status (a listener of services/relays.py)."""
         raw = payload.get("failover")
-        state = failover_state(raw if isinstance(raw, Mapping) else None)
-        if state is None or not relay.internal or not self._can_tell:
+        waiting = await self._report(relay, raw if isinstance(raw, Mapping) else None)
+        if not waiting or self._closed or relay.id in self._watches:
             return
+        # Its own context: not the language of the admin whose button asked for this status.
+        self._watches[relay.id] = asyncio.create_task(
+            self._watch(relay.id), name=f"relay-trouble-{relay.id}", context=contextvars.Context())
+
+    async def _watch(self, relay_id: int) -> None:
+        """Asks a relay in trouble again and again, until there is nothing to wait for. The one
+        task of this relay; asks without the lock and hears no listener, so a health pass goes on
+        beside it."""
+        silent = False
+        try:
+            while True:
+                await self._sleep(WATCH_SECONDS)
+                try:
+                    relay = await self.failover.relays_repo.get_by_id(relay_id)
+                    if relay is None or not relay.enabled:
+                        return
+                    report = await self.relays.failover_now(relay)
+                    if report is not None and not await self._report(relay, report):
+                        return
+                    silent = False
+                except ServiceError as exc:
+                    if not silent:
+                        logger.info("Relay %s in trouble does not answer: %s — asked on", relay_id, exc)
+                    silent = True
+                except Exception:
+                    logger.warning("Relay %s in trouble: a look at it failed", relay_id, exc_info=True)
+        finally:
+            # In one step with the last look: a status that comes next starts a new watch.
+            if self._watches.get(relay_id) is asyncio.current_task():
+                del self._watches[relay_id]
+
+    async def _report(self, relay: Relay, report: Mapping[str, Any] | None) -> bool:
+        """One ``failover`` report, judged and told. True: something is to be waited for — a trouble
+        that is not confirmed yet, or the end of a told one."""
+        state = failover_state(report)
+        if state is None or not relay.internal or not self._can_tell:
+            self._dead.pop(relay.id, None)
+            return False
         async with self._lock:
             data = await self._entries()
             entry = dict(data.get(str(relay.id)) or {})
             before = dict(entry)
+            self._look(relay, state, entry)
             try:
                 await self._judge_switch(relay, state, entry)
                 await self._judge_trouble(relay, state, entry)
@@ -185,6 +283,16 @@ class RelayFailoverMonitor(_Alerts):
             if entry != before:
                 data[str(relay.id)] = entry
                 await self._save(data)
+            return bool(entry.get("trouble")) or state.status in TROUBLES
+
+    def _look(self, relay: Relay, state: FailoverState, entry: Mapping[str, Any]) -> None:
+        """What this process saw of a trouble that is not told yet."""
+        if state.status == "dead":
+            if entry.get("trouble") != "dead":
+                self._dead.setdefault(relay.id, _Dead(self._monotonic())).seen(state.at)
+        elif (dead := self._dead.pop(relay.id, None)) is not None and state.status not in TROUBLES:
+            logger.info("Relay %s found no live upstream for %d s, now «%s» — not told", relay.name,
+                        self._monotonic() - dead.since, state.status)
 
     async def _judge_switch(self, relay: Relay, state: FailoverState, entry: dict[str, Any]) -> None:
         if state.switched_at is None or state.switched_at == entry.get("switch"):
@@ -207,22 +315,32 @@ class RelayFailoverMonitor(_Alerts):
                        state.switched_to, state.switched_reason)
 
     async def _judge_trouble(self, relay: Relay, state: FailoverState, entry: dict[str, Any]) -> None:
-        trouble = state.status if state.status in ("dead", "switch_failed") else ""
+        trouble = state.status if state.status in TROUBLES else ""
         told = str(entry.get("trouble") or "")
         common = {"label": h(relay.label), "name": h(relay.name)}
-        if trouble and trouble != told:
-            await self._send(t(f"rf_alert_{trouble}", upstreams=upstreams_text(state), error=h(say(state.error or "—")), **common),
-                             section_keyboard())
-            entry["trouble"], entry["oks"] = trouble, 0
-            logger.warning("Relay %s: %s — told", relay.name, trouble)
-        elif told and not trouble and state.status == "ok":
-            entry["oks"] = min(int(entry.get("oks") or 0) + 1, BACK_PASSES)
-            if entry["oks"] >= BACK_PASSES:
+        if told and not trouble and state.status == "ok":
+            if state.at is not None and state.at != entry.get("ok_at"):  # not the same pass read twice
+                entry["oks"], entry["ok_at"] = min(int(entry.get("oks") or 0) + 1, BACK_PASSES), state.at
+            if int(entry.get("oks") or 0) >= BACK_PASSES:
                 await self._send(t("rf_alert_trouble_over", current=upstream_text(state.current), **common), section_keyboard())
-                entry.pop("trouble")
-                entry.pop("oks")
-        elif told and entry.get("oks"):
+                for key in ("trouble", "oks", "ok_at"):
+                    entry.pop(key, None)
+            return
+        if told and entry.get("oks"):
             entry["oks"] = 0
+        if not trouble or trouble == told:
+            return
+        if trouble == "dead":
+            dead = self._dead.get(relay.id)
+            if dead is None or not dead.confirmed(self._monotonic()):
+                return
+            text = dead_text(relay, state, self.settings.subscription_public_port)
+        else:
+            text = t("rf_alert_switch_failed", upstreams=upstreams_text(state), error=h(say(state.error or "—")), **common)
+        await self._send(text, section_keyboard())
+        self._dead.pop(relay.id, None)
+        entry["trouble"], entry["oks"] = trouble, 0
+        logger.warning("Relay %s: %s — told", relay.name, trouble)
 
     # ── an internal relay that died ───────────────────────────────────────────
 
@@ -233,6 +351,8 @@ class RelayFailoverMonitor(_Alerts):
         if not self._can_tell:
             return
         internal = [r for r in relays if r.internal]
+        for relay_id in self._dead.keys() - {r.id for r in internal}:
+            del self._dead[relay_id]
         async with self._lock:
             data = await self._entries()
             known = json.dumps(data, sort_keys=True)

@@ -7,7 +7,9 @@ broken.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+import logging
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,26 +19,30 @@ from relay_world import AT, HE2, RU1, RU2, SOCKS_PORT, SUB_PORT, Roles, roles_wo
 from test_fallback_mode import MAIN, NOW, SPARE, ZONE
 from test_relay import ADMIN
 
-from i18n import t
+from i18n import t, use_locale
 from models.dto import Relay, ServerPolicy
 from repositories.key_templates import KeyTemplateRepository
 from services.relay import RelaySnapshot
 from services.relay_failover_monitor import (
     BACK_PASSES,
     CHECK_SECONDS,
+    CONFIRM_SECONDS,
     DEAD_PASSES,
     FAILS_TO_ALERT,
     OKS_TO_RECOVER,
     RETRY_MAX_SECONDS,
     RETRY_SECONDS,
+    WATCH_SECONDS,
     RelayFailoverMonitor,
     RuChecks,
     answered,
+    dead_text,
     first_hops,
     report_text,
     serving,
     stage_text,
 )
+from services.relay_failover import FailoverState, failover_report
 from services.relay_health import AdminsUnreachable, AgentCheck, ProbeResult
 
 pytestmark = pytest.mark.timeout(60)
@@ -56,6 +62,8 @@ class Told:
         # The addresses whose traffic port answers main (the monitor's own probe).
         self.answers: set[str] = set()
         self.probed: list[str] = []
+        self.monitors: list[RelayFailoverMonitor] = []
+        self.sleepers: list[asyncio.Future[None]] = []
 
     async def probe(self, host: str, port: int, sni: str) -> bool:
         assert (port, sni) == (443, ZONE)
@@ -68,11 +76,46 @@ class Told:
         self.sent.append((text, [b.callback_data for row in markup.inline_keyboard for b in row]))
 
     def monitor(self) -> RelayFailoverMonitor:
-        return RelayFailoverMonitor(
+        self.monitors.append(RelayFailoverMonitor(
             failover=self.world.failover, relays=self.world.relay_service, store=self.world.db,
             admin_ids={ADMIN}, settings=self.world.settings, send=self.send, clock=lambda: self.now[0],
-            probe=self.probe,
-        )
+            probe=self.probe, monotonic=lambda: self.now[0], sleep=self.sleep,
+        ))
+        return self.monitors[-1]
+
+    async def sleep(self, seconds: float) -> None:
+        assert seconds == WATCH_SECONDS
+        self.sleepers.append(asyncio.get_running_loop().create_future())
+        await self.sleepers[-1]
+
+    @property
+    def watches(self) -> int:
+        return sum(len(m._watches) for m in self.monitors)
+
+    async def minute(self) -> None:
+        """A minute goes by: every relay in trouble is looked at once."""
+        self.now[0] += WATCH_SECONDS
+        await self.settle()
+        woken, self.sleepers = self.sleepers, []
+        for sleeper in woken:
+            sleeper.done() or sleeper.set_result(None)
+        await self.settle()
+
+    async def settle(self) -> None:
+        """Until every watch sleeps again or is over."""
+        async with asyncio.timeout(20):
+            while sum(not s.done() for s in self.sleepers) != self.watches:
+                await asyncio.sleep(0.001)
+
+    async def restart(self) -> RelayFailoverMonitor:
+        """The bot stops, another process begins."""
+        await self.close()
+        return self.monitor()
+
+    async def close(self) -> None:
+        for monitor in self.monitors:
+            await monitor.shutdown()
+        self.sleepers.clear()
 
     def checks(self) -> RuChecks:
         return RuChecks(
@@ -94,8 +137,10 @@ async def world(tmp_path: Path) -> Any:
 
 
 @pytest.fixture
-def told(world: Roles) -> Told:
-    return Told(world)
+async def told(world: Roles) -> Any:
+    told = Told(world)
+    yield told
+    await told.close()
 
 
 async def _ready(world: Roles) -> Relay:
@@ -183,35 +228,288 @@ async def test_a_switch_telegram_did_not_take_is_told_when_it_does(world: Roles,
     assert "he2" in text
 
 
-async def test_trouble_and_its_end_wait_for_an_admin_too(world: Roles, told: Told) -> None:
-    ru1 = await _ready(world)
-    state = world.sim.hosts[RU1].failover["state"]
-    for status, passes in (("dead", 1), ("ok", BACK_PASSES)):
-        state["status"], told.offline = status, True
-        for _ in range(passes + 1):
-            await told.monitor().relay_status(ru1, world.sim.hosts[RU1].facts(with_check=False))
+class Way:
+    """What ru1 says about its way, pass by pass: a report is of a new pass unless said otherwise.
+    ``heard`` counts the whole statuses the bot kept — the other listeners' food."""
+
+    def __init__(self, world: Roles, told: Told, relay: Relay) -> None:
+        self.world, self.told, self.relay = world, told, relay
+        self.state: dict[str, Any] = world.sim.hosts[RU1].failover["state"]
+        self.heard = 0
+        world.relay_service.status_listeners.append(self._listener)
+        self.monitor = told.monitor()
+
+    async def _listener(self, relay: Relay, payload: Mapping[str, Any]) -> None:
+        self.heard += 1
+        await self.monitor.relay_status(relay, payload)
+
+    def says(self, status: str, stage: str = "", *, same_pass: bool = False) -> None:
+        self.state["status"] = status
+        if not same_pass:
+            self.state["at"] = int(self.told.now[0])
+        for row in self.state["upstreams"].values():
+            row["ok"], row["stage"] = not stage, stage
+
+    async def health_pass(self) -> None:
+        assert await self.world.relay_service.poll_agent(await self.world.get(self.relay.id)) is not None
+        await self.world.settle()
+
+    async def stored(self) -> dict[str, Any]:
+        entry = (await self.monitor._entries()).get(str(self.relay.id)) or {}
+        return {k: v for k, v in entry.items() if k != "switch"}
+
+    async def restart(self) -> None:
+        self.monitor = await self.told.restart()
+
+
+@pytest.fixture
+async def way(world: Roles, told: Told) -> Way:
+    return Way(world, told, await _ready(world))
+
+
+async def test_what_the_relay_saw_while_main_rebooted_is_no_news(
+        way: Way, told: Told, caplog: pytest.LogCaptureFixture) -> None:
+    """The bot starts with main and reads the relay's report of a minute ago."""
+    way.says("dead", f"port:{SUB_PORT}")
+    await way.health_pass()
+    assert told.take() == [] and told.watches == 1
+    way.says("ok")
+    with caplog.at_level(logging.INFO, logger="services.relay_failover_monitor"):
+        await told.minute()
+    [line] = [r for r in caplog.records if "not told" in r.getMessage()]
+    assert line.levelno == logging.INFO and "ru1" in line.getMessage()
+    for _ in range(5):
+        await told.minute()
+        await way.health_pass()
+    assert told.take() == [] and told.watches == 0 and await way.stored() == {}
+
+
+async def test_no_live_upstream_that_lasts_is_told_once_and_so_is_its_end(way: Way, told: Told) -> None:
+    way.says("dead", "tcp")
+    await way.health_pass()
+    waited = 0.0
+    while not told.sent:
+        way.says("dead", "tcp")
+        await told.minute()
+        waited += WATCH_SECONDS
+        assert waited < 600
+    assert waited == CONFIRM_SECONDS
+    [(text, buttons)] = told.take()
+    assert text.startswith("❌ Relay <b>RU1</b> (ru1)") and buttons == ["admin:ft"]
+    for _ in range(10):
+        way.says("dead", "tcp")
+        await told.minute()
+    assert told.take() == [] and told.watches == 1, "the end of a told trouble is waited for"
+    way.says("ok")
+    await told.minute()
+    assert told.take() == [], "one good pass may be a flicker"
+    way.says("ok")
+    await told.minute()
+    assert [text for text, _ in told.take()] == [t("rf_alert_trouble_over", label="RU1", name="ru1", current="main")]
+    assert told.watches == 0 and await way.stored() == {}
+    assert way.heard == 1, "the looks in between are no statuses for the listeners that count them"
+
+
+async def test_a_report_of_the_same_pass_counts_once(way: Way, told: Told) -> None:
+    """The relay's timer stands still: what it wrote last is read again and again."""
+    way.says("dead", "tcp")
+    await way.health_pass()
+    for _ in range(10):
+        await told.minute()
+    assert told.take() == []
+    way.says("dead", "tcp")
+    await told.minute()
+    assert len(told.take()) == 1
+    way.says("ok")
+    for _ in range(5):
+        await told.minute()
+        await way.health_pass()
+    assert told.take() == [] and (await way.stored())["trouble"] == "dead"
+    way.says("ok")
+    await told.minute()
+    assert len(told.take()) == 1
+
+
+async def test_a_restart_before_the_alert_begins_anew_and_after_it_repeats_nothing(way: Way, told: Told) -> None:
+    way.says("dead", "tcp")
+    await way.health_pass()
+    way.says("dead", "tcp")
+    await told.minute()
+    await way.restart()
+    for _ in range(2):
+        way.says("dead", "tcp")
+        await (told.minute() if told.watches else way.health_pass())
+    assert told.take() == [], "a minute of this process, not two of both"
+    way.says("dead", "tcp")
+    await told.minute()
+    assert len(told.take()) == 1
+    await way.restart()
+    for _ in range(5):
+        way.says("dead", "tcp")
+        await (told.minute() if told.watches else way.health_pass())
+    assert told.take() == [] and told.watches == 1
+    way.says("ok")
+    await told.minute()
+    await way.restart()
+    await way.health_pass()  # the same pass of the relay, read by the next process
+    assert told.take() == [] and told.watches == 1
+    way.says("ok")
+    await told.minute()
+    assert [text[:1] for text, _ in told.take()] == ["✅"]
+
+
+async def test_trouble_and_its_end_wait_for_an_admin_too(way: Way, told: Told) -> None:
+    await way.health_pass()
+    for status, stage in (("dead", "tcp"), ("ok", "")):
+        told.offline = True
+        for _ in range(4):
+            way.says(status, stage)
+            await (told.minute() if told.watches else way.health_pass())
         assert told.take() == []
         told.offline = False
-        for _ in range(3):
-            await told.monitor().relay_status(ru1, world.sim.hosts[RU1].facts(with_check=False))
+        for _ in range(3):  # the same pass is enough: it is counted already
+            await (told.minute() if told.watches else way.health_pass())
         assert len(told.take()) == 1, status
 
 
-@pytest.mark.parametrize("status", ["dead", "switch_failed"])
-async def test_trouble_and_its_end_are_told_once_each(world: Roles, told: Told, status: str) -> None:
-    ru1 = await _ready(world)
-    state = world.sim.hosts[RU1].failover["state"]
-    state["status"], state["error"] = status, "nft <failed>"
-    facts = world.sim.hosts[RU1].facts(with_check=False)
+async def test_a_switch_that_failed_is_told_at_once_and_its_end_once(way: Way, told: Told) -> None:
+    way.says("switch_failed", "tcp")
+    way.state["error"] = "nft <failed>"
     for _ in range(3):
-        await told.monitor().relay_status(ru1, facts)
+        await way.health_pass()
     [(text, _)] = told.take()
     assert "RU1" in text and "<failed>" not in text, "the relay's words are escaped"
     # One good pass may be a flicker; a status that is neither starts the count again.
-    for now, messages in (("ok", 0), ("failing", 0), ("ok", 0), ("ok", 1), ("ok", 0)):
-        state["status"] = now
-        await told.monitor().relay_status(ru1, facts)
-        assert len(told.take()) == messages, now
+    for status, messages in (("ok", 0), ("failing", 0), ("ok", 0), ("ok", 1), ("ok", 0)):
+        way.says(status)
+        await told.minute()
+        assert len(told.take()) == messages, status
+
+
+async def _alert(way: Way, told: Told, stage: str) -> str:
+    way.says("dead", stage)
+    await way.health_pass()
+    while not told.sent:
+        way.says("dead", stage)
+        await told.minute()
+    [(text, _)] = told.take()
+    return text
+
+
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_the_texts_of_no_live_upstream(locale: str) -> None:
+    relay = make_relay(name="ru1", label="RU1")
+
+    def said(*upstreams: tuple[str, bool | None, str], port: int = SUB_PORT) -> str:
+        return dead_text(relay, FailoverState(status="dead", upstreams=upstreams), port)
+
+    with use_locale(locale):
+        main_itself = t("rf_alert_dead_main")
+        down = said(("main", False, "tcp"), ("he2", False, "tls"))
+        assert down.startswith(t("rf_alert_dead", label="RU1", name="ru1", upstreams="")) and down.endswith(main_itself)
+        port = f"port:{SUB_PORT}"
+        sub = said(("main", False, port), ("he2", False, port))
+        assert sub.startswith("❌") and "VPN" in sub and f"{SUB_PORT}/tcp" in sub and sub.endswith(main_itself)
+        assert t("rf_alert_dead", label="RU1", name="ru1", upstreams="").strip() not in sub, "443 answers"
+        # One of them fails earlier, or another port does: the VPN port is not known to answer.
+        for other in ((("main", False, "tcp"), ("he2", False, port)), (("main", False, "port:8443"), ("he2", False, "port:8443"))):
+            assert said(*other).startswith(t("rf_alert_dead", label="RU1", name="ru1", upstreams=""))
+        # Nothing to compare main with; a spare nobody probed; no subscription.
+        assert main_itself not in said(("main", False, "tcp")) and main_itself not in said(("main", False, "tcp"), ("he2", None, ""))
+        assert said(("main", False, port), ("he2", False, port), port=0).startswith(t("rf_alert_dead", label="RU1", name="ru1", upstreams=""))
+
+
+async def test_the_subscriptions_port_closed_for_long_is_told_as_that(way: Way, told: Told) -> None:
+    text = await _alert(way, told, f"port:{SUB_PORT}")
+    upstreams = " · ".join(f"{name} — {stage_text(f'port:{SUB_PORT}')}" for name in ("main", "he2"))
+    assert text == (t("rf_alert_dead_subscription", label="RU1", name="ru1", port=SUB_PORT, upstreams=upstreams)
+                    + "\n\n" + t("rf_alert_dead_main"))
+
+
+async def test_one_watch_per_relay_beside_the_health_passes(way: Way, told: Told) -> None:
+    """The watch asks without the monitor's lock and is no listener's business: a health pass goes
+    on while it waits for the relay, and starts no second one."""
+    way.says("dead", "tcp")
+    for _ in range(4):
+        await way.health_pass()
+    assert told.watches == 1
+    release, asked = asyncio.Event(), asyncio.Event()
+    real = way.world.relay_service.failover_now
+
+    async def slow(relay: Relay) -> Mapping[str, Any] | None:
+        asked.set()
+        await release.wait()
+        return await real(relay)
+
+    way.world.relay_service.failover_now = slow  # type: ignore[method-assign]
+    [sleeper] = told.sleepers
+    told.sleepers.clear()
+    sleeper.set_result(None)
+    async with asyncio.timeout(20):
+        await asked.wait()
+        await way.health_pass()
+        await way.monitor.observe([await way.world.get(way.relay.id)], {way.relay.id: _probe(True)})
+        assert told.watches == 1
+        release.set()
+        await told.settle()
+    assert told.watches == 1
+    await way.monitor.shutdown()
+    assert told.watches == 0
+    told.sleepers.clear()
+    await way.health_pass()
+    assert told.watches == 0, "a bot that stops begins nothing"
+
+
+async def test_a_relay_that_does_not_answer_is_asked_on(way: Way, told: Told) -> None:
+    way.says("dead", "tcp")
+    await way.health_pass()
+    way.world.sim.hosts[RU1].down = True
+    for _ in range(3):
+        await told.minute()
+    assert told.watches == 1 and told.take() == []
+    way.world.sim.hosts[RU1].down = False
+    way.says("ok")
+    await told.minute()
+    assert told.watches == 0 and told.take() == []
+
+
+@pytest.mark.parametrize("gone", ["deleted", "off", "failover_off", "external"])
+async def test_the_watch_ends_with_its_relay(way: Way, told: Told, gone: str) -> None:
+    way.says("dead", "tcp")
+    await way.health_pass()
+    repo = way.world.relays_repo
+    if gone == "deleted":
+        await way.world.db.conn.execute("DELETE FROM relays WHERE id = ?", (way.relay.id,))
+        await way.world.db.commit()
+    elif gone == "off":
+        await repo.update(way.relay.id, {"enabled": 0}, now=NOW, updated_by=ADMIN)
+    elif gone == "external":
+        await repo.set_location(way.relay.id, "external", now=NOW, updated_by=ADMIN)
+    else:
+        way.world.sim.hosts[RU1].failover = {"enabled": False}
+    await told.minute()
+    assert told.watches == 0 and told.take() == []
+
+
+async def test_a_look_between_two_passes_is_kept_and_told_to_nobody(way: Way, told: Told) -> None:
+    service = way.world.relay_service
+    await way.health_pass()
+    way.says("dead", "tcp")
+    heard = way.heard
+    relay = await way.world.get(way.relay.id)
+    report = await service.failover_now(relay)
+    assert report is not None and report["state"]["status"] == "dead" and way.heard == heard
+    kept = await way.world.get(way.relay.id)
+    assert failover_report(kept) == report, "the screens show what the alert speaks of"
+    assert kept.agent is not None and relay.agent is not None and kept.agent.last_status_at == relay.agent.last_status_at
+    # A command of the bot is running there: neither asked nor kept.
+    service._busy.add(relay.id)
+    asked = len(way.world.sim.calls)
+    assert await service.failover_now(relay) is None and len(way.world.sim.calls) == asked
+    service._busy.clear()
+    # A bot update comes before the relay's: an agent that knows no failover ends the watch.
+    way.world.sim.hosts[RU1].agent = "14"
+    assert await service.failover_now(relay) == {}
 
 
 async def test_a_broken_network_of_the_relay_itself_is_not_the_upstreams_fault(world: Roles, told: Told) -> None:

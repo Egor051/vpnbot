@@ -44,7 +44,9 @@ must be main's; otherwise it is put back.
 pointed at he2 goes through he2, whatever the name says.
 
 **When main itself is down,** nothing here helps: every way ends on the main server. The relays keep
-their upstreams, the DNS names stay where they are, and you get the usual alert.
+their upstreams, the DNS names stay where they are, and you get the usual alert. The scheduled reboot of
+main looks the same: for a minute or two every upstream is «dead» at once, because the spare servers lead
+to main too. It causes no [switch](#on-the-relay-vpn-relay-failover) and no [message](#in-the-bot).
 
 ## Two halves, one switch
 
@@ -338,7 +340,7 @@ the bot tells the admin about the relay's network (the alert that exists already
 
 | Rule | Default | Allowed |
 |---|---|---|
-| dead: N failures in a row … | 3 | 2–10 |
+| main is cut off: N failures in a row, with another upstream alive in each of these passes … | 3 | 2–10 |
 | … within T seconds | 180 | 45·N–3600 |
 | between two automatic switches, at least | 600 s | 60–86400 |
 | automatic return to main after main is stable for | 6 h (set by the bot) | off, 600–86400 s |
@@ -348,7 +350,14 @@ the bot tells the admin about the relay's network (the alert that exists already
 * It is **sticky**: while the current upstream lives, the relay stays on it, even when main is back.
   Main gets the traffic again by the automatic return, or by «↩️ <relay>: вернуть на main».
 * Another address behind main's name (main moved) has to prove itself from the start.
-* No live candidate → nothing changes, and the bot reports it.
+* **Main is down, or main is cut off.** The external relays forward to main, so a pass in which every
+  upstream is dead means main itself, not the way to it. Such a pass starts the count for a switch again
+  (`cut_off` in the state file): failures collected while main rebooted do not end in a switch. A real
+  block of main with a live spare server switches after the same N passes as before.
+* Right before a switch the relay probes the current upstream once more: a pass probes it before the
+  others, and it may have come up while they were probed. It answers → no switch.
+* No live candidate → nothing changes. After N failures in a row the relay's state is `dead`, and the bot
+  [reports](#in-the-bot) it unless it passes by itself.
 
 **How it switches.** `vpn-relay-apply failover-set <id> <ipv4>`, under the same lock as every other
 change of the relay's tables:
@@ -402,6 +411,18 @@ relays in Russia and the spares for the DNS names.
 
 * **Alerts**, in the form of the relay-network alert (one per event, one on recovery, kept across
   restarts): the relay switched; no live upstream; the relay cannot switch (an nft error).
+* **«Neither main nor any spare server answers»** is sent only when it lasts: at least 2 minutes under the
+  eyes of the running bot, and in two reports of the relay about **different** passes. After a reboot of main
+  the first thing the bot reads is the report the relay wrote while main was down; a minute later the report
+  is another one, and there is no message at all, only a line in the log. A restart of the bot starts the
+  count again.
+  * Until the trouble is confirmed, and until a reported one is over, the bot asks this relay **once a
+    minute**, without waiting for the health loop (`RELAY_HEALTH_INTERVAL`). So «works again» comes 1–2
+    minutes after the recovery.
+  * When every upstream is dead, the message says that it is most likely main itself. When only the
+    subscription's port is closed on all of them, it says that the VPN port answers and the subscription's
+    port does not work: a probe asks the VPN port first.
+  * The relay needs no update for this: it works the same with the agent it has.
 * **Switching it off** returns every relay in Russia to main. Names that are at a spare **stay there**
   until you return them with «🟩 Вернуть имена на main»: a switch-off must not send people into a blocked way.
 * **SOCKS5 through a relay in Russia** («🧦 SOCKS5 через relay»). While an internal relay is alive, SOCKS5 links are handed out through it, by a DNS
