@@ -214,6 +214,43 @@ def test_a_page_too_big_is_refused_before_it_fills_the_memory(tmp_path: Path, mo
     assert peak < 2_000_000, peak
 
 
+@pytest.mark.parametrize(("link", "head", "ok"), [
+    pytest.param("blog", "", True, id="a folder without a slash"),
+    pytest.param("blog/", "", True, id="a folder"),
+    pytest.param("/blog/#post", "", True, id="an anchor in a folder"),
+    pytest.param("blog#post", "", True, id="an anchor in a folder without a slash"),
+    pytest.param("../../blog//index.html?x=1", "", True, id="above the top and two slashes"),
+    pytest.param(" plain.html ", "", True, id="spaces around"),
+    pytest.param("index.html", '<base href="/blog/">', True, id="a base"),
+    pytest.param("post.html", '<base href="/blog/">', False, id="a base without such a page"),
+    pytest.param("css", "", False, id="a folder without a page"),
+    pytest.param("mailto:a@example.com", "", True, id="mail"),
+])
+def test_a_link_goes_where_nginx_takes_it(tmp_path: Path, link: str, head: str, ok: bool) -> None:
+    base = make(tmp_path / "s", [one()], f'{head}<a href="{link}">x</a>{PAGE}')
+    for rel, body in (("blog/index.html", '<p id="post"></p>'), ("css/a.css", "p{}")):
+        (base / rel).parent.mkdir()
+        (base / rel).write_text(body, encoding="utf-8")
+    if ok:
+        assert EV.survey(EV.load_site(base), EV.parse_time(NOW, "now")).events == 1
+    else:
+        assert codes(base) == ["ev_dead_link"]
+
+
+@pytest.mark.parametrize(("fmt", "missing"), [("%Y", "2028"), ("%m", "07")])
+@pytest.mark.parametrize("events", [pytest.param([], id="no events"), pytest.param([one()], id="after the last event")])
+def test_the_calendar_after_the_last_event_is_checked_too(tmp_path: Path, events: list[Any], fmt: str, missing: str) -> None:
+    base = make(tmp_path / "s", events, f'{PAGE}<a href="<!--ev:now format="{fmt}"--><!--ev:end-->.html">x</a>')
+    names = {f"{n:02d}" for n in range(1, 13)} | {"2027", "2028", "2029"}
+    for name in names:
+        (base / f"{name}.html").write_text("x", encoding="utf-8")
+    whole = EV.survey(EV.load_site(base), EV.parse_time(NOW, "now"))
+    # It is checked, and it is no change of the schedule: that one ends with its last event.
+    assert EV.iso(whole.last_change) == ("2027-03-01T00:00:00Z" if events else "2027-01-01T00:00:00Z")
+    (base / f"{missing}.html").unlink()
+    assert codes(base) == ["ev_dead_link"]
+
+
 @pytest.mark.parametrize("link", ["#part-1", "#part%2D1", "#%D1%87%D0%B0%D1%81%D1%82%D1%8C", "#часть", "#100%", "#top"])
 def test_an_anchor_is_found_as_a_browser_finds_it(tmp_path: Path, link: str) -> None:
     base = make(tmp_path / "s", [one()], f'<a href="{link}">x</a><p id="part-1"></p><p id="часть"></p><p id="100%"></p>{PAGE}')

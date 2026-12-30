@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 
 # --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
@@ -782,12 +782,16 @@ class _Tags(HTMLParser):
         super().__init__()
         self.links: list[tuple[str, str]] = []
         self.ids: set[str] = set()
+        self.base = ""
         self.secrets = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         d = {k: v or "" for k, v in attrs}
         if d.get("id"):
             self.ids.add(d["id"])
+        if tag == "base":
+            self.base = self.base or d.get("href", "")
+            return
         for key in ("href", "src", "action", "poster"):
             if key in d:
                 self.links.append((tag, d[key]))
@@ -804,7 +808,11 @@ class Links:
     warnings: set[str] = field(default_factory=set)
 
 
+HERE = "site.invalid"   # in place of the site's own name, which this helper does not know
+
+
 def read_links(rel: str, body: bytes, known: set[str]) -> Links:
+    """The links of a page, resolved the way a browser and nginx (index, try_files) do it."""
     tags = _Tags()
     try:
         tags.feed(body.decode())
@@ -815,24 +823,21 @@ def read_links(rel: str, body: bytes, known: set[str]) -> Links:
         out.warnings.add(phrase("ev_password", "{page}: a password field. The site is static: it has nothing to take a password with, and no need to", page=rel))
     for tag, link in tags.links:
         try:
-            u = urlsplit(link)
+            u = urlsplit(urljoin(urljoin(f"https://{HERE}/{rel}", tags.base.strip()), link.strip()))
         except ValueError:
             out.errors.add(phrase("ev_bad_link", "{page}: a link that cannot be read: {link}", page=rel, link=link[:80]))
             continue
-        if u.scheme in ("http", "https") or link.startswith("//"):
+        if u.scheme not in ("http", "https"):
+            continue
+        if u.netloc != HERE:
             if tag != "a":
                 out.warnings.add(phrase("ev_foreign", "{page}: the tag {tag} asks another site: {link}", page=rel, tag=tag[:20], link=link[:80]))
             continue
-        if u.scheme:
-            continue
-        path = unquote(u.path)
-        if not path:
-            target = rel
-        else:
-            joined = path.lstrip("/") if path.startswith("/") else os.path.join(os.path.dirname(rel), path)
-            target = os.path.normpath(joined) if joined else "."
-            if target == "." or path.endswith("/"):
-                target = os.path.normpath(os.path.join(target, "index.html"))
+        target = re.sub(r"/{2,}", "/", unquote(u.path)).lstrip("/")
+        if not target or target.endswith("/"):
+            target += "index.html"
+        elif target not in known and f"{target}/index.html" in known:
+            target += "/index.html"
         if target not in known:
             out.errors.add(phrase("ev_dead_link", "{page}: a link to nowhere: {link}", page=rel, link=link[:80]))
         elif u.fragment and u.fragment != "top":
@@ -864,9 +869,10 @@ def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Surve
     if not site.pages:
         raise Bad(phrase("ev_no_marks", "no page has a mark <!--ev:...-->: there is nowhere to show the schedule"))
     began = time.monotonic()
-    points = moments(site)
-    points |= calendar_moments(site, now, max(points, default=now))
-    ordered = sorted(points | {now})
+    points = moments(site) | {now}
+    end = max(points)
+    # <!--ev:now--> goes on after the last event: a year more shows every month and a new year.
+    ordered = sorted(points | calendar_moments(site, now, end + timedelta(days=366)))
     known = set(site.files)
     links: dict[str, Links] = {}
     used: set[str] = set()
@@ -893,8 +899,9 @@ def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Surve
                 if isinstance(part, Block) and part.name == "each":
                     used |= {e.id for e, _ in select(part, sch, t)}
         if done != last:
-            changes += bool(last)
-            last_change = t
+            if t <= end:
+                changes += bool(last)
+                last_change = t
             if upcoming is None and t > now and done != current:
                 upcoming = t
             fresh = {rel for rel in done if rel.lower().endswith(HTML_EXT) and done[rel] != last.get(rel)}
