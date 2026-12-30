@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 import tracemalloc
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -212,6 +213,28 @@ def test_a_page_too_big_is_refused_before_it_fills_the_memory(tmp_path: Path, mo
         tracemalloc.stop()
     assert caught.value.args[0].msg == "ev_page_too_big"
     assert peak < 2_000_000, peak
+
+
+@pytest.mark.parametrize(("start", "repeat", "days"), [
+    # The second Tuesday, the first of the month and the 29th of February by the clock of the
+    # start; in UTC each of them is another day.
+    pytest.param("2027-03-09T00:30+03:00", {"every": "3 months", "same_weekday": True},
+                 ["2027-03-09", "2027-06-08", "2027-09-14", "2027-12-14"], id="weekday, east"),
+    pytest.param("2027-03-09T23:30-05:00", {"every": "3 months", "same_weekday": True},
+                 ["2027-03-09", "2027-06-08", "2027-09-14", "2027-12-14"], id="weekday, west"),
+    pytest.param("2027-03-01T00:30+03:00", {"every": "1 month"}, ["2027-03-01", "2027-04-01", "2027-05-01"], id="day of the month, east"),
+    pytest.param("2027-01-31T23:30-05:00", {"every": "1 month"}, ["2027-01-31", "2027-02-28", "2027-03-31"], id="day of the month, west"),
+    pytest.param("2028-02-29T00:30+03:00", {"every": "2 years"}, ["2028-02-29", "2030-02-28", "2032-02-29"], id="years"),
+    pytest.param("2027-03-09T21:30Z", {"every": "3 months", "same_weekday": True}, ["2027-03-09", "2027-06-08"], id="UTC"),
+])
+def test_a_repeat_is_counted_by_the_calendar_of_its_start(tmp_path: Path, start: str, repeat: dict[str, Any], days: list[str]) -> None:
+    own = datetime.fromisoformat(start)
+    base = make(tmp_path / "s", [one(start=start, end="2h", repeat={**repeat, "until": days[-1] + start[10:]})])
+    events = EV.load_site(base).schedule.events
+    assert [e.start.astimezone(own.tzinfo).isoformat() for e in events] == [
+        datetime.fromisoformat(day + start[10:]).isoformat() for day in days]
+    assert {e.end - e.start for e in events} == {timedelta(hours=2)}
+    assert {e.start.utcoffset() for e in events} == {timedelta(0)}
 
 
 @pytest.mark.parametrize(("link", "head", "ok"), [

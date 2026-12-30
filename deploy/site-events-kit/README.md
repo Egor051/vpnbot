@@ -100,7 +100,7 @@ A repetition, for example the second Tuesday of every third month:
 "repeat": {"every": "3 months", "until": "2036-12-31T00:00Z", "same_weekday": true}
 ```
 
-`every` takes `10 days`, `2 weeks`, `3 months`, `1 year`. Without `same_weekday` the day of the month repeats.
+`every` takes `10 days`, `2 weeks`, `3 months`, `1 year`. Without `same_weekday` the day of the month repeats. Months and years are counted by the clock `start` is written in, so `2027-03-01T00:30+03:00` repeats on the 1st, though in UTC it is the day before.
 
 ## The marks in the pages
 
