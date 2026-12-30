@@ -41,6 +41,8 @@ EXPECTED_CEILING = "75 mbps"
 
 # `key:` (nested mapping) or `key: value` (scalar), at any indentation.
 _ENTRY_RE = re.compile(r"^(?P<indent>[ ]*)(?P<key>[A-Za-z_][A-Za-z0-9_.-]*):(?:[ ]+(?P<value>.*))?$")
+# `- value`: an item of a list of scalars.
+_ITEM_RE = re.compile(r"^(?P<indent>[ ]*)-[ ]+(?P<value>\S.*)$")
 # A `#` starts a comment only at line start or after whitespace (YAML's own rule),
 # so a `#` inside a value — e.g. a Traffic Stats secret — is not cut off.
 _COMMENT_RE = re.compile(r"(?:^|(?<=\s))#.*$")
@@ -59,15 +61,18 @@ def _unquote(value: str) -> str:
 def parse_block_mapping(text: str) -> dict[str, Any]:
     """Parse the block-mapping subset of YAML this config is written in.
 
-    Supports nested mappings and plain/quoted scalars, which is everything the
-    file uses. Anything outside that subset — tabs, sequences, flow collections,
-    an indentation level that matches no open mapping, a duplicate key — raises,
-    so a structurally broken template fails loudly here rather than being read as
-    an empty mapping and quietly passing the assertions below.
+    Supports nested mappings, plain/quoted scalars and a list of scalars indented
+    under a bare key, which is everything the file uses. Anything outside that
+    subset — tabs, a list anywhere else or of anything else, flow collections, an
+    indentation level that matches no open mapping, a duplicate key — raises, so a
+    structurally broken template fails loudly here rather than being read as an
+    empty mapping and quietly passing the assertions below.
     """
     root: dict[str, Any] = {}
     # (indent of the keys inside it, mapping) — innermost last.
     stack: list[tuple[int, dict[str, Any]]] = [(0, root)]
+    # The list the last lines belong to and the indent of its items; None outside one.
+    items: tuple[int, list[str]] | None = None
 
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = _strip_comment(raw)
@@ -75,8 +80,25 @@ def parse_block_mapping(text: str) -> dict[str, Any]:
             continue
         if "\t" in line[: len(line) - len(line.lstrip())]:
             raise ValueError(f"line {lineno}: tab in indentation")
-        if line.lstrip().startswith("- "):
-            raise ValueError(f"line {lineno}: sequences are not part of the supported subset")
+        item = _ITEM_RE.match(line)
+        if item is not None:
+            indent, scalar = len(item.group("indent")), item.group("value")
+            if scalar[0] in "[{-" or _ENTRY_RE.match(scalar):
+                raise ValueError(f"line {lineno}: only scalars may be list items in the supported subset")
+            if items is None:
+                # The first item right after a bare `key:`, deeper than the key: the
+                # value is a list, not the mapping opened for it.
+                if stack[-1][0] != -1 or indent <= stack[-2][0]:
+                    raise ValueError(f"line {lineno}: a list is supported only indented under a bare `key:`")
+                stack.pop()
+                parent = stack[-1][1]
+                items = (indent, [])
+                parent[next(reversed(parent))] = items[1]
+            if indent != items[0]:
+                raise ValueError(f"line {lineno}: indentation {indent} does not match the list's items")
+            items[1].append(_unquote(scalar))
+            continue
+        items = None
 
         match = _ENTRY_RE.match(line)
         if match is None:
@@ -135,7 +157,7 @@ def test_repo_config_parses_and_keeps_its_top_level_blocks() -> None:
 
     # Every block the data plane depends on, so a mangled edit that happens to
     # leave `bandwidth` intact still fails here.
-    for key in ("listen", "tls", "auth", "trafficStats", "masquerade", "bandwidth", "congestion"):
+    for key in ("listen", "tls", "auth", "acl", "trafficStats", "masquerade", "bandwidth", "congestion"):
         assert key in config, f"{key} missing from {REPO_CONFIG}"
 
 
@@ -150,6 +172,33 @@ def test_repo_config_parses_under_real_yaml_when_available() -> None:
     assert loaded["bandwidth"] == {"up": EXPECTED_CEILING, "down": EXPECTED_CEILING}
     assert loaded["congestion"] == {"type": "bbr", "bbrProfile": "conservative"}
     assert loaded.get("ignoreClientBandwidth") in (None, False)
+    # The list of scalars reads the same in both parsers (its rules: tests/test_closed_networks.py).
+    assert loaded["acl"] == parse_config()["acl"]
+
+
+def test_the_subset_parser_reads_a_list_of_scalars_under_a_bare_key() -> None:
+    text = "a:\n  inline:\n    - one(::1/128)  # a comment\n    - 'two'\n  after: x\nb: y\n"
+    assert parse_block_mapping(text) == {"a": {"inline": ["one(::1/128)", "two"], "after": "x"}, "b": "y"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("- a\n", id="a-list-at-the-top"),
+        pytest.param("k: v\n  - a\n", id="a-list-under-a-scalar"),
+        pytest.param("k:\n- a\n", id="items-not-indented"),
+        pytest.param("k:\n  - a\n    - b\n", id="items-of-two-depths"),
+        pytest.param("k:\n  - a: b\n", id="a-mapping-as-an-item"),
+        pytest.param("k:\n  - - a\n", id="a-list-as-an-item"),
+        pytest.param("k:\n  - [a, b]\n", id="a-flow-list-as-an-item"),
+        pytest.param("k:\n  a: b\n  - c\n", id="a-list-after-an-entry"),
+        pytest.param("k:\n  - a\n  b: c\n", id="an-entry-after-a-list"),
+        pytest.param("k:\n  -\n", id="an-empty-item"),
+    ],
+)
+def test_the_subset_parser_refuses_every_other_list(text: str) -> None:
+    with pytest.raises(ValueError, match="line "):
+        parse_block_mapping(text)
 
 
 # --------------------------------------------------------------------------- #
