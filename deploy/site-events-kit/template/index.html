@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example Brand</title>
+<meta name="description" content="Hosting for project documentation">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="index.html">Example Brand</a>
+  <a href="news.html">News</a>
+  <a href="status.html">Status</a>
+</div></header>
+<main class="wrap">
+  <!--ev:each kind="maintenance" state="active" limit="1"-->
+  <div class="notice"><strong class="warn">{{title}}</strong> <p>{{text}} <a href="status.html">Status</a></p></div>
+  <!--ev:empty-->
+  <!--ev:end-->
+  <h1>Documentation that lives next to your project</h1>
+  <p class="lead">Push Markdown, get a fast, searchable site. No build servers to look after.</p>
+
+  <h2>Latest news</h2>
+  <!--ev:each kind="news" limit="3"-->
+  <article class="entry">
+    <h3>{{title}}</h3>
+    <time datetime="{{start}}">{{start|%-d %B %Y}}</time>
+    <p>{{text}}</p>
+  </article>
+  <!--ev:empty-->
+  <p>No news yet.</p>
+  <!--ev:end-->
+  <p><a href="news.html">All news</a></p>
+</main>
+<footer><div class="wrap">© <!--ev:now format="%Y"--><!--ev:end--> Example Brand</div></footer>
+</body>
+</html>

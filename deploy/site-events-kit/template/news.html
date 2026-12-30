@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>News - Example Brand</title>
+<meta name="description" content="What is new">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="index.html">Example Brand</a>
+  <a href="news.html">News</a>
+  <a href="status.html">Status</a>
+</div></header>
+<main class="wrap">
+  <h1>News</h1>
+  <!--ev:each kind="news" limit="20"-->
+  <article class="entry" id="{{id}}">
+    <h3>{{title}}</h3>
+    <time datetime="{{start}}">{{start|%-d %B %Y}}</time>
+    <p>{{text}}</p>
+  </article>
+  <!--ev:empty-->
+  <p>No news yet.</p>
+  <!--ev:end-->
+</main>
+<footer><div class="wrap">© <!--ev:now format="%Y"--><!--ev:end--> Example Brand</div></footer>
+</body>
+</html>

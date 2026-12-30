@@ -46,7 +46,7 @@ Built by **root** — the setup wizard's read-only mode `backup`
 | `hysteria` | `/etc/hysteria` | replace (config: the stats secret; the certificate; the masquerade mirror) |
 | `danted` | `/etc/danted.conf` | replace |
 | `nginx_confd` | `/etc/nginx/conf.d` | replace (the self-steal vhost) |
-| `site` / `site_state` | `/var/www`, `/var/lib/vpn-bot-site` (not the kept releases) | replace |
+| `site` / `site_state` | `/var/www`, `/var/lib/vpn-bot-site` (with the schedule of the site, not the kept releases) | replace |
 | `tls` | `/etc/vpn-bot/tls` | mirror |
 | `acme` | `/root/.acme.sh` (logs left out) | replace — the ACME account, the certificates, acme.sh, the DNS hook |
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |

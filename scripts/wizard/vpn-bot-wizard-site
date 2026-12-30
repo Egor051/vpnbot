@@ -5,8 +5,11 @@ A thin wrapper around the root helper /usr/local/sbin/vpn-bot-site in the wizard
 so every change of the decoy site is a run: a plan with the diff first, the superadmin's
 confirmation (TOTP), then apply → verify, and a rollback that puts the site back as the plan
 found it. Parameters: `action` — `deploy` (the archive the bot staged in /run/vpn-bot/site)
-or `revert` (the newest kept version); `digest` — the first 16 hex of the archive's sha256
-(deploy only: the plan takes the upload only when it IS that archive).
+or `revert` (the newest kept version) or `resume` (a scheduled site whose events paused: the
+live site with its scheduled pages made anew, over whatever was edited there); `digest` — the
+first 16 hex of the archive's sha256 (deploy only: the plan takes the upload only when it IS
+that archive). The events of a scheduled site stand in the plan as their number and the
+moments of the next and the last change, never as their texts.
 
   plan      vpn-bot-site recover (an apply whose unit was killed is rolled back first — one
             run at a time holds the wizard's lock, so an open journal is no live run's), then
@@ -165,6 +168,19 @@ def _listed(prefix: str, items: list[str], total: int) -> list[str]:
     return lines
 
 
+def events_lines(events: dict[str, Any]) -> list[str]:
+    if not events:
+        return []
+    record = events.get("record") or {}
+    if not record:
+        return [phrase("events_go_off", "Events of the site: switched off, the new version has no schedule")]
+    lines = [phrase("events_plan", "Events of the site: {count} · next change {next} · last change {last}", count=record.get("count"),
+                    next=record.get("next_change") or "—", last=record.get("last_change") or "—")]
+    if events.get("state") == "paused":
+        lines.append(phrase("events_stay_paused", "This version was edited by hand: its events stay paused"))
+    return lines
+
+
 def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
     lines: list[str] = []
     if recovered:
@@ -172,6 +188,7 @@ def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
     action = plan.get("action")
     where = {"path": plan.get("docroot") or "?", "name": plan.get("domain") or "?"}
     lines.append(phrase("deploy_archive_to", "deploy an archive → {path} ({name})", **where) if action == "deploy"
+                 else phrase("resume_events_on", "take up the events again → {path} ({name})", **where) if action == "resume"
                  else phrase("back_kept_version_to", "back to the kept version → {path} ({name})", **where))
     if plan.get("vhost"):
         lines.append(phrase("vhost_server_name", "vhost: {vhost}, server_name {names}", vhost=plan["vhost"],
@@ -185,8 +202,9 @@ def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
                             bytes=size_text(cur.get('bytes')),
                             origin=origin if cur.get('exists') else phrase("no_site_yet", "no site yet")))
     if new:
-        src = phrase("archive", "archive {archive}", archive=short(new.get('archive'))) if action == "deploy" else phrase("kept_5", "kept {release}",
-                                                                                       release=new.get('release'))
+        src = (phrase("archive", "archive {archive}", archive=short(new.get('archive'))) if action == "deploy"
+               else phrase("live_site_pages_anew", "the live site, its scheduled pages made anew") if action == "resume"
+               else phrase("kept_5", "kept {release}", release=new.get('release')))
         extra = ""
         if new.get("unwrapped"):
             extra += phrase("folder_unwrapped", ", its folder {unwrapped} unwrapped", unwrapped=new['unwrapped'])
@@ -195,6 +213,7 @@ def plan_text(plan: dict[str, Any], recovered: str = "") -> str:
         lines.append(phrase("new_page_file", "New: {tree} · {pages} page(s), {files} file(s), {bytes} · {src}{extra}",
                             tree=short(new.get('tree')), pages=new.get('pages', 0), files=new.get('files', 0),
                             bytes=size_text(new.get('bytes')), src=src, extra=extra))
+    lines += events_lines(plan.get("events") or {})
     if plan.get("nothing_to_do"):
         lines += ["", phrase("nothing_do_site_already_version_2", "Nothing to do: the site already is this version.")]
     diff = plan.get("diff") or {}

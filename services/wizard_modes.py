@@ -322,7 +322,7 @@ MODES: dict[str, WizardMode] = {
         dangerous=True,
         needs_confirmation=True,
         params={
-            "action": ParamSpec("enum", "deploy", choices=("deploy", "revert")),
+            "action": ParamSpec("enum", "deploy", choices=("deploy", "revert", "resume")),
             "digest": ParamSpec("digest", ""),
         },
         menu=False,

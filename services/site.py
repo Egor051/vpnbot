@@ -49,7 +49,7 @@ STATUS_TIMEOUT = 120.0
 # vpn-bot-site's MAX_ARCHIVE_BYTES (a test keeps the two equal): the Bot API downloads at
 # most 20 MB, so a bigger document is refused before it is fetched.
 MAX_ARCHIVE_BYTES = 20 << 20
-ACTIONS = ("deploy", "revert")
+ACTIONS = ("deploy", "revert", "resume")
 
 
 class SiteError(InvalidOperation):

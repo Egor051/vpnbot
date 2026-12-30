@@ -386,7 +386,7 @@ helper's own steps; the bot renders the last one (`install_step_<step>` labels).
 
 ### 🌐 Сайт
 
-The mode `site` (helper `vpn-bot-wizard-site`, parameters `action` = `deploy` | `revert` and
+The mode `site` (helper `vpn-bot-wizard-site`, parameters `action` = `deploy` | `revert` | `resume` (end the pause of the site's events) and
 `digest`, the first 16 hex of the uploaded archive's sha256; new parameter kind `digest` in both
 mode tables). No button of its own in the menu: «🌐 Сайт» opens the decoy site's screen, which
 receives the archive (a document, staged in the bot's RuntimeDirectory) and starts the run from

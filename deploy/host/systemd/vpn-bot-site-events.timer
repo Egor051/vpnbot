@@ -1,0 +1,9 @@
+[Unit]
+Description=vpn-bot decoy site: look for a scheduled event every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

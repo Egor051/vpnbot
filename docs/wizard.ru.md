@@ -383,7 +383,7 @@ vpn-bot-cert, с тем же токеном.
 
 ### 🌐 Сайт
 
-Режим `site` (helper `vpn-bot-wizard-site`, параметры `action` = `deploy` | `revert` и `digest` —
+Режим `site` (helper `vpn-bot-wizard-site`, параметры `action` = `deploy` | `revert` | `resume` (снять с паузы события сайта) и `digest` —
 первые 16 hex sha256 загруженного архива; новый тип параметра `digest` в обеих таблицах режимов).
 Своей кнопки в меню нет: «🌐 Сайт» открывает экран сайта-приманки, который принимает архив (документ
 кладётся в RuntimeDirectory бота) и запускает прогон оттуда. План — план root-helper'а

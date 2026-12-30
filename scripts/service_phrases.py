@@ -60,6 +60,7 @@ PY_SOURCES: Mapping[str, str] = {
     "scripts/vpn-pkg-security": "«📦 Пакеты» → «🔒 Кто ставит security»",
     "scripts/vpn-bot-cert": "«🔐 Сертификат»",
     "scripts/vpn-bot-site": "«🌐 Сайт»",
+    "scripts/vpn-bot-site-events": "«🌐 Сайт»",
     "scripts/vpn-bot-ssh-port": "SSH-порт: карточка relay, сообщение о смене порта",
     "scripts/vpn-bot-ufw-apply": "UFW: сообщение о смене правил, модули, мастер",
     "scripts/vpn-bot-protocol-install": "Модули: установка протокола",

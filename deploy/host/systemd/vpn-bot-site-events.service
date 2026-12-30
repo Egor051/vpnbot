@@ -1,0 +1,26 @@
+[Unit]
+Description=vpn-bot decoy site: bring its scheduled events to the present (docs/site.md)
+Documentation=file:///opt/vpn-service/docs/site.md
+# No site deployed by the bot: nothing to look at.
+ConditionPathExists=/var/lib/vpn-bot-site/state.json
+
+[Service]
+Type=oneshot
+# Most runs read state.json, see that nothing is due and end. A due one writes the pages that
+# changed, or pauses the schedule when somebody else edited them (state.json says why).
+ExecStart=/usr/local/sbin/vpn-bot-site events-tick --json
+# 2 = this verb is unknown: a deploy rolled the helper back to a version from before it.
+SuccessExitStatus=2
+# 288 runs a day: "Starting" and "Finished" stay out of the journal, a failure does not.
+LogLevelMax=notice
+UMask=0022
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX
+Nice=10
+IOSchedulingClass=idle
+# A page may be big and is rendered in memory: this run ends before the host runs out of it.
+MemoryMax=256M
+TimeoutStartSec=5min

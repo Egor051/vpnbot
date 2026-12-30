@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Events of the decoy site by a schedule, the core** (docs/site.md#events-by-a-schedule). An archive with `_events/schedule.json` and marks
+  `<!--ev:...-->` in its pages is a site that changes by itself: maintenance and news appear, go on and end at their
+  time, for years ahead. The bot checks the whole schedule before the first page goes out, so a mistake of a year ahead
+  stops the plan today; the plan shows how many events there are and when the next and the last change come. The docroot
+  only ever gets finished HTML: no schedule, no marks, nothing of a future event.
+- `vpn-bot-site-events.timer` (main): every 5 minutes a look at one small file; when an event is due, the pages that
+  changed are replaced one by one, atomically, with the mode and owner they had. A page somebody else edited pauses the
+  schedule and stays as it is; the `resume` action of the `site` mode makes the pages anew through a plan with the diff.
+- The schedule moves with its version: an ordinary archive turns the events off, «↩️ Откатить» brings a version back
+  together with its schedule, and a failure at any step undoes both. A full backup has it too. An archive without
+  `_events/` is planned, checked and deployed exactly as before.
+
+### Changed
+
+- An archive whose top has a folder `_events/` with anything but `schedule.json` in it is refused. Such a folder used to
+  be published like any other.
+
 ## [3.10.1](https://github.com/Egor051/vpnbot/releases/tag/v3.10.1) — 2026-12-29
 
 ### Fixed
