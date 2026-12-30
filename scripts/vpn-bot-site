@@ -242,6 +242,7 @@ EVENTS_HELPER = "/usr/local/sbin/vpn-bot-site-events"
 UPLOAD_DIR = "/run/vpn-bot/site"
 UPLOAD_FILE = f"{UPLOAD_DIR}/upload.bin"
 LOCK_FILE = "/run/vpn-bot-site.lock"
+WIZARD_LOCK = "/run/vpn-bot-wizard.lock"    # LOCK_PATH of vpn-bot-wizard-lib: a run holds it
 LOG_FILE = "/var/log/vpn-bot-site.log"
 NGINX_CONF_DIRS = (("/etc/nginx/conf.d", ".conf"), ("/etc/nginx/sites-enabled", ""))
 XRAY_CONFIG = "/usr/local/etc/xray/config.json"      # XRAY_CONFIG_PATH
@@ -460,8 +461,8 @@ def run(ctx: Ctx, argv: Sequence[str], *, timeout: int = COMMAND_TIMEOUT, stdin:
 
 
 @contextlib.contextmanager
-def helper_lock(ctx: Ctx) -> Iterator[None]:
-    path = ctx.host(LOCK_FILE)
+def helper_lock(ctx: Ctx, name: str = LOCK_FILE) -> Iterator[None]:
+    path = ctx.host(name)
     fence(ctx, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -2434,7 +2435,9 @@ def cmd_events_tick(ctx: Ctx) -> int:
     if state != "due":
         return nothing(state)
     try:
-        with helper_lock(ctx):
+        # The wizard's lock first, as its own runs take the two: a backup reads the site and then
+        # its state, a restore writes them so, and neither may see an update in between.
+        with helper_lock(ctx, WIZARD_LOCK), helper_lock(ctx):
             if load_journal(ctx).get("state", "committed") not in ("committed", "rolled_back", "recovered"):
                 return nothing("journal")
             if plan_waits(ctx):

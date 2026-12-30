@@ -502,17 +502,36 @@ def fmt_time(t: datetime, fmt: str | None, sch: Schedule) -> str:
     return re.sub(r"%-?.?", one, fmt)
 
 
-def _fill(template: str, values: dict[str, Any], sch: Schedule, where: str) -> str:
-    def one(m: re.Match[str]) -> str:
+class TooBig(Exception):
+    """The page being made is past its limit."""
+
+
+class Page:
+    """A finished page as it grows. The limit stops it there: a few lines of a template times all
+    the events may be more than the memory of the server."""
+
+    def __init__(self, limit: int) -> None:
+        self.body = bytearray()
+        self.limit = limit
+
+    def add(self, text: str) -> None:
+        self.body += text.encode()
+        if len(self.body) > self.limit:
+            raise TooBig
+
+
+def _fill(out: Page, template: str, values: dict[str, Any], sch: Schedule, where: str) -> None:
+    done = 0
+    for m in VAR_RE.finditer(template):
+        out.add(template[done:m.start()])
+        done = m.end()
         if m[1] not in values or values[m[1]] is None:
             raise Bad(phrase("ev_no_value", "{where}: the event has no value for {name}", where=where, name=m[1]))
         v = values[m[1]]
-        if isinstance(v, datetime):
-            return html.escape(fmt_time(v, m[2], sch))
-        if m[2] is not None:
+        if m[2] is not None and not isinstance(v, datetime):
             raise Bad(phrase("ev_format_text", "{where}: a format after | is for a time, and {name} is a text", where=where, name=m[1]))
-        return html.escape(str(v))
-    return VAR_RE.sub(one, template)
+        out.add(html.escape(fmt_time(v, m[2], sch) if isinstance(v, datetime) else str(v)))
+    out.add(template[done:])
 
 
 def select(block: Block, sch: Schedule, now: datetime) -> list[tuple[Event, str]]:
@@ -533,17 +552,18 @@ def select(block: Block, sch: Schedule, now: datetime) -> list[tuple[Event, str]
     return found[: int(a["limit"])] if "limit" in a else found
 
 
-def render(root: Block, sch: Schedule, now: datetime, rel: str, bare: set[str] | None = None) -> str:
-    """The finished page. *bare* collects the blocks that are empty at times and have no ev:empty."""
-    out: list[str] = []
+def render(root: Block, sch: Schedule, now: datetime, rel: str, limit: int, bare: set[str] | None = None) -> bytes:
+    """The finished page, TooBig past *limit* bytes. *bare* collects the blocks that are empty at
+    times and have no ev:empty."""
+    out = Page(limit)
     for part in root.body:
         if isinstance(part, str):
-            out.append(part)
+            out.add(part)
             continue
         where = at_line(rel, part.line)
         if part.name == "now":
             try:
-                out.append(html.escape(fmt_time(now, part.attrs["format"] or None, sch)))
+                out.add(html.escape(fmt_time(now, part.attrs["format"] or None, sch)))
             except Bad as exc:
                 raise _placed(exc, where) from None
             continue
@@ -551,21 +571,24 @@ def render(root: Block, sch: Schedule, now: datetime, rel: str, bare: set[str] |
         if not found:
             if part.empty is None and bare is not None:
                 bare.add(where)
-            out += [p for p in part.empty or [] if isinstance(p, str)]
+            for p in part.empty or []:
+                if isinstance(p, str):
+                    out.add(p)
         for e, state in found:
             at = at_event(where, e.id)
             values = {**e.fields, "id": e.id, "kind": e.kind, "title": e.title, "text": e.text[state], "state": state,
                       "start": e.start, "end": e.end, "announce": e.announce, "components": ", ".join(e.components)}
             for piece in part.body:
                 if isinstance(piece, str):
-                    out.append(_wrap(piece, values, sch, at))
+                    _wrap(out, piece, values, sch, at)
                     continue
                 shown_now = [u for u in e.updates if u[0] <= now]
                 if piece.attrs.get("order") != "asc":
                     shown_now.reverse()
                 body = "".join(p for p in piece.body if isinstance(p, str))
-                out += [_wrap(body, {**values, "at": t, "text": s}, sch, at) for t, s in shown_now]
-    return "".join(out)
+                for t, s in shown_now:
+                    _wrap(out, body, {**values, "at": t, "text": s}, sch, at)
+    return bytes(out.body)
 
 
 def at_event(where: str, event_id: str) -> str:
@@ -576,9 +599,9 @@ def _placed(exc: Bad, where: str) -> Bad:
     return Bad(phrase("ev_placed", "{where}: {exc}", where=where, exc=exc))
 
 
-def _wrap(piece: str, values: dict[str, Any], sch: Schedule, where: str) -> str:
+def _wrap(out: Page, piece: str, values: dict[str, Any], sch: Schedule, where: str) -> None:
     try:
-        return _fill(piece, values, sch, where)
+        _fill(out, piece, values, sch, where)
     except Bad as exc:
         raise exc if str(exc).startswith(where) else _placed(exc, where) from None
 
@@ -649,13 +672,14 @@ def load_site(base: Path, whole: bool = True) -> Site:
 
 
 def render_all(site: Site, now: datetime, bare: set[str] | None = None) -> dict[str, bytes]:
-    done = {}
-    total = 0
+    done: dict[str, bytes] = {}
+    left = MAX_TOTAL
     for rel, block in site.pages.items():
-        done[rel] = render(block, site.schedule, now, rel, bare).encode()
-        total += len(done[rel])
-        if len(done[rel]) > MAX_FILE or total > MAX_TOTAL:
-            raise Bad(phrase("ev_page_too_big", "{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short", page=rel, at=fmt_time(now, None, site.schedule)))
+        try:
+            done[rel] = render(block, site.schedule, now, rel, min(MAX_FILE, left), bare)
+        except TooBig:
+            raise Bad(phrase("ev_page_too_big", "{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short", page=rel, at=fmt_time(now, None, site.schedule))) from None
+        left -= len(done[rel])
     return done
 
 
@@ -812,15 +836,16 @@ def read_links(rel: str, body: bytes, known: set[str]) -> Links:
         if target not in known:
             out.errors.add(phrase("ev_dead_link", "{page}: a link to nowhere: {link}", page=rel, link=link[:80]))
         elif u.fragment and u.fragment != "top":
-            out.anchors.add((target, u.fragment, link[:80]))
+            out.anchors.add((target, u.fragment, link[:80]))    # as written: dead_anchors() decodes it
     return out
 
 
 def dead_anchors(links: dict[str, Links], fresh: set[str]) -> set[str]:
-    """The anchors that are missing, looked at where one of the two pages is *fresh*."""
+    """The anchors that are missing, looked at where one of the two pages is *fresh*. A browser
+    looks for the anchor as it is written and then decoded."""
     return {phrase("ev_dead_anchor", "{page}: the page has no anchor {link}", page=rel, link=link)
             for rel, page in links.items() for target, anchor, link in page.anchors
-            if (rel in fresh or target in fresh) and target in links and anchor not in links[target].ids}
+            if (rel in fresh or target in fresh) and target in links and not {anchor, unquote(anchor)} & links[target].ids}
 
 
 @dataclass

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,34 @@ def test_a_page_that_grows_past_the_limit_is_found_today(tmp_path: Path, monkeyp
     base = make(tmp_path / "s", [one(repeat={"every": "1 month", "until": "2028-01-01T00:00Z"}, text="x" * 1000)],
                 "<!--ev:each-->{{text}}<!--ev:empty--><!--ev:end-->")
     assert codes(base) == ["ev_page_too_big"]
+
+
+@pytest.mark.parametrize("page", [
+    pytest.param("<!--ev:each-->{{text}}<!--ev:empty--><!--ev:end-->", id="many events"),
+    pytest.param("<!--ev:each limit=\"1\"-->" + "{{text}}" * 60 + "<!--ev:empty--><!--ev:end-->", id="many values"),
+    pytest.param("<!--ev:each limit=\"1\"--><!--ev:updates-->" + "{{text}}" * 60 + "<!--ev:end--><!--ev:empty--><!--ev:end-->", id="many updates"),
+])
+def test_a_page_too_big_is_refused_before_it_fills_the_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
+    """Each of these would be 12 MB: the refusal comes with the first piece past the limit."""
+    monkeypatch.setattr(EV, "MAX_FILE", 100_000)
+    long = "x" * 200_000
+    event = one(repeat={"every": "1 day", "until": "2027-04-29T00:00Z"}, text=long, updates=[{"at": f"{n}m", "text": "y" * 4000} for n in range(50)])
+    loaded = EV.load_site(make(tmp_path / "s", [event], page))
+    tracemalloc.start()
+    try:
+        with pytest.raises(EV.Bad) as caught:
+            EV.render_all(loaded, EV.parse_time("2027-06-01T00:00Z", "at"))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert caught.value.args[0].msg == "ev_page_too_big"
+    assert peak < 2_000_000, peak
+
+
+@pytest.mark.parametrize("link", ["#part-1", "#part%2D1", "#%D1%87%D0%B0%D1%81%D1%82%D1%8C", "#часть", "#100%", "#top"])
+def test_an_anchor_is_found_as_a_browser_finds_it(tmp_path: Path, link: str) -> None:
+    base = make(tmp_path / "s", [one()], f'<a href="{link}">x</a><p id="part-1"></p><p id="часть"></p><p id="100%"></p>{PAGE}')
+    assert EV.survey(EV.load_site(base), EV.parse_time(NOW, "now")).events == 1
 
 
 @pytest.mark.parametrize("rel", [".htaccess", "run.php", "_events/notes.txt", "with space.html", "data.json"])

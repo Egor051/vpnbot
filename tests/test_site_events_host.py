@@ -334,8 +334,12 @@ def test_a_tick_waits_for_the_lock_the_journal_and_a_plan(scheduled: EventsHost)
     scheduled.now = "2031-03-02T00:00:00Z"
     before = scheduled.everything()
     ctx = SITE.Ctx(root=str(scheduled.root), bin_dir=str(scheduled.bin), fail_at="", no_exchange=False)
-    with SITE.helper_lock(ctx):
-        assert scheduled.tick()["why"] == "busy"
+    # The wizard's lock too: a backup reads the site first and its state later, and an update in
+    # between would give a copy whose pages are not the recorded ones.
+    assert f'LOCK_PATH = "{SITE.WIZARD_LOCK}"' in (ROOT / "scripts/wizard/vpn-bot-wizard-lib").read_text(encoding="utf-8")
+    for lock in (SITE.LOCK_FILE, SITE.WIZARD_LOCK):
+        with SITE.helper_lock(ctx, lock):
+            assert scheduled.tick()["why"] == "busy"
     rc, answer = plan(scheduled, SITE_V2, 2)
     assert rc == 0 and scheduled.tick()["why"] == "plan"
     assert scheduled.helper("apply", "--run", "2", "--expect-plan", answer["sha256"])[0] == 0

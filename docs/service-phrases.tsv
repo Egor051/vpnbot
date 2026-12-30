@@ -506,154 +506,154 @@ scripts/vpn-bot-cert:2865	skipped_2		  {consumer}: skipped — {why}	—
 scripts/vpn-bot-cert:2869	release		release {dir} ({conf}):	—
 scripts/vpn-bot-cert:3032	rehearsed_staging_ca		rehearsed at the staging CA: {rehearsed}	—
 scripts/vpn-bot-cert:3036	nothing_serves_here		nothing serves it here	—
-scripts/vpn-bot-site:315	bearer		Bearer ***	—
-scripts/vpn-bot-site:395	selftest_vpn_bot_site_root_must		selftest: VPN_BOT_SITE_ROOT must be an existing directory other than /	—
-scripts/vpn-bot-site:397	selftest_vpn_bot_site_selftest_bin		selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs	—
-scripts/vpn-bot-site:424	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
-scripts/vpn-bot-site:440	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
-scripts/vpn-bot-site:452	not_found_3		{argv}: not found	—
-scripts/vpn-bot-site:456	timed_out_after_3		"{out}
+scripts/vpn-bot-site:316	bearer		Bearer ***	—
+scripts/vpn-bot-site:396	selftest_vpn_bot_site_root_must		selftest: VPN_BOT_SITE_ROOT must be an existing directory other than /	—
+scripts/vpn-bot-site:398	selftest_vpn_bot_site_selftest_bin		selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs	—
+scripts/vpn-bot-site:425	selftest_refusing_touch_outside_fake_root		selftest: refusing to touch {path} outside the fake root	—
+scripts/vpn-bot-site:441	refused_selftest_not_stub		{argv}: refused (selftest: not a stub)	—
+scripts/vpn-bot-site:453	not_found_3		{argv}: not found	—
+scripts/vpn-bot-site:457	timed_out_after_3		"{out}
 {argv}: timed out after {timeout}s"	—
-scripts/vpn-bot-site:472	another_vpn_bot_site_run_holds	«🌐 Сайт»	another vpn-bot-site run holds its lock	уже идёт другая операция с сайтом. Повторите через минуту
-scripts/vpn-bot-site:504	symlink	«🌐 Сайт»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
-scripts/vpn-bot-site:579	not_directory	«🌐 Сайт»	{path} is not a directory	{path} — не папка
-scripts/vpn-bot-site:581	must_root_owned_writable_root_only	«🌐 Сайт»	{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})	папка {path} должна принадлежать root и быть закрытой для записи остальным (сейчас владелец {st_uid}, права {st_mode})
-scripts/vpn-bot-site:802	no_nginx_vhost_listens_reality_self	«🌐 Сайт»	no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first	на {selfsteal_addr} нет сайта nginx для REALITY. Сначала установите Xray из бота
-scripts/vpn-bot-site:808	nginx_vhosts_none_has_root	«🌐 Сайт»	{count} nginx vhosts listen on {selfsteal_addr}, none has a `root` of its own — none of them is the site	на {selfsteal_addr} сразу несколько сайтов nginx ({count}), но ни у одного не указана своя папка (root), поэтому сайта-приманки среди них нет
-scripts/vpn-bot-site:818	nginx_vhosts_which_one_site	«🌐 Сайт»	{count} nginx vhosts on {selfsteal_addr} may be the site: which one cannot be told by REALITY's SNI nor by `default_server`	на {selfsteal_addr} сразу несколько сайтов nginx, и приманкой может быть каждый из них ({count}). Ни имя REALITY, ни default_server не указывают на один. Оставьте имя REALITY только в server_name нужного
-scripts/vpn-bot-site:823	vhost_candidate	«🌐 Сайт»	candidate: {vhost} — server_name {names}, root {root}	кандидат {vhost}: server_name {names}, папка {root}
-scripts/vpn-bot-site:834	vhost_has_no_root	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} has no `root`	{vhost}: у сайта на {selfsteal_addr} не указана папка (root)
-scripts/vpn-bot-site:837	more_than_one_root	«🌐 Сайт»	{vhost}: more than one `root` ({roots})	{vhost}: у сайта указано несколько папок ({roots})
-scripts/vpn-bot-site:846	root_not_literal_path	«🌐 Сайт»	{vhost}: root {docroot} is not a literal path	{vhost}: папка {docroot} записана через переменную, бот её не поймёт
-scripts/vpn-bot-site:850	root_not_directory_below_helper_swaps	«🌐 Сайт»	{vhost}: root {docroot} is not a directory below {docroot_base}/ — the helper swaps only there	{vhost}: папка {docroot} лежит вне {docroot_base}/, а бот меняет сайт только там
-scripts/vpn-bot-site:854	no_server_name_no_hysteria2_sni	«🌐 Сайт»	{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told	{vhost}: не указан домен сайта (нет ни server_name, ни HYSTERIA2_SNI)
-scripts/vpn-bot-site:860	vhost_expects_proxy_protocol_xray_xver	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} expects the PROXY protocol (Xray `xver`) — the helper's checks cannot reach it directly	{vhost}: сайт на {selfsteal_addr} ждёт PROXY protocol (Xray xver), проверить его напрямую нельзя
-scripts/vpn-bot-site:866	symlink_helper_swaps_directory_not_link	«🌐 Сайт»	{docroot} is a symlink — the helper swaps a directory, not a link	{docroot} — символическая ссылка, а нужна папка
-scripts/vpn-bot-site:869	exists_not_directory	«🌐 Сайт»	{docroot} exists and is not a directory	{docroot} существует, но это не папка
-scripts/vpn-bot-site:1006	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
-scripts/vpn-bot-site:1014	backslash_nul_name	«🌐 Сайт»	{raw}: a backslash or NUL in the name	{raw}: недопустимый знак в имени файла
-scripts/vpn-bot-site:1016	absolute_path	«🌐 Сайт»	{raw}: an absolute path	{raw}: путь начинается от корня диска, так нельзя
-scripts/vpn-bot-site:1028	empty_part_path	«🌐 Сайт»	{raw}: `..`, `.` or an empty part in the path	{raw}: в пути есть «..», «.» или пустая часть
-scripts/vpn-bot-site:1030	not_plain_name_za_z0_9	«🌐 Сайт»	{raw}: {p} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)	{raw}: имя {p} не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без скрытых файлов
-scripts/vpn-bot-site:1033	deeper_than_levels	«🌐 Сайт»	{raw}: deeper than {max_depth} levels	{raw}: слишком много вложенных папок, можно до {max_depth}
-scripts/vpn-bot-site:1037	path_longer_than	«🌐 Сайт»	{raw}: a path longer than {max_path}	{raw}: путь длиннее {max_path} символов
-scripts/vpn-bot-site:1060,1151	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
-scripts/vpn-bot-site:1062	bytes_more_than_per_file	«🌐 Сайт»	{rel}: {declared} bytes, more than {max_file_bytes} per file	файл {rel} слишком большой: {declared} байт при пределе {max_file_bytes}
-scripts/vpn-bot-site:1065,1079,1136	more_than_bytes_unpacked	«🌐 Сайт»	more than {max_total_bytes} bytes unpacked	распакованный архив больше {max_total_bytes} байт
-scripts/vpn-bot-site:1071,1076	more_than_bytes	«🌐 Сайт»	{rel}: more than {max_file_bytes} bytes	файл {rel} больше {max_file_bytes} байт
-scripts/vpn-bot-site:1091	file_directory_same_name	«🌐 Сайт»	{rel}: a file and a directory of the same name	{rel}: файл и папка с одним именем
-scripts/vpn-bot-site:1105	twice_archive_file_directory_same_name	«🌐 Сайт»	{rel}: twice in the archive (or a file and a directory of the same name)	{rel}: встречается в архиве дважды (или совпали имена файла и папки)
-scripts/vpn-bot-site:1115	more_data_than_header_says	«🌐 Сайт»	{rel}: more data than its header says	{rel}: файл в архиве повреждён, данных больше заявленного
-scripts/vpn-bot-site:1147	not_readable_zip	«🌐 Сайт»	not a readable zip: {exc}	архив zip не читается: {exc}
-scripts/vpn-bot-site:1160	symlink_2	«🌐 Сайт»	{filename}: a symlink	{filename}: символическая ссылка, так нельзя
-scripts/vpn-bot-site:1162	not_regular_file_directory	«🌐 Сайт»	{filename}: not a regular file or a directory	{filename}: не обычный файл и не папка
-scripts/vpn-bot-site:1165	encrypted	«🌐 Сайт»	{filename}: encrypted	{filename}: файл в архиве защищён паролем
-scripts/vpn-bot-site:1171,1225	twice_archive	«🌐 Сайт»	{rel}: twice in the archive	{rel}: встречается в архиве дважды
-scripts/vpn-bot-site:1177	compression_method_only_stored_deflated	«🌐 Сайт»	{rel}: compression method {compress_type} (only stored / deflated)	{rel}: способ сжатия {compress_type} не поддерживается. Пересоберите архив обычным zip
-scripts/vpn-bot-site:1209	more_than_entries_archive	«🌐 Сайт»	more than {max_files} entries in the archive	в архиве больше {max_files} записей
-scripts/vpn-bot-site:1212	symlink_3	«🌐 Сайт»	{name}: a symlink	{name}: символическая ссылка, так нельзя
-scripts/vpn-bot-site:1214	hard_link	«🌐 Сайт»	{name}: a hard link	{name}: жёсткая ссылка, так нельзя
-scripts/vpn-bot-site:1216	sparse_file	«🌐 Сайт»	{name}: a sparse file	{name}: разреженный файл, так нельзя
-scripts/vpn-bot-site:1218	not_regular_file_directory_device_fifo	«🌐 Сайт»	{name}: not a regular file or a directory (a device, a FIFO, …)	{name}: не обычный файл и не папка
-scripts/vpn-bot-site:1235	unreadable_member	«🌐 Сайт»	{rel}: unreadable member	{rel}: файл в архиве не читается
-scripts/vpn-bot-site:1238	not_readable_tar_gz	«🌐 Сайт»	not a readable tar.gz: {exc}	архив tar.gz не читается: {exc}
-scripts/vpn-bot-site:1249	file_neither_zip_nor_tar_gz	«🌐 Сайт»	the file is neither a zip nor a tar.gz (by its first bytes)	это не zip и не tar.gz. Пришлите архив в одном из этих форматов
-scripts/vpn-bot-site:1272	no_index_html_top_archive_one	«🌐 Сайт»	no index.html at the top of the archive (or in its one folder)	в корне архива (или в его единственной папке) нет index.html
-scripts/vpn-bot-site:1286	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
-scripts/vpn-bot-site:1289	events_dir_no_schedule	«🌐 Сайт»	{dir}/ has no schedule.json	в папке {dir}/ нет schedule.json
-scripts/vpn-bot-site:1315	send_archive_bot_again	«🌐 Сайт»	{upload_dir}: {exc} — send the archive to the bot again	архив не найден в {upload_dir}: {exc}. Пришлите его боту ещё раз
-scripts/vpn-bot-site:1321	send_archive_bot_again_2	«🌐 Сайт»	{upload_file}: {exc} — send the archive to the bot again	архив {upload_file} не читается: {exc}. Пришлите его боту ещё раз
-scripts/vpn-bot-site:1326	not_regular_file_2	«🌐 Сайт»	{upload_file} is not a regular file	{upload_file} — не обычный файл
-scripts/vpn-bot-site:1328	bytes_1	«🌐 Сайт»	{upload_file}: {st_size} bytes (1..{max_archive_bytes})	размер архива {upload_file} — {st_size} байт, а нужно от 1 до {max_archive_bytes}
-scripts/vpn-bot-site:1332	more_than_bytes_2	«🌐 Сайт»	{upload_file}: more than {max_archive_bytes} bytes	архив {upload_file} больше {max_archive_bytes} байт
-scripts/vpn-bot-site:1336	upload_not_archive_run_started_sha256	«🌐 Сайт»	the upload is not the archive this run was started for (its sha256 differs) — send it again	на сервере лежит другой архив, не тот, с которого начали. Пришлите его ещё раз
-scripts/vpn-bot-site:1461	events_helper_no_answer	«🌐 Сайт»	{helper} {verb}: no answer (exit {rc})	{helper} {verb} не ответил (код {rc})
-scripts/vpn-bot-site:1529	events_source_not_planned	«🌐 Сайт»	the pages and the schedule put aside are not the planned ones	сохранённые страницы и расписание не совпали с планом
-scripts/vpn-bot-site:1580	events_paused_changed	«🌐 Сайт»	{page} is not what the bot wrote: it was edited, and the edit is kept	страницу {page} изменил не бот. Правка сохранена
-scripts/vpn-bot-site:1582	events_paused_missing	«🌐 Сайт»	{page} is gone from the site	страницы {page} на сайте больше нет
-scripts/vpn-bot-site:1584	events_paused_symlink	«🌐 Сайт»	{page} is a symlink now	вместо страницы {page} теперь символическая ссылка
-scripts/vpn-bot-site:1586	events_paused_moved	«🌐 Сайт»	nginx serves the site from another directory now	nginx теперь показывает сайт из другой папки
-scripts/vpn-bot-site:1588	events_paused_source	«🌐 Сайт»	the stored schedule is damaged or gone: send the archive again	сохранённое расписание повреждено или пропало. Отправьте архив ещё раз
-scripts/vpn-bot-site:1590	events_paused_clock	«🌐 Сайт»	the server's clock is more than an hour behind the last update	часы сервера отстают от последнего обновления больше чем на час
-scripts/vpn-bot-site:1591	events_paused_render	«🌐 Сайт»	the pages could not be made from the stored schedule: send the archive again	не удалось собрать страницы из сохранённого расписания. Отправьте архив ещё раз
-scripts/vpn-bot-site:1624	unit_active	«🌐 Сайт»	{unit} active	{unit} работает
-scripts/vpn-bot-site:1624	unit_not_active	«🌐 Сайт»	{unit} NOT active	{unit} НЕ работает
-scripts/vpn-bot-site:1633	sni_3	«🌐 Сайт»	{selfsteal_addr} SNI {domain}: 	{selfsteal_addr}, SNI {domain}: 
-scripts/vpn-bot-site:1634	tls_domain_certificate	«🌐 Сайт»	the domain's certificate	сертификат домена
-scripts/vpn-bot-site:1635	certificate_not_verified_domain	«🌐 Сайт»	certificate NOT verified for the domain	сертификат к домену НЕ подходит
-scripts/vpn-bot-site:1636	alpn_h2	«🌐 Сайт»	ALPN h2	ALPN h2
-scripts/vpn-bot-site:1636	no_alpn_h2	«🌐 Сайт»	no ALPN h2	нет ALPN h2
-scripts/vpn-bot-site:1646	http_code_http_version_n		%{{http_code}} %{{http_version}}\n	—
-scripts/vpn-bot-site:1655	page_no_answer	«🌐 Сайт»	GET {path} → no answer	страница {path} не отвечает
-scripts/vpn-bot-site:1656	page_answers	«🌐 Сайт»	GET {path} → {code} over HTTP/{version}	страница {path}: ответ {code}, HTTP/{version}
-scripts/vpn-bot-site:1657	get_2	«🌐 Сайт»	GET {page} → {code}	страница {page}: ответ {code}
-scripts/vpn-bot-site:1721	run_left_unfinished_change_site_vpn	«🌐 Сайт»	run #{run} left an unfinished change of the site — `vpn-bot-site recover` first	запуск #{run} не закончил замену сайта. Сначала запустите мастер сайта ещё раз, он вернёт прежний
-scripts/vpn-bot-site:1726	more_than_files_bytes_not_decoy	«🌐 Сайт»	{docroot}: more than {scan_max_files} files or {scan_max_bytes} bytes — not a decoy site this helper replaces	в {docroot} больше {scan_max_files} файлов или {scan_max_bytes} байт. Это не похоже на сайт-прикрытие, бот его не меняет
-scripts/vpn-bot-site:1737	deploy_needs_digest_first_16_hex		deploy needs --digest: the first 16 hex of the upload's sha256	—
-scripts/vpn-bot-site:1755	run_has_no_unpacked_archive_start	«🌐 Сайт»	this run has no unpacked archive — start it again	архив этого запуска потерян. Начните заново
-scripts/vpn-bot-site:1758	run_unpacked_tree_outside_directory	«🌐 Сайт»	the run's unpacked tree is outside its directory	распакованный архив лежит не там. Начните заново
-scripts/vpn-bot-site:1766,1793	marks_only_in_pages	«🌐 Сайт»	{rel}: a mark <!--ev:...--> works in .html, .htm and .xml pages only	{rel}: метки <!--ev:...--> работают только на страницах .html, .htm и .xml
-scripts/vpn-bot-site:1767	marks_without_schedule	«🌐 Сайт»	{rel} has marks <!--ev:...-->, and the archive has no {schedule}: with the schedule beside the pages the bot shows the events, without it the marks must go	в файле {rel} есть метки <!--ev:...-->, а файла {schedule} в архиве нет. Добавьте расписание или уберите метки
-scripts/vpn-bot-site:1771	events_nothing_to_resume	«🌐 Сайт»	the site has no stored schedule to go on with: send the archive again	у сайта нет сохранённого расписания. Отправьте архив ещё раз
-scripts/vpn-bot-site:1775	events_live_site_too_big	«🌐 Сайт»	the live site is bigger than an archive may be: send the archive again	текущий сайт больше, чем может быть архив. Отправьте архив ещё раз
-scripts/vpn-bot-site:1788,2205	no_plan_run_plan_first	«🌐 Сайт»	no plan of this run — plan it first	у этого запуска нет плана. Начните заново
-scripts/vpn-bot-site:1797	no_kept_version_go_back_first	«🌐 Сайт»	no kept version to go back to (the first deploy keeps the one it replaces)	прежней версии нет: она появится после первой замены сайта ботом
-scripts/vpn-bot-site:1805	kept_version_differs_from_what_recorded	«🌐 Сайт»	the kept version {id} differs from what was recorded when it was kept	сохранённую версию {id} кто-то менял после сохранения
-scripts/vpn-bot-site:1808	kept_version_has_no_index_html	«🌐 Сайт»	the kept version {id} has no index.html	в сохранённой версии {id} нет index.html
-scripts/vpn-bot-site:1816	events_kept_source_gone	«🌐 Сайт»	the schedule of the kept version {id} is damaged or gone: the version comes back without it	расписание сохранённой версии {id} повреждено или пропало: версия вернётся без него
-scripts/vpn-bot-site:1819	unknown_action		unknown action {action}	—
-scripts/vpn-bot-site:1845	new_site_has_no_page_spiderx	«🌐 Сайт»	the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use	на новом сайте нет страниц, подходящих для spiderX, а он включён (XRAY_SPIDER_X_POOL)
-scripts/vpn-bot-site:1856	hysteria2_masquerade_reads_own_copy_type	«🌐 Сайт»	Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it	Hysteria2 показывает свою копию сайта ({detail}). Новый сайт появится там после синхронизации копии (vpn-bot-decoy-freshen.sh)
-scripts/vpn-bot-site:1859	events_hysteria2_own_copy	«🌐 Сайт»	the events change the site nginx serves; Hysteria2's own copy shows them only after the same mirroring	события меняют сайт в nginx. В своей копии Hysteria2 покажет их только после синхронизации
-scripts/vpn-bot-site:1861	hysteria2_masquerade_proxies_not	«🌐 Сайт»	Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}	Hysteria2 маскируется под {detail}, а не под {selfsteal_addr}
-scripts/vpn-bot-site:1864	live_site_has_symlink_they_kept	«🌐 Сайт»	the live site has {count} symlink(s): they are kept with the old version, the new one has none	на текущем сайте есть символические ссылки ({count}). Они останутся в старой версии, в новой их не будет
-scripts/vpn-bot-site:1877	not_active_site_has_nobody_serving	«🌐 Сайт»	{nginx_unit} is not active — the site has nobody serving it	{nginx_unit} не работает: сайт некому показывать
-scripts/vpn-bot-site:1880	self_steal_does_not_answer_as	«🌐 Сайт»	the self-steal does not answer as it must before the change ({text}) — fix the certificate first («🔐 Сертификат и DNS»)	сайт и до замены отвечает неправильно ({text}). Сначала исправьте сертификат: «🔐 Сертификат и DNS»
-scripts/vpn-bot-site:1886	live_site_answers	«🌐 Сайт»	the live site answers {text}	текущий сайт отвечает так: {text}
-scripts/vpn-bot-site:1910	selftest_failing_after		selftest: failing after {step}	—
-scripts/vpn-bot-site:1929	symlink_unpacked_tree	«🌐 Сайт»	{rel}/{d}: a symlink in the unpacked tree	{rel}/{d}: в распакованном архиве символическая ссылка
-scripts/vpn-bot-site:1936	not_regular_file_unpacked_tree	«🌐 Сайт»	{rel}/{f}: not a regular file in the unpacked tree	{rel}/{f}: в распакованном архиве не обычный файл
-scripts/vpn-bot-site:1945	staged_tree_not_planned_one	«🌐 Сайт»	the staged tree is not the planned one	подготовленный сайт не совпал с планом
-scripts/vpn-bot-site:2009	env_not_restored	«🌐 Сайт»	.env not restored: {exc}	.env не возвращён: {exc}
-scripts/vpn-bot-site:2023	state_json_not_restored	«🌐 Сайт»	state.json not restored: {exc}	state.json не возвращён: {exc}
-scripts/vpn-bot-site:2056	cannot_exchange_back_no_rename_exchange	«🌐 Сайт»	cannot exchange back: no RENAME_EXCHANGE	вернуть прежний сайт одним действием нельзя: система не поддерживает обмен папок
-scripts/vpn-bot-site:2062	site_not_swapped_back	«🌐 Сайт»	the site not swapped back: {exc}	прежний сайт не возвращён: {exc}
-scripts/vpn-bot-site:2125	site	«🌐 Сайт»	site: {docroot} ({domain})	сайт: {docroot} ({domain})
-scripts/vpn-bot-site:2128,2149	vhost_server_name	«🌐 Сайт»	vhost: {vhost}, server_name {names}	файл nginx: {vhost}, server_name {names}
-scripts/vpn-bot-site:2131	version_page_file_deployed	«🌐 Сайт»	version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}	версия: {tree} · страниц {pages}, файлов {files} · поставлена {deployed_at}
-scripts/vpn-bot-site:2133	hand_2	«🌐 Сайт»	by hand	вручную
-scripts/vpn-bot-site:2135	events_status	«🌐 Сайт»	events: {count}, next change {next}, the last {last} · {state}	событий: {count}, ближайшее изменение {next}, последнее {last} · {state}
-scripts/vpn-bot-site:2137	events_on	«🌐 Сайт»	on	работает
-scripts/vpn-bot-site:2138,2150	problem		problem: {p}	—
-scripts/vpn-bot-site:2139	kept		kept: {releases}	—
-scripts/vpn-bot-site:2139,2311	none	«🌐 Сайт»	none	нет
-scripts/vpn-bot-site:2156	plan_2		{action} {docroot} ({domain}) · plan {sha256}	—
-scripts/vpn-bot-site:2201	expect_plan_must_plan_sha256		--expect-plan must be the plan's sha256	—
-scripts/vpn-bot-site:2213	site_archive_pool_changed_since_plan	«🌐 Сайт»	the site, the archive or the pool changed since the plan	сайт, архив или список spiderX изменились, пока вы смотрели план
-scripts/vpn-bot-site:2214	plan_changed_nothing_done_plan_again	«🌐 Сайт»	the plan changed: nothing was done — plan it again	план устарел, ничего не изменено. Начните заново
-scripts/vpn-bot-site:2217	nothing_do_site_already_version	«🌐 Сайт»	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
-scripts/vpn-bot-site:2249	failed_rolled_back	«🌐 Сайт»	{current_step} failed: {detail}; rolled back{errors}	шаг {current_step} не удался: {detail}. Прежний сайт возвращён{errors}
-scripts/vpn-bot-site:2251	incompletely	«🌐 Сайт»	 INCOMPLETELY: {errors}	 НЕ ПОЛНОСТЬЮ: {errors}
-scripts/vpn-bot-site:2257	site_2	«🌐 Сайт»	the site is {tree} ({atomic})	поставлен сайт {tree} ({atomic})
-scripts/vpn-bot-site:2259	one_atomic_exchange	«🌐 Сайт»	one atomic exchange	замена одним действием
-scripts/vpn-bot-site:2259	two_renames	«🌐 Сайт»	two renames	замена в два шага
-scripts/vpn-bot-site:2266,2314	no_plan_run	«🌐 Сайт»	no plan of this run	у этого запуска нет плана
-scripts/vpn-bot-site:2272	site_files_are	«🌐 Сайт»	the files in {docroot}: {digest}{digest2}	файлы в {docroot}: {digest}{digest2}
-scripts/vpn-bot-site:2274	plan_3	«🌐 Сайт»	, the plan's is {tree}	, а в плане {tree}
-scripts/vpn-bot-site:2279	site_has_no_index_html	«🌐 Сайт»	the site has no index.html	на сайте нет index.html
-scripts/vpn-bot-site:2285	path_new_site	«🌐 Сайт»	{pool_key}: {count} path(s) of the new site	{pool_key}: путей нового сайта {count}
-scripts/vpn-bot-site:2287	not_planned_pool	«🌐 Сайт»	{pool_key} is not the planned pool	{pool_key} не совпадает с планом
-scripts/vpn-bot-site:2310	no_applied_change_run_commit_journal	«🌐 Сайт»	no applied change of run #{run_id} to commit (journal: {state})	нет замены сайта запуска #{run_id}, которую можно закрепить (состояние: {state})
-scripts/vpn-bot-site:2367	kept_copy_could_not_removed	«🌐 Сайт»	the kept copy {taken} could not be removed: {exc}	лишнюю копию {taken} не удалось удалить: {exc}
-scripts/vpn-bot-site:2374	state_json_after_prune	«🌐 Сайт»	state.json after the prune: {exc}	state.json после уборки не записан: {exc}
-scripts/vpn-bot-site:2380	committed_kept_dropped	«🌐 Сайт»	committed; kept {old_at}; dropped {dropped}	замена закреплена; сохранено: {old_at}; удалено: {dropped}
-scripts/vpn-bot-site:2381,2382	nothing	«🌐 Сайт»	nothing	ничего
-scripts/vpn-bot-site:2393	nothing_roll_back	«🌐 Сайт»	nothing to roll back	возвращать нечего
-scripts/vpn-bot-site:2402	rolled_back	«🌐 Сайт»	rolled back	всё возвращено
-scripts/vpn-bot-site:2402	rollback_incomplete	«🌐 Сайт»	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
-scripts/vpn-bot-site:2427	nothing_2		nothing: {why}	—
-scripts/vpn-bot-site:2509	events_updated	«🌐 Сайт»	{count} page(s) updated, the next change {next}	обновлено страниц: {count}, следующее изменение {next}
-scripts/vpn-bot-site:2574	run_as_root		run as root	—
+scripts/vpn-bot-site:473	another_vpn_bot_site_run_holds	«🌐 Сайт»	another vpn-bot-site run holds its lock	уже идёт другая операция с сайтом. Повторите через минуту
+scripts/vpn-bot-site:505	symlink	«🌐 Сайт»	{path} is a symlink	{path} — символическая ссылка, а нужен файл
+scripts/vpn-bot-site:580	not_directory	«🌐 Сайт»	{path} is not a directory	{path} — не папка
+scripts/vpn-bot-site:582	must_root_owned_writable_root_only	«🌐 Сайт»	{path} must be root-owned and writable by root only (uid {st_uid}, mode {st_mode})	папка {path} должна принадлежать root и быть закрытой для записи остальным (сейчас владелец {st_uid}, права {st_mode})
+scripts/vpn-bot-site:803	no_nginx_vhost_listens_reality_self	«🌐 Сайт»	no nginx vhost listens on {selfsteal_addr} (the REALITY self-steal) — install Xray from the bot first	на {selfsteal_addr} нет сайта nginx для REALITY. Сначала установите Xray из бота
+scripts/vpn-bot-site:809	nginx_vhosts_none_has_root	«🌐 Сайт»	{count} nginx vhosts listen on {selfsteal_addr}, none has a `root` of its own — none of them is the site	на {selfsteal_addr} сразу несколько сайтов nginx ({count}), но ни у одного не указана своя папка (root), поэтому сайта-приманки среди них нет
+scripts/vpn-bot-site:819	nginx_vhosts_which_one_site	«🌐 Сайт»	{count} nginx vhosts on {selfsteal_addr} may be the site: which one cannot be told by REALITY's SNI nor by `default_server`	на {selfsteal_addr} сразу несколько сайтов nginx, и приманкой может быть каждый из них ({count}). Ни имя REALITY, ни default_server не указывают на один. Оставьте имя REALITY только в server_name нужного
+scripts/vpn-bot-site:824	vhost_candidate	«🌐 Сайт»	candidate: {vhost} — server_name {names}, root {root}	кандидат {vhost}: server_name {names}, папка {root}
+scripts/vpn-bot-site:835	vhost_has_no_root	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} has no `root`	{vhost}: у сайта на {selfsteal_addr} не указана папка (root)
+scripts/vpn-bot-site:838	more_than_one_root	«🌐 Сайт»	{vhost}: more than one `root` ({roots})	{vhost}: у сайта указано несколько папок ({roots})
+scripts/vpn-bot-site:847	root_not_literal_path	«🌐 Сайт»	{vhost}: root {docroot} is not a literal path	{vhost}: папка {docroot} записана через переменную, бот её не поймёт
+scripts/vpn-bot-site:851	root_not_directory_below_helper_swaps	«🌐 Сайт»	{vhost}: root {docroot} is not a directory below {docroot_base}/ — the helper swaps only there	{vhost}: папка {docroot} лежит вне {docroot_base}/, а бот меняет сайт только там
+scripts/vpn-bot-site:855	no_server_name_no_hysteria2_sni	«🌐 Сайт»	{vhost}: no server_name and no HYSTERIA2_SNI — the site's domain (its SNI) cannot be told	{vhost}: не указан домен сайта (нет ни server_name, ни HYSTERIA2_SNI)
+scripts/vpn-bot-site:861	vhost_expects_proxy_protocol_xray_xver	«🌐 Сайт»	{vhost}: the vhost on {selfsteal_addr} expects the PROXY protocol (Xray `xver`) — the helper's checks cannot reach it directly	{vhost}: сайт на {selfsteal_addr} ждёт PROXY protocol (Xray xver), проверить его напрямую нельзя
+scripts/vpn-bot-site:867	symlink_helper_swaps_directory_not_link	«🌐 Сайт»	{docroot} is a symlink — the helper swaps a directory, not a link	{docroot} — символическая ссылка, а нужна папка
+scripts/vpn-bot-site:870	exists_not_directory	«🌐 Сайт»	{docroot} exists and is not a directory	{docroot} существует, но это не папка
+scripts/vpn-bot-site:1007	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
+scripts/vpn-bot-site:1015	backslash_nul_name	«🌐 Сайт»	{raw}: a backslash or NUL in the name	{raw}: недопустимый знак в имени файла
+scripts/vpn-bot-site:1017	absolute_path	«🌐 Сайт»	{raw}: an absolute path	{raw}: путь начинается от корня диска, так нельзя
+scripts/vpn-bot-site:1029	empty_part_path	«🌐 Сайт»	{raw}: `..`, `.` or an empty part in the path	{raw}: в пути есть «..», «.» или пустая часть
+scripts/vpn-bot-site:1031	not_plain_name_za_z0_9	«🌐 Сайт»	{raw}: {p} is not a plain name ([A-Za-z0-9_] then [A-Za-z0-9._~-]; no hidden names)	{raw}: имя {p} не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без скрытых файлов
+scripts/vpn-bot-site:1034	deeper_than_levels	«🌐 Сайт»	{raw}: deeper than {max_depth} levels	{raw}: слишком много вложенных папок, можно до {max_depth}
+scripts/vpn-bot-site:1038	path_longer_than	«🌐 Сайт»	{raw}: a path longer than {max_path}	{raw}: путь длиннее {max_path} символов
+scripts/vpn-bot-site:1061,1152	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
+scripts/vpn-bot-site:1063	bytes_more_than_per_file	«🌐 Сайт»	{rel}: {declared} bytes, more than {max_file_bytes} per file	файл {rel} слишком большой: {declared} байт при пределе {max_file_bytes}
+scripts/vpn-bot-site:1066,1080,1137	more_than_bytes_unpacked	«🌐 Сайт»	more than {max_total_bytes} bytes unpacked	распакованный архив больше {max_total_bytes} байт
+scripts/vpn-bot-site:1072,1077	more_than_bytes	«🌐 Сайт»	{rel}: more than {max_file_bytes} bytes	файл {rel} больше {max_file_bytes} байт
+scripts/vpn-bot-site:1092	file_directory_same_name	«🌐 Сайт»	{rel}: a file and a directory of the same name	{rel}: файл и папка с одним именем
+scripts/vpn-bot-site:1106	twice_archive_file_directory_same_name	«🌐 Сайт»	{rel}: twice in the archive (or a file and a directory of the same name)	{rel}: встречается в архиве дважды (или совпали имена файла и папки)
+scripts/vpn-bot-site:1116	more_data_than_header_says	«🌐 Сайт»	{rel}: more data than its header says	{rel}: файл в архиве повреждён, данных больше заявленного
+scripts/vpn-bot-site:1148	not_readable_zip	«🌐 Сайт»	not a readable zip: {exc}	архив zip не читается: {exc}
+scripts/vpn-bot-site:1161	symlink_2	«🌐 Сайт»	{filename}: a symlink	{filename}: символическая ссылка, так нельзя
+scripts/vpn-bot-site:1163	not_regular_file_directory	«🌐 Сайт»	{filename}: not a regular file or a directory	{filename}: не обычный файл и не папка
+scripts/vpn-bot-site:1166	encrypted	«🌐 Сайт»	{filename}: encrypted	{filename}: файл в архиве защищён паролем
+scripts/vpn-bot-site:1172,1226	twice_archive	«🌐 Сайт»	{rel}: twice in the archive	{rel}: встречается в архиве дважды
+scripts/vpn-bot-site:1178	compression_method_only_stored_deflated	«🌐 Сайт»	{rel}: compression method {compress_type} (only stored / deflated)	{rel}: способ сжатия {compress_type} не поддерживается. Пересоберите архив обычным zip
+scripts/vpn-bot-site:1210	more_than_entries_archive	«🌐 Сайт»	more than {max_files} entries in the archive	в архиве больше {max_files} записей
+scripts/vpn-bot-site:1213	symlink_3	«🌐 Сайт»	{name}: a symlink	{name}: символическая ссылка, так нельзя
+scripts/vpn-bot-site:1215	hard_link	«🌐 Сайт»	{name}: a hard link	{name}: жёсткая ссылка, так нельзя
+scripts/vpn-bot-site:1217	sparse_file	«🌐 Сайт»	{name}: a sparse file	{name}: разреженный файл, так нельзя
+scripts/vpn-bot-site:1219	not_regular_file_directory_device_fifo	«🌐 Сайт»	{name}: not a regular file or a directory (a device, a FIFO, …)	{name}: не обычный файл и не папка
+scripts/vpn-bot-site:1236	unreadable_member	«🌐 Сайт»	{rel}: unreadable member	{rel}: файл в архиве не читается
+scripts/vpn-bot-site:1239	not_readable_tar_gz	«🌐 Сайт»	not a readable tar.gz: {exc}	архив tar.gz не читается: {exc}
+scripts/vpn-bot-site:1250	file_neither_zip_nor_tar_gz	«🌐 Сайт»	the file is neither a zip nor a tar.gz (by its first bytes)	это не zip и не tar.gz. Пришлите архив в одном из этих форматов
+scripts/vpn-bot-site:1273	no_index_html_top_archive_one	«🌐 Сайт»	no index.html at the top of the archive (or in its one folder)	в корне архива (или в его единственной папке) нет index.html
+scripts/vpn-bot-site:1287	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
+scripts/vpn-bot-site:1290	events_dir_no_schedule	«🌐 Сайт»	{dir}/ has no schedule.json	в папке {dir}/ нет schedule.json
+scripts/vpn-bot-site:1316	send_archive_bot_again	«🌐 Сайт»	{upload_dir}: {exc} — send the archive to the bot again	архив не найден в {upload_dir}: {exc}. Пришлите его боту ещё раз
+scripts/vpn-bot-site:1322	send_archive_bot_again_2	«🌐 Сайт»	{upload_file}: {exc} — send the archive to the bot again	архив {upload_file} не читается: {exc}. Пришлите его боту ещё раз
+scripts/vpn-bot-site:1327	not_regular_file_2	«🌐 Сайт»	{upload_file} is not a regular file	{upload_file} — не обычный файл
+scripts/vpn-bot-site:1329	bytes_1	«🌐 Сайт»	{upload_file}: {st_size} bytes (1..{max_archive_bytes})	размер архива {upload_file} — {st_size} байт, а нужно от 1 до {max_archive_bytes}
+scripts/vpn-bot-site:1333	more_than_bytes_2	«🌐 Сайт»	{upload_file}: more than {max_archive_bytes} bytes	архив {upload_file} больше {max_archive_bytes} байт
+scripts/vpn-bot-site:1337	upload_not_archive_run_started_sha256	«🌐 Сайт»	the upload is not the archive this run was started for (its sha256 differs) — send it again	на сервере лежит другой архив, не тот, с которого начали. Пришлите его ещё раз
+scripts/vpn-bot-site:1462	events_helper_no_answer	«🌐 Сайт»	{helper} {verb}: no answer (exit {rc})	{helper} {verb} не ответил (код {rc})
+scripts/vpn-bot-site:1530	events_source_not_planned	«🌐 Сайт»	the pages and the schedule put aside are not the planned ones	сохранённые страницы и расписание не совпали с планом
+scripts/vpn-bot-site:1581	events_paused_changed	«🌐 Сайт»	{page} is not what the bot wrote: it was edited, and the edit is kept	страницу {page} изменил не бот. Правка сохранена
+scripts/vpn-bot-site:1583	events_paused_missing	«🌐 Сайт»	{page} is gone from the site	страницы {page} на сайте больше нет
+scripts/vpn-bot-site:1585	events_paused_symlink	«🌐 Сайт»	{page} is a symlink now	вместо страницы {page} теперь символическая ссылка
+scripts/vpn-bot-site:1587	events_paused_moved	«🌐 Сайт»	nginx serves the site from another directory now	nginx теперь показывает сайт из другой папки
+scripts/vpn-bot-site:1589	events_paused_source	«🌐 Сайт»	the stored schedule is damaged or gone: send the archive again	сохранённое расписание повреждено или пропало. Отправьте архив ещё раз
+scripts/vpn-bot-site:1591	events_paused_clock	«🌐 Сайт»	the server's clock is more than an hour behind the last update	часы сервера отстают от последнего обновления больше чем на час
+scripts/vpn-bot-site:1592	events_paused_render	«🌐 Сайт»	the pages could not be made from the stored schedule: send the archive again	не удалось собрать страницы из сохранённого расписания. Отправьте архив ещё раз
+scripts/vpn-bot-site:1625	unit_active	«🌐 Сайт»	{unit} active	{unit} работает
+scripts/vpn-bot-site:1625	unit_not_active	«🌐 Сайт»	{unit} NOT active	{unit} НЕ работает
+scripts/vpn-bot-site:1634	sni_3	«🌐 Сайт»	{selfsteal_addr} SNI {domain}: 	{selfsteal_addr}, SNI {domain}: 
+scripts/vpn-bot-site:1635	tls_domain_certificate	«🌐 Сайт»	the domain's certificate	сертификат домена
+scripts/vpn-bot-site:1636	certificate_not_verified_domain	«🌐 Сайт»	certificate NOT verified for the domain	сертификат к домену НЕ подходит
+scripts/vpn-bot-site:1637	alpn_h2	«🌐 Сайт»	ALPN h2	ALPN h2
+scripts/vpn-bot-site:1637	no_alpn_h2	«🌐 Сайт»	no ALPN h2	нет ALPN h2
+scripts/vpn-bot-site:1647	http_code_http_version_n		%{{http_code}} %{{http_version}}\n	—
+scripts/vpn-bot-site:1656	page_no_answer	«🌐 Сайт»	GET {path} → no answer	страница {path} не отвечает
+scripts/vpn-bot-site:1657	page_answers	«🌐 Сайт»	GET {path} → {code} over HTTP/{version}	страница {path}: ответ {code}, HTTP/{version}
+scripts/vpn-bot-site:1658	get_2	«🌐 Сайт»	GET {page} → {code}	страница {page}: ответ {code}
+scripts/vpn-bot-site:1722	run_left_unfinished_change_site_vpn	«🌐 Сайт»	run #{run} left an unfinished change of the site — `vpn-bot-site recover` first	запуск #{run} не закончил замену сайта. Сначала запустите мастер сайта ещё раз, он вернёт прежний
+scripts/vpn-bot-site:1727	more_than_files_bytes_not_decoy	«🌐 Сайт»	{docroot}: more than {scan_max_files} files or {scan_max_bytes} bytes — not a decoy site this helper replaces	в {docroot} больше {scan_max_files} файлов или {scan_max_bytes} байт. Это не похоже на сайт-прикрытие, бот его не меняет
+scripts/vpn-bot-site:1738	deploy_needs_digest_first_16_hex		deploy needs --digest: the first 16 hex of the upload's sha256	—
+scripts/vpn-bot-site:1756	run_has_no_unpacked_archive_start	«🌐 Сайт»	this run has no unpacked archive — start it again	архив этого запуска потерян. Начните заново
+scripts/vpn-bot-site:1759	run_unpacked_tree_outside_directory	«🌐 Сайт»	the run's unpacked tree is outside its directory	распакованный архив лежит не там. Начните заново
+scripts/vpn-bot-site:1767,1794	marks_only_in_pages	«🌐 Сайт»	{rel}: a mark <!--ev:...--> works in .html, .htm and .xml pages only	{rel}: метки <!--ev:...--> работают только на страницах .html, .htm и .xml
+scripts/vpn-bot-site:1768	marks_without_schedule	«🌐 Сайт»	{rel} has marks <!--ev:...-->, and the archive has no {schedule}: with the schedule beside the pages the bot shows the events, without it the marks must go	в файле {rel} есть метки <!--ev:...-->, а файла {schedule} в архиве нет. Добавьте расписание или уберите метки
+scripts/vpn-bot-site:1772	events_nothing_to_resume	«🌐 Сайт»	the site has no stored schedule to go on with: send the archive again	у сайта нет сохранённого расписания. Отправьте архив ещё раз
+scripts/vpn-bot-site:1776	events_live_site_too_big	«🌐 Сайт»	the live site is bigger than an archive may be: send the archive again	текущий сайт больше, чем может быть архив. Отправьте архив ещё раз
+scripts/vpn-bot-site:1789,2206	no_plan_run_plan_first	«🌐 Сайт»	no plan of this run — plan it first	у этого запуска нет плана. Начните заново
+scripts/vpn-bot-site:1798	no_kept_version_go_back_first	«🌐 Сайт»	no kept version to go back to (the first deploy keeps the one it replaces)	прежней версии нет: она появится после первой замены сайта ботом
+scripts/vpn-bot-site:1806	kept_version_differs_from_what_recorded	«🌐 Сайт»	the kept version {id} differs from what was recorded when it was kept	сохранённую версию {id} кто-то менял после сохранения
+scripts/vpn-bot-site:1809	kept_version_has_no_index_html	«🌐 Сайт»	the kept version {id} has no index.html	в сохранённой версии {id} нет index.html
+scripts/vpn-bot-site:1817	events_kept_source_gone	«🌐 Сайт»	the schedule of the kept version {id} is damaged or gone: the version comes back without it	расписание сохранённой версии {id} повреждено или пропало: версия вернётся без него
+scripts/vpn-bot-site:1820	unknown_action		unknown action {action}	—
+scripts/vpn-bot-site:1846	new_site_has_no_page_spiderx	«🌐 Сайт»	the new site has no page a spiderX path can name, and XRAY_SPIDER_X_POOL is in use	на новом сайте нет страниц, подходящих для spiderX, а он включён (XRAY_SPIDER_X_POOL)
+scripts/vpn-bot-site:1857	hysteria2_masquerade_reads_own_copy_type	«🌐 Сайт»	Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it	Hysteria2 показывает свою копию сайта ({detail}). Новый сайт появится там после синхронизации копии (vpn-bot-decoy-freshen.sh)
+scripts/vpn-bot-site:1860	events_hysteria2_own_copy	«🌐 Сайт»	the events change the site nginx serves; Hysteria2's own copy shows them only after the same mirroring	события меняют сайт в nginx. В своей копии Hysteria2 покажет их только после синхронизации
+scripts/vpn-bot-site:1862	hysteria2_masquerade_proxies_not	«🌐 Сайт»	Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}	Hysteria2 маскируется под {detail}, а не под {selfsteal_addr}
+scripts/vpn-bot-site:1865	live_site_has_symlink_they_kept	«🌐 Сайт»	the live site has {count} symlink(s): they are kept with the old version, the new one has none	на текущем сайте есть символические ссылки ({count}). Они останутся в старой версии, в новой их не будет
+scripts/vpn-bot-site:1878	not_active_site_has_nobody_serving	«🌐 Сайт»	{nginx_unit} is not active — the site has nobody serving it	{nginx_unit} не работает: сайт некому показывать
+scripts/vpn-bot-site:1881	self_steal_does_not_answer_as	«🌐 Сайт»	the self-steal does not answer as it must before the change ({text}) — fix the certificate first («🔐 Сертификат и DNS»)	сайт и до замены отвечает неправильно ({text}). Сначала исправьте сертификат: «🔐 Сертификат и DNS»
+scripts/vpn-bot-site:1887	live_site_answers	«🌐 Сайт»	the live site answers {text}	текущий сайт отвечает так: {text}
+scripts/vpn-bot-site:1911	selftest_failing_after		selftest: failing after {step}	—
+scripts/vpn-bot-site:1930	symlink_unpacked_tree	«🌐 Сайт»	{rel}/{d}: a symlink in the unpacked tree	{rel}/{d}: в распакованном архиве символическая ссылка
+scripts/vpn-bot-site:1937	not_regular_file_unpacked_tree	«🌐 Сайт»	{rel}/{f}: not a regular file in the unpacked tree	{rel}/{f}: в распакованном архиве не обычный файл
+scripts/vpn-bot-site:1946	staged_tree_not_planned_one	«🌐 Сайт»	the staged tree is not the planned one	подготовленный сайт не совпал с планом
+scripts/vpn-bot-site:2010	env_not_restored	«🌐 Сайт»	.env not restored: {exc}	.env не возвращён: {exc}
+scripts/vpn-bot-site:2024	state_json_not_restored	«🌐 Сайт»	state.json not restored: {exc}	state.json не возвращён: {exc}
+scripts/vpn-bot-site:2057	cannot_exchange_back_no_rename_exchange	«🌐 Сайт»	cannot exchange back: no RENAME_EXCHANGE	вернуть прежний сайт одним действием нельзя: система не поддерживает обмен папок
+scripts/vpn-bot-site:2063	site_not_swapped_back	«🌐 Сайт»	the site not swapped back: {exc}	прежний сайт не возвращён: {exc}
+scripts/vpn-bot-site:2126	site	«🌐 Сайт»	site: {docroot} ({domain})	сайт: {docroot} ({domain})
+scripts/vpn-bot-site:2129,2150	vhost_server_name	«🌐 Сайт»	vhost: {vhost}, server_name {names}	файл nginx: {vhost}, server_name {names}
+scripts/vpn-bot-site:2132	version_page_file_deployed	«🌐 Сайт»	version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}	версия: {tree} · страниц {pages}, файлов {files} · поставлена {deployed_at}
+scripts/vpn-bot-site:2134	hand_2	«🌐 Сайт»	by hand	вручную
+scripts/vpn-bot-site:2136	events_status	«🌐 Сайт»	events: {count}, next change {next}, the last {last} · {state}	событий: {count}, ближайшее изменение {next}, последнее {last} · {state}
+scripts/vpn-bot-site:2138	events_on	«🌐 Сайт»	on	работает
+scripts/vpn-bot-site:2139,2151	problem		problem: {p}	—
+scripts/vpn-bot-site:2140	kept		kept: {releases}	—
+scripts/vpn-bot-site:2140,2312	none	«🌐 Сайт»	none	нет
+scripts/vpn-bot-site:2157	plan_2		{action} {docroot} ({domain}) · plan {sha256}	—
+scripts/vpn-bot-site:2202	expect_plan_must_plan_sha256		--expect-plan must be the plan's sha256	—
+scripts/vpn-bot-site:2214	site_archive_pool_changed_since_plan	«🌐 Сайт»	the site, the archive or the pool changed since the plan	сайт, архив или список spiderX изменились, пока вы смотрели план
+scripts/vpn-bot-site:2215	plan_changed_nothing_done_plan_again	«🌐 Сайт»	the plan changed: nothing was done — plan it again	план устарел, ничего не изменено. Начните заново
+scripts/vpn-bot-site:2218	nothing_do_site_already_version	«🌐 Сайт»	nothing to do: the site already is this version	делать нечего: уже стоит эта версия сайта
+scripts/vpn-bot-site:2250	failed_rolled_back	«🌐 Сайт»	{current_step} failed: {detail}; rolled back{errors}	шаг {current_step} не удался: {detail}. Прежний сайт возвращён{errors}
+scripts/vpn-bot-site:2252	incompletely	«🌐 Сайт»	 INCOMPLETELY: {errors}	 НЕ ПОЛНОСТЬЮ: {errors}
+scripts/vpn-bot-site:2258	site_2	«🌐 Сайт»	the site is {tree} ({atomic})	поставлен сайт {tree} ({atomic})
+scripts/vpn-bot-site:2260	one_atomic_exchange	«🌐 Сайт»	one atomic exchange	замена одним действием
+scripts/vpn-bot-site:2260	two_renames	«🌐 Сайт»	two renames	замена в два шага
+scripts/vpn-bot-site:2267,2315	no_plan_run	«🌐 Сайт»	no plan of this run	у этого запуска нет плана
+scripts/vpn-bot-site:2273	site_files_are	«🌐 Сайт»	the files in {docroot}: {digest}{digest2}	файлы в {docroot}: {digest}{digest2}
+scripts/vpn-bot-site:2275	plan_3	«🌐 Сайт»	, the plan's is {tree}	, а в плане {tree}
+scripts/vpn-bot-site:2280	site_has_no_index_html	«🌐 Сайт»	the site has no index.html	на сайте нет index.html
+scripts/vpn-bot-site:2286	path_new_site	«🌐 Сайт»	{pool_key}: {count} path(s) of the new site	{pool_key}: путей нового сайта {count}
+scripts/vpn-bot-site:2288	not_planned_pool	«🌐 Сайт»	{pool_key} is not the planned pool	{pool_key} не совпадает с планом
+scripts/vpn-bot-site:2311	no_applied_change_run_commit_journal	«🌐 Сайт»	no applied change of run #{run_id} to commit (journal: {state})	нет замены сайта запуска #{run_id}, которую можно закрепить (состояние: {state})
+scripts/vpn-bot-site:2368	kept_copy_could_not_removed	«🌐 Сайт»	the kept copy {taken} could not be removed: {exc}	лишнюю копию {taken} не удалось удалить: {exc}
+scripts/vpn-bot-site:2375	state_json_after_prune	«🌐 Сайт»	state.json after the prune: {exc}	state.json после уборки не записан: {exc}
+scripts/vpn-bot-site:2381	committed_kept_dropped	«🌐 Сайт»	committed; kept {old_at}; dropped {dropped}	замена закреплена; сохранено: {old_at}; удалено: {dropped}
+scripts/vpn-bot-site:2382,2383	nothing	«🌐 Сайт»	nothing	ничего
+scripts/vpn-bot-site:2394	nothing_roll_back	«🌐 Сайт»	nothing to roll back	возвращать нечего
+scripts/vpn-bot-site:2403	rolled_back	«🌐 Сайт»	rolled back	всё возвращено
+scripts/vpn-bot-site:2403	rollback_incomplete	«🌐 Сайт»	rollback incomplete: {errors}	прежний сайт возвращён не полностью: {errors}
+scripts/vpn-bot-site:2428	nothing_2		nothing: {why}	—
+scripts/vpn-bot-site:2512	events_updated	«🌐 Сайт»	{count} page(s) updated, the next change {next}	обновлено страниц: {count}, следующее изменение {next}
+scripts/vpn-bot-site:2577	run_as_root		run as root	—
 scripts/vpn-bot-site-events:165	ev_bad_time	«🌐 Сайт»	{where}: a time like 2027-03-02T02:00Z is needed (with Z or an offset), not {value}	{where}: нужно время вида 2027-03-02T02:00Z (с Z или смещением), а указано {value}
 scripts/vpn-bot-site-events:170	ev_no_such_time	«🌐 Сайт»	{where}: the calendar has no {value}	{where}: такой даты или времени нет: {value}
 scripts/vpn-bot-site-events:254	ev_key_twice	«🌐 Сайт»	{file}: the key {key} stands twice in one object	{file}: ключ {key} повторяется в одном объекте
@@ -701,36 +701,36 @@ scripts/vpn-bot-site-events:467	ev_not_closed	«🌐 Сайт»	{where}: the mar
 scripts/vpn-bot-site-events:471	ev_empty_values	«🌐 Сайт»	{where}: after ev:empty there is no event, so nothing can stand in double braces there	{where}: после 'ev:empty' события нет, поэтому двойные фигурные скобки там не работают
 scripts/vpn-bot-site-events:473	ev_open_mark	«🌐 Сайт»	{page}: a mark <!--ev: is not closed	{page}: метка '<!--ev:' не закрыта
 scripts/vpn-bot-site-events:500	ev_format	«🌐 Сайт»	the time format {value} is not known (there are {names})	формат времени {value} не поддерживается, есть {names}
-scripts/vpn-bot-site-events:508	ev_no_value	«🌐 Сайт»	{where}: the event has no value for {name}	{where}: у события нет значения для {name}
-scripts/vpn-bot-site-events:513	ev_format_text	«🌐 Сайт»	{where}: a format after | is for a time, and {name} is a text	{where}: формат после | бывает только у времени, а {name} — текст
-scripts/vpn-bot-site-events:572	ev_line_event	«🌐 Сайт»	the event {id} on the {where}	событие {id}, {where}
-scripts/vpn-bot-site-events:576	ev_placed	«🌐 Сайт»	{where}: {exc}	{where}: {exc}
-scripts/vpn-bot-site-events:600	ev_not_directory	«🌐 Сайт»	{path}: this is not a directory	{path}: это не папка
-scripts/vpn-bot-site-events:612	ev_not_regular	«🌐 Сайт»	{rel}: only regular files and directories fit, no links	{rel}: подходят только обычные файлы и папки, без ссылок
-scripts/vpn-bot-site-events:614	ev_bad_name	«🌐 Сайт»	{rel}: the name does not fit: Latin letters, digits and . _ ~ -, no dot at the start	{rel}: имя не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без точки в начале
-scripts/vpn-bot-site-events:616	ev_too_deep	«🌐 Сайт»	{rel}: deeper than {max} levels or a path too long	{rel}: глубже {max} папок или слишком длинный путь
-scripts/vpn-bot-site-events:619	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
-scripts/vpn-bot-site-events:624	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
-scripts/vpn-bot-site-events:627	ev_too_big	«🌐 Сайт»	{rel}: the file is bigger than {file} MiB or the site bigger than {total} MiB	{rel}: файл больше {file} МиБ или весь сайт больше {total} МиБ
-scripts/vpn-bot-site-events:630	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
-scripts/vpn-bot-site-events:632	ev_no_index	«🌐 Сайт»	there is no index.html at the top of the site	в корне сайта нет index.html
-scripts/vpn-bot-site-events:645	ev_not_utf8	«🌐 Сайт»	{page}: the file is not in UTF-8	{page}: файл не в UTF-8
-scripts/vpn-bot-site-events:658	ev_page_too_big	«🌐 Сайт»	{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short	{page}: готовая страница станет слишком большой к {at}. Ограничьте архив событий атрибутом limit= или days=
-scripts/vpn-bot-site-events:788	ev_bad_html	«🌐 Сайт»	{page}: the HTML of the page cannot be read	{page}: HTML страницы не читается
-scripts/vpn-bot-site-events:791	ev_password	«🌐 Сайт»	{page}: a password field. The site is static: it has nothing to take a password with, and no need to	{page}: поле для пароля. Сайт статический, принимать пароль ему нечем и незачем
-scripts/vpn-bot-site-events:796	ev_bad_link	«🌐 Сайт»	{page}: a link that cannot be read: {link}	{page}: ссылка не читается: {link}
-scripts/vpn-bot-site-events:800	ev_foreign	«🌐 Сайт»	{page}: the tag {tag} asks another site: {link}	{page}: тег {tag} обращается к другому сайту: {link}
-scripts/vpn-bot-site-events:813	ev_dead_link	«🌐 Сайт»	{page}: a link to nowhere: {link}	{page}: ссылка ведёт в никуда: {link}
-scripts/vpn-bot-site-events:821	ev_dead_anchor	«🌐 Сайт»	{page}: the page has no anchor {link}	{page}: на странице нет якоря {link}
-scripts/vpn-bot-site-events:840	ev_no_marks	«🌐 Сайт»	no page has a mark <!--ev:...-->: there is nowhere to show the schedule	ни на одной странице нет меток <!--ev:...-->, показывать расписание негде
-scripts/vpn-bot-site-events:864	ev_too_slow	«🌐 Сайт»	the schedule cannot be run through within {seconds} s: fewer events are needed, or limit= and days= on the blocks with the archive	расписание не удалось проверить за {seconds} с. Уменьшите число событий или ограничьте архив атрибутом limit= или days=
-scripts/vpn-bot-site-events:888	ev_unused	«🌐 Сайт»	events that no page ever shows: {count} ({names})	события, которых не покажет ни одна страница: {count} ({names})
-scripts/vpn-bot-site-events:889	ev_bare	«🌐 Сайт»	{where}: the block is empty at times, and it has no <!--ev:empty-->	{where}: блок иногда пустой, а <!--ev:empty--> в нём нет
-scripts/vpn-bot-site-events:891	ev_short	«🌐 Сайт»	the schedule has new events for less than a year ahead: time to add more	новых событий в расписании меньше чем на год: пора добавить
-scripts/vpn-bot-site-events:893	ev_example	«🌐 Сайт»	the site still says Example Brand: it is the template, put your own name, texts and look there	на сайте осталось название 'Example Brand'. Это шаблон: поставьте свои название, тексты и оформление
-scripts/vpn-bot-site-events:982	ev_overflow	«🌐 Сайт»	the schedule goes past the end of the calendar	расписание выходит за пределы календаря
-scripts/vpn-bot-site-events:995	ev_more_errors	«🌐 Сайт»	and {count} more mistakes	и ещё ошибок: {count}
-scripts/vpn-bot-site-events:999	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
+scripts/vpn-bot-site-events:529	ev_no_value	«🌐 Сайт»	{where}: the event has no value for {name}	{where}: у события нет значения для {name}
+scripts/vpn-bot-site-events:532	ev_format_text	«🌐 Сайт»	{where}: a format after | is for a time, and {name} is a text	{where}: формат после | бывает только у времени, а {name} — текст
+scripts/vpn-bot-site-events:595	ev_line_event	«🌐 Сайт»	the event {id} on the {where}	событие {id}, {where}
+scripts/vpn-bot-site-events:599	ev_placed	«🌐 Сайт»	{where}: {exc}	{where}: {exc}
+scripts/vpn-bot-site-events:623	ev_not_directory	«🌐 Сайт»	{path}: this is not a directory	{path}: это не папка
+scripts/vpn-bot-site-events:635	ev_not_regular	«🌐 Сайт»	{rel}: only regular files and directories fit, no links	{rel}: подходят только обычные файлы и папки, без ссылок
+scripts/vpn-bot-site-events:637	ev_bad_name	«🌐 Сайт»	{rel}: the name does not fit: Latin letters, digits and . _ ~ -, no dot at the start	{rel}: имя не подходит. Можно латинские буквы, цифры и знаки . _ ~ -, без точки в начале
+scripts/vpn-bot-site-events:639	ev_too_deep	«🌐 Сайт»	{rel}: deeper than {max} levels or a path too long	{rel}: глубже {max} папок или слишком длинный путь
+scripts/vpn-bot-site-events:642	events_dir_only_schedule	«🌐 Сайт»	{rel}: only schedule.json goes into {dir}/	{rel}: в папке {dir}/ может лежать только schedule.json
+scripts/vpn-bot-site-events:647	not_static_file_site	«🌐 Сайт»	{rel}: not a static file of the site ({static_ext})	{rel}: такой файл для сайта не подходит. Можно: {static_ext}
+scripts/vpn-bot-site-events:650	ev_too_big	«🌐 Сайт»	{rel}: the file is bigger than {file} MiB or the site bigger than {total} MiB	{rel}: файл больше {file} МиБ или весь сайт больше {total} МиБ
+scripts/vpn-bot-site-events:653	more_than_files	«🌐 Сайт»	more than {max_files} files	в архиве больше {max_files} файлов
+scripts/vpn-bot-site-events:655	ev_no_index	«🌐 Сайт»	there is no index.html at the top of the site	в корне сайта нет index.html
+scripts/vpn-bot-site-events:668	ev_not_utf8	«🌐 Сайт»	{page}: the file is not in UTF-8	{page}: файл не в UTF-8
+scripts/vpn-bot-site-events:681	ev_page_too_big	«🌐 Сайт»	{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short	{page}: готовая страница станет слишком большой к {at}. Ограничьте архив событий атрибутом limit= или days=
+scripts/vpn-bot-site-events:812	ev_bad_html	«🌐 Сайт»	{page}: the HTML of the page cannot be read	{page}: HTML страницы не читается
+scripts/vpn-bot-site-events:815	ev_password	«🌐 Сайт»	{page}: a password field. The site is static: it has nothing to take a password with, and no need to	{page}: поле для пароля. Сайт статический, принимать пароль ему нечем и незачем
+scripts/vpn-bot-site-events:820	ev_bad_link	«🌐 Сайт»	{page}: a link that cannot be read: {link}	{page}: ссылка не читается: {link}
+scripts/vpn-bot-site-events:824	ev_foreign	«🌐 Сайт»	{page}: the tag {tag} asks another site: {link}	{page}: тег {tag} обращается к другому сайту: {link}
+scripts/vpn-bot-site-events:837	ev_dead_link	«🌐 Сайт»	{page}: a link to nowhere: {link}	{page}: ссылка ведёт в никуда: {link}
+scripts/vpn-bot-site-events:846	ev_dead_anchor	«🌐 Сайт»	{page}: the page has no anchor {link}	{page}: на странице нет якоря {link}
+scripts/vpn-bot-site-events:865	ev_no_marks	«🌐 Сайт»	no page has a mark <!--ev:...-->: there is nowhere to show the schedule	ни на одной странице нет меток <!--ev:...-->, показывать расписание негде
+scripts/vpn-bot-site-events:889	ev_too_slow	«🌐 Сайт»	the schedule cannot be run through within {seconds} s: fewer events are needed, or limit= and days= on the blocks with the archive	расписание не удалось проверить за {seconds} с. Уменьшите число событий или ограничьте архив атрибутом limit= или days=
+scripts/vpn-bot-site-events:913	ev_unused	«🌐 Сайт»	events that no page ever shows: {count} ({names})	события, которых не покажет ни одна страница: {count} ({names})
+scripts/vpn-bot-site-events:914	ev_bare	«🌐 Сайт»	{where}: the block is empty at times, and it has no <!--ev:empty-->	{where}: блок иногда пустой, а <!--ev:empty--> в нём нет
+scripts/vpn-bot-site-events:916	ev_short	«🌐 Сайт»	the schedule has new events for less than a year ahead: time to add more	новых событий в расписании меньше чем на год: пора добавить
+scripts/vpn-bot-site-events:918	ev_example	«🌐 Сайт»	the site still says Example Brand: it is the template, put your own name, texts and look there	на сайте осталось название 'Example Brand'. Это шаблон: поставьте свои название, тексты и оформление
+scripts/vpn-bot-site-events:1007	ev_overflow	«🌐 Сайт»	the schedule goes past the end of the calendar	расписание выходит за пределы календаря
+scripts/vpn-bot-site-events:1020	ev_more_errors	«🌐 Сайт»	and {count} more mistakes	и ещё ошибок: {count}
+scripts/vpn-bot-site-events:1024	vpn_bot_site_events		vpn-bot-site-events: {kind}: {e}	—
 scripts/vpn-bot-ssh-port:266	not_found_3		{argv}: not found	—
 scripts/vpn-bot-ssh-port:268	timed_out_after_2		{argv}: timed out after {timeout}s	—
 scripts/vpn-bot-ssh-port:300	selftest_refusing_write_outside_root		selftest: refusing to write {path} outside --root {root}	—

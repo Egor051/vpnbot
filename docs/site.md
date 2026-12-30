@@ -152,8 +152,9 @@ without a folder `_events/` goes through exactly as before.
   time of the next change comes, a run reads one small file and exits. Then the pages are made in a temporary
   directory next to the site, every live page is compared with what the bot wrote, and only the ones that differ
   are replaced, each by one rename, with the mode and owner they had. The set of pages stays the same, so `.env`,
-  the spiderX pool, nginx and the bot are not involved. An update waits while a deploy runs, a journal is open
-  or a plan younger than 35 minutes waits for its confirmation.
+  the spiderX pool, nginx and the bot are not involved. An update waits while any run of the wizard
+  goes on (a deploy, a backup, a restore), a journal is open or a plan younger than 35 minutes waits for its
+  confirmation.
 * **The pause.** A page somebody else changed, a page that is gone or became a symlink stops the updates, and
   the edit stays. So does a site nginx serves from another directory now, or a damaged source. A run of the
   `site` mode with `action=resume` ends the pause (an ordinary plan with the diff, because it overwrites the
