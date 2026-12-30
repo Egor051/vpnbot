@@ -815,6 +815,7 @@ WIZARD_HELPERS = [
     "vpn-bot-cert",
     "vpn-bot-protocol-install",
     "vpn-bot-site",
+    "vpn-bot-site-events",
     "vpn-bot-totp-reset",
     "vpn-bot-rescue",
     "vpn-bot-ufw-apply",
@@ -848,7 +849,8 @@ def _checkout_with_helpers(tmp_path: Path) -> str:
     """A fake checkout with every helper the installer installs."""
     lines = ['mkdir -p "$APP_DIR/scripts/wizard" "$APP_DIR/deploy"', 'echo db > "$APP_DIR/scripts/vpn-bot-db-perms"',
              'echo unit > "$APP_DIR/deploy/vpn-bot.service"', 'mkdir -p "$APP_DIR/deploy/host/systemd"',
-             'echo rescue > "$APP_DIR/$INSTALL_RESCUE_UNIT"']
+             'echo rescue > "$APP_DIR/$INSTALL_RESCUE_UNIT"',
+             'for unit in "${INSTALL_EVENTS_UNITS[@]}"; do echo "$unit" > "$APP_DIR/$unit"; done']
     for src in _install_helpers():
         lines.append(f'echo "{src}" > "$APP_DIR/{src}"')
     return "\n".join(lines) + "\n"
@@ -890,6 +892,28 @@ rollback
 """
     lines = _ok(_run(tmp_path, body)).stdout.splitlines()
     assert lines[:2] == ["rescue", "644"] and lines[-1] == "gone"
+
+
+def test_the_events_of_the_site_run_before_the_first_deploy(tmp_path: Path) -> None:
+    """A site with a schedule may be the first thing sent to a new bot: the timer is enabled here,
+    with the files of the deploy, and an undone install takes it away."""
+    deploy = (ROOT / "scripts/deploy.sh").read_text(encoding="utf-8")
+    for unit in ("vpn-bot-site-events.service", "vpn-bot-site-events.timer"):
+        assert f'"deploy/host/systemd/{unit}|/etc/systemd/system/{unit}|0644|root:root|unit|main"' in deploy
+    body = _checkout_with_helpers(tmp_path) + """
+open_log
+install_unit
+dir="${UNIT_PATH%/*}"
+cat "$dir/vpn-bot-site-events.service" "$dir/vpn-bot-site-events.timer"
+grep '^enabled.*site-events' "$MANIFEST"
+rollback
+ls "$dir" | grep site-events && echo left-behind || echo gone
+"""
+    proc = _ok(_run(tmp_path, body, systemctl='[[ "$1" != is-enabled ]]\n'))
+    assert proc.stdout.splitlines() == ["deploy/host/systemd/vpn-bot-site-events.service", "deploy/host/systemd/vpn-bot-site-events.timer",
+                                        "enabled\tvpn-bot-site-events.timer", "gone"]
+    calls = (tmp_path / "systemctl.args").read_text(encoding="utf-8").splitlines()
+    assert "enable --now vpn-bot-site-events.timer" in calls and "disable --now vpn-bot-site-events.timer" in calls
 
 
 def test_install_unit_skips_helpers_a_checkout_does_not_have(tmp_path: Path) -> None:

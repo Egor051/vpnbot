@@ -93,6 +93,7 @@ before **every** entry has passed these checks:
 | static files only: `.html .htm .css .js .mjs .xml .txt .svg .png .jpg .jpeg .gif .webp .avif .ico .bmp .woff .woff2 .ttf .otf .eot` | anything else (`.php`, `.sh`, a file without an extension) |
 | at most 1000 files, 16 MiB each, 64 MiB unpacked; at most 2000 entries (directories included) in a zip or a tar.gz | more. The bytes are counted while they are read, not taken from the headers, so a decompression bomb is cut off |
 | each name once | a name twice, a file and a directory of the same name |
+| in a folder `_events/` at the top of the site only `schedule.json`, up to 4 MiB ([the schedule](#events-by-a-schedule)) | any other file there; a `.json` anywhere else; marks `<!--ev:...-->` in an archive without a schedule |
 | `index.html` at the top | missing |
 
 One folder that holds everything (`site/index.html`, …) is unwrapped. `__MACOSX/`,
@@ -111,7 +112,7 @@ therefore stays `/run/vpn-bot`, as it must for the xray staging.
 
 The mode `site` (helper `scripts/wizard/vpn-bot-wizard-site`, root helper
 `scripts/vpn-bot-site`, both `OUT_OF_REPO_HELPERS` required on main, `INSTALL_HELPERS`).
-The parameters are `action` (`deploy` | `revert`) and `digest`. It is dangerous: TOTP
+The parameters are `action` (`deploy` | `revert` | `resume`) and `digest`. It is dangerous: TOTP
 before the plan and before apply. It follows the wizard's contract
 ([wizard.md](wizard.md)):
 
@@ -130,6 +131,42 @@ the newest *previous* one and keeps the reverted tree as *rolled back*, so a sec
 «Откатить» goes one version further back, never forth. A hand-made site is kept like any
 other: the first deploy on a production host keeps the site that was there, with its
 symlinks, modes and owners.
+
+## Events by a schedule
+
+An archive with `_events/schedule.json` at its top and marks `<!--ev:...-->` in its pages is a site that
+changes by itself: maintenance and news appear, go on and end at their time, for years ahead. An archive
+without a folder `_events/` goes through exactly as before.
+
+* **What a visitor can see.** nginx only ever serves finished HTML. The schedule, the marks and the future
+  events never reach the docroot. The source (the pages with marks and the schedule) is kept apart, root 0700.
+* **The plan** checks the whole schedule and makes the pages of every moment they change at: a mistake of five
+  years ahead stops the deploy today. The plan shows the number of events, the next and the last change, and the
+  warnings. The moment of the render is fixed in the plan, so an event that starts between the plan and apply
+  breaks nothing. The plan's sha256 covers the sha256 of the schedule and of the source.
+* **Deploy and revert.** The source changes together with the tree, under the same journal, and goes back with
+  it on any failure. An ordinary archive turns the schedule off. «Откатить» brings a version back together with
+  its schedule, and the next update takes the pages to the present. The versions kept before schedules existed
+  have no source and come back as ordinary ones.
+* **The update.** `vpn-bot-site-events.timer` runs `vpn-bot-site events-tick --json` every 5 minutes. Until the
+  time of the next change comes, a run reads one small file and exits. Then the pages are made in a temporary
+  directory next to the site, every live page is compared with what the bot wrote, and only the ones that differ
+  are replaced, each by one rename, with the mode and owner they had. The set of pages stays the same, so `.env`,
+  the spiderX pool, nginx and the bot are not involved. An update waits while a deploy runs, a journal is open
+  or a plan younger than 35 minutes waits for its confirmation.
+* **The pause.** A page somebody else changed, a page that is gone or became a symlink stops the updates, and
+  the edit stays. So does a site nginx serves from another directory now, or a damaged source. A run of the
+  `site` mode with `action=resume` ends the pause (an ordinary plan with the diff, because it overwrites the
+  edits), and so does a new archive.
+* **The clock.** When the server's time is more than an hour behind the last update, the update refuses and
+  changes nothing.
+
+`deploy/vpn-bot-decoy-freshen.sh` with a `DECOY_FRESHEN_HOOK` that edits pages with marks pauses the schedule:
+use one or the other. With `masquerade.type: file`, Hysteria2's own copy shows the events only after the same
+mirroring.
+
+The engine is `scripts/vpn-bot-site-events` (it checks and makes the pages and never writes to the docroot);
+`vpn-bot-site` runs it. The check has 90 seconds: a schedule too big for that is refused with this reason.
 
 ## spiderX follows the site
 
@@ -165,17 +202,20 @@ mirrors the docroot).
 
 | Path | What |
 |---|---|
-| `/usr/local/sbin/vpn-bot-site` | The root helper: `status`, `vhost`, `plan deploy\|revert`, `apply`, `verify`, `commit`, `rollback`, `recover` |
+| `/usr/local/sbin/vpn-bot-site` | The root helper: `status`, `vhost`, `plan deploy\|revert\|resume`, `apply`, `verify`, `commit`, `rollback`, `recover`, `events-tick` |
+| `/usr/local/sbin/vpn-bot-site-events` | The engine of the schedule: `check`, `build`, `render` |
+| `/etc/systemd/system/vpn-bot-site-events.{service,timer}` | The pages' update every 5 minutes, main only |
 | `/usr/local/sbin/vpn-bot-wizard-site` | The wizard's mode helper |
 | `/var/lib/vpn-bot-site/state.json` | 0644: what is live (tree, archive, when, which run) and what is kept |
 | `/var/lib/vpn-bot-site/journal.json` | 0600: the last apply, step by step |
 | `/var/lib/vpn-bot-site/releases/<id>/` | 0700: the kept trees |
+| `/var/lib/vpn-bot-site/sources/<id>/` | 0700: the sources of the versions with a schedule, the live one and the kept ones |
 | `/var/lib/vpn-bot-site/work/<run>/` | 0700: the run's archive, its unpacked tree, the plan, the `.env` backup. Removed at the end of the run; a cancelled plan's directory goes with the next plan |
 | `/run/vpn-bot/site/upload.bin` | the bot's copy of the document until the plan takes it |
 | `/var/log/vpn-bot-site.log` | the helper's log (redacted) |
 
-No host configuration file is added, so `MANAGED_HOST_FILES` is unchanged. The sudoers
-example grants the bot exactly `/usr/local/sbin/vpn-bot-site status --json`; every change
+`deploy.sh` (`MANAGED_HOST_FILES`, main) and `install.sh` install and enable the timer's units. There is no
+other host configuration file. The sudoers example grants the bot exactly `/usr/local/sbin/vpn-bot-site status --json`; every change
 goes through `vpn-bot-wizard launch`.
 
 ## Tests
@@ -187,4 +227,6 @@ rolled back, with and without `RENAME_EXCHANGE`, the pool following the site),
 `tests/test_wizard_site_mode.py` (the mode through the launcher) and
 `tests/test_site_bot.py` (the screen, the upload, the re-layout, also on a database
 upgraded from the newest production snapshot). There is no network: `curl`, `openssl` and
-`systemctl` are stubs (`tests/site_fakes.py`).
+`systemctl` are stubs (`tests/site_fakes.py`). The schedule: `tests/test_site_events_helper.py` (the engine) and
+`tests/test_site_events_host.py` (deploy, revert, updates and the pause on the same fake host, ten years of
+updates of the template).

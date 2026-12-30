@@ -20,7 +20,7 @@ THE REGISTRY. Every piece of state a new host needs to become this one, by path:
   danted         /etc/danted.conf                   replace
   nginx_confd    /etc/nginx/conf.d                  replace (the self-steal vhost)
   site           /var/www                           replace (the decoy site, byte for byte)
-  site_state     /var/lib/vpn-bot-site              replace (state.json; not the kept releases)
+  site_state     /var/lib/vpn-bot-site              replace (state.json, sources/; not the kept releases)
   tls            /etc/vpn-bot/tls                   mirror  (the registry's certificate pair)
   acme           /root/.acme.sh                     replace (the ACME account, the certificates,
                                                     acme.sh itself and vpn-bot-cert's DNS hook)

@@ -64,10 +64,11 @@ RELAY_MANIFEST = [
 # OS packages check (vpn-pkg-check.service / .timer, docs/packages.md), the guard of the security
 # updates (vpn-pkg-security.service / .timer) and the scheduled
 # reboot's guard while an upgrade runs (even-day-reboot.service.d/10-vpn-bot-guard.conf), the
-# rescue bot (vpn-bot-rescue.service, docs/rescue-bot.md).
+# rescue bot (vpn-bot-rescue.service, docs/rescue-bot.md), the events of the decoy site
+# (vpn-bot-site-events.service / .timer, docs/site.md).
 # A deliberate change of main's manifest updates this pin in the same PR.
-MAIN_MANIFEST_COUNT = 63
-MAIN_MANIFEST_SHA256 = "bc90021fedb16b630345444c29529c8cd73bc5246d44b052b160abb7a1875ee5"
+MAIN_MANIFEST_COUNT = 65
+MAIN_MANIFEST_SHA256 = "4e4b78154631899f6a9bfbededc24b8a9b233a2f2f465644d2e182e9f3e77382"
 # What a relay must NOT get of main's: it terminates no client TCP and has no UFW/WARP.
 MAIN_ONLY = {
     "/etc/sysctl.d/99-network-buffers.conf",  # socket buffers, tcp_rmem/wmem, somaxconn

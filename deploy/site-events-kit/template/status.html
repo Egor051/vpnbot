@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status - Example Brand</title>
+<meta name="description" content="Service status">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="index.html">Example Brand</a>
+  <a href="news.html">News</a>
+  <a href="status.html">Status</a>
+</div></header>
+<main class="wrap">
+  <h1>Status</h1>
+  <!--ev:each kind="maintenance" state="active"-->
+  <div class="notice">
+    <strong class="warn">{{title}}</strong>
+    <div class="when">Until {{end|%H:%M}} UTC</div>
+    <p>{{text}}</p>
+  </div>
+  <!--ev:empty-->
+  <div class="notice"><strong class="ok">All systems operational</strong></div>
+  <!--ev:end-->
+
+  <h2>Services</h2>
+  <ul class="parts">
+    <li>Published sites
+      <!--ev:each kind="maintenance" state="active" component="sites" limit="1"--><span class="warn">Under maintenance</span>
+      <!--ev:empty--><span class="ok">Operational</span><!--ev:end-->
+    </li>
+    <li>Dashboard
+      <!--ev:each kind="maintenance" state="active" component="dashboard" limit="1"--><span class="warn">Under maintenance</span>
+      <!--ev:empty--><span class="ok">Operational</span><!--ev:end-->
+    </li>
+    <li>API
+      <!--ev:each kind="maintenance" state="active" component="api" limit="1"--><span class="warn">Under maintenance</span>
+      <!--ev:empty--><span class="ok">Operational</span><!--ev:end-->
+    </li>
+  </ul>
+
+  <h2>Scheduled maintenance</h2>
+  <!--ev:each kind="maintenance" state="upcoming" limit="3"-->
+  <article class="entry">
+    <h3>{{title}}</h3>
+    <div class="when">{{start|%-d %B %Y, %H:%M}} to {{end|%H:%M}} UTC</div>
+    <p>{{text}}</p>
+  </article>
+  <!--ev:empty-->
+  <p>Nothing is scheduled.</p>
+  <!--ev:end-->
+
+  <h2>History</h2>
+  <!--ev:each kind="maintenance" state="past" limit="8"-->
+  <article class="entry">
+    <h3>{{title}}</h3>
+    <div class="when">{{start|%-d %B %Y, %H:%M}} to {{end|%H:%M}} UTC</div>
+    <p>{{text}}</p>
+    <ul>
+      <!--ev:updates order="asc"--><li>{{at|%H:%M}} UTC: {{text}}</li>
+      <!--ev:end-->
+    </ul>
+  </article>
+  <!--ev:empty-->
+  <p>No past maintenance.</p>
+  <!--ev:end-->
+</main>
+<footer><div class="wrap">© <!--ev:now format="%Y"--><!--ev:end--> Example Brand</div></footer>
+</body>
+</html>

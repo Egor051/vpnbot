@@ -80,6 +80,7 @@ extend-include = [
     "scripts/vpn-bot-protocol-install",
     "scripts/vpn-bot-rescue",
     "scripts/vpn-bot-site",
+    "scripts/vpn-bot-site-events",
     "scripts/vpn-bot-ssh-port",
     "scripts/vpn-bot-totp-reset",
     "scripts/vpn-bot-ufw-apply",

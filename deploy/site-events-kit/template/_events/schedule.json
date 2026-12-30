@@ -1,0 +1,292 @@
+{
+  "version": 1,
+  "lang": "en",
+  "utc_offset": "+00:00",
+  "events": [
+    {
+      "id": "search-filters",
+      "kind": "news",
+      "title": "Search filters",
+      "text": "Readers can now narrow search results to one section of a site.",
+      "start": "2026-09-15T09:10Z"
+    },
+    {
+      "id": "draft-links",
+      "kind": "news",
+      "title": "Links to drafts",
+      "text": "Share a page before it is published. The link stops working after seven days.",
+      "start": "2026-11-19T10:25Z"
+    },
+    {
+      "id": "routine",
+      "kind": "maintenance",
+      "title": "Routine maintenance",
+      "text": {
+        "upcoming": "The dashboard may be unavailable for a few minutes. Published sites are not affected.",
+        "active": "The dashboard may be unavailable. Published sites are not affected.",
+        "past": "Completed. Published sites were not affected."
+      },
+      "start": "2026-12-08T03:00Z",
+      "end": "60m",
+      "announce": "7d",
+      "components": [
+        "dashboard"
+      ],
+      "updates": [
+        {
+          "at": "0m",
+          "text": "Work has started."
+        },
+        {
+          "at": "50m",
+          "text": "Work is complete."
+        }
+      ],
+      "repeat": {
+        "every": "3 months",
+        "until": "2036-12-31T00:00Z",
+        "same_weekday": true
+      }
+    },
+    {
+      "id": "page-owners",
+      "kind": "news",
+      "title": "Page owners",
+      "text": "Every page can have an owner. Owners get a reminder when a page has not changed for a year.",
+      "start": "2027-02-24T09:40Z"
+    },
+    {
+      "id": "storage-2027",
+      "kind": "maintenance",
+      "title": "Storage upgrade",
+      "text": {
+        "upcoming": "Publishing will be paused. Existing sites stay online.",
+        "active": "Publishing is paused. Existing sites stay online.",
+        "past": "Storage was upgraded. Publishing was paused during the work."
+      },
+      "start": "2027-05-19T02:00Z",
+      "end": "3h",
+      "announce": "14d",
+      "components": [
+        "sites",
+        "api"
+      ],
+      "updates": [
+        {
+          "at": "0m",
+          "text": "Publishing is paused."
+        },
+        {
+          "at": "95m",
+          "text": "Data has been moved, checks are running."
+        },
+        {
+          "at": "160m",
+          "text": "Publishing is back."
+        }
+      ]
+    },
+    {
+      "id": "print-view",
+      "kind": "news",
+      "title": "Print view",
+      "text": "Any page now prints cleanly, without menus and with full link addresses.",
+      "start": "2027-08-11T08:55Z"
+    },
+    {
+      "id": "redirects",
+      "kind": "news",
+      "title": "Automatic redirects",
+      "text": "Renaming a page keeps its old address working.",
+      "start": "2028-01-26T10:15Z"
+    },
+    {
+      "id": "table-sorting",
+      "kind": "news",
+      "title": "Sortable tables",
+      "text": "Readers can sort long tables by any column.",
+      "start": "2028-06-14T09:30Z"
+    },
+    {
+      "id": "review-comments",
+      "kind": "news",
+      "title": "Comments in review",
+      "text": "Leave comments on a draft next to the paragraph they are about.",
+      "start": "2028-11-08T11:05Z"
+    },
+    {
+      "id": "network-2029",
+      "kind": "maintenance",
+      "title": "Network maintenance",
+      "text": {
+        "upcoming": "Short interruptions of up to five minutes are possible.",
+        "active": "Short interruptions are possible.",
+        "past": "Completed."
+      },
+      "start": "2029-03-21T01:30Z",
+      "end": "2h",
+      "announce": "10d",
+      "components": [
+        "sites",
+        "dashboard",
+        "api"
+      ],
+      "updates": [
+        {
+          "at": "0m",
+          "text": "Work has started."
+        },
+        {
+          "at": "40m",
+          "text": "Traffic was moved to the new equipment."
+        },
+        {
+          "at": "105m",
+          "text": "Work is complete."
+        }
+      ]
+    },
+    {
+      "id": "glossary",
+      "kind": "news",
+      "title": "Glossary",
+      "text": "Define a term once and readers see the definition wherever it appears.",
+      "start": "2029-07-18T09:20Z"
+    },
+    {
+      "id": "version-switcher",
+      "kind": "news",
+      "title": "Version switcher",
+      "text": "Keep several versions of a site and let readers switch between them.",
+      "start": "2030-02-13T10:35Z"
+    },
+    {
+      "id": "image-captions",
+      "kind": "news",
+      "title": "Image captions",
+      "text": "Captions and alternative text are edited in one place.",
+      "start": "2030-09-04T08:45Z"
+    },
+    {
+      "id": "page-history",
+      "kind": "news",
+      "title": "Page history",
+      "text": "Compare any two versions of a page side by side.",
+      "start": "2031-04-16T09:50Z"
+    },
+    {
+      "id": "database-2031",
+      "kind": "maintenance",
+      "title": "Database maintenance",
+      "text": {
+        "upcoming": "The dashboard and the API will be read-only.",
+        "active": "The dashboard and the API are read-only.",
+        "past": "Completed. The dashboard and the API were read-only during the work."
+      },
+      "start": "2031-10-15T02:00Z",
+      "end": "4h",
+      "announce": "14d",
+      "components": [
+        "dashboard",
+        "api"
+      ],
+      "updates": [
+        {
+          "at": "0m",
+          "text": "Read-only mode is on."
+        },
+        {
+          "at": "130m",
+          "text": "The main part is done."
+        },
+        {
+          "at": "225m",
+          "text": "Read-only mode is off."
+        }
+      ]
+    },
+    {
+      "id": "reading-time",
+      "kind": "news",
+      "title": "Reading time",
+      "text": "Long pages show how long they take to read.",
+      "start": "2032-03-10T10:05Z"
+    },
+    {
+      "id": "bulk-edit",
+      "kind": "news",
+      "title": "Bulk edits",
+      "text": "Change an owner, a tag or a section for many pages at once.",
+      "start": "2032-10-20T09:15Z"
+    },
+    {
+      "id": "offline-copy",
+      "kind": "news",
+      "title": "Offline copy",
+      "text": "Download a whole site as one archive and read it without a connection.",
+      "start": "2033-05-11T08:40Z"
+    },
+    {
+      "id": "quieter-email",
+      "kind": "news",
+      "title": "Fewer emails",
+      "text": "Notifications about one page now arrive as a single daily message.",
+      "start": "2034-01-25T10:30Z"
+    },
+    {
+      "id": "templates",
+      "kind": "news",
+      "title": "Page templates",
+      "text": "Start a new page from a template shared by the team.",
+      "start": "2034-09-13T09:25Z"
+    },
+    {
+      "id": "storage-2035",
+      "kind": "maintenance",
+      "title": "Storage upgrade",
+      "text": {
+        "upcoming": "Publishing will be paused. Existing sites stay online.",
+        "active": "Publishing is paused. Existing sites stay online.",
+        "past": "Storage was upgraded. Publishing was paused during the work."
+      },
+      "start": "2035-04-18T02:00Z",
+      "end": "3h",
+      "announce": "14d",
+      "components": [
+        "sites",
+        "api"
+      ],
+      "updates": [
+        {
+          "at": "0m",
+          "text": "Publishing is paused."
+        },
+        {
+          "at": "145m",
+          "text": "Publishing is back."
+        }
+      ]
+    },
+    {
+      "id": "outline",
+      "kind": "news",
+      "title": "Page outline",
+      "text": "The outline follows you as you scroll through a long page.",
+      "start": "2035-08-22T09:00Z"
+    },
+    {
+      "id": "link-checker",
+      "kind": "news",
+      "title": "Link checker",
+      "text": "Broken links are listed before you publish.",
+      "start": "2036-03-12T10:20Z"
+    },
+    {
+      "id": "saved-searches",
+      "kind": "news",
+      "title": "Saved searches",
+      "text": "Save a search and open it again from the dashboard.",
+      "start": "2036-11-05T09:45Z"
+    }
+  ]
+}

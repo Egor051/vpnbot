@@ -162,6 +162,7 @@ INSTALL_HELPERS=(
   scripts/vpn-bot-cert
   scripts/vpn-bot-protocol-install
   scripts/vpn-bot-site
+  scripts/vpn-bot-site-events
   scripts/vpn-bot-totp-reset
   # «🛟 Бот-спасатель» (docs/rescue-bot.md) is switched on from the bot; its unit is INSTALL_RESCUE_UNIT.
   scripts/vpn-bot-rescue
@@ -177,6 +178,13 @@ INSTALL_HELPERS=(
 # The rescue bot's unit, never enabled here: the bot offers to connect one on the first day, before
 # any deploy. The same file as deploy.sh's MANAGED_HOST_FILES.
 INSTALL_RESCUE_UNIT="deploy/host/systemd/vpn-bot-rescue.service"
+# The events of the decoy site: a site with a schedule may be sent before any deploy, too. The timer
+# is enabled here as deploy.sh enables it (MANAGED_HOST_FILES); without a schedule it does nothing.
+INSTALL_EVENTS_TIMER="vpn-bot-site-events.timer"
+INSTALL_EVENTS_UNITS=(
+  deploy/host/systemd/vpn-bot-site-events.service
+  "deploy/host/systemd/${INSTALL_EVENTS_TIMER}"
+)
 CLAIM_DIR="/etc/vpn-bot"
 CLAIM_FILE="${CLAIM_DIR}/claim.json"
 LOCK_FILE="/run/vpn-bot-install.lock"
@@ -361,6 +369,10 @@ path_is_ours() {
   [[ -n "$p" && "$p" == /* && "$p" != *..* && "$p" != */ ]] || return 1
   for src in "${INSTALL_HELPERS[@]}"; do
     dst="${SBIN_DIR}/${src##*/}"
+    [[ "$p" == "$dst" || "$p" == "$dst".* ]] && return 0
+  done
+  for src in "${INSTALL_EVENTS_UNITS[@]}"; do
+    dst="${UNIT_PATH%/*}/${src##*/}"
     [[ "$p" == "$dst" || "$p" == "$dst".* ]] && return 0
   done
   case "$p" in
@@ -859,7 +871,7 @@ PY
 }
 
 install_unit() {
-  local src
+  local src events=0
   install_file "${APP_DIR}/scripts/vpn-bot-db-perms" "$DB_PERMS_HELPER" 0755
   for src in "${INSTALL_HELPERS[@]}"; do
     # A ref from before the wizard (INSTALL_REF) has none of them: nothing to install,
@@ -873,8 +885,18 @@ install_unit() {
   if [[ -f "${APP_DIR}/${INSTALL_RESCUE_UNIT}" ]]; then
     install_file "${APP_DIR}/${INSTALL_RESCUE_UNIT}" "${UNIT_PATH%/*}/${INSTALL_RESCUE_UNIT##*/}" 0644
   fi
+  if [[ -f "${APP_DIR}/${INSTALL_EVENTS_UNITS[-1]}" ]]; then
+    events=1
+    for src in "${INSTALL_EVENTS_UNITS[@]}"; do
+      install_file "${APP_DIR}/${src}" "${UNIT_PATH%/*}/${src##*/}" 0644
+    done
+  fi
   install_file "${APP_DIR}/deploy/vpn-bot.service" "$UNIT_PATH" 0644
   run systemctl daemon-reload
+  if [[ "$events" == 1 ]] && ! systemctl is-enabled --quiet "$INSTALL_EVENTS_TIMER" 2>/dev/null; then
+    manifest_add enabled "$INSTALL_EVENTS_TIMER"
+    run systemctl enable --now "$INSTALL_EVENTS_TIMER"
+  fi
   if ! systemctl is-enabled --quiet "$UNIT_NAME" 2>/dev/null; then
     manifest_add enabled "$UNIT_NAME"
     run systemctl enable "$UNIT_NAME"

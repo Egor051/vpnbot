@@ -44,7 +44,7 @@ registry --json` его печатает):
 | `hysteria` | `/etc/hysteria` | replace (конфиг: секрет статистики; сертификат; зеркало masquerade) |
 | `danted` | `/etc/danted.conf` | replace |
 | `nginx_confd` | `/etc/nginx/conf.d` | replace (vhost self-steal) |
-| `site` / `site_state` | `/var/www`, `/var/lib/vpn-bot-site` (без сохранённых версий) | replace |
+| `site` / `site_state` | `/var/www`, `/var/lib/vpn-bot-site` (с расписанием сайта, без сохранённых версий) | replace |
 | `tls` | `/etc/vpn-bot/tls` | mirror |
 | `acme` | `/root/.acme.sh` (без логов) | replace — ACME-аккаунт, сертификаты, сам acme.sh, DNS-хук |
 | `cert_state` | `/var/lib/vpn-bot-cert` | replace |

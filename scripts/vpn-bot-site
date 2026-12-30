@@ -21,6 +21,8 @@ the certificate are read, never written.
                                                 isolated directory, checks every entry, and
                                                 says what would change (a sha256 of it)
   vpn-bot-site plan revert --run N [--json]     the newest kept version instead
+  vpn-bot-site plan resume --run N [--json]     the live site with its scheduled pages made
+                                                anew: ends a pause (EVENTS below)
   vpn-bot-site apply --run N --expect-plan SHA [--json]
                                                 the plan recomputed (its sha256 must be the
                                                 one confirmed), then: the new tree next to
@@ -40,6 +42,8 @@ the certificate are read, never written.
                                                 calls it first; one run at a time holds the
                                                 wizard's lock, so a journal left open then is
                                                 no live run's
+  vpn-bot-site events-tick [--json]             the timer's (vpn-bot-site-events.timer): the
+                                                scheduled pages brought to the present
 
 WHERE THE SITE IS. Not a constant: the docroot is the `root` of the nginx vhost that listens
 on 127.0.0.1:8443 (/etc/nginx/conf.d/*.conf, /etc/nginx/sites-enabled/*) — /var/www/selfsteal
@@ -63,7 +67,27 @@ most MAX_DEPTH levels), static files only (STATIC_EXT), at most MAX_FILES files,
 MAX_FILE_BYTES each, MAX_TOTAL_BYTES unpacked (counted while reading, not trusted from the
 headers), index.html at the top. One folder holding everything (site/index.html, …) is
 unwrapped; __MACOSX/ and .DS_Store / Thumbs.db are skipped. The files are written 0644, the
-directories 0755, root:root — the archive's modes and owners are ignored.
+directories 0755, root:root — the archive's modes and owners are ignored. One file more is let
+in, and never reaches the docroot: _events/schedule.json at the site's top (EVENTS below).
+
+EVENTS. An archive with _events/schedule.json has marks <!--ev:...--> in its pages:
+vpn-bot-site-events (its docstring has the format) checks the whole schedule and makes the
+finished HTML of the plan's moment. That finished tree is what the plan, the diff, the docroot
+and the pool see; apply takes the very tree the plan made, so an event between the two changes
+nothing. The source — the marked pages and the schedule — is kept in sources/<id>/ and moves
+with the tree: `current.events` of state.json names it, a kept version carries its own, and the
+same journal undoes both. An archive without a schedule turns the events off; a version kept
+before this existed has none. A mark in an archive without a schedule is refused.
+
+events-tick does nothing (exit 0) without a schedule, before next_change, while another run
+holds the lock, while a journal is open and while a plan waits for its answer (PLAN_WAIT: a
+plan nobody answered stops counting then). When a change is due it renders every page first,
+looks at each live one — not what the bot wrote, gone or a symlink: the schedule PAUSES, nothing
+is written, state.json says why (a site edited by hand stays as it is) — and replaces the pages
+that differ, one atomic rename each, with the mode and owner they had. What it is about to do is
+in state.json first ([old, new] of each page), so a run cut off between two pages is finished by
+the next one and is nobody's edit; then the recorded `tree` follows. A clock more than an hour
+behind the last render: refused, nothing changes.
 
 THE SWAP. The new tree is written next to the docroot (/var/www/.<name>.vpn-bot-site-<run>),
 then renameat2(RENAME_EXCHANGE) swaps the two directories in one step: nginx serves the old
@@ -80,7 +104,9 @@ helper only counts them, read-only); the bot and vpn-bot-subscription read the p
 the wizard's mode restarts them.
 
 STATE: /var/lib/vpn-bot-site/state.json (0644: what is live and what is kept),
-journal.json (0600), releases/<id>/ (0700: the kept trees), work/<run>/ (0700).
+journal.json (0600), releases/<id>/ (0700: the kept trees), sources/<id>/ (0700: site/ — the
+marked pages and the schedule, files.json — the hashes of the tree made from them),
+work/<run>/ (0700).
 
 EXIT CODES: 0 ok · 2 usage · 3 refused (a blocking finding, a plan that changed, an
 unfinished apply, nothing to revert to) · 4 verify failed · 5 cannot (a tool, a file) · 6 a
@@ -92,11 +118,14 @@ sudo and systemd-run give a clean environment): VPN_BOT_SITE_SELFTEST=1 needs
 VPN_BOT_SITE_ROOT (every host path under it, nothing is written outside it — the test suite
 also runs as root on the production host) and VPN_BOT_SITE_SELFTEST_BIN (the only commands
 that run), skips chown and the root-ownership checks; _SELFTEST_FAIL=<step> fails right after
-that step did its work, _SELFTEST_NO_EXCHANGE=1 takes the two-rename path.
+that step did its work (events_page: after the first page a tick replaced),
+_SELFTEST_NO_EXCHANGE=1 takes the two-rename path, _SELFTEST_NOW=<2031-05-01T12:00:00Z> is
+the present for the events.
 """
 from __future__ import annotations
 
 import argparse
+import calendar
 import contextlib
 import ctypes
 import errno
@@ -105,6 +134,7 @@ import gzip
 import hashlib
 import io
 import json
+import mmap
 import os
 import re
 import shutil
@@ -182,6 +212,15 @@ def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
 
 # --- SAID IN CODES (end) ---
 
+def uncoded(text: str, code: Any) -> str:
+    """The phrase another helper said: its JSON has the text and, beside it, what coded() made."""
+    if not isinstance(code, dict) or not code.get("msg"):
+        return text
+    args = {name: uncoded(value["text"], value) if isinstance(value, dict) else str(value)
+            for name, value in (code.get("args") or {}).items()}
+    return _msg(text, str(code["msg"]), args)
+
+
 SELFTEST = os.environ.get("VPN_BOT_SITE_SELFTEST") == "1"
 HELPER_VERSION = 1
 
@@ -195,6 +234,8 @@ STATE_FILE = f"{STATE_DIR}/state.json"
 JOURNAL_FILE = f"{STATE_DIR}/journal.json"
 RELEASES_DIR = f"{STATE_DIR}/releases"
 WORK_DIR = f"{STATE_DIR}/work"
+SOURCES_DIR = f"{STATE_DIR}/sources"
+EVENTS_HELPER = "/usr/local/sbin/vpn-bot-site-events"
 # Where the bot puts the archive it received (its RuntimeDirectory, deploy/vpn-bot.service;
 # the same fixed staging root as /run/vpn-bot/xray of vpn-bot-xray-apply). Read once, with
 # O_NOFOLLOW, copied into WORK_DIR and removed: nothing after the plan reads the bot's copy.
@@ -230,6 +271,13 @@ STATIC_EXT = frozenset({
     ".woff", ".woff2", ".ttf", ".otf", ".eot",
 })
 PAGE_EXT = (".html", ".htm")
+# The one file that is not static and is let in: the events of the site, never published.
+EVENTS_DIR = "_events"
+SCHEDULE = f"{EVENTS_DIR}/schedule.json"
+MAX_SCHEDULE_BYTES = 4 << 20
+_MARK_RE = re.compile(rb"<!--\s*ev:")
+MARKED_EXT = (".html", ".htm", ".xml")                # where vpn-bot-site-events reads the marks
+TEXT_EXT = (*MARKED_EXT, ".css", ".js", ".mjs", ".txt", ".svg")
 JUNK_DIRS = frozenset({"__MACOSX"})
 JUNK_FILES = frozenset({".DS_Store", "Thumbs.db"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._~-]{0,127}$")
@@ -249,6 +297,13 @@ MAX_CANDIDATES = 7
 SCAN_MAX_FILES = 20000
 SCAN_MAX_BYTES = 1 << 30
 CURL_BATCH = 40
+# The events. The check stops itself after CHECK_SECONDS (the wizard's mode gives a plan 270 s).
+EVENTS_CHECK_SECONDS = 90
+EVENTS_TIMEOUT = 120
+CLOCK_SLACK = 3600
+# How long a plan waits for its answer: the bot's PLAN_TTL (services/wizard.py) and a little more.
+PLAN_WAIT = 35 * 60
+_KEPT_ID_RE = re.compile(r"[0-9TZ]+-[0-9a-f]{12}")
 APPLY_STEPS = ("site_stage", "site_swap", "site_env")
 
 # vpn-bot-wizard-lib's redaction (utils/redact.py): every line of the log goes through it.
@@ -275,6 +330,10 @@ class Refused(Exception):
     """A finding that stops the run before anything changes (exit 3)."""
 
 
+class Busy(Refused):
+    """Another run holds the lock."""
+
+
 class Cannot(Exception):
     """A tool, a file or a directory that is not there or not usable (exit 5)."""
 
@@ -295,6 +354,7 @@ class Ctx:
     fail_at: str
     no_exchange: bool
     json_out: bool = False
+    clock: float | None = None      # the seam's present
     log_lines: list[str] = field(default_factory=list)
 
     def host(self, path: str) -> Path:
@@ -337,12 +397,25 @@ def make_ctx(json_out: bool) -> Ctx:
             raise Refused("selftest: VPN_BOT_SITE_SELFTEST_BIN must be a directory of stubs")
         return Ctx(root=os.path.realpath(root), bin_dir=os.path.realpath(bin_dir),
                    fail_at=os.environ.get("VPN_BOT_SITE_SELFTEST_FAIL", ""),
-                   no_exchange=os.environ.get("VPN_BOT_SITE_SELFTEST_NO_EXCHANGE") == "1", json_out=json_out)
+                   no_exchange=os.environ.get("VPN_BOT_SITE_SELFTEST_NO_EXCHANGE") == "1", json_out=json_out,
+                   clock=from_iso(os.environ.get("VPN_BOT_SITE_SELFTEST_NOW", "")))
     return Ctx(root="", bin_dir="", fail_at="", no_exchange=False, json_out=json_out)
 
 
 def iso_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def from_iso(text: str) -> float | None:
+    try:
+        return float(calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ")))
+    except ValueError:
+        return None
+
+
+def events_now(ctx: Ctx, ahead: int = 0) -> str:
+    """The present of the events, *ahead* seconds later. Such texts compare as the moments do."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((time.time() if ctx.clock is None else ctx.clock) + ahead))
 
 
 def fence(ctx: Ctx, path: Path) -> None:
@@ -358,7 +431,8 @@ def tool(ctx: Ctx, name: str) -> str | None:
     return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 
-def run(ctx: Ctx, argv: Sequence[str], *, timeout: int = COMMAND_TIMEOUT, stdin: str | None = None) -> tuple[int, str]:
+def run(ctx: Ctx, argv: Sequence[str], *, timeout: int = COMMAND_TIMEOUT, stdin: str | None = None,
+        log_output: bool = True) -> tuple[int, str]:
     """(exit code, stdout+stderr). 127 = not found / refused, 124 = timed out."""
     exe = tool(ctx, argv[0])
     if exe is None:
@@ -381,7 +455,7 @@ def run(ctx: Ctx, argv: Sequence[str], *, timeout: int = COMMAND_TIMEOUT, stdin:
         ctx.log(f"$ {' '.join(argv)}\n  timed out after {timeout}s")
         return 124, f"{out}\n{argv[0]}: timed out after {timeout}s"
     out = (proc.stdout or "") + (proc.stderr or "")
-    ctx.log(f"$ {' '.join(argv[:12])}{' …' if len(argv) > 12 else ''}  (exit {proc.returncode})\n{out.rstrip()[-2000:]}")
+    ctx.log(f"$ {' '.join(argv[:12])}{' …' if len(argv) > 12 else ''}  (exit {proc.returncode})\n{out.rstrip()[-2000:] if log_output else ''}")
     return proc.returncode, out
 
 
@@ -395,7 +469,7 @@ def helper_lock(ctx: Ctx) -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Refused(phrase("another_vpn_bot_site_run_holds", "another vpn-bot-site run holds its lock")) from None
+            raise Busy(phrase("another_vpn_bot_site_run_holds", "another vpn-bot-site run holds its lock")) from None
         yield
     finally:
         os.close(fd)
@@ -922,6 +996,17 @@ class Unpacked:
     size: int = 0
 
 
+def maybe_schedule(rel: str) -> bool:
+    """_events/schedule.json of the archive's top or of its one folder: which of the two is
+    the site's is known when everything is unpacked (check_events_dir)."""
+    return rel == SCHEDULE or (rel.endswith(f"/{SCHEDULE}") and rel.count("/") == 2)
+
+
+def not_static(rel: str) -> Refused:
+    return Refused(phrase("not_static_file_site", "{rel}: not a static file of the site ({static_ext})",
+                          rel=rel, static_ext=', '.join(sorted(STATIC_EXT))))
+
+
 def member_path(raw: str, *, is_dir: bool) -> str | None:
     """The checked relative path of an archive entry; "" for the archive's own top ("./"),
     None for junk that is skipped (__MACOSX/, .DS_Store, Thumbs.db)."""
@@ -953,9 +1038,8 @@ def member_path(raw: str, *, is_dir: bool) -> str | None:
                              raw=repr(raw[:120]), max_path=MAX_PATH))
     if not is_dir:
         ext = os.path.splitext(parts[-1])[1].lower()
-        if ext not in STATIC_EXT:
-            raise Refused(phrase("not_static_file_site", "{rel}: not a static file of the site ({static_ext})",
-                                 rel=rel, static_ext=', '.join(sorted(STATIC_EXT))))
+        if ext not in STATIC_EXT and not maybe_schedule(rel):
+            raise not_static(rel)
     return rel
 
 
@@ -963,8 +1047,14 @@ class _Budget:
     def __init__(self) -> None:
         self.files = 0
         self.size = 0
+        self.schedule = ""      # counted by itself: it is no file of the site
 
     def file(self, rel: str, declared: int) -> None:
+        if maybe_schedule(rel):
+            if self.schedule:
+                raise not_static(rel)
+            self.schedule = rel
+            return
         self.files += 1
         if self.files > MAX_FILES:
             raise Refused(phrase("more_than_files", "more than {max_files} files", max_files=MAX_FILES))
@@ -976,6 +1066,11 @@ class _Budget:
                                  max_total_bytes=MAX_TOTAL_BYTES))
 
     def add(self, rel: str, n: int, written: int) -> None:
+        if rel == self.schedule:
+            if written > MAX_SCHEDULE_BYTES:
+                raise Refused(phrase("more_than_bytes", "{rel}: more than {max_file_bytes} bytes",
+                                     rel=rel, max_file_bytes=MAX_SCHEDULE_BYTES))
+            return
         self.size += n
         if written > MAX_FILE_BYTES:
             raise Refused(phrase("more_than_bytes", "{rel}: more than {max_file_bytes} bytes",
@@ -1101,7 +1196,8 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
     limit = MAX_TOTAL_BYTES + (MAX_FILES + 64) * 3 * 512 + (1 << 20)
     try:
         with open(archive, "rb") as raw, gzip.GzipFile(fileobj=raw) as gz:
-            stream = io.BufferedReader(_Limited(gz, limit))  # type: ignore[arg-type]
+            limited = _Limited(gz, limit)  # type: ignore[arg-type]
+            stream = io.BufferedReader(limited)
             with tarfile.open(fileobj=stream, mode="r|") as tar:
                 seen: set[str] = set()
                 entries = 0
@@ -1132,6 +1228,8 @@ def _unpack_tar_gz(archive: Path, dest: Path, budget: _Budget) -> int:
                         _mkdirs(dest, rel)
                         continue
                     budget.file(rel, member.size)
+                    if rel == budget.schedule:
+                        limited.limit += MAX_SCHEDULE_BYTES
                     src = tar.extractfile(member)
                     if src is None:
                         raise Refused(phrase("unreadable_member", "{rel}: unreadable member", rel=rel))
@@ -1173,7 +1271,33 @@ def unpack(ctx: Ctx, archive: Path, dest: Path) -> Unpacked:
     if not (top / "index.html").is_file():
         raise Refused(phrase("no_index_html_top_archive_one", "no index.html at the top of the archive (or in its one folder)"))
     os.chmod(top, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
+    check_events_dir(top, unwrapped, budget.schedule)
     return Unpacked(tree=top, unwrapped=unwrapped, skipped=skipped, files=budget.files, size=budget.size)
+
+
+def check_events_dir(top: Path, unwrapped: str, schedule: str) -> None:
+    """_events/ at the site's top holds schedule.json and nothing else; schedule.json is nowhere else."""
+    if schedule and schedule != unwrapped + SCHEDULE:
+        raise not_static(schedule)
+    if not (top / EVENTS_DIR).is_dir():
+        return
+    for entry in sorted((top / EVENTS_DIR).iterdir()):
+        if f"{EVENTS_DIR}/{entry.name}" != SCHEDULE:
+            raise Refused(phrase("events_dir_only_schedule", "{rel}: only schedule.json goes into {dir}/",
+                                 rel=f"{EVENTS_DIR}/{entry.name}", dir=EVENTS_DIR))
+    if not schedule:
+        raise Refused(phrase("events_dir_no_schedule", "{dir}/ has no schedule.json", dir=EVENTS_DIR))
+
+
+def left_marks(tree: Path, files: Sequence[str]) -> list[str]:
+    """The files of a finished tree that still hold a mark of the events."""
+    found = []
+    for rel in files:
+        if rel.lower().endswith(TEXT_EXT) and (tree / rel).stat().st_size:
+            with open(tree / rel, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                if _MARK_RE.search(data):
+                    found.append(rel)
+    return found
 
 
 def take_upload(ctx: Ctx, digest: str, work: Path) -> tuple[Path, str]:
@@ -1233,7 +1357,7 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def load_state(ctx: Ctx) -> dict[str, Any]:
     state = load_json(ctx.host(STATE_FILE))
-    releases = [r for r in state.get("releases") or [] if isinstance(r, dict) and re.fullmatch(r"[0-9TZ]+-[0-9a-f]{12}", str(r.get("id") or ""))]
+    releases = [r for r in state.get("releases") or [] if isinstance(r, dict) and _KEPT_ID_RE.fullmatch(str(r.get("id") or ""))]
     state["releases"] = [r for r in releases if ctx.host(f"{RELEASES_DIR}/{r['id']}").is_dir()]
     return state
 
@@ -1272,6 +1396,213 @@ def work_dir(ctx: Ctx, run_id: int) -> Path:
 def stage_paths(site: Site, run_id: int) -> tuple[str, str]:
     parent, name = site.docroot.rsplit("/", 1)
     return f"{parent}/.{name}.vpn-bot-site-{run_id}", f"{parent}/.{name}.vpn-bot-site-{run_id}.old"
+
+
+# --------------------------------------------------------------------------- #
+# The events: the source of a scheduled site and the pages made from it
+# --------------------------------------------------------------------------- #
+def events_of(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The schedule of a version (`events` of state.json's current or of a kept one), or {}."""
+    ev = record.get("events")
+    if not isinstance(ev, dict) or not _KEPT_ID_RE.fullmatch(str(ev.get("source") or "")):
+        return {}
+    pages = ev.get("pages")
+    ok = isinstance(pages, dict) and pages and all(isinstance(v, list) and v for v in pages.values())
+    return dict(ev) if ok else {}
+
+
+def source_path(ctx: Ctx, events: Mapping[str, Any]) -> Path:
+    return ctx.host(f"{SOURCES_DIR}/{events['source']}")
+
+
+def source_ok(ctx: Ctx, events: Mapping[str, Any]) -> bool:
+    try:
+        return scan_tree(source_path(ctx, events) / "site").digest == events.get("source_sha")
+    except OSError:
+        return False
+
+
+def events_state(ctx: Ctx, events: Mapping[str, Any]) -> str:
+    """off · paused · clock (it stands more than an hour before the last render) · wait · due"""
+    if not events:
+        return "off"
+    if events.get("paused"):
+        return "paused"
+    if events_now(ctx, CLOCK_SLACK) < str(events.get("rendered_at") or ""):
+        return "clock"
+    due = str(events.get("next_change") or "")
+    return "due" if due and events_now(ctx) >= due else "wait"
+
+
+def with_first(files: Mapping[str, tuple[str, int]], pages: Mapping[str, Sequence[str]]) -> dict[str, tuple[str, int]]:
+    """*files* with the scheduled pages as the first recorded hash of each has them."""
+    return {**files, **{rel: (shas[0], files[rel][1] if rel in files else 0) for rel, shas in pages.items()}}
+
+
+def is_recorded(record: Mapping[str, Any], tree: Tree) -> bool:
+    """Whether *tree* is what the record says is live. An update that was cut off between two
+    pages left each of them in one of its two recorded forms: the bot's own tree still."""
+    if not record.get("tree") or record["tree"] == tree.digest:
+        return bool(record.get("tree"))
+    pages: dict[str, list[str]] = events_of(record).get("pages") or {}
+    if not tree.complete or any(rel not in tree.files or tree.files[rel][0] not in shas for rel, shas in pages.items()):
+        return False
+    return Tree(files=with_first(tree.files, pages), symlinks=tree.symlinks).digest == str(record["tree"])
+
+
+def events_helper(ctx: Ctx, *args: str) -> tuple[int, dict[str, Any]]:
+    """vpn-bot-site-events: (exit code, its answer). What it says does not go to the log."""
+    rc, text = run(ctx, [EVENTS_HELPER, *args, "--json"], timeout=EVENTS_TIMEOUT, log_output=False)
+    try:
+        answer = json.loads(next((line for line in reversed(text.splitlines()) if line.startswith("{")), ""))
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or (rc == EXIT_OK) != (answer.get("ok") is True):
+        raise Cannot(phrase("events_helper_no_answer", "{helper} {verb}: no answer (exit {rc})", helper=EVENTS_HELPER, verb=args[0], rc=rc))
+    return rc, answer
+
+
+def answer_errors(answer: Mapping[str, Any]) -> list[str]:
+    texts = [str(t) for t in answer.get("blocking") or []]
+    codes = list(answer.get("blocking_msgs") or [])
+    return [uncoded(t, codes[i] if i < len(codes) else None) for i, t in enumerate(texts)]
+
+
+def make_events(ctx: Ctx, work: Path, top: Path) -> tuple[dict[str, Any], list[str]]:
+    """The finished site of this moment in work/site and its source in work/source, after the
+    whole schedule passed the check: (what the plan says of the events, what stops it)."""
+    at = events_now(ctx)
+    rc, checked = events_helper(ctx, "check", str(top), "--at", at, "--max-seconds", str(EVENTS_CHECK_SECONDS))
+    built: dict[str, Any] = {}
+    if rc == EXIT_OK:
+        for name in ("site", "source"):
+            fence(ctx, work / name)
+            remove_tree(ctx, work / name)
+        rc, built = events_helper(ctx, "build", str(top), "--at", at, "--out", str(work / "site"), "--source", str(work / "source"))
+    if rc != EXIT_OK:
+        return {}, answer_errors(built or checked)
+    warnings = checked.get("warnings") or []
+    codes = checked.get("warnings_msgs") or []
+    record = {"schedule": file_sha256(work / "source" / SCHEDULE), "source_sha": scan_tree(work / "source").digest,
+              "count": checked["events"], "rendered_at": at, "updated_at": at, "next_change": checked["next_change"],
+              "last_change": checked["last_change"], "pages": {rel: [sha] for rel, sha in built["pages"].items()}, "paused": None}
+    return {"record": record, "source_dir": ctx.unroot(work / "source"),
+            "warnings": [{"text": w, **(codes[i] if i < len(codes) and codes[i] else {})} for i, w in enumerate(warnings)]}, []
+
+
+def assemble_live(ctx: Ctx, docroot: Path, live: Tree, events: Mapping[str, Any], dest: Path) -> None:
+    """The live site as an archive would bring it: its files, and the source over its scheduled pages."""
+    remove_tree(ctx, dest)
+    fence(ctx, dest)
+    dest.mkdir(mode=0o700)
+    source = source_path(ctx, events) / "site"
+    parts = [(docroot, rel) for rel in live.files if rel not in events["pages"]]
+    parts += [(source, rel) for rel in scan_tree(source).files]
+    for base, rel in parts:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(base / rel, dest / rel, follow_symlinks=False)
+
+
+def install_source(ctx: Ctx, plan: Mapping[str, Any], journal: dict[str, Any], tree: Tree) -> None:
+    """The source of the version being put in place into a directory of its own: a rollback
+    removes it, commit makes state.json name it."""
+    ev = plan.get("events") or {}
+    if not ev.get("source_dir"):
+        return
+    base = ctx.host(SOURCES_DIR)
+    ensure_dir(ctx, base, 0o700)
+    unique = f"{plan['run']} {time.time_ns()} {ev['record']['source_sha']}"
+    name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{hashlib.sha256(unique.encode()).hexdigest()[:12]}"
+    journal["source"] = name
+    save_journal(ctx, journal)
+    dest = base / name
+    fence(ctx, dest)
+    dest.mkdir(mode=0o700)
+    src = ctx.host(str(ev["source_dir"]))
+    for rel in scan_tree(src).files:
+        target = dest / "site" / rel
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        shutil.copyfile(src / rel, target, follow_symlinks=False)
+        os.chmod(target, 0o600)
+    write_file(ctx, dest / "files.json", json.dumps({"files": tree.files, "symlinks": tree.symlinks}, sort_keys=True).encode(), 0o600)
+    if scan_tree(dest / "site").digest != ev["record"]["source_sha"]:
+        raise StepFailed("site_stage", phrase("events_source_not_planned", "the pages and the schedule put aside are not the planned ones"))
+
+
+def events_stage(ctx: Ctx, docroot: str) -> Path:
+    """Where a tick makes the pages: beside the docroot, so each comes in by one rename."""
+    parent, name = docroot.rsplit("/", 1)
+    return ctx.host(f"{parent}/.{name}.vpn-bot-site-events")
+
+
+def prune_sources(ctx: Ctx, state: Mapping[str, Any]) -> None:
+    """The sources no version names any more, and what a tick that was cut off left beside the
+    docroot. A failure is only a leftover: the next commit's."""
+    with contextlib.suppress(OSError):
+        remove_tree(ctx, events_stage(ctx, str(state["docroot"])))
+    base = ctx.host(SOURCES_DIR)
+    if not base.is_dir() or base.is_symlink():
+        return
+    used = {events_of(record).get("source") for record in [current_record(state), *(state.get("releases") or [])]}
+    for entry in list(base.iterdir()):
+        if entry.name not in used:
+            with contextlib.suppress(OSError):
+                remove_tree(ctx, entry)
+
+
+def live_page(docroot: Path, rel: str) -> str:
+    """The sha256 of a live page, or "missing" / "symlink": no part of its path may be a link."""
+    path = docroot
+    for part in rel.split("/"):
+        path = path / part
+        if path.is_symlink():
+            return "symlink"
+    try:
+        return file_sha256(path) if path.is_file() else "missing"
+    except OSError:
+        return "missing"
+
+
+def foreign_page(docroot: Path, pages: Mapping[str, Sequence[str]]) -> tuple[dict[str, str], dict[str, str] | None]:
+    """The hashes of the live scheduled pages; and the first that is not what the bot wrote, with why."""
+    live = {}
+    for rel, shas in sorted(pages.items()):
+        live[rel] = live_page(docroot, rel)
+        if live[rel] not in shas:
+            return live, {"code": live[rel] if live[rel] in ("missing", "symlink") else "changed", "page": rel}
+    return live, None
+
+
+def pause_text(paused: Mapping[str, Any]) -> str:
+    page = str(paused.get("page") or "")
+    code = paused.get("code")
+    if code == "changed":
+        return phrase("events_paused_changed", "{page} is not what the bot wrote: it was edited, and the edit is kept", page=page)
+    if code == "missing":
+        return phrase("events_paused_missing", "{page} is gone from the site", page=page)
+    if code == "symlink":
+        return phrase("events_paused_symlink", "{page} is a symlink now", page=page)
+    if code == "moved":
+        return phrase("events_paused_moved", "nginx serves the site from another directory now")
+    if code == "source":
+        return phrase("events_paused_source", "the stored schedule is damaged or gone: send the archive again")
+    if code == "clock":
+        return phrase("events_paused_clock", "the server's clock is more than an hour behind the last update")
+    return phrase("events_paused_render", "the pages could not be made from the stored schedule: send the archive again")
+
+
+def events_report(ctx: Ctx, record: Mapping[str, Any], docroot: Path) -> dict[str, Any] | None:
+    """The schedule for `status`: None — the site has none."""
+    ev = events_of(record)
+    if not ev:
+        return None
+    state = events_state(ctx, ev)
+    paused = ev.get("paused") or ({"code": "clock"} if state == "clock" else foreign_page(docroot, ev["pages"])[1])
+    return {"state": "paused" if paused else "on", "count": ev.get("count"), "pages": len(ev["pages"]),
+            "next_change": ev.get("next_change"), "last_change": ev.get("last_change"), "updated_at": ev.get("updated_at"),
+            # A change that is hours old and not made: the timer does not run.
+            "late": state == "due" and events_now(ctx, -2 * CLOCK_SLACK) >= str(ev["next_change"]),
+            "paused": {**paused, "text": pause_text(paused)} if paused else None}
 
 
 # --------------------------------------------------------------------------- #
@@ -1376,7 +1707,8 @@ def _tree_json(tree: Tree) -> dict[str, Any]:
 
 def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upload: bool = False) -> dict[str, Any]:
     """The plan of a run. *fresh_upload*: take the bot's upload into the run's directory
-    and unpack it (the plan step); otherwise the run's own unpacked tree is used (apply)."""
+    and unpack it (the plan step; `resume` makes its tree from the live one then); otherwise
+    the run's own tree is used (apply) — with the events of the moment of the plan."""
     plan: dict[str, Any] = {"version": HELPER_VERSION, "action": action, "run": run_id, "blocking": [], "warnings": [],
                             "checks": [], "nothing_to_do": False}
     site, problems = discover(ctx)
@@ -1395,7 +1727,9 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
                                        docroot=site.docroot, scan_max_files=SCAN_MAX_FILES, scan_max_bytes=SCAN_MAX_BYTES))
     cur = current_record(state)
     plan["current"] = {**_tree_json(current), "exists": site.exists, "deployed_at": cur.get("deployed_at"),
-                       "known": bool(cur) and cur.get("tree") == current.digest}
+                       "known": is_recorded(cur, current)}
+    cur_events = events_of(cur)
+    events: dict[str, Any] = {}     # of the version being put in place
     work = work_dir(ctx, run_id)
     new = Tree()
     if action == "deploy":
@@ -1407,8 +1741,14 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
             ensure_dir(ctx, work, 0o700)
             archive, sha = take_upload(ctx, digest, work)
             unpacked = unpack(ctx, archive, work / "unpacked")
-            meta = {"archive": sha, "unwrapped": unpacked.unwrapped, "skipped": unpacked.skipped,
-                    "tree_rel": os.path.relpath(unpacked.tree, work)}
+            meta: dict[str, Any] = {"archive": sha, "unwrapped": unpacked.unwrapped, "skipped": unpacked.skipped,
+                                    "tree_rel": os.path.relpath(unpacked.tree, work)}
+            if (unpacked.tree / SCHEDULE).is_file():
+                meta["events"], errors = make_events(ctx, work, unpacked.tree)
+                if errors:
+                    plan["blocking"] += errors
+                    return _seal(plan)
+                meta["tree_rel"] = "site"
             write_file(ctx, work / "upload.json", json.dumps(meta, sort_keys=True).encode(), 0o600)
         meta = load_json(work / "upload.json")
         if not meta.get("tree_rel") or not str(meta.get("archive", "")).startswith(digest):
@@ -1420,6 +1760,37 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
         plan["new"] = {**_tree_json(new), "archive": meta["archive"], "unwrapped": meta.get("unwrapped") or "",
                        "skipped": meta.get("skipped") or 0, "source": "upload"}
         plan["source_dir"] = ctx.unroot(new_root)
+        events = meta.get("events") or {}
+        if marked := left_marks(new_root, list(new.files)):
+            plan["blocking"].append(
+                phrase("marks_only_in_pages", "{rel}: a mark <!--ev:...--> works in .html, .htm and .xml pages only", rel=marked[0]) if events
+                else phrase("marks_without_schedule", "{rel} has marks <!--ev:...-->, and the archive has no {schedule}: with the schedule beside the pages the bot shows the events, without it the marks must go",
+                            rel=marked[0], schedule=SCHEDULE))
+    elif action == "resume":
+        if not cur_events or not source_ok(ctx, cur_events):
+            plan["blocking"].append(phrase("events_nothing_to_resume", "the site has no stored schedule to go on with: send the archive again"))
+            return _seal(plan)
+        if fresh_upload:
+            if len(current.files) > MAX_FILES or current.size > MAX_TOTAL_BYTES:
+                plan["blocking"].append(phrase("events_live_site_too_big", "the live site is bigger than an archive may be: send the archive again"))
+                return _seal(plan)
+            ensure_dir(ctx, ctx.host(STATE_DIR), 0o755)
+            ensure_dir(ctx, ctx.host(WORK_DIR), 0o700)
+            ensure_dir(ctx, work, 0o700)
+            assemble_live(ctx, ctx.host(site.docroot), current, cur_events, work / "live")
+            made, errors = make_events(ctx, work, work / "live")
+            if errors:
+                plan["blocking"] += errors
+                return _seal(plan)
+            write_file(ctx, work / "resume.json", json.dumps(made, sort_keys=True).encode(), 0o600)
+        events = load_json(work / "resume.json")
+        if not events:
+            raise Refused(phrase("no_plan_run_plan_first", "no plan of this run — plan it first"))
+        new = scan_tree(work / "site")
+        plan["new"] = {**_tree_json(new), "archive": cur.get("archive"), "source": "resume"}
+        plan["source_dir"] = ctx.unroot(work / "site")
+        if marked := left_marks(work / "site", list(new.files)):
+            plan["blocking"].append(phrase("marks_only_in_pages", "{rel}: a mark <!--ev:...--> works in .html, .htm and .xml pages only", rel=marked[0]))
     elif action == "revert":
         target = revert_target(state)
         if target is None:
@@ -1436,8 +1807,25 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
         if not (rel_dir / "index.html").is_file():
             plan["blocking"].append(phrase("kept_version_has_no_index_html", "the kept version {id} has no index.html",
                                            id=target['id']))
+        kept = events_of(target)
+        if kept:
+            if source_ok(ctx, kept):
+                events = {"record": {k: v for k, v in kept.items() if k != "source"},
+                          "source_dir": ctx.unroot(source_path(ctx, kept) / "site"), "warnings": []}
+            else:
+                plan["warnings"].append(phrase("events_kept_source_gone", "the schedule of the kept version {id} is damaged or gone: the version comes back without it",
+                                               id=target["id"]))
     else:
         raise Refused(f"unknown action {action!r}")
+    if events or cur_events:
+        # Only then: the plan of a site without a schedule is what it always was.
+        plan["events"] = {"state": "off", "live": cur_events.get("source"), **events}
+        if events:
+            record = events["record"]
+            seen = foreign_page(ctx.host(str(plan["source_dir"])), record["pages"])[1]
+            plan["events"].update(state="paused" if record.get("paused") or seen else "on", at=record["rendered_at"],
+                                  source=scan_tree(ctx.host(str(events["source_dir"]))).digest)
+            plan["warnings"] += [uncoded(w["text"], w) for w in plan["events"].pop("warnings")]
     plan["diff"] = _diff(current, new)
     old_pages, new_pages = current.pages(), new.pages()
     plan["pages"] = {"before": len(old_pages), "after": len(new_pages),
@@ -1461,19 +1849,23 @@ def make_plan(ctx: Ctx, run_id: int, action: str, *, digest: str = "", fresh_upl
     after = [r for r in state.get("releases") or [] if r.get("id") != taken]
     n_after = len(after) + (1 if site.exists else 0)
     plan["store"] = {"keep": KEEP_RELEASES, "kept": len(state.get("releases") or []),
-                     "save_as": ("previous" if action == "deploy" else "rolled_back") if site.exists else None,
+                     "save_as": ("rolled_back" if action == "revert" else "previous") if site.exists else None,
                      "drop": [str(r["id"]) for r in after[: max(0, n_after - KEEP_RELEASES)]]}
     plan["hy2"] = hy2_layout(ctx)
     if plan["hy2"]["layout"] == "file":
         plan["warnings"].append(phrase("hysteria2_masquerade_reads_own_copy_type", "Hysteria2's masquerade reads its own copy ({detail}, type: file): it shows the new site only once deploy/vpn-bot-decoy-freshen.sh mirrored it",
                                        detail=plan['hy2']['detail'] or '?'))
+        if events:
+            plan["warnings"].append(phrase("events_hysteria2_own_copy", "the events change the site nginx serves; Hysteria2's own copy shows them only after the same mirroring"))
     elif plan["hy2"]["layout"] == "other":
         plan["warnings"].append(phrase("hysteria2_masquerade_proxies_not", "Hysteria2's masquerade proxies to {detail}, not to {selfsteal_addr}",
                                        detail=plan['hy2']['detail'], selfsteal_addr=SELFSTEAL_ADDR))
     if current.symlinks:
         plan["warnings"].append(phrase("live_site_has_symlink_they_kept", "the live site has {count} symlink(s): they are kept with the old version, the new one has none",
                                        count=len(current.symlinks)))
-    if new.files and new.digest == current.digest:
+    same_events = events_state(ctx, cur_events) in ("off", "wait", "due") and \
+        cur_events.get("source_sha") == (events.get("record") or {}).get("source_sha")
+    if new.files and new.digest == current.digest and same_events:
         plan["nothing_to_do"] = True
     if not plan["blocking"] and not plan["nothing_to_do"]:
         # The self-steal must answer right BEFORE the change, or a failed verify would
@@ -1503,6 +1895,9 @@ def _seal(plan: dict[str, Any]) -> dict[str, Any]:
     decisions["release"] = (plan.get("new") or {}).get("release")
     decisions["pool"] = (plan.get("spx") or {}).get("after")
     decisions["drop"] = (plan.get("store") or {}).get("drop")
+    if ev := plan.get("events"):
+        decisions["events"] = {"schedule": (ev.get("record") or {}).get("schedule"),
+                               **{k: ev.get(k) for k in ("state", "source", "at", "live")}}
     plan["sha256"] = hashlib.sha256(json.dumps(decisions, sort_keys=True).encode()).hexdigest()
     return plan
 
@@ -1522,7 +1917,7 @@ def step_stage(ctx: Ctx, plan: Mapping[str, Any], journal: dict[str, Any]) -> No
     journal["staged"] = True
     save_journal(ctx, journal)
     src = ctx.host(str(plan["source_dir"]))
-    if plan["action"] == "deploy":
+    if plan["action"] != "revert":
         # 0644 / 0755, root:root (the helper's own files): nothing of the archive's modes.
         fence(ctx, stage)
         os.mkdir(stage, 0o700)
@@ -1548,6 +1943,7 @@ def step_stage(ctx: Ctx, plan: Mapping[str, Any], journal: dict[str, Any]) -> No
     tree = scan_tree(stage)
     if tree.digest != plan["new"]["tree"]:
         raise StepFailed("site_stage", phrase("staged_tree_not_planned_one", "the staged tree is not the planned one"))
+    install_source(ctx, plan, journal, tree)
     fault(ctx, "site_stage")
 
 
@@ -1664,6 +2060,10 @@ def rollback_journal(ctx: Ctx, journal: dict[str, Any]) -> list[str]:
             remove_tree(ctx, stage)
     except OSError as exc:
         errors.append(phrase("site_not_swapped_back", "the site not swapped back: {exc}", exc=exc))
+    if not errors and _KEPT_ID_RE.fullmatch(str(journal.get("source") or "")):
+        # Named by nothing now (state.json is the old one again): a leftover at worst, no error.
+        with contextlib.suppress(OSError):
+            remove_tree(ctx, ctx.host(f"{SOURCES_DIR}/{journal['source']}"))
     return errors
 
 
@@ -1696,6 +2096,8 @@ def cmd_status(ctx: Ctx) -> int:
         tree = scan_tree(ctx.host(site.docroot)) if site.exists else Tree()
         pages = tree.pages()
         cur = current_record(state)
+        if not is_recorded(cur, tree):
+            cur = current_record(load_state(ctx))   # the timer may have changed both meanwhile
         known = bool(cur) and bool(cur.get("tree"))
         result.update(docroot=site.docroot, domain=site.domain, vhost=site.vhost, names=site.names, exists=site.exists)
         result["current"] = {
@@ -1704,9 +2106,10 @@ def cmd_status(ctx: Ctx) -> int:
             "run": cur.get("run") if known else None,
             "source": cur.get("source") if known else "host",
             "archive": cur.get("archive") if known else None,
-            "modified": known and cur.get("tree") != tree.digest,
+            "modified": known and not is_recorded(cur, tree),
             "newest_mtime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(tree.newest)) if tree.newest else None,
         }
+        result["events"] = events_report(ctx, cur, ctx.host(site.docroot))
         result["pages"] = pages[:MAX_LISTED]
         result["pages_total"] = len(pages)
         missing = [p for p in pool if p not in set(pages)]
@@ -1728,6 +2131,10 @@ def cmd_status(ctx: Ctx) -> int:
         text.append(phrase("version_page_file_deployed", "version: {tree} · {pages} page(s), {files} file(s) · deployed {deployed_at}",
                            tree=str(c['tree'])[:12] or '?', pages=c['pages'], files=c['files'],
                            deployed_at=c['deployed_at'] or phrase("hand_2", "by hand")))
+    if ev := result.get("events"):
+        text.append(phrase("events_status", "events: {count}, next change {next}, the last {last} · {state}", count=ev["count"],
+                           next=ev["next_change"] or "—", last=ev["last_change"] or "—",
+                           state=ev["paused"]["text"] if ev["paused"] else phrase("events_on", "on")))
     text += [f"problem: {p}" for p in problems]
     text.append(f"kept: {', '.join(r['id'] for r in result['releases']) or 'none'}")
     out(ctx, result, "\n".join(text))
@@ -1772,7 +2179,7 @@ def cmd_plan(ctx: Ctx, run_id: int, action: str, digest: str) -> int:
         prune_work(ctx, run_id)
         cleanup_work(ctx, run_id)
         try:
-            plan = make_plan(ctx, run_id, action, digest=digest, fresh_upload=action == "deploy")
+            plan = make_plan(ctx, run_id, action, digest=digest, fresh_upload=action != "revert")
         except Refused:
             cleanup_work(ctx, run_id)
             raise
@@ -1919,16 +2326,21 @@ def cmd_commit(ctx: Ctx, run_id: int) -> int:
             rid = str(plan.get("release_id") or f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{'0' * 12}")
             target = ctx.host(f"{RELEASES_DIR}/{rid}")
             if target.exists():
-                rid = f"{rid[:-12]}{hashlib.sha256((rid + now).encode()).hexdigest()[:12]}"
+                rid = f"{rid[:-12]}{hashlib.sha256(f"{rid} {now} {run_id}".encode()).hexdigest()[:12]}"
                 target = ctx.host(f"{RELEASES_DIR}/{rid}")
             move_tree(ctx, ctx.host(old), target)
             journal["old_at"] = ctx.unroot(target)
             save_journal(ctx, journal)
             entry = {"id": rid, "tree": cur["tree"], "pages": cur["pages"], "files": cur["files"], "bytes": cur["bytes"],
-                     "kind": "previous" if plan["action"] == "deploy" else "rolled_back", "stored_at": now,
+                     "kind": "rolled_back" if plan["action"] == "revert" else "previous", "stored_at": now,
                      "deployed_at": prior.get("deployed_at") if cur.get("known") else None,
                      "archive": prior.get("archive") if cur.get("known") else None,
                      "source": (prior.get("source") or "bot") if cur.get("known") else "host"}
+            if carried := events_of(prior):
+                # Its pages as they are now: an update cut off had left two forms of them.
+                pages = {rel: [sha] if (sha := live_page(target, rel)) in shas else shas[:1]
+                         for rel, shas in carried["pages"].items()}
+                entry["events"] = {**carried, "pages": pages}
             state["releases"] = [*state.get("releases", []), entry]
         taken = (plan.get("new") or {}).get("release")
         if taken:
@@ -1937,6 +2349,8 @@ def cmd_commit(ctx: Ctx, run_id: int) -> int:
         state["current"] = {"tree": new["tree"], "pages": new["pages"], "files": new["files"], "bytes": new["bytes"],
                             "deployed_at": now, "run": run_id, "source": new.get("source"),
                             "archive": new.get("archive"), "release": taken}
+        if journal.get("source"):
+            state["current"]["events"] = {**plan["events"]["record"], "source": journal["source"]}
         state["docroot"] = plan["docroot"]
         state["version"] = HELPER_VERSION
         fault(ctx, "commit")
@@ -1958,6 +2372,7 @@ def cmd_commit(ctx: Ctx, run_id: int) -> int:
                 save_state(ctx, state)
             except OSError as exc:
                 warnings.append(phrase("state_json_after_prune", "state.json after the prune: {exc}", exc=exc))
+        prune_sources(ctx, state)
         cleanup_work(ctx, run_id)
     spx = plan.get("spx") or {}
     out(ctx, {"ok": True, "kept": journal.get("old_at"), "dropped": dropped, "warnings": warnings,
@@ -1990,6 +2405,127 @@ def cmd_rollback(ctx: Ctx, run_id: int | None) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# EVENTS-TICK — the scheduled pages brought to the present (the timer's)
+# --------------------------------------------------------------------------- #
+def plan_waits(ctx: Ctx) -> bool:
+    """A plan that may still be confirmed: a page changed now would fail its apply. One from the
+    future (a clock set back) counts as abandoned."""
+    base = ctx.host(WORK_DIR)
+    for path in base.glob("*/plan.json") if base.is_dir() else ():
+        with contextlib.suppress(OSError):
+            if 0 <= time.time() - path.stat().st_mtime < PLAN_WAIT:
+                return True
+    return False
+
+
+def live_events(ctx: Ctx) -> dict[str, Any]:
+    return events_of(current_record(load_json(ctx.host(STATE_FILE))))
+
+
+def cmd_events_tick(ctx: Ctx) -> int:
+    def nothing(why: str) -> int:
+        out(ctx, {"ok": True, "did": "nothing", "why": why}, f"nothing: {why}")
+        return EXIT_OK
+
+    # Most runs end here, after one small file: no lock, no hashing, no line in the log.
+    state = events_state(ctx, live_events(ctx))
+    if state == "clock":
+        raise Refused(pause_text({"code": "clock"}))
+    if state != "due":
+        return nothing(state)
+    try:
+        with helper_lock(ctx):
+            if load_journal(ctx).get("state", "committed") not in ("committed", "rolled_back", "recovered"):
+                return nothing("journal")
+            if plan_waits(ctx):
+                return nothing("plan")
+            return update_pages(ctx) if events_state(ctx, live_events(ctx)) == "due" else nothing("wait")
+    except Busy:
+        return nothing("busy")
+
+
+def update_pages(ctx: Ctx) -> int:
+    state = load_json(ctx.host(STATE_FILE))
+    current = current_record(state)
+    events = events_of(current)
+
+    def record(**fields: Any) -> None:
+        current["events"] = events
+        state["current"] = {**current, **fields}
+        save_state(ctx, state)
+
+    def pause(why: Mapping[str, Any]) -> int:
+        events["paused"] = {**why, "at": events_now(ctx)}
+        record()
+        ctx.log(f"events: paused: {pause_text(why)}")
+        out(ctx, {"ok": True, "did": "paused", "paused": {**events["paused"], "text": pause_text(why)}}, pause_text(why))
+        return EXIT_OK
+
+    site, problems = discover(ctx)
+    if site is None or problems:
+        raise Refused(problems[0])
+    if site.docroot != state.get("docroot"):
+        return pause({"code": "moved"})
+    docroot = ctx.host(site.docroot)
+    source = source_path(ctx, events)
+    made_from = load_json(source / "files.json")
+    if not source_ok(ctx, events) or not isinstance(made_from.get("files"), dict):
+        return pause({"code": "source"})
+    if foreign := foreign_page(docroot, events["pages"])[1]:
+        return pause(foreign)
+    at = events_now(ctx)
+    stage = events_stage(ctx, site.docroot)
+    remove_tree(ctx, stage)
+    try:
+        rc, answer = events_helper(ctx, "render", str(source / "site"), "--at", at, "--out", str(stage))
+        made: dict[str, str] = answer.get("pages") or {}
+        if rc not in (EXIT_OK, EXIT_REFUSED):
+            raise Cannot(answer_errors(answer)[0])
+        if rc != EXIT_OK or set(made) != set(events["pages"]) or left_marks(stage, list(made)):
+            return pause({"code": "render"})
+        live, foreign = foreign_page(docroot, events["pages"])
+        if foreign:
+            return pause(foreign)
+        files = {rel: (str(sha), int(size)) for rel, (sha, size) in made_from["files"].items()}
+        symlinks = list(made_from.get("symlinks") or [])
+        changed = [rel for rel in sorted(made) if made[rel] != live[rel]]
+        if changed:
+            events["pages"] = {rel: [live[rel], made[rel]] if rel in changed else [live[rel]] for rel in sorted(made)}
+            record(tree=Tree(files=with_first(files, events["pages"]), symlinks=symlinks).digest)
+        for rel in changed:
+            replace_page(ctx, stage / rel, docroot / rel)
+            if rel == changed[0]:
+                fault(ctx, "events_page")
+        files.update({rel: (made[rel], (docroot / rel).stat().st_size) for rel in made})
+        tree = Tree(files=files, symlinks=symlinks)
+        events.update(pages={rel: [made[rel]] for rel in sorted(made)}, rendered_at=at, next_change=answer.get("next_change"))
+        if changed:
+            events["updated_at"] = at
+        record(tree=tree.digest, bytes=tree.size)
+    finally:
+        remove_tree(ctx, stage)
+    ctx.log(f"events: {len(changed)} page(s) updated: {', '.join(changed[:MAX_LISTED]) or '-'}; next change {events['next_change'] or '-'}")
+    out(ctx, {"ok": True, "did": "updated" if changed else "nothing", "pages": changed, "next_change": events["next_change"]},
+        phrase("events_updated", "{count} page(s) updated, the next change {next}", count=len(changed), next=events["next_change"] or "—"))
+    return EXIT_OK
+
+
+def replace_page(ctx: Ctx, made: Path, live: Path) -> None:
+    """One atomic rename, with the mode and the owner the live page has."""
+    fence(ctx, live)
+    st = os.lstat(live)
+    os.chmod(made, stat.S_IMODE(st.st_mode))
+    if not SELFTEST and os.geteuid() == 0:
+        os.chown(made, st.st_uid, st.st_gid)
+    os.replace(made, live)
+    fd = os.open(live.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -2005,7 +2541,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     s.add_argument("--sni", default="")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("plan")
-    s.add_argument("action", choices=("deploy", "revert"))
+    s.add_argument("action", choices=("deploy", "revert", "resume"))
     run_arg(s)
     s.add_argument("--digest", default="")
     s.add_argument("--json", action="store_true")
@@ -2017,8 +2553,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         s = sub.add_parser(verb)
         run_arg(s)
         s.add_argument("--json", action="store_true")
-    s = sub.add_parser("recover")
-    s.add_argument("--json", action="store_true")
+    for verb in ("recover", "events-tick"):
+        s = sub.add_parser(verb)
+        s.add_argument("--json", action="store_true")
     ns = p.parse_args(list(argv))
     run_id = getattr(ns, "run", None)
     if run_id is not None and not 0 < run_id < 10**9:
@@ -2045,8 +2582,10 @@ def main(argv: Sequence[str]) -> int:
             "commit": lambda: cmd_commit(c, ns.run),
             "rollback": lambda: cmd_rollback(c, ns.run),
             "recover": lambda: cmd_rollback(c, None),
+            "events-tick": lambda: cmd_events_tick(c),
         }
-        if ns.verb != "vhost":  # a question of another helper, in the middle of its own run
+        # vhost: a question of another helper, in the middle of its own run; the tick has a line when it acts.
+        if ns.verb not in ("vhost", "events-tick"):
             c.log(f"--- vpn-bot-site {' '.join(argv)}")
         return handlers[ns.verb]()
     except Refused as exc:

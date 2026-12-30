@@ -1,0 +1,1004 @@
+#!/usr/bin/python3 -I
+"""vpn-bot-site-events — the events of the decoy site by their schedule (docs/site.md).
+
+A scheduled site is an ordinary static site with marks <!--ev:...--> in its pages and
+_events/schedule.json: maintenance and news for years ahead. This helper reads such a site,
+checks it and makes the finished HTML of one moment. It publishes nothing: the docroot, the
+locks, the journal and the state are vpn-bot-site's, which calls this helper as a process.
+
+  vpn-bot-site-events check  SITE [--at T] [--max-seconds N] [--json]
+                              the whole schedule run through: every moment the site changes,
+                              with its links; a mistake of a year ahead is refused today
+  vpn-bot-site-events build  SITE [--at T] --out DIR [--source DIR] [--json]
+                              the finished site as it is at T, without _events/ and marks;
+                              --source: its marked pages and the schedule, as they came
+  vpn-bot-site-events render SOURCE [--at T] --out DIR [--json]
+                              the marked pages alone (SOURCE: what --source made), and when
+                              they change next
+
+Everything is rendered in memory before the first byte is written. DIR must not exist: the
+helper makes it (0700) and never writes into a directory it did not make, so never into the
+docroot. T: 2031-05-01T12:00Z; without it, now.
+
+THE SCHEDULE holds the future of the site: an answer names an event by its id, never by its
+title or text, and this helper writes no log.
+
+EXIT CODES: 0 ok · 2 usage · 3 refused (a mistake in the site or the schedule) · 5 cannot (a file).
+Stdlib only.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import time
+from calendar import monthrange
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+
+# --- SAID IN CODES — the same block in every helper (tests/test_service_codes.py) ---
+class Msg(str):
+    """An English text with its code and arguments, so that the bot can say it in the reader's
+    language (services/service_text.py). For the log, a test and an older bot it is the text.
+    ``str()`` and a cut keep the code: an error passes through both on its way out."""
+
+    msg: str
+    args: dict[str, str]
+
+    def __str__(self) -> str:
+        return self
+
+    def __getitem__(self, key: Any) -> str:
+        part = super().__getitem__(key)
+        return _msg(part, self.msg, self.args) if isinstance(key, slice) else part
+
+
+def _msg(text: str, code: str, args: dict[str, str]) -> Msg:
+    said = Msg(text)
+    said.msg, said.args = code, args
+    return said
+
+
+def phrase(code: str, template: str, /, **args: object) -> Msg:
+    """``phrase("no_unit", "{unit} is not installed", unit=name)``: a phrase for the reader. The bot has
+    the same template in i18n/service_en.py and its translation in i18n/service_ru.py."""
+    values = {name: str(value) for name, value in args.items()}
+    return _msg(template.format_map(values), code, values)
+
+
+def coded(value: Any, clean: Any = str) -> Any:
+    """*value* for JSON: beside a text made by phrase(), its code and arguments — ``msg`` and ``args``
+    for ``text`` and ``message``, ``<key>_msg`` and ``<key>_args`` for another key, ``<key>_msgs``
+    for a list. *clean*: the helper's redaction. A text it changes goes without a code: the
+    arguments could hold what was taken out."""
+    if isinstance(value, dict):
+        out = {key: coded(item, clean) for key, item in value.items()}
+        for key, item in value.items():
+            if isinstance(item, Msg) and (code := _code(item, clean)):
+                lead = "" if key in ("text", "message") else f"{key}_"
+                out[f"{lead}msg"], out[f"{lead}args"] = code["msg"], code["args"]
+            elif isinstance(item, (list, tuple)) and any(isinstance(i, Msg) for i in item):
+                out[f"{key}_msgs"] = [_code(i, clean) if isinstance(i, Msg) else None for i in item]
+        return out
+    if isinstance(value, (list, tuple)):
+        return [coded(item, clean) for item in value]
+    return clean(value) if isinstance(value, str) else value
+
+
+def _code(said: Msg, clean: Any) -> dict[str, Any] | None:
+    if clean(said) != said:
+        return None
+    args = {name: {"text": value[:300], **(_code(value, clean) or {})} if isinstance(value, Msg) else value[:300]
+            for name, value in said.args.items()}
+    return {"msg": said.msg, "args": args}
+
+
+# --- SAID IN CODES (end) ---
+
+HELPER_VERSION = 1
+EXIT_OK, EXIT_USAGE, EXIT_REFUSED, EXIT_CANNOT = 0, 2, 3, 5
+EVENTS_DIR = "_events"
+SCHEDULE = f"{EVENTS_DIR}/schedule.json"
+MARKED_EXT = (".html", ".htm", ".xml")
+HTML_EXT = (".html", ".htm")
+# vpn-bot-site's rules of an archive (a test keeps them equal): what passed there passes here.
+STATIC_EXT = frozenset({
+    ".html", ".htm", ".css", ".js", ".mjs", ".xml", ".txt",
+    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".bmp",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+})
+NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._~-]{0,127}")
+JUNK = frozenset({".DS_Store", "Thumbs.db"})
+MAX_FILES, MAX_FILE, MAX_TOTAL = 1000, 16 << 20, 64 << 20
+MAX_DEPTH, MAX_PATH = 12, 512
+MAX_SCHEDULE = 4 << 20
+MAX_EVENTS = 5000
+MAX_CALENDAR = 1200     # moments of <!--ev:now--> the check looks at: a hundred years of months
+LOOK_AHEAD = 200        # moments render() looks at for the next change
+MAX_ERRORS = 20
+STATES = ("upcoming", "active", "past")
+MONTHS = {
+    "en": "January,February,March,April,May,June,July,August,September,October,November,December".split(","),
+    "ru": "января,февраля,марта,апреля,мая,июня,июля,августа,сентября,октября,ноября,декабря".split(","),
+}
+MONTHS_SHORT = {
+    "en": "Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec".split(","),
+    "ru": "янв,фев,мар,апр,мая,июн,июл,авг,сен,окт,ноя,дек".split(","),
+}
+DAYS = {
+    "en": "Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday".split(","),
+    "ru": "понедельник,вторник,среда,четверг,пятница,суббота,воскресенье".split(","),
+}
+DAYS_SHORT = {"en": "Mon,Tue,Wed,Thu,Fri,Sat,Sun".split(","), "ru": "пн,вт,ср,чт,пт,сб,вс".split(",")}
+
+
+class Bad(Exception):
+    """Mistakes in the site or the schedule: nothing is made (exit 3)."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if len(self.args) == 1 else "\n".join(map(str, self.args))
+
+
+# --------------------------------------------------------------------------- #
+# Time
+# --------------------------------------------------------------------------- #
+def shown(value: Any) -> str:
+    """A value of the schedule for a message: short, on one line."""
+    return repr(value)[:80]
+
+
+def parse_time(value: Any, where: str) -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)", value):
+        raise Bad(phrase("ev_bad_time", "{where}: a time like 2027-03-02T02:00Z is needed (with Z or an offset), not {value}",
+                         where=where, value=shown(value)))
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise Bad(phrase("ev_no_such_time", "{where}: the calendar has no {value}", where=where, value=shown(value))) from None
+
+
+def parse_span(value: Any) -> timedelta | None:
+    m = re.fullmatch(r"(\d{1,5})(m|h|d)", value) if isinstance(value, str) else None
+    if not m:
+        return None
+    n = int(m[1])
+    return {"m": timedelta(minutes=n), "h": timedelta(hours=n), "d": timedelta(days=n)}[m[2]]
+
+
+def moment(value: Any, base: datetime, sign: int, where: str) -> datetime:
+    """An exact time or a distance from *base*: "90m", "2h", "7d"."""
+    span = parse_span(value)
+    return base + sign * span if span is not None else parse_time(value, where)
+
+
+def add_months(t: datetime, months: int, same_weekday: bool) -> datetime:
+    y, m = divmod(t.year * 12 + t.month - 1 + months, 12)
+    m += 1
+    if y > 9999:
+        raise OverflowError
+    last = monthrange(y, m)[1]
+    if not same_weekday:
+        return t.replace(year=y, month=m, day=min(t.day, last))
+    # «The second Tuesday» stays the second Tuesday; a month without the fifth one gets the last.
+    first = t.replace(year=y, month=m, day=1)
+    day = 1 + (t.weekday() - first.weekday()) % 7 + 7 * ((t.day - 1) // 7)
+    return first.replace(day=day if day <= last else day - 7)
+
+
+# --------------------------------------------------------------------------- #
+# The schedule
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Event:
+    id: str
+    kind: str
+    title: str
+    text: dict[str, str]
+    start: datetime
+    end: datetime | None
+    announce: datetime
+    hide: datetime | None
+    components: tuple[str, ...]
+    updates: tuple[tuple[datetime, str], ...]
+    fields: dict[str, str]
+
+    def state(self, now: datetime) -> str | None:
+        """None: the event is not on the site now."""
+        if now < self.announce or (self.hide is not None and now >= self.hide):
+            return None
+        if now < self.start:
+            return "upcoming"
+        return "active" if self.end is not None and now < self.end else "past"
+
+    @property
+    def finish(self) -> datetime:
+        return self.end or self.start
+
+
+@dataclass(frozen=True)
+class Schedule:
+    lang: str
+    tz: timezone
+    events: tuple[Event, ...]
+
+    def boundaries(self) -> set[datetime]:
+        out: set[datetime] = set()
+        for e in self.events:
+            out |= {t for t in (e.announce, e.start, e.end, e.hide) if t} | {t for t, _ in e.updates}
+        return out
+
+
+EVENT_KEYS = frozenset("id,kind,title,text,start,end,announce,hide,components,updates,fields,repeat".split(","))
+KEY_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
+RESERVED = frozenset("id,kind,title,text,state,start,end,announce,hide,components,at".split(","))
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise Bad(phrase("ev_key_twice", "{file}: the key {key} stands twice in one object", file=SCHEDULE, key=shown(k)))
+        out[k] = v
+    return out
+
+
+def _text(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise Bad(phrase("ev_text_needed", "{where}: a text is needed here, not an empty one", where=where))
+    return value
+
+
+def load_schedule(path: Path) -> Schedule:
+    try:
+        if path.stat().st_size > MAX_SCHEDULE:
+            raise Bad(phrase("ev_schedule_too_big", "{file}: bigger than {max} MiB", file=SCHEDULE, max=MAX_SCHEDULE >> 20))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        json.dumps(raw, ensure_ascii=False).encode()        # half a surrogate pair is no text
+    except FileNotFoundError:
+        raise Bad(phrase("ev_no_schedule", "there is no {file}", file=SCHEDULE)) from None
+    except (ValueError, RecursionError) as exc:
+        raise Bad(phrase("ev_not_json", "{file} is not JSON in UTF-8: {exc}", file=SCHEDULE, exc=exc)) from None
+    if not isinstance(raw, dict) or raw.get("version") != 1 or not isinstance(raw.get("events"), list):
+        raise Bad(phrase("ev_schedule_shape", '{file}: an object with "version": 1 and a list "events" is needed', file=SCHEDULE))
+    if extra := set(raw) - {"version", "lang", "utc_offset", "events"}:
+        raise Bad(phrase("ev_unknown_top_keys", "{file}: keys nobody knows: {keys}", file=SCHEDULE, keys=_names(extra)))
+    lang = raw.get("lang", "en")
+    if not isinstance(lang, str) or lang not in MONTHS:
+        raise Bad(phrase("ev_lang", '{file}: "lang" is one of {names}', file=SCHEDULE, names=", ".join(MONTHS)))
+    offset = raw.get("utc_offset", "+00:00")
+    m = re.fullmatch(r"([+-])(\d\d):([0-5]\d)", offset) if isinstance(offset, str) else None
+    if not m or int(m[2]) > 14:
+        raise Bad(phrase("ev_offset", '{file}: "utc_offset" is written like "+03:00"', file=SCHEDULE))
+    delta = timedelta(hours=int(m[2]), minutes=int(m[3])) * (-1 if m[1] == "-" else 1)
+    events: list[Event] = []
+    for i, item in enumerate(raw["events"]):
+        try:
+            for e in _expand(item, phrase("ev_event_number", "event number {n}", n=i + 1)):
+                events.append(e)
+                if len(events) > MAX_EVENTS:
+                    raise Bad(phrase("ev_too_many_events", "{file}: more than {max} events (each repeat counts)", file=SCHEDULE, max=MAX_EVENTS))
+        except OverflowError:
+            raise Bad(phrase("ev_past_calendar", "event number {n} goes past the end of the calendar", n=i + 1)) from None
+    seen: set[str] = set()
+    for e in events:
+        if e.id in seen:
+            raise Bad(phrase("ev_id_twice", "{file}: the id {id} stands twice", file=SCHEDULE, id=e.id))
+        seen.add(e.id)
+    return Schedule(lang, timezone(delta), tuple(events))
+
+
+def _names(keys: set[str]) -> str:
+    return ", ".join(sorted(keys))[:200]
+
+
+def _expand(item: Any, where: str) -> Iterator[Event]:
+    if not isinstance(item, dict):
+        raise Bad(phrase("ev_not_object", "{where}: an object is needed", where=where))
+    eid = item.get("id")
+    if not isinstance(eid, str) or not ID_RE.fullmatch(eid):
+        raise Bad(phrase("ev_bad_id", '{where}: "id" is lowercase Latin letters, digits and hyphens', where=where))
+    where = phrase("ev_event", "event {id}", id=eid)
+
+    def key(name: str) -> str:
+        return phrase("ev_event_key", "event {id}, {key}", id=eid, key=name)
+
+    if extra := set(item) - EVENT_KEYS:
+        raise Bad(phrase("ev_unknown_keys", '{where}: keys nobody knows: {keys}. Fields of your own go into "fields"', where=where, keys=_names(extra)))
+    kind = item.get("kind")
+    if not isinstance(kind, str) or not KEY_RE.fullmatch(kind):
+        raise Bad(phrase("ev_kind", '{where}: "kind" is a Latin word, for example maintenance or news', where=where))
+    title = _text(item.get("title"), key("title"))
+    text = item.get("text", "")
+    if isinstance(text, dict):
+        if set(text) != set(STATES):
+            raise Bad(phrase("ev_text_states", '{where}: "text" as an object needs all three keys: {names}', where=where, names=", ".join(STATES)))
+        texts = {s: _text(text[s], key(f"text.{s}")) for s in STATES}
+    elif isinstance(text, str):
+        texts = dict.fromkeys(STATES, text)
+    else:
+        raise Bad(phrase("ev_text_type", '{where}: "text" is a string or an object with the keys {names}', where=where, names=", ".join(STATES)))
+    start = parse_time(item.get("start"), key("start"))
+    end = moment(item["end"], start, 1, key("end")) if "end" in item else None
+    finish = end or start
+    announce = moment(item["announce"], start, -1, key("announce")) if "announce" in item else start
+    hide = moment(item["hide"], finish, 1, key("hide")) if "hide" in item else None
+    if end is not None and end <= start:
+        raise Bad(phrase("ev_end", "{where}: end is not after start", where=where))
+    if announce > start:
+        raise Bad(phrase("ev_announce", "{where}: announce is after start", where=where))
+    if hide is not None and hide <= finish:
+        raise Bad(phrase("ev_hide", "{where}: hide is not after the end of the event", where=where))
+    components = item.get("components", [])
+    if not isinstance(components, list) or not all(isinstance(c, str) and KEY_RE.fullmatch(c) for c in components):
+        raise Bad(phrase("ev_components", '{where}: "components" is a list of Latin words', where=where))
+    fields = item.get("fields", {})
+    if not isinstance(fields, dict) or not all(
+            KEY_RE.fullmatch(k) and k not in RESERVED and isinstance(v, str) for k, v in fields.items()):
+        raise Bad(phrase("ev_fields", '{where}: "fields" is an object of "name": "text"; these names are taken: {names}', where=where, names=_names(set(RESERVED))))
+    raw_updates = item.get("updates", [])
+    if not isinstance(raw_updates, list):
+        raise Bad(phrase("ev_updates", '{where}: "updates" is a list', where=where))
+    updates: list[tuple[datetime, str]] = []
+    for u in raw_updates:
+        if not isinstance(u, dict) or set(u) != {"at", "text"}:
+            raise Bad(phrase("ev_update", '{where}: an entry of "updates" has exactly "at" and "text"', where=where))
+        at = moment(u["at"], start, 1, key("updates.at"))
+        if updates and at < updates[-1][0]:
+            raise Bad(phrase("ev_updates_order", '{where}: "updates" must go in the order of time', where=where))
+        updates.append((at, _text(u["text"], key("updates.text"))))
+    base = Event(eid, kind, title, texts, start, end, announce, hide, tuple(components), tuple(updates), fields)
+    if "repeat" not in item:
+        yield base
+        return
+    rep = item["repeat"]
+    if not isinstance(rep, dict) or set(rep) - {"every", "until", "same_weekday"} or not {"every", "until"} <= set(rep):
+        raise Bad(phrase("ev_repeat", '{where}: "repeat" needs "every" (like "3 months") and "until" (like "2036-12-31T00:00Z")', where=where))
+    m = re.fullmatch(r"([1-9]\d{0,3}) (day|week|month|year)s?", str(rep["every"]))
+    same = rep.get("same_weekday", False)
+    if not m or not isinstance(same, bool) or (same and m[2] not in ("month", "year")):
+        raise Bad(phrase("ev_every", '{where}: repeat.every is like "10 days", "2 weeks", "3 months" or "1 year"; same_weekday is true or false, with months and years only', where=where))
+    until = parse_time(rep["until"], key("repeat.until"))
+    if until < start:
+        raise Bad(phrase("ev_until", "{where}: repeat.until is before start", where=where))
+    n, unit = int(m[1]), m[2]
+    for k in range(MAX_EVENTS + 1):
+        if unit in ("day", "week"):
+            at = start + timedelta(days=n * k * (7 if unit == "week" else 1))
+        else:
+            at = add_months(start, n * k * (12 if unit == "year" else 1), same)
+        if at > until:
+            return
+        d = at - start
+        yield Event(f"{eid}-{at:%Y%m%d}", kind, title, texts, at, end and end + d, announce + d,
+                    hide and hide + d, base.components, tuple((t + d, s) for t, s in updates), fields)
+
+
+# --------------------------------------------------------------------------- #
+# The marks in the pages
+# --------------------------------------------------------------------------- #
+MARK_RE = re.compile(r"<!--\s*ev:(.*?)-->", re.S)
+ATTR_RE = re.compile(r'\s*([a-z]+)="([^"]*)"')
+VAR_RE = re.compile(r"\{\{\s*([a-z][a-z0-9_-]*)\s*(?:\|([^{}]*))?\}\}")
+EACH_ATTRS = frozenset({"kind", "state", "component", "limit", "days", "order"})
+
+
+@dataclass
+class Block:
+    name: str
+    attrs: dict[str, str]
+    line: int
+    body: list[Any] = field(default_factory=list)       # str | Block
+    empty: list[Any] | None = None
+
+
+def at_line(rel: str, line: int) -> str:
+    return phrase("ev_line", "page {page}, line {line}", page=rel, line=line)
+
+
+def parse_page(source: str, rel: str) -> Block:
+    root = Block("root", {}, 0)
+    stack = [root]
+    target = root.body
+    pos = 0
+    for m in MARK_RE.finditer(source):
+        target.append(source[pos:m.start()])
+        pos = m.end()
+        line = source.count("\n", 0, m.start()) + 1
+        where = at_line(rel, line)
+        name, _, rest = m[1].strip().partition(" ")
+        attrs: dict[str, str] = {}
+        at = 0
+        rest = rest.strip()
+        while am := ATTR_RE.match(rest, at):
+            if am[1] in attrs:
+                raise Bad(phrase("ev_attr_twice", "{where}: the attribute {attr} stands twice", where=where, attr=am[1]))
+            attrs[am[1]] = am[2]
+            at = am.end()
+        if rest[at:].strip():
+            raise Bad(phrase("ev_attr", '{where}: cannot read {value}. An attribute is written like kind="news"', where=where, value=shown(rest[at:].strip())))
+        top = stack[-1]
+        if name in ("end", "empty"):
+            if attrs or top is root or (name == "empty" and (top.name != "each" or top.empty is not None)):
+                raise Bad(phrase("ev_misplaced", "{where}: the mark ev:{name} is out of place", where=where, name=name))
+            if name == "end":
+                stack.pop()
+                parent = stack[-1]
+                target = parent.empty if parent.empty is not None else parent.body
+            else:
+                top.empty = target = []
+            continue
+        if name == "each":
+            ok = top is root and not set(attrs) - EACH_ATTRS
+        elif name == "updates":
+            ok = top.name == "each" and top.empty is None and not set(attrs) - {"order"}
+        elif name == "now":
+            ok = top is root and set(attrs) == {"format"}
+        else:
+            raise Bad(phrase("ev_unknown_mark", "{where}: there is no mark ev:{name} (there are each, empty, updates, now and end)", where=where, name=name[:40]))
+        if not ok:
+            raise Bad(phrase("ev_bad_attrs", "{where}: the mark ev:{name} is out of place or has wrong attributes", where=where, name=name))
+        for s in filter(None, attrs.get("state", "").split(",")):
+            if s.strip() not in STATES:
+                raise Bad(phrase("ev_state", "{where}: the attribute state is one of {names}", where=where, names=", ".join(STATES)))
+        for key in ("limit", "days"):
+            if key in attrs and not re.fullmatch(r"[1-9]\d{0,3}", attrs[key]):
+                raise Bad(phrase("ev_number", "{where}: the attribute {attr} is a whole number from 1 to 9999", where=where, attr=key))
+        if attrs.get("order", "asc") not in ("asc", "desc"):
+            raise Bad(phrase("ev_order", "{where}: the attribute order is asc or desc", where=where))
+        block = Block(name, attrs, line)
+        target.append(block)
+        stack.append(block)
+        target = block.body
+    if len(stack) > 1:
+        raise Bad(phrase("ev_not_closed", "{where}: the mark ev:{name} has no <!--ev:end-->", where=at_line(rel, stack[-1].line), name=stack[-1].name))
+    target.append(source[pos:])
+    for block in root.body:
+        if isinstance(block, Block) and any(VAR_RE.search(p) for p in block.empty or [] if isinstance(p, str)):
+            raise Bad(phrase("ev_empty_values", "{where}: after ev:empty there is no event, so nothing can stand in double braces there", where=at_line(rel, block.line)))
+    if any("<!--ev:" in part.replace(" ", "") for part in _strings(root)):
+        raise Bad(phrase("ev_open_mark", "{page}: a mark <!--ev: is not closed", page=rel))
+    return root
+
+
+def _strings(block: Block) -> Iterator[str]:
+    for part in [*block.body, *(block.empty or [])]:
+        if isinstance(part, str):
+            yield part
+        else:
+            yield from _strings(part)
+
+
+def _words(value: str | None) -> set[str]:
+    return {w.strip() for w in (value or "").split(",") if w.strip()}
+
+
+def fmt_time(t: datetime, fmt: str | None, sch: Schedule) -> str:
+    if not fmt:
+        return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    t = t.astimezone(sch.tz)
+    names = {"%B": MONTHS[sch.lang][t.month - 1], "%b": MONTHS_SHORT[sch.lang][t.month - 1],
+             "%A": DAYS[sch.lang][t.weekday()], "%a": DAYS_SHORT[sch.lang][t.weekday()],
+             "%-d": str(t.day), "%Y": f"{t.year:04d}", "%m": f"{t.month:02d}", "%d": f"{t.day:02d}",
+             "%H": f"{t.hour:02d}", "%M": f"{t.minute:02d}", "%%": "%"}
+
+    def one(m: re.Match[str]) -> str:
+        if m[0] not in names:
+            raise Bad(phrase("ev_format", "the time format {value} is not known (there are {names})", value=shown(m[0]), names=" ".join(names)))
+        return names[m[0]]
+    return re.sub(r"%-?.?", one, fmt)
+
+
+def _fill(template: str, values: dict[str, Any], sch: Schedule, where: str) -> str:
+    def one(m: re.Match[str]) -> str:
+        if m[1] not in values or values[m[1]] is None:
+            raise Bad(phrase("ev_no_value", "{where}: the event has no value for {name}", where=where, name=m[1]))
+        v = values[m[1]]
+        if isinstance(v, datetime):
+            return html.escape(fmt_time(v, m[2], sch))
+        if m[2] is not None:
+            raise Bad(phrase("ev_format_text", "{where}: a format after | is for a time, and {name} is a text", where=where, name=m[1]))
+        return html.escape(str(v))
+    return VAR_RE.sub(one, template)
+
+
+def select(block: Block, sch: Schedule, now: datetime) -> list[tuple[Event, str]]:
+    a = block.attrs
+    kinds, states, comps = _words(a.get("kind")), _words(a.get("state")), _words(a.get("component"))
+    found = []
+    for e in sch.events:
+        state = e.state(now)
+        if state is None or (states and state not in states) or (kinds and e.kind not in kinds):
+            continue
+        if comps and not comps & set(e.components):
+            continue
+        if "days" in a and state == "past" and now - e.finish >= timedelta(days=int(a["days"])):
+            continue
+        found.append((e, state))
+    order = a.get("order") or ("asc" if states == {"upcoming"} else "desc")
+    found.sort(key=lambda p: (p[0].start, p[0].id), reverse=order == "desc")
+    return found[: int(a["limit"])] if "limit" in a else found
+
+
+def render(root: Block, sch: Schedule, now: datetime, rel: str, bare: set[str] | None = None) -> str:
+    """The finished page. *bare* collects the blocks that are empty at times and have no ev:empty."""
+    out: list[str] = []
+    for part in root.body:
+        if isinstance(part, str):
+            out.append(part)
+            continue
+        where = at_line(rel, part.line)
+        if part.name == "now":
+            try:
+                out.append(html.escape(fmt_time(now, part.attrs["format"] or None, sch)))
+            except Bad as exc:
+                raise _placed(exc, where) from None
+            continue
+        found = select(part, sch, now)
+        if not found:
+            if part.empty is None and bare is not None:
+                bare.add(where)
+            out += [p for p in part.empty or [] if isinstance(p, str)]
+        for e, state in found:
+            at = at_event(where, e.id)
+            values = {**e.fields, "id": e.id, "kind": e.kind, "title": e.title, "text": e.text[state], "state": state,
+                      "start": e.start, "end": e.end, "announce": e.announce, "components": ", ".join(e.components)}
+            for piece in part.body:
+                if isinstance(piece, str):
+                    out.append(_wrap(piece, values, sch, at))
+                    continue
+                shown_now = [u for u in e.updates if u[0] <= now]
+                if piece.attrs.get("order") != "asc":
+                    shown_now.reverse()
+                body = "".join(p for p in piece.body if isinstance(p, str))
+                out += [_wrap(body, {**values, "at": t, "text": s}, sch, at) for t, s in shown_now]
+    return "".join(out)
+
+
+def at_event(where: str, event_id: str) -> str:
+    return phrase("ev_line_event", "the event {id} on the {where}", where=where, id=event_id)
+
+
+def _placed(exc: Bad, where: str) -> Bad:
+    return Bad(phrase("ev_placed", "{where}: {exc}", where=where, exc=exc))
+
+
+def _wrap(piece: str, values: dict[str, Any], sch: Schedule, where: str) -> str:
+    try:
+        return _fill(piece, values, sch, where)
+    except Bad as exc:
+        raise exc if str(exc).startswith(where) else _placed(exc, where) from None
+
+
+# --------------------------------------------------------------------------- #
+# The site on the disk
+# --------------------------------------------------------------------------- #
+@dataclass
+class Site:
+    base: Path
+    files: list[str]
+    pages: dict[str, Block]         # the pages with marks alone
+    schedule: Schedule
+
+
+def list_files(base: Path, whole: bool = True) -> list[str]:
+    """The files of the site without _events/. *whole*: a site and not its marked pages alone."""
+    if not base.is_dir() or base.is_symlink():
+        raise Bad(phrase("ev_not_directory", "{path}: this is not a directory", path=base))
+    out: list[str] = []
+    total = 0
+    for cur, dirs, files in os.walk(base):
+        rel_dir = os.path.relpath(cur, base)
+        dirs[:] = sorted(d for d in dirs if d != "__MACOSX")
+        for name in [*dirs, *sorted(files)]:
+            if name in JUNK:
+                continue
+            rel = os.path.normpath(os.path.join(rel_dir, name)).replace(os.sep, "/")
+            st = os.lstat(os.path.join(cur, name))
+            if stat.S_ISLNK(st.st_mode) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                raise Bad(phrase("ev_not_regular", "{rel}: only regular files and directories fit, no links", rel=rel))
+            if not NAME_RE.fullmatch(name):
+                raise Bad(phrase("ev_bad_name", "{rel}: the name does not fit: Latin letters, digits and . _ ~ -, no dot at the start", rel=rel[:200]))
+            if rel.count("/") >= MAX_DEPTH or len(rel) > MAX_PATH:
+                raise Bad(phrase("ev_too_deep", "{rel}: deeper than {max} levels or a path too long", rel=rel[:200], max=MAX_DEPTH))
+            if rel.split("/")[0] == EVENTS_DIR:
+                if rel not in (EVENTS_DIR, SCHEDULE) or stat.S_ISDIR(st.st_mode) != (rel == EVENTS_DIR):
+                    raise Bad(phrase("events_dir_only_schedule", "{rel}: only schedule.json goes into {dir}/", rel=rel, dir=EVENTS_DIR))
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                continue
+            if os.path.splitext(name)[1].lower() not in STATIC_EXT:
+                raise Bad(phrase("not_static_file_site", "{rel}: not a static file of the site ({static_ext})", rel=rel, static_ext=", ".join(sorted(STATIC_EXT))))
+            total += st.st_size
+            if st.st_size > MAX_FILE or total > MAX_TOTAL:
+                raise Bad(phrase("ev_too_big", "{rel}: the file is bigger than {file} MiB or the site bigger than {total} MiB", rel=rel, file=MAX_FILE >> 20, total=MAX_TOTAL >> 20))
+            out.append(rel)
+            if len(out) > MAX_FILES:
+                raise Bad(phrase("more_than_files", "more than {max_files} files", max_files=MAX_FILES))
+    if whole and "index.html" not in out:
+        raise Bad(phrase("ev_no_index", "there is no index.html at the top of the site"))
+    return out
+
+
+def load_site(base: Path, whole: bool = True) -> Site:
+    files = list_files(base, whole)
+    sch = load_schedule(base / SCHEDULE)
+    pages = {}
+    for rel in files:
+        if rel.lower().endswith(MARKED_EXT):
+            try:
+                source = (base / rel).read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                raise Bad(phrase("ev_not_utf8", "{page}: the file is not in UTF-8", page=rel)) from None
+            if re.search(r"<!--\s*ev:", source):
+                pages[rel] = parse_page(source, rel)
+    return Site(base, files, pages, sch)
+
+
+def render_all(site: Site, now: datetime, bare: set[str] | None = None) -> dict[str, bytes]:
+    done = {}
+    total = 0
+    for rel, block in site.pages.items():
+        done[rel] = render(block, site.schedule, now, rel, bare).encode()
+        total += len(done[rel])
+        if len(done[rel]) > MAX_FILE or total > MAX_TOTAL:
+            raise Bad(phrase("ev_page_too_big", "{page}: the finished page is too big at {at}: limit= or days= on its blocks keeps the archive short", page=rel, at=fmt_time(now, None, site.schedule)))
+    return done
+
+
+def write_tree(site: Site, now: datetime, dest: Path) -> dict[str, bytes]:
+    """The whole site into the new directory *dest*, without _events/ and without marks."""
+    done = render_all(site, now)
+    dest.mkdir(mode=0o755)
+    for rel in site.files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if rel in done:
+            target.write_bytes(done[rel])
+        else:
+            shutil.copyfile(site.base / rel, target)
+        os.chmod(target, 0o644)
+    for cur, _, _ in os.walk(dest):
+        os.chmod(cur, 0o755)  # noqa: S103 — a directory of the site: nginx reads it
+    return done
+
+
+# --------------------------------------------------------------------------- #
+# The moments the site changes
+# --------------------------------------------------------------------------- #
+def moments(site: Site) -> set[datetime]:
+    """Every moment an event comes, goes or moves on; with days= also when it is too old."""
+    sch = site.schedule
+    points = sch.boundaries()
+    for root in site.pages.values():
+        for b in root.body:
+            if isinstance(b, Block) and "days" in b.attrs:
+                points |= {e.finish + timedelta(days=int(b.attrs["days"])) for e in sch.events}
+    return points
+
+
+def now_formats(site: Site) -> set[str]:
+    return {b.attrs["format"] for root in site.pages.values() for b in root.body
+            if isinstance(b, Block) and b.name == "now"}
+
+
+def now_ends(fmt: str, sch: Schedule, t: datetime) -> datetime | None:
+    """The first moment after *t* when <!--ev:now--> of this format says something else."""
+    if not fmt:
+        return t + timedelta(seconds=1)
+    parts = set(re.findall(r"%-?.", fmt))
+    local = t.astimezone(sch.tz).replace(second=0, microsecond=0)
+    try:
+        if "%M" in parts:
+            return (local + timedelta(minutes=1)).astimezone(timezone.utc)
+        local = local.replace(minute=0)
+        if "%H" in parts:
+            return (local + timedelta(hours=1)).astimezone(timezone.utc)
+        local = local.replace(hour=0)
+        if parts & {"%d", "%-d", "%A", "%a"}:
+            return (local + timedelta(days=1)).astimezone(timezone.utc)
+        if parts & {"%m", "%B", "%b"}:
+            return add_months(local.replace(day=1), 1, False).astimezone(timezone.utc)
+        if "%Y" in parts:
+            return local.replace(year=local.year + 1, month=1, day=1).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        pass  # the last year of the calendar
+    return None
+
+
+def calendar_moments(site: Site, now: datetime, until: datetime) -> set[datetime]:
+    """When the year or the month of <!--ev:now--> turns between *now* and *until*. Days, hours and
+    minutes are left out: they come round again and say nothing new to a check."""
+    out: set[datetime] = set()
+    for fmt in now_formats(site):
+        coarse = "".join(p for p in re.findall(r"%-?.", fmt) if p in ("%Y", "%m", "%B", "%b"))
+        at = now_ends(coarse, site.schedule, now) if coarse else None
+        while at is not None and at <= until and len(out) < MAX_CALENDAR:
+            out.add(at)
+            at = now_ends(coarse, site.schedule, at)
+    return out
+
+
+def next_change(site: Site, now: datetime, current: dict[str, bytes]) -> datetime | None:
+    """When the pages next differ from *current*; None: never again. After LOOK_AHEAD moments
+    that change nothing — the last of them: a moment to look again."""
+    ahead = sorted(t for t in moments(site) if t > now)
+    formats = now_formats(site)
+    at = now
+    for _ in range(LOOK_AHEAD):
+        while ahead and ahead[0] <= at:
+            ahead.pop(0)
+        turns = [t for t in (now_ends(fmt, site.schedule, at) for fmt in formats) if t is not None]
+        if not ahead and not turns:
+            return None
+        at = min([*ahead[:1], *turns])
+        if render_all(site, at) != current:
+            return at
+    return at
+
+
+# --------------------------------------------------------------------------- #
+# The check: the whole schedule run through
+# --------------------------------------------------------------------------- #
+class _Tags(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[tuple[str, str]] = []
+        self.ids: set[str] = set()
+        self.secrets = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        d = {k: v or "" for k, v in attrs}
+        if d.get("id"):
+            self.ids.add(d["id"])
+        for key in ("href", "src", "action", "poster"):
+            if key in d:
+                self.links.append((tag, d[key]))
+        self.secrets |= tag == "input" and d.get("type", "").lower() == "password"
+
+
+@dataclass
+class Links:
+    """What one page links to: the anchors to look at (target, anchor, link), and what is wrong already."""
+
+    ids: set[str]
+    anchors: set[tuple[str, str, str]] = field(default_factory=set)
+    errors: set[str] = field(default_factory=set)
+    warnings: set[str] = field(default_factory=set)
+
+
+def read_links(rel: str, body: bytes, known: set[str]) -> Links:
+    tags = _Tags()
+    try:
+        tags.feed(body.decode())
+    except AssertionError:
+        return Links(set(), errors={phrase("ev_bad_html", "{page}: the HTML of the page cannot be read", page=rel)})
+    out = Links(tags.ids)
+    if tags.secrets:
+        out.warnings.add(phrase("ev_password", "{page}: a password field. The site is static: it has nothing to take a password with, and no need to", page=rel))
+    for tag, link in tags.links:
+        try:
+            u = urlsplit(link)
+        except ValueError:
+            out.errors.add(phrase("ev_bad_link", "{page}: a link that cannot be read: {link}", page=rel, link=link[:80]))
+            continue
+        if u.scheme in ("http", "https") or link.startswith("//"):
+            if tag != "a":
+                out.warnings.add(phrase("ev_foreign", "{page}: the tag {tag} asks another site: {link}", page=rel, tag=tag[:20], link=link[:80]))
+            continue
+        if u.scheme:
+            continue
+        path = unquote(u.path)
+        if not path:
+            target = rel
+        else:
+            joined = path.lstrip("/") if path.startswith("/") else os.path.join(os.path.dirname(rel), path)
+            target = os.path.normpath(joined) if joined else "."
+            if target == "." or path.endswith("/"):
+                target = os.path.normpath(os.path.join(target, "index.html"))
+        if target not in known:
+            out.errors.add(phrase("ev_dead_link", "{page}: a link to nowhere: {link}", page=rel, link=link[:80]))
+        elif u.fragment and u.fragment != "top":
+            out.anchors.add((target, u.fragment, link[:80]))
+    return out
+
+
+def dead_anchors(links: dict[str, Links], fresh: set[str]) -> set[str]:
+    """The anchors that are missing, looked at where one of the two pages is *fresh*."""
+    return {phrase("ev_dead_anchor", "{page}: the page has no anchor {link}", page=rel, link=link)
+            for rel, page in links.items() for target, anchor, link in page.anchors
+            if (rel in fresh or target in fresh) and target in links and anchor not in links[target].ids}
+
+
+@dataclass
+class Survey:
+    events: int
+    moments: int
+    changes: int
+    next_change: datetime | None
+    last_change: datetime | None
+    warnings: list[str]
+
+
+def survey(site: Site, now: datetime, max_seconds: float | None = None) -> Survey:
+    """The site at every moment it changes. A page is read for links only when it is another one."""
+    sch = site.schedule
+    if not site.pages:
+        raise Bad(phrase("ev_no_marks", "no page has a mark <!--ev:...-->: there is nowhere to show the schedule"))
+    began = time.monotonic()
+    points = moments(site)
+    points |= calendar_moments(site, now, max(points, default=now))
+    ordered = sorted(points | {now})
+    known = set(site.files)
+    links: dict[str, Links] = {}
+    used: set[str] = set()
+    bare: set[str] = set()
+    errors: set[str] = set()
+    warnings: set[str] = set()
+    current = render_all(site, now)
+    unfinished = any(b"Example Brand" in body for body in current.values())
+    for rel in site.files:
+        if rel.lower().endswith(HTML_EXT) and rel not in site.pages:
+            body = (site.base / rel).read_bytes()
+            unfinished |= b"Example Brand" in body
+            links[rel] = read_links(rel, body, known)
+    changes = 0
+    last: dict[str, bytes] = {}
+    upcoming: datetime | None = None
+    last_change: datetime | None = None
+    for t in ordered:
+        if max_seconds is not None and time.monotonic() - began > max_seconds:
+            raise Bad(phrase("ev_too_slow", "the schedule cannot be run through within {seconds} s: fewer events are needed, or limit= and days= on the blocks with the archive", seconds=round(max_seconds)))
+        done = render_all(site, t, bare)
+        for root in site.pages.values():
+            for part in root.body:
+                if isinstance(part, Block) and part.name == "each":
+                    used |= {e.id for e, _ in select(part, sch, t)}
+        if done != last:
+            changes += bool(last)
+            last_change = t
+            if upcoming is None and t > now and done != current:
+                upcoming = t
+            fresh = {rel for rel in done if rel.lower().endswith(HTML_EXT) and done[rel] != last.get(rel)}
+            for rel in fresh:
+                links[rel] = read_links(rel, done[rel], known)
+            if not last:
+                fresh = set(links)
+            for rel in fresh:
+                errors |= links[rel].errors
+                warnings |= links[rel].warnings
+            errors |= dead_anchors(links, fresh)
+        last = done
+    if errors:
+        raise Bad(*sorted(errors))
+    if unused := [e.id for e in sch.events if e.id not in used]:
+        warnings.add(phrase("ev_unused", "events that no page ever shows: {count} ({names})", count=len(unused), names=", ".join(unused[:10])))
+    warnings |= {phrase("ev_bare", "{where}: the block is empty at times, and it has no <!--ev:empty-->", where=w) for w in bare}
+    if last_change is None or last_change < now + timedelta(days=365):
+        warnings.add(phrase("ev_short", "the schedule has new events for less than a year ahead: time to add more"))
+    if unfinished:
+        warnings.add(phrase("ev_example", "the site still says Example Brand: it is the template, put your own name, texts and look there"))
+    return Survey(len(sch.events), len(ordered), changes, upcoming, last_change, sorted(warnings))
+
+
+# --------------------------------------------------------------------------- #
+# The verbs
+# --------------------------------------------------------------------------- #
+def iso(t: datetime | None) -> str | None:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t is not None else None
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def new_dir(path: Path) -> Path:
+    """A directory this helper made itself: it never writes into one that was there."""
+    path.mkdir(mode=0o700)
+    return path
+
+
+def do_check(site: Site, now: datetime, max_seconds: float | None) -> dict[str, Any]:
+    found = survey(site, now, max_seconds)
+    return {"ok": True, "files": len(site.files), "pages": list(site.pages), "events": found.events,
+            "moments": found.moments, "changes": found.changes, "last_change": iso(found.last_change),
+            "next_change": iso(next_change(site, now, render_all(site, now))), "warnings": found.warnings}
+
+
+def do_build(site: Site, now: datetime, out: Path, source: Path | None) -> dict[str, Any]:
+    done = write_tree(site, now, out)
+    if source is not None:
+        new_dir(source)
+        for rel in [*done, SCHEDULE]:
+            target = source / rel
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(site.base / rel, target)
+            os.chmod(target, 0o600)
+    return {"ok": True, "files": len(site.files), "pages": {rel: sha(body) for rel, body in done.items()}}
+
+
+def do_render(site: Site, now: datetime, out: Path) -> dict[str, Any]:
+    done = render_all(site, now)
+    upcoming = next_change(site, now, done)     # all of it before the first byte is written
+    new_dir(out)
+    for rel, body in done.items():
+        target = out / rel
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(target, "xb") as fh:
+            fh.write(body)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(target, 0o600)
+    return {"ok": True, "pages": {rel: sha(body) for rel, body in done.items()}, "next_change": iso(upcoming)}
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="vpn-bot-site-events")
+    sub = p.add_subparsers(dest="verb", required=True)
+    for verb in ("check", "build", "render"):
+        s = sub.add_parser(verb)
+        s.add_argument("site", type=Path)
+        s.add_argument("--at")
+        s.add_argument("--json", action="store_true")
+        if verb == "check":
+            s.add_argument("--max-seconds", type=float)
+        else:
+            s.add_argument("--out", type=Path, required=True)
+        if verb == "build":
+            s.add_argument("--source", type=Path)
+    return p.parse_args(list(argv))
+
+
+def main(argv: Sequence[str]) -> int:
+    try:
+        ns = parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        now = parse_time(ns.at, "--at") if ns.at else datetime.now(timezone.utc).replace(microsecond=0)
+        site = load_site(ns.site, whole=ns.verb != "render")
+        if ns.verb == "check":
+            result = do_check(site, now, ns.max_seconds)
+        elif ns.verb == "build":
+            result = do_build(site, now, ns.out, ns.source)
+        else:
+            result = do_render(site, now, ns.out)
+    except Bad as exc:
+        return _fail(ns.json, EXIT_REFUSED, "refused", list(exc.args))
+    except OverflowError:
+        return _fail(ns.json, EXIT_REFUSED, "refused", [phrase("ev_overflow", "the schedule goes past the end of the calendar")])
+    except OSError as exc:
+        return _fail(ns.json, EXIT_CANNOT, "cannot", [f"{exc.strerror or exc}: {exc.filename or ''}".rstrip(": ")])
+    print(json.dumps(coded(result), sort_keys=True) if ns.json else _said(result))
+    return EXIT_OK
+
+
+def _said(result: Mapping[str, Any]) -> str:
+    return "\n".join(f"{key}: {value}" for key, value in result.items())
+
+
+def _fail(as_json: bool, code: int, kind: str, errors: list[str]) -> int:
+    if len(errors) > MAX_ERRORS:
+        errors = [*errors[:MAX_ERRORS], phrase("ev_more_errors", "and {count} more mistakes", count=len(errors) - MAX_ERRORS)]
+    if as_json:
+        print(json.dumps(coded({"ok": False, "error": kind, "detail": errors[0], "blocking": errors})))
+    else:
+        print("\n".join(f"vpn-bot-site-events: {kind}: {e}" for e in errors), file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

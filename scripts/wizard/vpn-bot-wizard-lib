@@ -543,7 +543,7 @@ MODES: dict[str, Mode] = {
         helper="vpn-bot-wizard-site",
         read_only=False,
         params={
-            "action": Param("enum", "deploy", choices=("deploy", "revert")),
+            "action": Param("enum", "deploy", choices=("deploy", "revert", "resume")),
             "digest": Param("digest", ""),
         },
         timeouts={"plan": 300, "apply": 600, "verify": 900, "rollback": 600},

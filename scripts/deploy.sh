@@ -730,6 +730,7 @@ OUT_OF_REPO_HELPERS=(
   # the site (sudo, exact grant `status --json`) — `required` on main: «🌐 Сайт» is on
   # every main host. A relay serves no site.
   "scripts/vpn-bot-site|/usr/local/sbin/vpn-bot-site|required"
+  "scripts/vpn-bot-site-events|/usr/local/sbin/vpn-bot-site-events|required"
   # The emergency TOTP reset (docs/wizard.md#emergency-reset): a root CLI for the day the
   # phone AND the backup codes are gone — it has to be on the host BEFORE that day.
   "scripts/vpn-bot-totp-reset|/usr/local/sbin/vpn-bot-totp-reset|required"
@@ -939,6 +940,10 @@ MANAGED_HOST_FILES=(
   # gets them back when they wait for 7 days. Does nothing without that choice.
   "deploy/host/systemd/vpn-pkg-security.service|/etc/systemd/system/vpn-pkg-security.service|0644|root:root|unit|main"
   "deploy/host/systemd/vpn-pkg-security.timer|/etc/systemd/system/vpn-pkg-security.timer|0644|root:root|unit|main"
+  # The events of the decoy site (docs/site.md#events-by-a-schedule): every 5 minutes a look whether a
+  # page is due. Does nothing on a site without a schedule.
+  "deploy/host/systemd/vpn-bot-site-events.service|/etc/systemd/system/vpn-bot-site-events.service|0644|root:root|unit|main"
+  "deploy/host/systemd/vpn-bot-site-events.timer|/etc/systemd/system/vpn-bot-site-events.timer|0644|root:root|unit|main"
   # The rescue bot (docs/rescue-bot.md). Never enabled by the deploy (no enable=new): the
   # superadmin switches it on in the bot, with a token of its own.
   "deploy/host/systemd/vpn-bot-rescue.service|/etc/systemd/system/vpn-bot-rescue.service|0644|root:root|unit|main"
