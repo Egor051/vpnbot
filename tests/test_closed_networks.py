@@ -155,6 +155,15 @@ def test_xray_sends_every_closed_network_to_a_blackhole() -> None:
     assert "geoip" not in json.dumps(config), "a geo file may be missing or old: plain CIDRs only"
 
 
+def test_xray_judges_the_address_it_will_connect_to() -> None:
+    # The rules must see the target itself, not the host a request inside names. Sniffing stays on
+    # for the protocol alone (the torrent rule); no rule here is written for a domain.
+    config = xray_skeleton()
+    sniffing = [i["sniffing"] for i in config["inbounds"] if "sniffing" in i]
+    assert sniffing == [{"enabled": True, "destOverride": [], "routeOnly": True}] * 2
+    assert not any("domain" in rule for rule in config["routing"]["rules"])
+
+
 def test_the_warp_binding_touches_the_way_out_only() -> None:
     config = xray_skeleton()
     apply_warp_send_through(config, "172.16.0.2")
@@ -167,6 +176,8 @@ def _host_before(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
     config["outbounds"] = [{"protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}, "sendThrough": "172.16.0.2"}]
     config["routing"] = {"rules": config["routing"]["rules"][:1]}
     direct, _api, xhttp = config["inbounds"]
+    for inbound in (direct, xhttp):
+        inbound["sniffing"]["destOverride"] = ["http", "tls", "quic"]
     direct["settings"]["clients"] = [{"id": "uuid-1", "email": "key-1", "flow": "xtls-rprx-vision"}]
     direct["settings"]["fallbacks"][0]["dest"] = xhttp["port"] = 8001
     direct["streamSettings"]["realitySettings"].update(
@@ -187,6 +198,9 @@ def test_an_installed_xray_gets_the_rules_and_keeps_its_keys(sync: ModuleType, t
     assert sync.install_xray(XRAY, live, tmp_path / ".env", dry_run=False, xray_bin="/bin/true") == 0
 
     after = json.loads(live.read_text(encoding="utf-8"))
+    for inbound in before["inbounds"]:
+        if "sniffing" in inbound:
+            inbound["sniffing"]["destOverride"] = []
     assert after["inbounds"] == before["inbounds"], "clients, shortIds and every value of the host"
     way_out, *blackholes = xray_skeleton()["outbounds"]
     assert after["outbounds"] == [{**way_out, "sendThrough": "172.16.0.2"}, *blackholes], "the way out keeps its sendThrough"

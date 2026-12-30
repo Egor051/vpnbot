@@ -64,6 +64,8 @@ networks ([the list](hysteria.md#closed-networks-acl)):
   the server's `/etc/hosts`) does not open; with `UseIPv4` the system resolver found it after the rules;
 - `blocked` and `torrent` are two `blackhole`s, so the log tells which rule it was;
 - `domainStrategy: IPIfNonMatch` — a name becomes an address first and is then compared with the list;
+- `sniffing` with an empty `destOverride` — the rules read the address the client connects to, not the host its request
+  names. Sniffing itself is needed for the `bittorrent` rule;
 - the `api` rule stands first, or the bot loses the core's API. The `bittorrent` rule catches only the plain
   handshake: the core does not recognise encrypted torrents.
 

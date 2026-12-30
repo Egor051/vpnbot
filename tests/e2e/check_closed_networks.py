@@ -18,6 +18,10 @@ probes is the address alone, so nothing else can explain why one answers and the
   from the host itself is asked again through each client. The loopback inbounds of Xray's own
   config must be among them.
 
+Then the server's own Xray config once more, in a second process with a SOCKS5 port in place of its
+inbounds: a name that leads to a closed address stays closed whatever host the request itself names.
+The names stand in `dns.hosts` of that copy, so the check asks no resolver.
+
 curl runs with an empty environment (`env -i`): the NO_PROXY of a CI runner would take the request
 past the proxy, straight to loopback, and the check would judge that instead.
 """
@@ -39,6 +43,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 XRAY = os.environ.get("E2E_XRAY_BIN", "/usr/local/bin/xray")
@@ -48,6 +53,7 @@ CONTROL = os.environ.get("E2E_CONTROL", "203.0.113.10")
 PRIVATE = "10.203.0.113"
 PORT = 18099
 SOCKS = {"vless": 20801, "hysteria2": 20802}
+NAMES_SOCKS = 20803
 WORD = b"closed-networks-probe"
 NONE = "000"  # curl's %{http_code} without an answer
 
@@ -103,13 +109,33 @@ def hysteria_client(link: str, socks: int) -> dict[str, object]:
     return {"server": f"127.0.0.1:{url.port}", "auth": auth, "tls": {"sni": sni}, "socks5": {"listen": f"127.0.0.1:{socks}"}}
 
 
+def xray_names(server: dict[str, Any]) -> dict[str, object]:
+    """The server's rules, DNS, ways out and sniffing behind a SOCKS5 port, with names of our own."""
+    sniffing = next(i["sniffing"] for i in server["inbounds"] if i["protocol"] == "vless")
+    port = {"listen": "127.0.0.1", "port": NAMES_SOCKS, "protocol": "socks", "sniffing": sniffing}
+    rules = [r for r in server["routing"]["rules"] if r.get("inboundTag") != ["api"]]
+    return {
+        "log": {"loglevel": "warning"},
+        "dns": {**server["dns"], "hosts": {"open.example.net": CONTROL, "closed.example.net": "127.0.0.1"}},
+        "inbounds": [port],
+        "outbounds": server["outbounds"],
+        "routing": {**server["routing"], "rules": rules},
+    }
+
+
 @contextmanager
 def client(scheme: str, link: str, work: Path) -> Iterator[int]:
     socks = SOCKS[scheme]
     config = xray_client(link, socks) if scheme == "vless" else hysteria_client(link, socks)
+    with running(scheme, config, socks, work):
+        yield socks
+
+
+@contextmanager
+def running(scheme: str, config: dict[str, object], socks: int, work: Path) -> Iterator[None]:
     path = work / f"{scheme}.json"  # JSON is YAML: hysteria reads it as well
     path.write_text(json.dumps(config), encoding="utf-8")
-    argv = [XRAY, "run", "-config", str(path)] if scheme == "vless" else [HYSTERIA, "client", "-c", str(path)]
+    argv = [HYSTERIA, "client", "-c", str(path)] if scheme == "hysteria2" else [XRAY, "run", "-config", str(path)]
     log = work / f"{scheme}.log"
     with log.open("wb") as out:
         proc = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, cwd=work)
@@ -125,7 +151,7 @@ def client(scheme: str, link: str, work: Path) -> Iterator[int]:
             proc.kill()
         if proc.poll() is not None:
             raise SystemExit(f"E2E FAILURE: the {scheme} client did not start:\n{log.read_text(errors='replace')[-3000:]}")
-        yield socks
+        yield
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=10)
@@ -134,11 +160,13 @@ def client(scheme: str, link: str, work: Path) -> Iterator[int]:
 # --------------------------------------------------------------------------- #
 # The probes
 # --------------------------------------------------------------------------- #
-def ask(url: str, *, socks: int | None = None, h2: bool = False) -> str:
+def ask(url: str, *, socks: int | None = None, h2: bool = False, host: str | None = None) -> str:
     """The HTTP status of *url*, "000" without an answer."""
     argv = ["env", "-i", "/usr/bin/curl", "-sk", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}"]
     if h2:
         argv.append("--http2-prior-knowledge")
+    if host is not None:
+        argv += ["-H", f"Host: {host}"]
     if socks is not None:
         argv += ["--socks5-hostname", f"127.0.0.1:{socks}"]
     return subprocess.run([*argv, url], capture_output=True, text=True, check=False).stdout.strip() or NONE
@@ -171,7 +199,7 @@ def loopback_ports() -> dict[int, tuple[str, bool]]:
     ports = sorted({int(m) for m in re.findall(r"\s127\.0\.0\.1:(\d+)\s", listening)})
     found: dict[int, tuple[str, bool]] = {}
     for port in ports:
-        if port in SOCKS.values():
+        if port in {*SOCKS.values(), NAMES_SOCKS}:
             continue
         for scheme, h2 in (("http", False), ("http", True), ("https", False)):
             if ask(f"{scheme}://127.0.0.1:{port}/", h2=h2) != NONE:
@@ -193,8 +221,8 @@ def main() -> int:
         for host in (CONTROL, *hosts):
             assert ask(f"http://{host}:{PORT}/") == "200", f"the probe server does not answer on {host} from the host itself"
         ports = loopback_ports()
-        inbounds = json.loads(Path(XRAY_CONFIG).read_text(encoding="utf-8"))["inbounds"]
-        own = {int(i["port"]) for i in inbounds if i.get("listen") == "127.0.0.1"}
+        server = json.loads(Path(XRAY_CONFIG).read_text(encoding="utf-8"))
+        own = {int(i["port"]) for i in server["inbounds"] if i.get("listen") == "127.0.0.1"}
         assert own and own <= set(ports), f"loopback ports of Xray {sorted(own)}, answering here {sorted(ports)}"
         print(f"services on 127.0.0.1 that answer from the host itself: {len(ports)}", flush=True)
 
@@ -225,6 +253,14 @@ def main() -> int:
                     print(f"{scheme}: the control answers over TCP and UDP, {len(hosts)} closed hosts and "
                           f"{len(ports)} loopback services do not" if not any(b.startswith(scheme) for b in bad)
                           else f"{scheme}: NOT closed", flush=True)
+            with running("names", xray_names(server), NAMES_SOCKS, Path(tmp)):
+                if (got := ask(f"http://open.example.net:{PORT}/", socks=NAMES_SOCKS)) != "200":
+                    raise SystemExit(f"E2E FAILURE: names: the control answered {got}")
+                for host in ("closed.example.net", "open.example.net"):
+                    if (got := ask(f"http://closed.example.net:{PORT}/", socks=NAMES_SOCKS, host=host)) != NONE:
+                        bad.append(f"names: a name of a closed address answered {got} with Host: {host}")
+                print("names: the address decides, not the host a request names" if not any(b.startswith("names") for b in bad)
+                      else "names: NOT closed", flush=True)
     finally:
         for address in (CONTROL, PRIVATE):
             subprocess.run(["ip", "address", "del", f"{address}/32", "dev", "lo"], check=False)
