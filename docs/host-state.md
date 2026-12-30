@@ -92,6 +92,7 @@ backup also carries state that is not a deployed file and so is not listed here:
 | `/var/lib/vpn-pkg-update/security.json` | state | `vpn-pkg-security` | — | the choice, when it was made and what the guard did; atomic, `root` `0644`; read by the bot / the relay's agent |
 | `/var/lib/vpn-pkg-update/check.json`, `run.json`, `run.log` | state | `vpn-pkg-update` | — | the last check, the last upgrade and its output (bounded); atomic, `root` `0644` (`run.log` `0640`); read by the bot / the relay's agent |
 | `/etc/systemd/system/danted.service.d/vpn-bot-warp.conf` | repo-managed (`unit`) | deploy.sh, from `deploy/danted-warp.conf` | `/etc/systemd` | ordering after the WARP interface |
+| `/etc/danted.conf` | one block is repo-managed (`danted`, `gate=SOCKS5`), the rest is yours | deploy.sh, the block between the markers from `deploy/danted.conf.example` | by hand | the rules that keep SOCKS5 clients out of the server's own and private networks; below, "The conffile rule", and [proxy.md](proxy.md#socks5--dante) |
 | `/etc/systemd/system/mtproxy.service.d/vpn-bot-managed.conf` | repo-managed (`unit`, `gate=MTPROTO`) | deploy.sh, from `deploy/mtproxy-vpn-bot-managed.conf` | `/etc/systemd` | only while `MTPROTO_ENABLED=true`; a byte-identical old name `vpnbot-managed.conf` is renamed. With MTProxy off, a leftover drop-in is reported as an orphan |
 | `/etc/systemd/system/vpn-bot.service` | repo-managed | deploy.sh, verbatim | `/etc/systemd` | the privilege-model gates apply |
 | `/etc/systemd/system/<deploy/*.service, *.timer>` | repo-managed (`unit`) | deploy.sh — each is a `MANAGED_HOST_FILES` entry (the rows above) | `/etc/systemd` | Phase 1's unit-drift gate covers only a unit outside the registry; `tests/test_deploy_managed_units.py` fails on a repo unit that is not in it |
@@ -187,12 +188,14 @@ The registry is `MANAGED_HOST_FILES` in `scripts/deploy.sh`, one entry per file:
 optional: `gate=<PROTO>` makes the entry exist only while `<PROTO>_ENABLED` is on in `.env`,
 `when=<path>` only on a host where `<path>` exists, and `legacy=<path>` names an older name of the
 same file. A closed gate means the entry is neither installed nor checked. `restart=<unit>[,…]`
-names more units a change restarts (a top-level `*.service` restarts itself, if it was active),
+names more units a change restarts (a top-level `*.service` restarts itself, if it was active;
+`@gate` is the unit `.env` runs the protocol of `gate=` as),
 `enable=new` enables and starts a service installed for the first time, and
 `render=service-env` builds a [per-service environment file](#per-service-environment-files). `render=ssh-port` makes
 `src` a template: every line with `@SSH_PORT@` is written once per port the SSH port plan decided
 ([The SSH port](#the-ssh-port)), and the rendered copy is compared, validated and installed like
-any repo file.
+any repo file. `render=danted` takes only the block between the markers from its template: the
+candidate is the host's own `/etc/danted.conf` with that block in it, the rest byte for byte.
 
 | class | Phase 1 validates the candidate with | Phase 2, after an actual change |
 |---|---|---|
@@ -203,6 +206,7 @@ any repo file.
 | `networkd` | a `[Network]` section | — (takes effect at networkd's next start) |
 | `hook` | `<candidate> --dry-run` exits 0 | — |
 | `plain` | — (installed verbatim) | — (nothing is reloaded) |
+| `danted` | `danted -V` reads a copy of the candidate. If it does not: a WARN, `cannot-apply`, never a stop | the SOCKS5 unit is restarted (`restart=@gate`) if it was running |
 | `resolved` | a `[Resolve]` section | `systemctl try-reload-or-restart systemd-resolved`, then `getent ahosts github.com` within 10 s — or the deploy rolls back (the rollback reloads too) |
 | `ssh` | `sshd -t` on `sshd_config` with the candidate swapped into a copy of its drop-in directory; a socket drop-in must leave a `ListenStream` port | see [below](#allow_ssh_change-and-the-lockout-risk) |
 | `absent` | nothing may still name it (below) | `disable --now` if it is a unit file, then removed; an `sshd_config.d` file is followed by `sshd -t` + reload + the port check, like an ssh change |
@@ -214,7 +218,7 @@ reports a state per file: `synced`, `absent` (will be installed), `drift` (will 
 the diff is printed), `meta` (content right, mode/owner wrong — fixed in place), `rename`,
 `present` / `gone` (retired files), `masked` / `unmasked` / `mask-conflict` (masked units),
 `gated-off`, `cannot-restore` (a package default that could not be obtained or verified: a WARN,
-never a stop). It validates every candidate Phase 2 would install and **stops before any
+never a stop), `cannot-apply` (the block cannot go into `/etc/danted.conf`: a WARN too). It validates every candidate Phase 2 would install and **stops before any
 mutation** when a validator refuses one, when a retired file is still referenced, when a
 legacy-named file differs from the repo, when an ssh file differs without `ALLOW_SSH_CHANGE=1`,
 when something else sits where a mask goes, or when restoring a package default would change
@@ -342,9 +346,20 @@ class `resolved` (`try-reload-or-restart` + `getent ahosts` with retries); `sshd
 failure is `rollback_now`: the original comes back and the post-action runs again on it.
 
 **The conffile rule.** The deploy never writes a dpkg conffile (`CONFFILE_REPORT_PATHS` are only
-reported) — with exactly one exception: a `class pristine` entry, and only with a copy the package
-manager's own md5 vouches for. The deploy never puts content written in the repo into a conffile.
-A locally modified conffile that has such an entry is `PENDING` in `--pre-install` ("Phase 2
+reported) — with exactly two exceptions:
+
+1. A `class pristine` entry, and only with a copy the package manager's own md5 vouches for.
+2. `/etc/danted.conf` of the package `dante-server` (`class danted`). The deploy owns only the block
+   between the markers `# >>> vpn-bot: closed networks` and `# <<< vpn-bot: closed networks` in it.
+   The other bytes, and the place of the block, stay as they are.
+
+The block does not go in when the file has no `socks pass`, when the markers are damaged, when
+`danted -V` refuses the result (also while the `external:` address is not on the server), or when there
+is no `danted`. The deploy then prints a WARN with the reason, leaves the file and danted alone and goes
+on. The next deploy tries again. Until then the daily host check names the difference: a MISMATCH of
+family `danted`.
+
+A locally modified conffile with a `class pristine` entry is `PENDING` in `--pre-install` ("Phase 2
 restores the package default"), not WARN, and its WARN is gone after the install; one without an
 entry stays a WARN.
 

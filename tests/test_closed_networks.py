@@ -13,6 +13,7 @@ import importlib.machinery
 import importlib.util
 import ipaddress
 import json
+import re
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -25,6 +26,7 @@ from tests.test_hysteria_config_bandwidth import parse_block_mapping
 ROOT = Path(__file__).resolve().parents[1]
 HYSTERIA = ROOT / "deploy" / "hysteria" / "config.yaml"
 XRAY = ROOT / "deploy" / "xray" / "config.skeleton.json"
+DANTED = ROOT / "deploy" / "danted.conf.example"
 SYNC = ROOT / "deploy" / "backend-config-sync.py"
 
 IPV4 = [
@@ -55,6 +57,21 @@ def xray_networks() -> list[str]:
     return list(rules[0]["ip"])
 
 
+def danted_rules() -> list[tuple[str, dict[str, str]]]:
+    """``("socks block", {"from": .., "to": .., "command": ..})`` in the order danted reads them."""
+    rules: list[tuple[str, dict[str, str]]] = []
+    text = "\n".join(ln for ln in DANTED.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("#"))
+    for kind, body in re.findall(r"^((?:client|socks) (?:pass|block)) \{\n(.*?)^\}$", text, re.M | re.S):
+        lines = [ln.strip() for ln in body.splitlines()]
+        source, _, target = lines[0].removeprefix("from: ").partition(" to: ")
+        rules.append((kind, {"from": source, "to": target, **dict(ln.split(": ", 1) for ln in lines[1:])}))
+    return rules
+
+
+def danted_networks() -> list[str]:
+    return [rule["to"] for kind, rule in danted_rules() if kind == "socks block"]
+
+
 @pytest.fixture
 def sync() -> ModuleType:
     loader = importlib.machinery.SourceFileLoader("backend_config_sync_closed", str(SYNC))
@@ -70,6 +87,7 @@ def sync() -> ModuleType:
 # --------------------------------------------------------------------------- #
 def test_the_templates_carry_one_list() -> None:
     assert hysteria_networks() == xray_networks() == IPV4 + IPV6
+    assert danted_networks() == IPV4, "SOCKS5 listens and goes out over IPv4 only"
 
 
 def test_the_list_holds_what_leads_to_the_server_itself() -> None:
@@ -91,6 +109,27 @@ def test_hysteria_refuses_every_closed_network_and_lets_the_rest_out() -> None:
     assert rules[-1] == "direct(all)", "the first match decides: what follows direct(all) is dead"
     assert all(r.startswith("reject(") and r.endswith(")") for r in rules[:-1]), rules
     assert not any("geo" in r for r in rules), "a geo file may be missing or old: plain CIDRs only"
+
+
+# --------------------------------------------------------------------------- #
+# SOCKS5
+# --------------------------------------------------------------------------- #
+def test_danted_refuses_every_closed_network_before_it_lets_a_client_out() -> None:
+    rules = danted_rules()
+    assert [kind for kind, _ in rules] == ["client pass", *["socks block"] * len(IPV4), "socks pass"], "the first match decides"
+    for kind, rule in rules:
+        if kind == "socks block":
+            # Without `command:` the rule also takes the replies to a client whose own address is
+            # private, and that client loses UDP. The three commands are all a client can ask for.
+            assert rule == {"from": "0.0.0.0/0", "to": rule["to"], "command": "bind connect udpassociate", "log": "connect error"}
+
+
+def test_dantes_rules_stand_between_the_markers_the_deploy_looks_for(sync: ModuleType) -> None:
+    lines = DANTED.read_bytes().splitlines(keepends=True)
+    start, end = sync.danted_region(lines, DANTED)
+    inside, outside = b"".join(lines[start:end]).decode(), b"".join(lines[:start] + lines[end:]).decode()
+    assert re.findall(r"to: (\S+)", inside) == IPV4 and "socks block" not in outside
+    assert not re.search(r"<[A-Z_]+>", inside), "the deploy fills in no placeholder"
 
 
 # --------------------------------------------------------------------------- #

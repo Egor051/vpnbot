@@ -34,16 +34,23 @@
 #                   `# vpn-bot peer start key_id=<N> ...` .. `# vpn-bot peer end key_id=<N>`
 #         operator: the whole [Interface] section
 #
+# /etc/danted.conf is the third file of this kind, the other way round: the operator's
+# whole file with ONE region of the repo's, the closed networks between two marker lines
+# (deploy/danted.conf.example). `render-danted` prints the host's file with that region as
+# the template has it, every other byte and the region's place unchanged; scripts/deploy.sh
+# (render=danted) validates and installs it, scripts/vpn-bot-host-check compares with it.
+#
 # Placeholders (`<LIKE_THIS>`) in the skeleton match ANY live value, so no secret has
 # to be in the repo for `check` to work.
 #
 # USAGE
 #   python deploy/backend-config-sync.py check [--repo-root DIR]
 #   python deploy/backend-config-sync.py install-xray [--dry-run] [--env PATH]
+#   python deploy/backend-config-sync.py render-danted --config PATH [--template PATH]
 #   python deploy/backend-config-sync.py --selftest
 #
 # EXIT CODES
-#   0  no structural drift / installed / selftest passed
+#   0  no structural drift / installed / rendered / selftest passed
 #   1  fail-closed: a precondition was not met (see stderr) — nothing written
 #   2  usage error
 #   3  structural drift found (`check` only) — nothing is ever written by `check`
@@ -148,6 +155,17 @@ def is_name_list(expected: Any, actual: Any, path: str) -> bool:
         and all(isinstance(name, str) and name for name in actual)
     )
 
+
+# /etc/danted.conf: the markers around the repo's region, by their start — the rest of the
+# line is a note that may change. Any other line that carries DANTED_MARK is a damaged one.
+DANTED_MARK = b"vpn-bot: closed networks"
+DANTED_START = b"# >>> " + DANTED_MARK
+DANTED_END = b"# <<< " + DANTED_MARK
+# The operator's first rule that lets a client out: `socks pass`, or `pass` as older configs
+# spell it (danted 1.4 still reads both). `client pass` is about who may connect, not where to.
+DANTED_PASS_RE = re.compile(rb"^\s*(?:socks\s+)?pass\b")
+# A danted.conf is a few KB; a file beyond this is something else.
+DANTED_MAX_BYTES = 1024 * 1024
 
 DEFAULT_XRAY_CONF = "/usr/local/etc/xray/config.json"
 DEFAULT_AWG_CONF = "/etc/amnezia/amneziawg/awg0.conf"
@@ -823,6 +841,49 @@ def _install_xray(
     return 0
 
 
+# --- danted -----------------------------------------------------------------------
+def danted_region(lines: list[bytes], where: Path) -> tuple[int, int] | None:
+    """The repo's region of a danted.conf as [first, last + 1), markers included; None
+    without one. Anything but one start followed by one end is refused: what the deploy
+    would replace then is a guess."""
+    marks = [(i, line.strip()) for i, line in enumerate(lines) if DANTED_MARK in line]
+    if not marks:
+        return None
+    if len(marks) != 2 or not marks[0][1].startswith(DANTED_START) or not marks[1][1].startswith(DANTED_END):
+        numbers = ", ".join(str(i + 1) for i, _ in marks)
+        die(f"{where}: the markers of the closed networks are damaged (line {numbers}) — it takes one "
+            f"`{DANTED_START.decode()}` line and one `{DANTED_END.decode()}` line below it; nothing written")
+    return marks[0][0], marks[1][0] + 1
+
+
+def render_danted(template_path: Path, live_path: Path) -> bytes:
+    """The host's danted.conf with the repo's region in place, every other byte as it is.
+
+    The region keeps its place: the operator may have moved it below a rule of their own.
+    Without one it goes right before the first rule that lets a client out — danted stops
+    at the first match, so below that rule it would close nothing.
+    """
+    texts: list[list[bytes]] = []
+    for path in (template_path, live_path):
+        if path.is_symlink() or not path.is_file():
+            die(f"{path} is not a regular file — nothing written")
+        with path.open("rb") as handle:
+            data = handle.read(DANTED_MAX_BYTES + 1)
+        if len(data) > DANTED_MAX_BYTES:
+            die(f"{path} is larger than {DANTED_MAX_BYTES} bytes, that is no danted.conf — nothing written")
+        texts.append(data.splitlines(keepends=True))
+    template, live = texts
+    source = danted_region(template, template_path)
+    if source is None:
+        die(f"{template_path} has no closed networks between markers — nothing written")
+    region = template[source[0]:source[1]]
+    first_pass = next((i for i, line in enumerate(live) if DANTED_PASS_RE.match(line)), None)
+    if first_pass is None:
+        die(f"{live_path} has no `socks pass` rule to put the closed networks before — nothing written")
+    start, end = danted_region(live, live_path) or (first_pass, first_pass)
+    return b"".join(live[:start] + region + live[end:])
+
+
 # --- selftest ---------------------------------------------------------------------
 def selftest() -> int:
     live = {
@@ -907,12 +968,20 @@ def main(argv: list[str] | None = None) -> int:
     p_inst.add_argument("--env", type=Path, default=None)
     p_inst.add_argument("--dry-run", action="store_true")
 
+    p_danted = sub.add_parser("render-danted", help="print the host's danted.conf with the repo's region in place")
+    p_danted.add_argument("--template", type=Path, default=repo_default / "deploy" / "danted.conf.example")
+    p_danted.add_argument("--config", type=Path, required=True)
+
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
     if not args.cmd:
         parser.print_help(sys.stderr)
         return 2
+
+    if args.cmd == "render-danted":
+        sys.stdout.buffer.write(render_danted(args.template, args.config))
+        return 0
 
     root = args.repo_root.resolve()
     skeleton = root / "deploy" / "xray" / "config.skeleton.json"

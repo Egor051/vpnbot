@@ -997,7 +997,7 @@ def test_a_relay_installs_only_the_relay_entry(tmp_path: Path) -> None:
 # 6. Static guards on the real registry and deploy/host/
 # --------------------------------------------------------------------------- #
 VALID_CLASSES = {"logrotate", "sysctl", "unit", "journald", "networkd", "hook", "ssh", "plain", "resolved", "absent",
-                 "pristine", "masked"}
+                 "pristine", "masked", "danted"}
 PRISTINE_SOURCE_RE = re.compile(r"dpkg:[a-z0-9][a-z0-9+.-]+|ucf:/[^\s|]+")
 # SUBSCRIPTION is not a protocol: SUBSCRIPTION_ENABLED, no uninstall marker.
 # PERSONAL_KEY is not a protocol either: root's personal keys (deploy.sh, RELAY PERSONAL KEY).
@@ -1038,17 +1038,20 @@ def test_registry_entries_are_well_formed() -> None:
                 if key == "render":
                     # The SSH port templates (tests/test_ssh_port.py), class ssh; the
                     # per-service environment files (tests/test_service_env.py), class plain;
-                    # the relay's reboot slot (tests/test_relay_reboot.py), a unit drop-in.
+                    # the relay's reboot slot (tests/test_relay_reboot.py), a unit drop-in;
+                    # the closed networks of danted.conf (tests/test_danted_region.py).
                     assert (value, cls, role) in {("ssh-port", "ssh", "main"), ("ssh-port", "ssh", "relay"),
                                                   ("service-env", "plain", "main"),
-                                                  ("reboot-offset", "unit", "relay")}, e
+                                                  ("reboot-offset", "unit", "relay"),
+                                                  ("danted", "danted", "main")}, e
                     if value == "service-env":
                         assert re.fullmatch(r"deploy/service-env/[a-z0-9-]+\.keys", src), e
                         assert (mode, owner) == ("0640", "root:vpn-bot"), e
                 elif key == "restart":
                     # "-": never restarted by the deploy (scripts/deploy.sh, MANAGED_HOST_FILES opts).
                     # A timer only for its own drop-in: a restart re-arms it, nothing runs.
-                    assert value == "-" or all(
+                    # @gate: the unit .env runs the gate's protocol as.
+                    assert value == "-" or (value == "@gate" and "gate=SOCKS5" in e[6].split(";")) or all(
                         re.fullmatch(r"[A-Za-z0-9._-]+\.service", u)
                         or (u.endswith(".timer") and dst.startswith(f"/etc/systemd/system/{u}.d/"))
                         for u in value.split(",")
@@ -1554,7 +1557,7 @@ def test_the_resolved_dropin_sets_exactly_the_hosts_upstreams() -> None:
 
 
 def test_the_resolved_conffile_is_reported_and_written_only_as_its_package_default() -> None:
-    """The one exception to "deploy.sh never writes a conffile": class pristine, whose
+    """The first exception to "deploy.sh never writes a conffile": class pristine, whose
     source is the package itself — never a file of the repo."""
     text = _read(DEPLOY_SH)
     assert re.search(r"^CONFFILE_REPORT_PATHS=\(.*/etc/systemd/resolved\.conf.*\)$", text, re.M)
@@ -1562,6 +1565,22 @@ def test_the_resolved_conffile_is_reported_and_written_only_as_its_package_defau
         writers = [e for e in _registry() if e[1] == conf]
         assert [e[4] for e in writers] == ["pristine"], writers
         assert writers[0][0].startswith("dpkg:")
+
+
+def test_the_deploy_writes_no_other_conffile_but_its_region_of_danted_conf() -> None:
+    """The second and last exception: dante-server's /etc/danted.conf, of which the deploy
+    owns the rules between two markers and takes every other byte from the host."""
+    writers = [e for e in _registry() if e[4] == "danted" or e[1] == "/etc/danted.conf"]
+    assert writers == [["deploy/danted.conf.example", "/etc/danted.conf", "0644", "root:root", "danted", "main",
+                        "gate=SOCKS5;when=/etc/danted.conf;render=danted;restart=@gate"]]
+    # Outside the drop-in directories the rest is package defaults put back, and two files
+    # that belong to no package.
+    ours = {"/etc/resolv.conf", "/etc/cloud/cloud-init.disabled"}
+    others = [e[1] for e in _registry() if e[1].startswith("/etc/") and e[4] not in {"absent", "masked", "pristine", "danted"}
+              and not re.search(r"\.d/|^/etc/systemd/system/|^/etc/vpn-bot/", e[1])]
+    assert set(others) <= ours, others
+    text = _read(DEPLOY_SH)
+    assert "conffile — with TWO exceptions" in text and "THE ONE EXCEPTION" not in text
 
 
 def test_a_resolver_that_hangs_is_bounded_by_the_deadline(tmp_path: Path) -> None:

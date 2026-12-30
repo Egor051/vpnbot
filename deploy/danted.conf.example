@@ -5,20 +5,22 @@
 # refuses to start on an unresolved one, and `external:` in particular decides
 # which source address the proxy's traffic leaves with.
 #
-# WHY THIS TEMPLATE EXISTS
-# -----------------------
-# /etc/danted.conf is deliberately OUTSIDE auto-deploy and stays hand-maintained
-# on the host, exactly like the Xray core config.json and the hysteria-server
-# config.yaml: the bot has no apply path for the SOCKS5 *daemon* config. What the
-# bot does own is the SOCKS5 *users* — it creates and deletes them through the
-# `vpn-bot-socks5-user` helper (see deploy/helpers/, deploy/sudoers.d/vpn-bot.example),
-# which is why `socksmethod: username` below is not optional: it is the method the
-# whole user-provisioning path assumes.
+# WHO OWNS WHAT
+# -------------
+# /etc/danted.conf has two owners. The rules between the two marker lines below
+# belong to the repo: every deploy writes them into the host's file from here
+# (scripts/deploy.sh, render=danted), checks the result with `danted -V` and
+# restarts the unit if it was running. Everything else is the operator's: the
+# listener, `external:`, the other rules, the comments. The deploy leaves every
+# one of those bytes alone, and the PLACE of the rules too, so a rule of your own
+# may stand above them (docs/proxy.md).
 #
-# Until now the daemon config existed only on the host, so a rebuilt host had
-# nothing to reconstruct it from and the only tracked trace of it was the single
-# `external:` line quoted in deploy/danted-warp.conf and docs/warp.md. This file
-# is the whole shape, parameterised; it is NOT installed or verified by deploy.sh.
+# A new installation is written whole from this template by the protocol installer
+# (scripts/vpn-bot-protocol-install). The bot also owns the SOCKS5 *users* — it
+# creates and deletes them through the `vpn-bot-socks5-user` helper (see
+# deploy/helpers/, deploy/sudoers.d/vpn-bot.example), which is why `socksmethod:
+# username` below is not optional: it is the method the whole user-provisioning
+# path assumes.
 #
 # INSTALL / VERIFY (read-only check first):
 #   sudo danted -V -f deploy/danted.conf.example   # will FAIL until placeholders are filled
@@ -65,6 +67,72 @@ client pass {
     from: 0.0.0.0/0 to: 0.0.0.0/0
     log: connect disconnect
 }
+
+# A client goes out to the internet through this proxy, never to the server itself
+# or to a private network behind it. The first rule that matches decides, so these
+# stand before `socks pass`. The list is the IPv4 part of the one in
+# deploy/hysteria/config.yaml and deploy/xray/config.skeleton.json
+# (tests/test_closed_networks.py holds the three together); 0.0.0.0/8 is there
+# because Linux connects 0.0.0.0 to loopback. `command:` is not optional: without it
+# a rule also matches the replies to a client whose own address is private, and that
+# client loses UDP.
+# >>> vpn-bot: closed networks (kept by scripts/deploy.sh, docs/proxy.md)
+socks block {
+    from: 0.0.0.0/0 to: 0.0.0.0/8
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 10.0.0.0/8
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 100.64.0.0/10
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 127.0.0.0/8
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 169.254.0.0/16
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 172.16.0.0/12
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 192.0.0.0/24
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 192.168.0.0/16
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 198.18.0.0/15
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 224.0.0.0/4
+    command: bind connect udpassociate
+    log: connect error
+}
+socks block {
+    from: 0.0.0.0/0 to: 240.0.0.0/4
+    command: bind connect udpassociate
+    log: connect error
+}
+# <<< vpn-bot: closed networks
 
 socks pass {
     from: 0.0.0.0/0 to: 0.0.0.0/0

@@ -112,6 +112,7 @@ CODES: dict[str, str] = {
     "say_host_family_sysctl": "sysctl",
     "say_host_family_unit": "unit",
     "say_host_family_masked": "masked unit",
+    "say_host_family_danted": "SOCKS5 (danted)",
     "say_host_family_ufw": "ufw",
     "say_host_family_ssh_port": "SSH port",
     "say_host_family_account": "account",
