@@ -2200,6 +2200,27 @@ class RelayService:
         await self._record_status(relay, reply)
         return agent_check_from_status(reply.payload)
 
+    async def failover_now(self, relay: Relay) -> Mapping[str, Any] | None:
+        """The relay's ``failover`` report, asked for between two health passes (no actor: the bot's
+        alert about it, services/relay_failover_monitor.py). Kept for the screens and told to no
+        :attr:`status_listeners`: they count whole statuses that come a health pass apart. {}: the
+        relay does not choose its upstream (any more); None: an agent call runs on it. Raises when
+        it does not answer."""
+        if relay.agent is None or agent_uninstalled(relay.agent) or self.client is None:
+            return {}
+        if relay.id in self._busy:
+            return None
+        report = self._require_ok(await self._reach_status(relay)).payload.get("failover")
+        if not isinstance(report, Mapping):
+            return {}
+        async with self._lock:
+            current = await self.relays.get_by_id(relay.id)
+            if (relay.id in self._busy or current is None or current.agent is None
+                    or current.agent.host_key != relay.agent.host_key):
+                return None  # as in _record_answer: asked before a call that changes it
+            await self.relays.patch_agent_status(relay.id, "failover", dict(report))
+        return report
+
     async def _reach_status(self, relay: Relay) -> AgentReply:
         """``status`` the usual way; an INTERNAL relay that does not answer directly is
         asked through an external one as well: what cuts main off from Russia cuts this very

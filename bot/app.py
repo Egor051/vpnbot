@@ -1535,6 +1535,7 @@ async def _build_app(
         relay_health=relay_health_supervisor,
         relay_failover=relay_failover_service,
         ru_checks=ru_checks,
+        relay_failover_monitor=relay_failover_monitor,
         failover_start=failover_start,
         relay_drill=relay_drill_service,
         relay_access=relay_access,

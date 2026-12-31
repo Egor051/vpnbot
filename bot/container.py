@@ -32,7 +32,7 @@ from services.relay_access import RelayAccess
 from services.relay_setup import RelaySetup
 from services.relay_drill import RelayDrillService
 from services.relay_failover import RelayFailoverService
-from services.relay_failover_monitor import RuChecks
+from services.relay_failover_monitor import RelayFailoverMonitor, RuChecks
 from services.relay_health import RelayHealthSupervisor
 from services.cert import CertService
 from services.full_backup import FullBackupService
@@ -192,6 +192,8 @@ class Services:
     # (services/relay_failover_monitor.py). None in test doubles.
     relay_failover: RelayFailoverService | None = None
     ru_checks: RuChecks | None = None
+    # What the relays report about their way, told to the admins: kept here for the shutdown.
+    relay_failover_monitor: RelayFailoverMonitor | None = None
     # It switches itself on (services/failover_start.py). None in test doubles.
     failover_start: FailoverStart | None = None
     # «🧪 Учебная проверка» (services/relay_drill.py). None in test doubles.

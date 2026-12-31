@@ -5223,6 +5223,11 @@ STRINGS: dict[str, str] = {
     "rf_alert_switched": "🔀 Relay <b>{label}</b> ({name}) switched by itself: {from} → {to}.\nThe cause: {why}.\nTime: {since}\n\nIt does not return by itself while its present server answers.",
     "rf_alert_returned": "✅ Relay <b>{label}</b> ({name}) returned to main by itself ({from} → {to}, {since}).",
     "rf_alert_dead": "❌ Relay <b>{label}</b> ({name}): neither main nor any spare server answers.\n{upstreams}",
+    "rf_alert_dead_subscription": (
+        "❌ Relay <b>{label}</b> ({name}): the VPN port answers, the subscription port {port}/tcp does not work. "
+        "While it is closed, subscriptions do not update through this relay.\n{upstreams}"
+    ),
+    "rf_alert_dead_main": "Most likely it is main itself: the spare servers lead to it too.",
     "rf_alert_switch_failed": "❌ Relay <b>{label}</b> ({name}) could not switch: {error}\n{upstreams}",
     "rf_alert_trouble_over": "✅ Relay <b>{label}</b> ({name}) works again, through: {current}.",
     "rf_alert_relay_dead": "❌ The relay in Russia <b>{label}</b> ({name}) does not answer.",

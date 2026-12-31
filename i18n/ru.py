@@ -5459,6 +5459,11 @@ STRINGS: dict[str, str] = {
     "rf_alert_switched": "🔀 Relay <b>{label}</b> ({name}) сам переключился: {from} → {to}.\nПричина: {why}.\nВремя: {since}\n\nОбратно он сам не вернётся, пока текущий сервер отвечает.",
     "rf_alert_returned": "✅ Relay <b>{label}</b> ({name}) сам вернулся на main ({from} → {to}, {since}).",
     "rf_alert_dead": "❌ Relay <b>{label}</b> ({name}): не отвечает ни main, ни один запасной сервер.\n{upstreams}",
+    "rf_alert_dead_subscription": (
+        "❌ Relay <b>{label}</b> ({name}): VPN-порт отвечает, не работает порт подписки {port}/tcp. "
+        "Пока он закрыт, подписки через этот relay не обновляются.\n{upstreams}"
+    ),
+    "rf_alert_dead_main": "Скорее всего, дело в самом main: запасные серверы ведут на него же.",
     "rf_alert_switch_failed": "❌ Relay <b>{label}</b> ({name}) не смог переключиться: {error}\n{upstreams}",
     "rf_alert_trouble_over": "✅ Relay <b>{label}</b> ({name}) снова работает, идёт через: {current}.",
     "rf_alert_relay_dead": "❌ Relay в РФ <b>{label}</b> ({name}) не отвечает.",

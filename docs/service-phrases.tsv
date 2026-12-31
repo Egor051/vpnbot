@@ -162,40 +162,41 @@ scripts/vpn-relay-agent:3512	relay_uninstalled	Карточка relay, «Обн�
 scripts/vpn-relay-agent:3513	pre_install_relay_kept	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	; the pre-install relay is kept in {backups}	. Прежние настройки сохранены в {backups}
 scripts/vpn-relay-agent:3538	arguments_not_accepted_request_comes_from	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	arguments are not accepted; the request comes from SSH_ORIGINAL_COMMAND	агент не принимает аргументы: запрос приходит только по SSH
 scripts/vpn-relay-agent:3546	refused	Карточка relay, «Обновить агент», откат, пакеты, SSH-порт, оповещения о relay	refused: {exc}	отказ: {exc}
-scripts/vpn-relay-failover:302	another_run_progress	Карточка relay: путь к main и переключение; оповещения	another run is in progress	проверка путей уже идёт. Повторите через минуту
-scripts/vpn-relay-failover:330	not_dns_name	Карточка relay: путь к main и переключение; оповещения	{what} is not a DNS name	{what}: это не имя DNS
-scripts/vpn-relay-failover:346	upstream_host	Карточка relay: путь к main и переключение; оповещения	an upstream's host	адрес запасного сервера
-scripts/vpn-relay-failover:351	not_number	Карточка relay: путь к main и переключение; оповещения	{name} is not a number	{name}: нужно число
-scripts/vpn-relay-failover:354	not	Карточка relay: путь к main и переключение; оповещения	{name} is not {low}..{high}	{name}: нужно число от {low} до {high}
-scripts/vpn-relay-failover:363	return_not_0	Карточка relay: путь к main и переключение; оповещения	return is not 0 or {min_return}..{max_return}	время возврата: 0 или от {min_return} до {max_return} секунд
-scripts/vpn-relay-failover:366	more_than_external_relays	Карточка relay: путь к main и переключение; оповещения	more than {max_backups} external relays	внешних relay слишком много: не больше {max_backups}
-scripts/vpn-relay-failover:370	upstream_id_not_relay_name_own	Карточка relay: путь к main и переключение; оповещения	an upstream's id is not a relay name of its own	неверное или повторное имя внешнего relay в списке
-scripts/vpn-relay-failover:382	unexpected_argument	Карточка relay: путь к main и переключение; оповещения	unexpected argument {arg}	неизвестный параметр {arg}
-scripts/vpn-relay-failover:385	sni_missing	Карточка relay: путь к main и переключение; оповещения	sni= is missing	не передано имя SNI
-scripts/vpn-relay-failover:390	via_wants_id_host	Карточка relay: путь к main и переключение; оповещения	via= wants <id>@<host>	внешний relay задаётся как <имя>@<хост>
-scripts/vpn-relay-failover:415,441,593	timed_out	Карточка relay: путь к main и переключение; оповещения	timed out	время ожидания вышло
-scripts/vpn-relay-failover:434	selftest_loopback_only		selftest: loopback only	—
-scripts/vpn-relay-failover:480	body_ended_bytes_early	Карточка relay: путь к main и переключение; оповещения	the body ended {length} bytes early	ответ оборвался: не хватило {length} байт
-scripts/vpn-relay-failover:669	no_live_upstream	Карточка relay: путь к main и переключение; оповещения	no live upstream	не отвечает ни main, ни один запасной сервер
-scripts/vpn-relay-failover:705	vpn_relay_netcheck_gave_no_answer		vpn-relay-netcheck gave no answer (exit {returncode}): {out}	—
-scripts/vpn-relay-failover:730	exit_2	Карточка relay: путь к main и переключение; оповещения	exit {returncode}	код выхода {returncode}
-scripts/vpn-relay-failover:806,940,1004,1063	name_does_not_resolve	Карточка relay: путь к main и переключение; оповещения	the name does not resolve	имя не находится в DNS
-scripts/vpn-relay-failover:812	main_moved		main moved: {live} -> {addresses}	—
-scripts/vpn-relay-failover:890	own_network		{current_id} ({current_ip}): {status} {reason} [{stage}: {error}; own network: {net}]	—
-scripts/vpn-relay-failover:918	config		config: {dumps}	—
-scripts/vpn-relay-failover:936,966,992	failover_off_relay	Карточка relay: путь к main и переключение; оповещения	automatic switching is off on this relay	автопереключение на этом relay выключено
-scripts/vpn-relay-failover:955	hand		{before} -> {main} ({ip}): by hand	—
-scripts/vpn-relay-failover:969	pin_wants_backup	Карточка relay: путь к main и переключение; оповещения	pin wants one of the relay's own backups	закрепить можно только запасной relay из списка этого relay
-scripts/vpn-relay-failover:975	traffic_goes_elsewhere	Карточка relay: путь к main и переключение; оповещения	the relay forwards to {live}, not to {ident}	relay пересылает на {live}, а не на {ident}
-scripts/vpn-relay-failover:983	same_address_under_own_name		{main} -> {ident} ({live}): the same address under its own name	—
-scripts/vpn-relay-failover:995	drill_wants_backup	Карточка relay: путь к main и переключение; оповещения	drill wants one of the relay's own backups and the seconds	для учебной проверки нужны запасной relay из списка и число секунд
-scripts/vpn-relay-failover:999	relay_backup_already	Карточка relay: путь к main и переключение; оповещения	the relay is already on {ident}	relay уже идёт через {ident}
-scripts/vpn-relay-failover:1026	drill		drill: {main} -> {ident} ({found}) for {seconds} s	—
-scripts/vpn-relay-failover:1044	1_targets	Карточка relay: путь к main и переключение; оповещения	1..{max_probes} targets	нужно от 1 до {max_probes} адресов
-scripts/vpn-relay-failover:1049	target_host_port_sni_not	Карточка relay: путь к main и переключение; оповещения	a target is <host>:<port>/<sni>, not {arg}	{arg} — неверный адрес: нужно <хост>:<порт>/<SNI>
-scripts/vpn-relay-failover:1051	sni	Карточка relay: путь к main и переключение; оповещения	the SNI	SNI
-scripts/vpn-relay-failover:1077	takes_no_arguments	Карточка relay: путь к main и переключение; оповещения	{cmd} takes no arguments	команда {cmd} не принимает параметров
-scripts/vpn-relay-failover:1089	usage_vpn_relay_failover_run_set	Карточка relay: путь к main и переключение; оповещения	usage: vpn-relay-failover run | set <key=value>... | off | return | pin <id> | drill <id> <seconds> | status | probe [deep] <target>...	неизвестная команда проверки путей
+scripts/vpn-relay-failover:308	another_run_progress	Карточка relay: путь к main и переключение; оповещения	another run is in progress	проверка путей уже идёт. Повторите через минуту
+scripts/vpn-relay-failover:336	not_dns_name	Карточка relay: путь к main и переключение; оповещения	{what} is not a DNS name	{what}: это не имя DNS
+scripts/vpn-relay-failover:352	upstream_host	Карточка relay: путь к main и переключение; оповещения	an upstream's host	адрес запасного сервера
+scripts/vpn-relay-failover:357	not_number	Карточка relay: путь к main и переключение; оповещения	{name} is not a number	{name}: нужно число
+scripts/vpn-relay-failover:360	not	Карточка relay: путь к main и переключение; оповещения	{name} is not {low}..{high}	{name}: нужно число от {low} до {high}
+scripts/vpn-relay-failover:369	return_not_0	Карточка relay: путь к main и переключение; оповещения	return is not 0 or {min_return}..{max_return}	время возврата: 0 или от {min_return} до {max_return} секунд
+scripts/vpn-relay-failover:372	more_than_external_relays	Карточка relay: путь к main и переключение; оповещения	more than {max_backups} external relays	внешних relay слишком много: не больше {max_backups}
+scripts/vpn-relay-failover:376	upstream_id_not_relay_name_own	Карточка relay: путь к main и переключение; оповещения	an upstream's id is not a relay name of its own	неверное или повторное имя внешнего relay в списке
+scripts/vpn-relay-failover:388	unexpected_argument	Карточка relay: путь к main и переключение; оповещения	unexpected argument {arg}	неизвестный параметр {arg}
+scripts/vpn-relay-failover:391	sni_missing	Карточка relay: путь к main и переключение; оповещения	sni= is missing	не передано имя SNI
+scripts/vpn-relay-failover:396	via_wants_id_host	Карточка relay: путь к main и переключение; оповещения	via= wants <id>@<host>	внешний relay задаётся как <имя>@<хост>
+scripts/vpn-relay-failover:421,447,599	timed_out	Карточка relay: путь к main и переключение; оповещения	timed out	время ожидания вышло
+scripts/vpn-relay-failover:440	selftest_loopback_only		selftest: loopback only	—
+scripts/vpn-relay-failover:486	body_ended_bytes_early	Карточка relay: путь к main и переключение; оповещения	the body ended {length} bytes early	ответ оборвался: не хватило {length} байт
+scripts/vpn-relay-failover:681	no_live_upstream	Карточка relay: путь к main и переключение; оповещения	no live upstream	не отвечает ни main, ни один запасной сервер
+scripts/vpn-relay-failover:719	vpn_relay_netcheck_gave_no_answer		vpn-relay-netcheck gave no answer (exit {returncode}): {out}	—
+scripts/vpn-relay-failover:744	exit_2	Карточка relay: путь к main и переключение; оповещения	exit {returncode}	код выхода {returncode}
+scripts/vpn-relay-failover:824,970,1034,1093	name_does_not_resolve	Карточка relay: путь к main и переключение; оповещения	the name does not resolve	имя не находится в DNS
+scripts/vpn-relay-failover:830	main_moved		main moved: {live} -> {addresses}	—
+scripts/vpn-relay-failover:887	answers_again_no_switch		{current_id} ({current_ip}) answers again: no switch to {ident}	—
+scripts/vpn-relay-failover:920	own_network		{current_id} ({current_ip}): {status} {reason} [{stage}: {error}; own network: {net}]	—
+scripts/vpn-relay-failover:948	config		config: {dumps}	—
+scripts/vpn-relay-failover:966,996,1022	failover_off_relay	Карточка relay: путь к main и переключение; оповещения	automatic switching is off on this relay	автопереключение на этом relay выключено
+scripts/vpn-relay-failover:985	hand		{before} -> {main} ({ip}): by hand	—
+scripts/vpn-relay-failover:999	pin_wants_backup	Карточка relay: путь к main и переключение; оповещения	pin wants one of the relay's own backups	закрепить можно только запасной relay из списка этого relay
+scripts/vpn-relay-failover:1005	traffic_goes_elsewhere	Карточка relay: путь к main и переключение; оповещения	the relay forwards to {live}, not to {ident}	relay пересылает на {live}, а не на {ident}
+scripts/vpn-relay-failover:1013	same_address_under_own_name		{main} -> {ident} ({live}): the same address under its own name	—
+scripts/vpn-relay-failover:1025	drill_wants_backup	Карточка relay: путь к main и переключение; оповещения	drill wants one of the relay's own backups and the seconds	для учебной проверки нужны запасной relay из списка и число секунд
+scripts/vpn-relay-failover:1029	relay_backup_already	Карточка relay: путь к main и переключение; оповещения	the relay is already on {ident}	relay уже идёт через {ident}
+scripts/vpn-relay-failover:1056	drill		drill: {main} -> {ident} ({found}) for {seconds} s	—
+scripts/vpn-relay-failover:1074	1_targets	Карточка relay: путь к main и переключение; оповещения	1..{max_probes} targets	нужно от 1 до {max_probes} адресов
+scripts/vpn-relay-failover:1079	target_host_port_sni_not	Карточка relay: путь к main и переключение; оповещения	a target is <host>:<port>/<sni>, not {arg}	{arg} — неверный адрес: нужно <хост>:<порт>/<SNI>
+scripts/vpn-relay-failover:1081	sni	Карточка relay: путь к main и переключение; оповещения	the SNI	SNI
+scripts/vpn-relay-failover:1107	takes_no_arguments	Карточка relay: путь к main и переключение; оповещения	{cmd} takes no arguments	команда {cmd} не принимает параметров
+scripts/vpn-relay-failover:1119	usage_vpn_relay_failover_run_set	Карточка relay: путь к main и переключение; оповещения	usage: vpn-relay-failover run | set <key=value>... | off | return | pin <id> | drill <id> <seconds> | status | probe [deep] <target>...	неизвестная команда проверки путей
 scripts/vpn-relay-netcheck:201	not_ip_port		not ip:port	—
 scripts/vpn-relay-netcheck:205	port_out_1_65535		port out of 1..65535	—
 scripts/vpn-relay-netcheck:207	ipv6_address_goes_brackets		an IPv6 address goes in brackets	—
@@ -3080,33 +3081,33 @@ services/relays.py:942	main		main	—
 services/relays.py:981	tcp_udp		TCP {mark}, UDP {mark2}	—
 services/relays.py:982	relay_own_check_via_hub		{text} (relay's own check, via hub)	—
 services/relays.py:2026	paired_bot_vpn_relay_agent	Карточка relay, «Обновить агент»	paired by the bot (vpn-relay-agent)	подключён ботом (vpn-relay-agent)
-services/relays.py:2457	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
-services/relays.py:2502	check_sni_sni		check-sni sni={name}	—
-services/relays.py:2535	failover_pin		failover-pin to={upstream}	—
-services/relays.py:2542	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
-services/relays.py:2579	probe_deep_1_targets		probe deep=1 targets=	—
-services/relays.py:2579	probe_targets		probe targets=	—
-services/relays.py:2594	tcp_probe_targets		tcp-probe targets={targets}	—
-services/relays.py:2647	pkg_check_refresh_1		pkg-check refresh=1	—
-services/relays.py:2677	owner_bot_ubuntu		owner: bot | ubuntu	—
-services/relays.py:2683	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
-services/relays.py:2758,2788	scope_3		scope: {package_scopes}	—
-services/relays.py:2762	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
-services/relays.py:2799	pkg_upgrade_scope		pkg-upgrade scope={scope}{fix}{risk_word}	—
-services/relays.py:2939,2954	input_filter		input-filter on	—
-services/relays.py:3036	sshd_override_off_path		sshd-override-off path={path}	—
-services/relays.py:3050,3290,3870	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
-services/relays.py:3188,3258	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
-services/relays.py:3297	input_filter_off		input-filter off	—
-services/relays.py:3321	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
-services/relays.py:3338	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
-services/relays.py:3340	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
-services/relays.py:3349	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
-services/relays.py:3377	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
-services/relays.py:3421	ssh_port_since		ssh-port-{keep} since={since}	—
-services/relays.py:3421	keep		keep	—
-services/relays.py:3421	resume		resume	—
-services/relays.py:3441	ssh_port_set_port_2		ssh-port-set port={port}	—
+services/relays.py:2478	apply_target_tcp_udp		apply target={target} tcp={format_ports} udp={format_ports2}	—
+services/relays.py:2523	check_sni_sni		check-sni sni={name}	—
+services/relays.py:2556	failover_pin		failover-pin to={upstream}	—
+services/relays.py:2563	failover_drill_seconds		failover-drill to={upstream} seconds={seconds}	—
+services/relays.py:2600	probe_deep_1_targets		probe deep=1 targets=	—
+services/relays.py:2600	probe_targets		probe targets=	—
+services/relays.py:2615	tcp_probe_targets		tcp-probe targets={targets}	—
+services/relays.py:2668	pkg_check_refresh_1		pkg-check refresh=1	—
+services/relays.py:2698	owner_bot_ubuntu		owner: bot | ubuntu	—
+services/relays.py:2704	pkg_security_owner_choice		pkg-security owner={owner} choice={choice}	—
+services/relays.py:2779,2809	scope_3		scope: {package_scopes}	—
+services/relays.py:2783	pkg_plan_scope		pkg-plan scope={scope}{risk_word}	—
+services/relays.py:2820	pkg_upgrade_scope		pkg-upgrade scope={scope}{fix}{risk_word}	—
+services/relays.py:2960,2975	input_filter		input-filter on	—
+services/relays.py:3057	sshd_override_off_path		sshd-override-off path={path}	—
+services/relays.py:3071,3311,3891	relay_5	Карточка relay, «Обновить агент»	relay: {error}	relay: {error}
+services/relays.py:3209,3279	reboot_offset_set_minutes		reboot-offset-set minutes={minutes}	—
+services/relays.py:3318	input_filter_off		input-filter off	—
+services/relays.py:3342	no_phase_1_migration_relay_status	Карточка relay, «Обновить агент»	no phase 1 of the migration in the relay's status	relay не сообщил, что переезд порта начат
+services/relays.py:3359	failed_3	Карточка relay, «Обновить агент»	FAILED: {exc}	не удалось: {exc}
+services/relays.py:3361	ssh_port_set_port		ssh-port-set port={harden_from_port}	—
+services/relays.py:3370	failed_4	Карточка relay, «Обновить агент»	FAILED: {error}	не удалось: {error}
+services/relays.py:3398	ssh_port_finish_port_since		ssh-port-finish port={port} since={since}	—
+services/relays.py:3442	ssh_port_since		ssh-port-{keep} since={since}	—
+services/relays.py:3442	keep		keep	—
+services/relays.py:3442	resume		resume	—
+services/relays.py:3462	ssh_port_set_port_2		ssh-port-set port={port}	—
 services/relay_ssh.py:99	risk_0_39		(?: risk=(?:-|{pkg_label}(?:,{pkg_label}){{0,39}}))?	—
 services/relay_ssh.py:255	jump_key_open		jump key={fields} open={entries}	—
 services/relay_ssh.py:278	agent_exit	Карточка relay: связь по SSH	agent exit {returncode}	агент завершился с кодом {returncode}
