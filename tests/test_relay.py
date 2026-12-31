@@ -43,7 +43,7 @@ from bot.availability import FULL_AVAILABILITY
 from bot.bundles import bundle_config_text, bundle_created_text, bundle_detail_text
 from conftest import make_relay, relay_snapshot
 
-from bot.formatters import create_type_label, format_hysteria2_link, hysteria2_key_link, key_type_label
+from bot.formatters import create_type_label, key_type_label
 from config.settings import Settings, SettingsError, load_settings
 from config.validators import InvalidValue, parse_ipv4_networks
 from db.database import Database
@@ -56,6 +56,7 @@ from repositories.relays import RelayRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.anomaly_detection import AnomalyDetectionService
+from services.client_nodes import Hysteria2Node, hysteria2_node
 from services.hysteria import HysteriaService
 from services.key_bundles import KeyBundleService, bundle_composition, member_audit_name
 from services.key_naming import NameStyle, key_display_name
@@ -588,13 +589,11 @@ def test_relay_vless_keeps_the_stored_spider_x(tmp_path: Path) -> None:
 
 def test_hysteria2_direct_and_relay_links(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    direct = hysteria2_key_link(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p"), settings, RU1)
-    relay = hysteria2_key_link(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, RU1)
+    direct = hysteria2_node(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p"), settings, RU1).link
+    relay = hysteria2_node(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, RU1).link
     # The direct link is the pre-change link, remark aside.
     assert _prefix(direct) == _prefix(
-        format_hysteria2_link(
-            "hy2_x7k2p", "00ff00ff", host=DIRECT_HOST, port=443, sni="hy2.example.net"
-        )
+        Hysteria2Node(name="hy2_x7k2p", secret="00ff00ff", host=DIRECT_HOST, port=443, sni="hy2.example.net").link
     )
     assert direct == "hysteria2://00ff00ff@vpn.example.com:443/?sni=hy2.example.net#" + quote(
         f"hy2_x7k2p_{FLAG}", safe=""
@@ -620,7 +619,7 @@ def test_unknown_or_disabled_relay_never_falls_back(tmp_path: Path, relays: Rela
     with pytest.raises(RelayUnavailable):
         service.connection_link(_key(relay="ru1"))
     with pytest.raises(RelayUnavailable):
-        hysteria2_key_link(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, relays)
+        hysteria2_node(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, relays)
     # Direct keys are unaffected.
     assert DIRECT_HOST in service.connection_link(_key())
 
@@ -691,7 +690,7 @@ def test_emoji_label_is_percent_encoded_in_links(tmp_path: Path) -> None:
     vless = _renderer(settings, arrow).connection_link(_key(label="xray_tcp_ab12c", relay="ru1"))
     assert vless.split("#", 1)[1] == quote(f"xray_tcp_ab12c_🇷🇺➜ #?&%{FLAG}")
     assert _fragment(vless) == f"xray_tcp_ab12c_🇷🇺➜ #?&%{FLAG}"
-    hy2 = hysteria2_key_link(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, arrow)
+    hy2 = hysteria2_node(_key(VpnKeyType.HYSTERIA2, label="hy2_x7k2p", relay="ru1"), settings, arrow).link
     assert hy2.count("#") == 1 and "?" not in hy2.split("#", 1)[1]
     assert _fragment(hy2) == f"hy2_x7k2p_🇷🇺➜ #?&%{FLAG}"
 

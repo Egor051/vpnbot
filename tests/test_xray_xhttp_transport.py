@@ -576,11 +576,11 @@ def test_startup_reconcile_removes_revoked_client_from_its_own_inbound(tmp_path:
     asyncio.run(run())
 
 
-def test_build_vless_link_tcp_is_unchanged(tmp_path: Path) -> None:
+def test_vless_link_tcp_is_unchanged(tmp_path: Path) -> None:
     async def run() -> None:
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
         try:
-            link = service._build_vless_link("uuid-1", "abcd", "xray_A0001", transport="tcp")
+            link = service._vless_node("uuid-1", "abcd", "xray_A0001", transport="tcp").link
             parts = urlsplit(link)
             assert parts.scheme == "vless"
             assert parts.port == 443
@@ -596,13 +596,13 @@ def test_build_vless_link_tcp_is_unchanged(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def test_build_vless_link_http_is_hybrid_reality_over_xhttp(tmp_path: Path) -> None:
+def test_vless_link_http_is_hybrid_reality_over_xhttp(tmp_path: Path) -> None:
     """The http link reuses vless-in's REALITY on :443, differing only in transport."""
 
     async def run() -> None:
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
         try:
-            link = service._build_vless_link("uuid-1", "abcd", "xray_A0001", transport="http")
+            link = service._vless_node("uuid-1", "abcd", "xray_A0001", transport="http").link
             parts = urlsplit(link)
             # Rides vless-in's public :443 (NOT 8001/8443).
             assert parts.port == 443
@@ -658,7 +658,7 @@ def test_create_confirm_text_renders_transport_label() -> None:
     assert "VLESS TCP" in create_confirm_text(VpnKeyType.XRAY.value, None, transport="tcp")
 
 
-def test_build_vless_link_http_profiles_roundtrip(tmp_path: Path) -> None:
+def test_vless_link_http_profiles_roundtrip(tmp_path: Path) -> None:
     """Round-trip guardrail: extra= must survive for multi/antisib and be absent for base.
 
     This is the test the task calls out as mandatory — it fails loudly if the
@@ -669,9 +669,9 @@ def test_build_vless_link_http_profiles_roundtrip(tmp_path: Path) -> None:
     async def run() -> None:
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
         try:
-            base = service._build_vless_link("u", "abcd", "xray_http_base_A0001", transport="http", profile="base")
-            multi = service._build_vless_link("u", "abcd", "xray_http_multi_A0001", transport="http", profile="multi")
-            antisib = service._build_vless_link("u", "abcd", "xray_http_antisib_A0001", transport="http", profile="antisib")
+            base = service._vless_node("u", "abcd", "xray_http_base_A0001", transport="http", profile="base").link
+            multi = service._vless_node("u", "abcd", "xray_http_multi_A0001", transport="http", profile="multi").link
+            antisib = service._vless_node("u", "abcd", "xray_http_antisib_A0001", transport="http", profile="antisib").link
 
             # base: mode stream-one and NO extra= at all (parse_qs drops blank
             # values too, so an empty extra= would also fail this assertion).
@@ -719,14 +719,14 @@ def test_build_vless_link_http_profiles_roundtrip(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def test_build_vless_link_tcp_forces_type_tcp_even_when_raw(tmp_path: Path) -> None:
+def test_vless_link_tcp_forces_type_tcp_even_when_raw(tmp_path: Path) -> None:
     """TCP/Vision links advertise type=tcp for max client compat, even if server is raw."""
 
     async def run() -> None:
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
         try:
             service.settings = replace(service.settings, xray_network_type="raw")
-            link = service._build_vless_link("u", "abcd", "xray_tcp_A0001", transport="tcp")
+            link = service._vless_node("u", "abcd", "xray_tcp_A0001", transport="tcp").link
             params = parse_qs(urlsplit(link).query)
             assert params["type"] == ["tcp"]
             assert params["flow"] == ["xtls-rprx-vision"]
@@ -1066,7 +1066,7 @@ def test_tcp_link_keeps_the_flow_its_client_was_written_with(tmp_path: Path) -> 
     """
 
     async def run() -> None:
-        from subscription_server.render import _VlessLinkRenderer
+        from subscription_server.render import _VlessRenderer
 
         service, _repo, _tcp, _http, db = await _make_service(tmp_path)
         try:
@@ -1077,8 +1077,8 @@ def test_tcp_link_keeps_the_flow_its_client_was_written_with(tmp_path: Path) -> 
             params = parse_qs(urlsplit(service.connection_link(result.key)).query)
             assert params["flow"] == ["xtls-rprx-vision"]
 
-            renderer = _VlessLinkRenderer(service.settings)
-            sub_params = parse_qs(urlsplit(renderer.vless_link(result.key, now_unix=0)).query)
+            renderer = _VlessRenderer(service.settings)
+            sub_params = parse_qs(urlsplit(renderer.vless_node(result.key, now_unix=0).link).query)
             assert sub_params["flow"] == ["xtls-rprx-vision"]
         finally:
             await db.close()

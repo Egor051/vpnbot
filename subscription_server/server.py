@@ -19,6 +19,7 @@ from repositories.devices import FILE_NAME, DeviceStore, Places
 from services.geo_files import FILE_NAMES
 from subscription_server.config import SubscriptionConfig
 from subscription_server.devices import DeviceDesk
+from subscription_server.formats import format_for
 from subscription_server.geo import CHECK_USER_AGENT, DownloadCounter, GeoFileResponse, GeoShelf
 from subscription_server.hosts import HostCounter, hosts_file_from_env
 from subscription_server.render import SubscriptionRenderError, render_subscription
@@ -347,14 +348,15 @@ def _not_found() -> web.Response:
 
 
 async def _subscription_handler(request: web.Request) -> web.Response:
-    """Serve ``GET /sub/{token}``: the bundle's links, base64, or a bare 404.
+    """Serve ``GET /sub/{token}`` and ``GET /sub/{token}/{format}``: the bundle's keys in the
+    format of the app that asks or of the path (subscription_server/formats.py), or a bare 404.
 
     Fail-closed by construction — every failure path returns the same empty 404,
-    and the only 200 is one that carries a fully rendered set of links, or the
-    reason why an active subscription has none now (docs/access-limits.md) or
-    gives none to this device (docs/devices.md). The endpoint never emits a 5xx (a
-    traceback would leak internals to the internet), never a partial config, and
-    never the token itself into the log.
+    and the only 200 is one that carries a fully rendered set of keys, or the
+    reason why an active subscription has none now (docs/access-limits.md),
+    gives none to this device (docs/devices.md) or has none this app can use. The
+    endpoint never emits a 5xx (a traceback would leak internals to the internet),
+    never a partial config, and never the token itself into the log.
     """
     store: ReadOnlyBundleStore = request.app[_STORE_KEY]
     config: SubscriptionConfig = request.app[_CONFIG_KEY]
@@ -406,9 +408,11 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             logger.debug("subscription: request while SUBSCRIPTION_ENABLED=false — 404")
             return _not_found()
 
-        token = request.match_info.get("token", "")
+        token, asked = request.match_info.get("token", ""), request.match_info.get("format")
+        user_agent = request.headers.get(hdrs.USER_AGENT)
+        made = format_for(user_agent, asked)
         # fullmatch, not match: `$` alone would also accept a trailing newline.
-        if not _TOKEN_RE.fullmatch(token):
+        if made is None or not _TOKEN_RE.fullmatch(token):
             return _not_found()
         fingerprint = token_fingerprint(token)
         misses = request.app[_HUB_MISS_KEY]
@@ -434,9 +438,9 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         try:
             shelf = request.app[_GEO_KEY]
             rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY],
-                                           user_agent=request.headers.get(hdrs.USER_AGENT), host=request.host,
+                                           user_agent=user_agent, host=request.host,
                                            serving=shelf.current() if shelf is not None else None,
-                                           refusal=refusal)
+                                           refusal=refusal, made=made, asked=asked)
         except SubscriptionRenderError as exc:
             # A malformed/incomplete child: serve nothing rather than a
             # subscription that is quietly missing a protocol.
@@ -470,11 +474,15 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         elif refusal is not None:
             logger.info("subscription: bundle_id=%s (token %s): the device gets no servers (%s) — served the reason instead",
                         view.bundle.id, fingerprint, "no place is left" if isinstance(refusal, Places) else "it sends no HWID")
+        elif not rendered.link_count:
+            logger.info("subscription: bundle_id=%s (token %s): none of its keys exists in the format %s — served the reason instead",
+                        view.bundle.id, fingerprint, made)
         else:
             logger.info(
-                "subscription: served bundle_id=%s (token %s) with %d links",
+                "subscription: served bundle_id=%s (token %s) as %s with %d links",
                 view.bundle.id,
                 fingerprint,
+                made,
                 rendered.link_count,
             )
         counter = request.app[_HOSTS_KEY]
@@ -482,7 +490,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             # «🌐 Смена домена»: the subscriptions still fetched through the old host.
             with suppress(Exception):
                 counter.record(request.host, fingerprint)
-        return web.Response(status=200, text=rendered.body, content_type="text/plain", headers=headers)
+        return web.Response(status=200, text=rendered.body, content_type=made.content_type, headers=headers)
     except Exception:
         # Final safety net: an unexpected fault still leaves as a plain 404, so
         # aiohttp never renders a 500 with a traceback to an internet client.
@@ -731,8 +739,8 @@ def build_app(
     geo: GeoShelf | None = None,
     geo_counter: DownloadCounter | None = None,
 ) -> web.Application:
-    """Build the aiohttp app with its routes, ``GET /sub/{token}``, ``GET /geo/{secret}/{name}``
-    and ``POST /relay/ssh-probe``. Without *geo* the second one finds nothing.
+    """Build the aiohttp app with its routes, ``GET /sub/{token}`` (a ``/{format}`` may follow),
+    ``GET /geo/{secret}/{name}`` and ``POST /relay/ssh-probe``. Without *geo* the second one finds nothing.
 
     No health route and no listing route on purpose: anything else on this
     process would be reachable from the internet once the public TLS listener is
@@ -772,6 +780,7 @@ def build_app(
 
         app.on_cleanup.append(_flush_geo)
     app.router.add_get("/sub/{token}", _subscription_handler)
+    app.router.add_get("/sub/{token}/{format}", _subscription_handler)
     app.router.add_get(GEO_PATH, _geo_handler)
     app.router.add_post(RELAY_PROBE_PATH, _relay_ssh_probe_handler)
     return app

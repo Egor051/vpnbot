@@ -1,0 +1,193 @@
+proxies:
+  - name: "xray_tcp_00003_🇫🇮"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000002"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "tcp"
+    flow: "xtls-rprx-vision"
+    client-fingerprint: "firefox"
+  - name: "Амстердам"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000004"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "xhttp"
+    xhttp-opts:
+      path: "/v1/messages/stream"
+      mode: "stream-one"
+    client-fingerprint: "firefox"
+  - name: "xray_http_multi_00007_🇫🇮"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000006"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "xhttp"
+    xhttp-opts:
+      path: "/v1/messages/stream"
+      mode: "packet-up"
+      sc-max-each-post-bytes: "800000-1000000"
+      sc-min-posts-interval-ms: "30-50"
+      reuse-settings:
+        max-connections: "2"
+        c-max-reuse-times: "64-128"
+        h-max-reusable-secs: "180-300"
+    client-fingerprint: "firefox"
+  - name: "Авто 2"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000008"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "xhttp"
+    xhttp-opts:
+      path: "/v1/messages/stream"
+      mode: "stream-one"
+      reuse-settings:
+        max-connections: "1"
+        c-max-reuse-times: "64-128"
+    client-fingerprint: "firefox"
+  - name: "Амстердам 2"
+    type: "hysteria2"
+    server: "vpn.example.com"
+    port: 443
+    password: "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+    sni: "hy2.example.net"
+  - name: "Всё сразу"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000011"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "xhttp"
+    xhttp-opts:
+      path: "/v1/messages/stream"
+      mode: "packet-up"
+      x-padding-bytes: "200-400"
+      no-grpc-header: true
+      sc-max-each-post-bytes: "300000-500000"
+      sc-min-posts-interval-ms: "20"
+      reuse-settings:
+        max-connections: "2-3"
+        c-max-reuse-times: "64"
+        h-max-request-times: "200-300"
+        h-max-reusable-secs: "600-900"
+        h-keep-alive-period: 30
+    client-fingerprint: "firefox"
+  - name: "xray_http_antisib_00014_🇫🇮"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000013"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "xhttp"
+    xhttp-opts:
+      path: "/v1/messages/stream"
+      mode: "stream-up"
+      reuse-settings:
+        max-concurrency: "4-8"
+    client-fingerprint: "firefox"
+  - name: "🇫🇮 \"Свой TCP\": \\ # VLESS"
+    type: "vless"
+    server: "vpn.example.com"
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000015"
+    udp: true
+    packet-encoding: "xudp"
+    tls: true
+    servername: "example.com"
+    reality-opts:
+      public-key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+      short-id: "abcd"
+      support-x25519mlkem768: true
+    network: "tcp"
+    flow: "xtls-rprx-vision"
+    client-fingerprint: "safari"
+  - name: "hy2_0000000000000011_🇫🇮(alt.)"
+    type: "hysteria2"
+    server: "vpn.example.com"
+    port: 443
+    password: "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+    sni: "hy2.example.net"
+proxy-groups:
+  - name: "VPN"
+    type: "select"
+    proxies:
+      - "Авто"
+      - "xray_tcp_00003_🇫🇮"
+      - "Амстердам"
+      - "xray_http_multi_00007_🇫🇮"
+      - "Авто 2"
+      - "Амстердам 2"
+      - "Всё сразу"
+      - "xray_http_antisib_00014_🇫🇮"
+      - "🇫🇮 \"Свой TCP\": \\ # VLESS"
+      - "hy2_0000000000000011_🇫🇮(alt.)"
+  - name: "Авто"
+    type: "url-test"
+    proxies:
+      - "xray_tcp_00003_🇫🇮"
+      - "Амстердам"
+      - "xray_http_multi_00007_🇫🇮"
+      - "Авто 2"
+      - "Амстердам 2"
+      - "Всё сразу"
+      - "xray_http_antisib_00014_🇫🇮"
+      - "🇫🇮 \"Свой TCP\": \\ # VLESS"
+      - "hy2_0000000000000011_🇫🇮(alt.)"
+    url: "https://www.gstatic.com/generate_204"
+    interval: 300
+    tolerance: 50
+rules:
+  - "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"
+  - "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve"
+  - "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR6,fc00::/7,DIRECT,no-resolve"
+  - "IP-CIDR6,fe80::/10,DIRECT,no-resolve"
+  - "MATCH,VPN"

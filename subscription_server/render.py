@@ -7,13 +7,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timezone
 
-from bot.formatters import hysteria2_key_link
 from config.settings import Settings
-from i18n import use_locale
+from i18n import t, use_locale
 from models.dto import VpnKey
 from models.enums import VpnKeyType
 from repositories.devices import Places
 from services.access_view import Stop, in_period, joint, stop_of, stop_sentence
+from services.client_nodes import ClientNode, Hysteria2Node, VlessNode, hysteria2_node
 from services.devices import NoHwid, refusal_sentence
 from services.geo_serving import Serving, base_url, dressed
 from services.key_bundles import child_slot, served_children, template_order
@@ -38,17 +38,13 @@ from services.routing_profiles import (
     off_value,
     saying_off,
 )
+from subscription_server.formats import Format, write, write_reason
 from subscription_server.hosts import request_host
 from subscription_server.store import BundleView
 from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
 
-# The one entry of an answer without servers: its name says why there are none. All the keys are suspended
-# (docs/access-limits.md), or the device gets none (docs/devices.md).
-# 192.0.2.1 is of the documentation range, so it exists nowhere. Not 0.0.0.0 or 127.0.0.1: on a phone a
-# local proxy may listen there.
-REASON_LINK = "vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&security=none&type=tcp#"
 # In hours: the app asks again this soon, so the servers are back in it soon as well.
 STOPPED_UPDATE_INTERVAL_HOURS = "1"
 
@@ -62,7 +58,7 @@ STOPPED_UPDATE_INTERVAL_HOURS = "1"
 
 
 class SubscriptionRenderError(RuntimeError):
-    """A child key could not be rendered into a client link.
+    """A child key could not be rendered for a client.
 
     Always fatal for the whole response: a subscription that silently drops the
     protocol whose row was malformed would leave the user with a working-looking
@@ -71,14 +67,14 @@ class SubscriptionRenderError(RuntimeError):
     """
 
 
-class _VlessLinkRenderer(XrayService):
-    """Reuse of the single source of truth for the ``vless://`` link format.
+class _VlessRenderer(XrayService):
+    """Reuse of the single source of truth for what a VLESS key connects to.
 
-    ``XrayService._build_vless_link`` is what the per-key path renders, and a
-    subscription link that differs from it — by one REALITY parameter, one xhttp
+    ``XrayService._key_node`` is what the per-key path renders, and a
+    subscription entry that differs from it — by one REALITY parameter, one xhttp
     ``extra`` field, one missing ``spx`` — is a key that connects from the bot's
     message and fails from the sub-URL. So this subclass calls that method rather
-    than restating the format.
+    than restating it.
 
     It deliberately initialises ONLY ``settings``, the relays snapshot of this
     request (the host and the marker of a relay child), the admin's own key types
@@ -112,10 +108,10 @@ class _VlessLinkRenderer(XrayService):
         """
         return key_member_name(key)
 
-    def vless_link(
+    def vless_node(
         self, key: VpnKey, *, now_unix: int, style: NameStyle = NameStyle.EXTENDED, name: str | None = None
-    ) -> str:
-        """Render one Xray child exactly as the single-key config view does.
+    ) -> VlessNode:
+        """One Xray child exactly as the single-key config view has it.
 
         This path is where "this key is a bundle member" is KNOWN rather than
         guessed — every key reaching it is a child of the bundle being served — so
@@ -124,34 +120,22 @@ class _VlessLinkRenderer(XrayService):
         apart from the display name, which follows the bundle's naming *style*.
         The host follows the child's relay (its relay's ``host`` for a relay child).
         """
-        uuid_value = str(key.payload.get("uuid") or key.uuid or "")
-        short_id = str(key.payload.get("short_id") or key.public_payload.get("short_id") or "")
-        email_label = str(key.payload.get("email_label") or key.email_label or "")
-        if not uuid_value or not email_label:
+        if not (key.payload.get("uuid") or key.uuid) or not (key.payload.get("email_label") or key.email_label):
             raise SubscriptionRenderError(f"Xray key {key.id} has no uuid/email_label")
-        fingerprint = str(key.payload.get("fingerprint")) if key.payload.get("fingerprint") else None
-        return self._build_vless_link(
-            uuid_value,
-            short_id,
+        return self._key_node(
+            key,
             name if name is not None else key_display_name(key, style, self.settings, self.relays.snapshot),
-            fingerprint=fingerprint,
-            transport=self._key_transport(key),
-            profile=self._key_profile(key),
-            spider_x=self.link_spider_x(key, bundle_member=True, now_unix=now_unix),
-            relay=key.relay,
-            # Z03 (audit Z03-015): the key's own flow, as on its per-key link.
-            flow=self._key_flow(key),
-            own_type=key.own_type,
+            self.link_spider_x(key, bundle_member=True, now_unix=now_unix),
         )
 
 
 @dataclass(frozen=True, slots=True)
 class RenderedSubscription:
-    """The response body (base64) plus the subscription headers that go with it."""
+    """The response body in the app's format plus the subscription headers that go with it."""
 
     body: str
     headers: dict[str, str]
-    # How many links the body holds — what the endpoint logs as served (a relay
+    # How many keys the body holds — what the endpoint logs as served (a relay
     # child skipped or a server its policy leaves out is not one of them).
     link_count: int = 0
     # Why the subscription is stopped; None: it is not.
@@ -161,7 +145,14 @@ class RenderedSubscription:
 def render_links(
     view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time
 ) -> tuple[str, ...]:
-    """Render every active child of the bundle into its client link.
+    """The links of :func:`render_nodes`: what a client that reads base64 is given."""
+    return tuple(node.link for node in render_nodes(view, settings, clock=clock))
+
+
+def render_nodes(
+    view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time
+) -> tuple[ClientNode, ...]:
+    """Every active child of the bundle as a client connects to it (services/client_nodes.py).
 
     Order comes from the composition seam (:func:`services.key_bundles.subscription_sort_key`),
     NOT from the children's ``id`` order: every direct child first, then the
@@ -196,7 +187,7 @@ def render_links(
     which only matters to the rotating spiderX (XRAY_SPIDER_X_ROTATION_HOURS).
     """
     relays = view.relays
-    renderer = _VlessLinkRenderer(settings, clock, relays, view.types)
+    renderer = _VlessRenderer(settings, clock, relays, view.types)
     now_unix = renderer.link_instant()
     style = bundle_name_style(view.bundle.kind)
     served = served_children(view.bundle.template_id, view.keys, relays)
@@ -217,19 +208,19 @@ def render_links(
             view.bundle.id,
         )
     keys, names = _template_order(view, served.keys)
-    links: list[str] = []
+    nodes: list[ClientNode] = []
     for n, key in enumerate(keys, start=1):
         name = templated_display_name(key, names.get(child_slot(key)), style, settings, relays,
                                       view.placeholders, n=n, types=view.types)
         if key.key_type is VpnKeyType.XRAY:
-            links.append(renderer.vless_link(key, now_unix=now_unix, style=style, name=name))
+            nodes.append(renderer.vless_node(key, now_unix=now_unix, style=style, name=name))
         elif key.key_type is VpnKeyType.HYSTERIA2:
-            links.append(_hysteria2_link(key, settings, relays, style, name))
+            nodes.append(_hysteria2_node(key, settings, relays, style, name))
         else:
             raise SubscriptionRenderError(
                 f"key {key.id} of type {key.key_type.value} cannot ride a subscription"
             )
-    return tuple(links)
+    return tuple(nodes)
 
 
 def _template_order(
@@ -245,58 +236,62 @@ def _template_order(
     return template_order(view.template, keys, view.relays)
 
 
-def _hysteria2_link(
+def _hysteria2_node(
     key: VpnKey, settings: Settings, relays: RelaySnapshot, style: NameStyle, name: str | None = None
-) -> str:
-    secret = str(key.payload.get("secret") or "")
-    label = key.email_label or ""
-    if not secret or not label:
+) -> Hysteria2Node:
+    if not key.payload.get("secret") or not key.email_label:
         raise SubscriptionRenderError(f"Hysteria2 key {key.id} has no secret/label")
-    return hysteria2_key_link(key, settings, relays, style=style, name=name)
+    return hysteria2_node(key, settings, relays, style=style, name=name)
 
 
 def render_subscription(
     view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time, user_agent: str | None = None,
     host: str | None = None, serving: Serving | None = None, refusal: Places | NoHwid | None = None,
+    made: Format = Format.BASE64, asked: str | None = None,
 ) -> RenderedSubscription:
-    """Build the full base64 subscription body and its headers.
+    """Build the full subscription body in the format *made* and its headers.
 
     *user_agent*: which app asks — the ``routing`` header is written for it (:func:`routing_header`).
     *host*: the one the request came to; *serving*: the geo files given here (docs/geo-files.md).
+    *asked*: the format the path names, None — it was chosen by the app.
 
-    A subscription whose keys are all suspended has one entry instead of links: it says why, and an
+    A subscription whose keys are all suspended has one entry instead of servers: it says why, and an
     ``announce`` header says the same. A ``404`` would leave the app with servers that do not work.
-    *refusal*: why the device that asks gets no servers (docs/devices.md); it is told the same way.
+    *refusal*: why the device that asks gets no servers (docs/devices.md); it is told the same way. So is
+    an app that can use none of the keys there are (:func:`subscription_server.formats.write`).
 
     Raises :class:`SubscriptionRenderError` when the bundle has nothing to serve
     or any child fails to render — the caller must translate that into a 404 with
     an empty body, never a partial config and never a 500.
     """
     now = datetime.fromtimestamp(clock(), UTC)
-    headers = _headers(view, settings, now)
+    headers = _headers(view, settings, now, asked)
+    if made.family is Format.MIHOMO:
+        # Clash apps call a profile by the name of the file.
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(view.bundle.label, safe='')}"
     stop = joint([stop_of(key, view.bundle, view.limits, now) for key in view.stopped])
-    reason = None
+    reason, body, count = None, "", 0
     with use_locale(view.language):
         if stop is not None:
             reason = stop_sentence(stop, now)
         elif refusal is not None:
             reason = refusal_sentence(refusal)
             headers["x-hwid-active"] = "true"
-    links: tuple[str, ...] = ()
-    if reason is None:
-        links = render_links(view, settings, clock=clock)
-        if not links:
-            raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
-        body = "\n".join(links)
-    else:
-        body = REASON_LINK + quote(reason, safe="")
+        else:
+            nodes = render_nodes(view, settings, clock=clock)
+            if not nodes:
+                raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
+            body, count = write(made, nodes, auto=t("sub_group_auto"))
+            if not count:
+                reason = t("sub_refused_format")
+    if reason is not None:
+        body = write_reason(made, reason)
         headers["announce"] = _base64_value(reason)
         headers["Profile-Update-Interval"] = STOPPED_UPDATE_INTERVAL_HOURS
     routing = routing_header(view, settings, user_agent, now=int(clock()), host=host, serving=serving)
     if routing is not None:
         headers["routing"] = routing
-    return RenderedSubscription(
-        body=base64.b64encode(body.encode("utf-8")).decode("ascii"), headers=headers, link_count=len(links), stop=stop)
+    return RenderedSubscription(body=body, headers=headers, link_count=count, stop=stop)
 
 
 def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
@@ -349,7 +344,7 @@ def routing_header(
         return None
 
 
-def _headers(view: BundleView, settings: Settings, now: datetime) -> dict[str, str]:
+def _headers(view: BundleView, settings: Settings, now: datetime, asked: str | None = None) -> dict[str, str]:
     headers = {
         "Profile-Title": _profile_title(view.bundle.label),
         "Profile-Update-Interval": str(settings.subscription_update_interval_hours),
@@ -359,7 +354,7 @@ def _headers(view: BundleView, settings: Settings, now: datetime) -> dict[str, s
         headers["Subscription-Userinfo"] = userinfo
     fallback = fallback_url(view, settings)
     if fallback:
-        headers["fallback-url"] = fallback
+        headers["fallback-url"] = f"{fallback}/{asked}" if asked else fallback
     return headers
 
 
