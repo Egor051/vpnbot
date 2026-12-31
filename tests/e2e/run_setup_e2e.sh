@@ -213,7 +213,7 @@ step "through those keys: the internet, not the server itself (real xray and hys
 E2E_LOOPBACK_NAMES="$DOMAIN" python3 "${REPO_ROOT}/tests/e2e/check_closed_networks.py" "${WORK}/links.json" \
   || fail "the closed networks are not closed"
 # --------------------------------------------------------------------------- #
-step "«🔗 All-in-One → ✅ Включить подписку», and a subscription with every kind of key"
+step "the firewall confirmed, «🔗 All-in-One → ✅ Включить подписку», and a subscription with every kind of key"
 python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" subscription "$OPERATOR" | tee "${WORK}/subscription.out" \
   || fail "no subscription"
 [[ "$(systemctl is-active vpn-bot-subscription.service)" == active ]] || fail "vpn-bot-subscription is not active"

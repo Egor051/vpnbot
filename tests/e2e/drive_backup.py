@@ -8,8 +8,10 @@ its buttons, never remembered.
   python3 drive_backup.py issue <operator>               two keys (VLESS REALITY, Hysteria2) through
                                                          the bot's own dialog; prints {key id: link}
   python3 drive_backup.py links <operator> <id>...       «🔑 Конфиг» of each key again; {key id: link}
-  python3 drive_backup.py subscription <operator>        «🔗 All-in-One → ✅ Включить подписку», then one of
-                                                         the extended template; prints its address
+  python3 drive_backup.py subscription <operator>        «Подтвердить» under the message about the firewall
+                                                         of the first setup, «🔗 All-in-One → ✅ Включить
+                                                         подписку», then a subscription of the extended
+                                                         template; prints its address
   python3 drive_backup.py backup <operator> <out file>   «💾 → 📥 Скачать полный бэкап»: the file the
                                                          bot sends, saved
   python3 drive_backup.py dump-keys                      the keys of the database (JSON), but the
@@ -34,6 +36,7 @@ from typing import Any
 
 MOCK = "http://127.0.0.1:8081"
 DB = "file:/opt/vpn-service/data/vpn.db?mode=ro"
+FIREWALL = "/var/lib/vpn-bot/ufw-deadman.json"
 TIMEOUT = 1800
 _LINK = re.compile(r"(?:vless|hysteria2)://[^\s<\"']+")
 _SUBSCRIPTION = re.compile(r"https://[^\s<\"']+/sub/[\w-]+")
@@ -193,6 +196,18 @@ def _applied(user: int, ok: tuple[int, str], mode: str) -> int:
     return run_id
 
 
+def confirm_firewall(user: int) -> None:
+    """The first setup switches the firewall on, and that waits for the owner's word (or goes back by itself in
+    ten minutes). Until then no plan of the wizard changes the firewall, and the subscription needs a port in it."""
+    def waits() -> bool:
+        with open(FIREWALL, encoding="utf-8") as fh:
+            return bool(json.load(fh)["state"] == "pending")
+
+    if waits():
+        press(user, *wait_for("the message about the firewall", lambda: find_button(user, "ufw:ok:"), 90))
+        wait_for("the firewall confirmed", lambda: not waits(), 90)
+
+
 def switch_subscription_on(user: int) -> None:
     anchor = _anchor(user)
     press(user, anchor, "admin:aio:on")
@@ -299,6 +314,7 @@ def main() -> int:
     elif verb == "links":
         print("RESULT " + json.dumps(links(user, [int(x) for x in sys.argv[3:]])), flush=True)
     elif verb == "subscription":
+        confirm_firewall(user)
         switch_subscription_on(user)
         print("RESULT " + issue_subscription(user), flush=True)
     elif verb == "backup":
