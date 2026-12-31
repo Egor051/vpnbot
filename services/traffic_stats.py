@@ -42,6 +42,7 @@ _AWG_NO_KEY = "У AWG-ключа нет public key для сопоставлен
 _AWG_NOT_RUNNING = "AWG peer не найден в выводе transfer"
 _XRAY_NO_LABEL = "У Xray-ключа нет email/label для сопоставления статистики"
 _HY2_NO_LABEL = "У Hysteria2-ключа нет label для сопоставления статистики"
+_HY2_SOURCE = "hysteria2 trafficStats"
 # The reasons as they are stored in the database (traffic_stats.unavailable_reason) → what
 # the reader sees (:func:`reason_said`).
 _REASON_KEYS = {
@@ -127,10 +128,18 @@ class TrafficStatsService:
         """*key* is about to be taken away: count what it has moved since the last poll. The counter of
         AmneziaWG goes with the peer.
 
-        The other two keep theirs, and a connection may outlive the key: Xray lets an open one live, a
-        kick of Hysteria2 ends one session. The polls to come count that (:meth:`_poll_gone`).
+        The other two keep theirs, and a connection may outlive the key: Xray lets an open one live,
+        Hysteria2 ends its sessions one by one. The polls to come count that (:meth:`_poll_gone`). For
+        Hysteria2 they count what has moved so far as well: its API may take its time to answer, and
+        nobody who takes a key away waits for it.
         """
-        stats = (await self.refresh_views([key]))[0].stats
+        stats: TrafficStats | None
+        if key.key_type is VpnKeyType.HYSTERIA2:
+            stats = await self.stats.get_by_key_id(key.id)
+            if stats is None:
+                stats = await self.stats.touch_attempt(key_id=key.id, now=self.users.clock.now(), source=_HY2_SOURCE)
+        else:
+            stats = (await self.refresh_views([key]))[0].stats
         if stats is None or key.key_type is VpnKeyType.AWG:
             return
         self._gone.pop(key.id, None)
@@ -215,19 +224,22 @@ class TrafficStatsService:
         self, gone: _Gone, stored: TrafficStats | None, xray: Mapping[str, int], hysteria: Mapping[str, tuple[int, int]]
     ) -> TrafficStats | None:
         """Count what the connections of a key that was taken away have moved; *stored* None: it is deleted.
-        None: the counter is gone, so its core was restarted, and the connections ended with it."""
+        None: the counter is gone, so its core was restarted, and the connections ended with it. A key that
+        never had one is polled on: its connection may be open and have moved nothing yet."""
+        before = stored or gone.stats
         down: int | None
         up: int | None
         if gone.key.key_type is VpnKeyType.XRAY:
             source = "xray statsquery"
             down, up = (xray.get(f"user>>>{gone.key.email_label}>>>traffic>>>{way}") for way in ("downlink", "uplink"))
         else:
-            source = "hysteria2 trafficStats"
+            source = _HY2_SOURCE
             up, down = hysteria.get(str(gone.key.email_label), (None, None))
         if down is None and up is None:
-            return None
+            counted = before.last_raw_downloaded_bytes is not None or before.last_raw_uploaded_bytes is not None
+            return None if counted else before
         return await self._store_success(
-            key=gone.key, previous=stored or gone.stats, raw_downloaded_bytes=down, raw_uploaded_bytes=up, source=source,
+            key=gone.key, previous=before, raw_downloaded_bytes=down, raw_uploaded_bytes=up, source=source,
             now=self.users.clock.now(), deleted=stored is None,
         )
 
@@ -463,7 +475,7 @@ class TrafficStatsService:
         load_error: str | None,
     ) -> TrafficStats:
         now = self.users.clock.now()
-        source = "hysteria2 trafficStats"
+        source = _HY2_SOURCE
         if load_error:
             return await self.stats.upsert_unavailable(key_id=key.id, reason=load_error, now=now, source=source)
         if not key.email_label:

@@ -13,7 +13,7 @@ from db.exceptions import ConcurrentModificationError
 from models.dto import OwnerTrafficTotals, VpnKey
 from models.enums import SuspendReason, VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
-from repositories.suspension import SuspensionStore
+from repositories.suspension import ISSUED, SuspensionStore
 from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
 from services.key_types import OwnTypeGone
@@ -661,6 +661,13 @@ class VpnKeyRepository(SuspensionStore):
         )
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
+
+    async def hysteria2_labels(self) -> set[str]:
+        """The labels of the Hysteria2 keys that give access or may give it again (a suspended one). Whoever
+        is online with another label has no key any more (services/hysteria_sessions.py)."""
+        cursor = await self.db.conn.execute(
+            f"SELECT email_label FROM vpn_keys WHERE key_type = ? AND {ISSUED}", (VpnKeyType.HYSTERIA2.value,))
+        return {str(row["email_label"]) for row in await cursor.fetchall()}
 
     async def mark_active(
         self,

@@ -303,17 +303,18 @@ async def test_what_a_key_moved_since_the_last_poll_is_counted_when_it_goes(worl
     for key in (*seen, *never_polled):
         _move(world, key, 2 * MB)
     await _take_away(world, how, *seen, *never_polled)
-    assert await _used(world) == (12 * MB,) * 3
+    assert await _used(world) == (8 * MB,) * 3, "a revoke does not wait for the API of Hysteria2: the next poll counts"
+    for _ in range(2):
+        await world.poll()
+        assert await _used(world) == (12 * MB,) * 3
     with pytest.raises(InvalidOperation) as refused:
         await world.xray_key()
     assert refused.value.key == "err_access_quota"
-    await world.poll()
-    assert await _used(world) == (12 * MB,) * 3, "and not once more"
 
 
 @pytest.mark.parametrize("how", ["revoke", "delete", "revoke, then delete", "pause, then delete"])
 async def test_a_connection_that_outlives_its_key_is_counted(world: World, how: str) -> None:
-    """Xray lets an open one live, and one kick of Hysteria2 ends one session."""
+    """Xray lets an open one live, and Hysteria2 ends its sessions one by one."""
     await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
     keys = [await world.xray_key(), await world.hy2_key()]
     for key in keys:
@@ -321,7 +322,7 @@ async def test_a_connection_that_outlives_its_key_is_counted(world: World, how: 
     await world.poll()
     for step in how.split(", then "):
         await _take_away(world, step, *keys)
-        world.core.kicks.clear()  # taken by another session of the key
+        world.core.kicks.clear()  # the one of the pause, taken by another session of the key
         for key in keys:
             _move(world, key, 3 * MB)
         await world.poll()
@@ -337,12 +338,30 @@ async def test_a_connection_that_outlives_its_key_is_counted(world: World, how: 
     assert refused.value.key == "err_access_quota"
 
 
+@pytest.mark.parametrize("how", ["revoke", "delete"])
+async def test_a_connection_that_had_moved_nothing_is_counted_too(world: World, how: str) -> None:
+    """Its core has no counter for the key until then: that is no restart of the core."""
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    polled = [await world.xray_key(), await world.hy2_key()]
+    await world.poll()
+    keys = [*polled, await world.xray_key(), await world.hy2_key()]
+    await _take_away(world, how, *keys)
+    for _ in range(2):
+        await world.poll()
+    assert await _used(world) == (0,) * 3
+    for key in keys:
+        _move(world, key, MB)
+    await world.poll()
+    assert await _used(world) == (4 * MB,) * 3
+
+
 async def test_a_key_that_is_gone_is_followed_until_its_connections_must_be_over(world: World) -> None:
     await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
     restarted, silent, lively = await world.xray_key(), await world.hy2_key(), await world.xray_key()
     for key in (restarted, silent, lively):
         _move(world, key, MB)
     await _take_away(world, "delete", restarted, silent, lively)
+    await world.poll()
     assert set(world.polls._gone) == {restarted.id, silent.id, lively.id}
     assert all(not one.key.payload and one.key.uuid is None for one in world.polls._gone.values()), "no secret is kept"
 
@@ -394,7 +413,7 @@ async def test_counters_that_cannot_be_read_hold_no_key_back(
     world: World, how: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
-    late, lost = await world.hy2_key(), await world.hy2_key()
+    late, lost = await world.hy2_key(), [await world.hy2_key(), await world.xray_key()]
     _move(world, late, MB)
     world.core.down = True
     await _take_away(world, how, late)
@@ -407,10 +426,11 @@ async def test_counters_that_cannot_be_read_hold_no_key_back(
     async def fails(*_: object) -> None:
         raise sqlite3.OperationalError("disk I/O error")
 
+    monkeypatch.setattr(world.traffic, "get_by_key_id", fails)
     monkeypatch.setattr(world.polls, "refresh_views", fails)
     with caplog.at_level(logging.WARNING, logger="services.access_state"):
-        await _take_away(world, how, lost)
-    assert f"key {lost.id}" in caplog.text and not await world.works(lost)
+        await _take_away(world, how, *lost)
+    assert all(f"key {key.id}" in caplog.text for key in lost) and await world.all_work(lost) == {False}
 
 
 async def test_a_revoked_key_of_hysteria2_is_closed_before_it_is_counted(

@@ -945,7 +945,7 @@ git status --porcelain   # scripts/run-mtproxy-managed в gitignore -> не по
 3. Создайте один AWG-ключ, убедитесь, что DB, `awg0.conf` и `awg show` согласованы.
 4. Отзовите и удалите AWG-ключ, убедитесь, что peer удалён из config и runtime.
 5. (Hysteria2, при `HYSTERIA2_ENABLED`) Создайте один Hysteria2-ключ, убедитесь, что он активен в БД (`key_type='hysteria2'`) и что свежий client handshake авторизуется — принятый handshake виден в `journalctl -u vpnbot-hy2-auth`.
-6. Отзовите Hysteria2-ключ и убедитесь, что следующий handshake отклоняется **без перезапуска data plane** (эндпоинт `hy2_auth` читает живую БД). При включённом Traffic Stats API (`HYSTERIA2_STATS_SECRET`) убедитесь, что уже установленная сессия также рвётся best-effort `/kick`.
+6. Отзовите Hysteria2-ключ и убедитесь, что следующий handshake отклоняется **без перезапуска data plane** (эндпоинт `hy2_auth` читает живую БД). При включённом Traffic Stats API (`HYSTERIA2_STATS_SECRET`) подключите с этим ключом до отзыва два устройства, пользуйтесь обоими и убедитесь, что за секунды отключается **каждое** ([как](hysteria.ru.md#открытая-сессия-после-отзыва)).
 7. Откройте «Прокси» от одобренного тестового пользователя, выдайте SOCKS5 после подтверждения и убедитесь, что сообщение содержит Host, Port, Login, Password и URL.
 8. Выдайте MTProto после подтверждения и убедитесь, что обычная Telegram-ссылка идёт перед `dd`-ссылкой.
 9. В `MTPROTO_MODE=managed` выдайте MTProto пользователю A и запишите только несекретный fingerprint/count из статуса администратора.
