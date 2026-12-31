@@ -100,6 +100,7 @@ def admin_group_keyboard(group: str) -> InlineKeyboardMarkup:
         rows = [
             row("btn_announcement", "admin:announce"),
             row("btn_announcement_recovery", "admin:announce_batches"),
+            row("btn_user_texts", "utx:menu"),
         ]
     elif group == "infra":
         rows = [

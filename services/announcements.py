@@ -144,10 +144,11 @@ class AnnouncementService:
         *,
         actor_user_id: int,
         bot: Bot,
-        text: str,
+        text: str | Callable[[], str],
         on_stage: OnStage = nobody,
     ) -> AnnouncementResult:
-        """Broadcast a generated text message to all eligible recipients.
+        """Broadcast a generated text message to all eligible recipients. *text* as a function is
+        called for every one of them, in their language.
 
         Unlike :meth:`send_to_all` (which copies an existing message) this sends a
         freshly generated ``text`` — used for system notifications such as the
@@ -180,7 +181,7 @@ class AnnouncementService:
                     logger.warning("Skipping broadcast recipient with non-private chat id=%s", target_id)
                     continue
                 with use_locale(recipient.language):
-                    sent, error = await self._send_text(bot, target_id, text)
+                    sent, error = await self._send_text(bot, target_id, text if isinstance(text, str) else text())
                 if sent:
                     success += 1
                     delivered_user_ids.append(target_id)

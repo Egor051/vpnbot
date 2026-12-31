@@ -102,6 +102,18 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: one key for one user — routine access management, revocable, audited; the server's settings stay"
     ),
     "admin_backup.backup_menu": "view: the backup and restore screen",
+    # ── «✏️ Тексты бота» (docs/user-texts.md): words for the users, no access and no server state ─
+    "admin_user_texts.texts_menu": "view: the groups of the texts",
+    "admin_user_texts.texts_group": "view: a group's texts",
+    "admin_user_texts.text_card": "view: a text, where it is seen and what can be done with it",
+    "admin_user_texts.text_view": "view: the screen as a user sees it",
+    "admin_user_texts.text_ask": "step: asks for the new text",
+    "admin_user_texts.text_input": "step: the preview of the whole screen; nothing is saved",
+    "admin_user_texts.text_save": "safe: a text for the users; the one before it stays, audited",
+    "admin_user_texts.text_hide": "safe: a text is left out of its screen or shown again; audited",
+    "admin_user_texts.text_previous": "safe: the text there was before; audited",
+    "admin_user_texts.text_reset_ask": "view: the confirmation of the placeholder",
+    "admin_user_texts.text_reset": "safe: the placeholder again; the text stays as the previous one, audited",
     # ── All-in-One ──────────────────────────────────────────────────────────────
     "admin_bundles.admin_bundles_panel": "view: the bulk operation and the way to the templates",
     "admin_bundles.subscription_on": "view: the plan of switching the subscription on, read-only; «Применить» under it is gated (wizard_subscription)",

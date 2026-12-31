@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
+from services.user_texts import text_of
 
 FAQ_TOPICS: tuple[tuple[str, str], ...] = (
     ("connect",        "btn_faq_connect"),
@@ -72,7 +73,7 @@ def faq_keyboard(page: int = 1, topics: Sequence[tuple[str, str]] = FAQ_TOPICS) 
 
     rows: list[list[InlineKeyboardButton]] = []
     for topic_key, btn_key in page_topics:
-        rows.append([InlineKeyboardButton(text=t(btn_key), callback_data=f"faq:{topic_key}:{page}")])
+        rows.append([InlineKeyboardButton(text=text_of(btn_key), callback_data=f"faq:{topic_key}:{page}")])
 
     nav: list[InlineKeyboardButton] = []
     if page > 1:

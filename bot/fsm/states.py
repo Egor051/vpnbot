@@ -274,6 +274,12 @@ class KeyTemplateStates(StatesGroup):
     single_name = State()
 
 
+class UserTextStates(StatesGroup):
+    """«✏️ Тексты бота»: the typed text (which one and in which language is in the FSM data)."""
+
+    text = State()
+
+
 class KeyTypeStates(StatesGroup):
     """«🔧 Свои типы ключей»: the typed inputs (which type and which setting is in the FSM data)."""
 

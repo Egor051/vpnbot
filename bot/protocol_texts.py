@@ -12,6 +12,9 @@ How it is built:
 * a sentence that mentions ANOTHER protocol (a comparison, «not part of the
   subscription», «switch to ...») comes in variants, one per presence/absence of
   that protocol, and the variant is picked here from the availability snapshot;
+* the texts the owner of the bot writes (services/user_texts.py) are among the
+  fragments, and a whole FAQ answer can be theirs: it is shown as it is, while the
+  topic itself still comes and goes with its protocol;
 * the texts are declared as data — :class:`Block` of :class:`Part` — and glued by
   :func:`compose`, the single composer. Handlers call the screen-level functions
   at the bottom of this module and never concatenate fragments themselves.
@@ -32,6 +35,7 @@ from models.enums import KeyBundleKind
 from services.key_bundles import member_name, member_protocol
 from services.protocol_availability import Protocol
 from services.relay_reboot import server_restart_when
+from services.user_texts import SLOTS, faq_slot, is_hidden, text_of, user_text
 
 X = Protocol.XRAY
 XH = Protocol.XHTTP
@@ -83,7 +87,7 @@ def compose(spec: Spec, available: Availability) -> str:
             if not part.when(available):
                 continue
             params = part.params(available) if part.params is not None else {}
-            piece = t(part.key, **params).strip()
+            piece = text_of(part.key, **params).strip()
             if piece:
                 pieces.append(piece)
         if pieces:
@@ -139,11 +143,16 @@ def _has_links(available: Availability) -> bool:
 def _connect_apps(available: Availability) -> Mapping[str, object]:
     apps: list[str] = []
     if A in available:
-        apps.append(t("faq_connect_apps_awg"))
+        apps.append(user_text("faq_connect_apps_awg"))
     links = _named(available, ((X, "Xray"), (H, "Hysteria2")))
     if links:
-        apps.append(t("faq_connect_apps_links", protocols=join_and(links)))
-    return {"apps": "; ".join(apps)}
+        apps.append(user_text("faq_connect_apps_links", protocols=join_and(links)))
+    return {"apps": "; ".join(app for app in apps if app)}
+
+
+def _has_apps(available: Availability) -> bool:
+    """There is an app to name: a protocol is on and the owner has not hidden its line."""
+    return bool(_connect_apps(available)["apps"])
 
 
 def _connect_tip_examples(available: Availability) -> Mapping[str, object]:
@@ -177,7 +186,7 @@ _FAQ_CONNECT: Spec = (
             Part("faq_connect_enable"),
         )
     ),
-    Block((Part("faq_connect_apps", _has_vpn, _connect_apps),)),
+    Block((Part("faq_connect_apps", _has_apps, _connect_apps),)),
     Block(
         (
             # The tip needs something to switch between: two protocols, or two
@@ -367,17 +376,33 @@ _FAQ_VISIBLE: dict[str, Condition] = {
 }
 
 
+def faq_topic_applies(topic: str, available: Availability) -> bool:
+    """Whether what *topic* is about is switched on, whoever wrote the answer."""
+    return topic in _FAQ_SPECS and _FAQ_VISIBLE.get(topic, _always)(available)
+
+
+def _shown(topic: str, available: Availability) -> bool:
+    return faq_topic_applies(topic, available) and not is_hidden(faq_slot(topic))
+
+
 def faq_topics(available: Availability) -> list[tuple[str, str]]:
     """The FAQ topics to list, as ``(topic, button key)``, in the usual order."""
-    return [(topic, button) for topic, button in FAQ_TOPICS if _FAQ_VISIBLE.get(topic, _always)(available)]
+    return [(topic, button) for topic, button in FAQ_TOPICS if _shown(topic, available)]
+
+
+def automatic_faq_answer(topic: str, available: Availability) -> str:
+    """The answer put together for the protocols that are on, the owner's pieces in it."""
+    return compose(_FAQ_SPECS[topic], available)
 
 
 def faq_answer(topic: str, available: Availability) -> str | None:
-    """The answer to *topic*, or None when the topic is unknown or hidden now."""
-    spec = _FAQ_SPECS.get(topic)
-    if spec is None or not _FAQ_VISIBLE.get(topic, _always)(available):
+    """The answer to *topic* — the owner's own as a whole, or the automatic one — or None when the
+    topic is unknown or hidden now."""
+    if not _shown(topic, available):
         return None
-    return compose(spec, available)
+    slot = SLOTS[faq_slot(topic)]
+    own = user_text(slot.id, when=server_restart_when()) if slot.automatic else ""
+    return own or automatic_faq_answer(topic, available)
 
 
 # ── All-in-One ────────────────────────────────────────────────────────────────

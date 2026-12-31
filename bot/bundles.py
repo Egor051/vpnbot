@@ -53,6 +53,7 @@ from services.key_titles import member_title, type_fingerprint
 from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.template_text import template_title
+from services.user_texts import user_text
 from utils.display_time import DATETIME_S, when
 from utils.formatting import code, format_expiry_date, format_traffic, h
 
@@ -223,7 +224,8 @@ def bundle_notices(available: Availability, *, with_marks_legend: bool = True) -
     if awg_notice is not None:
         notices.append(awg_notice)
     if with_marks_legend:
-        return [t("bundle_marks_legend"), *([""] if notices else []), *notices]
+        legend = user_text("bundle_marks_legend")
+        return [*([legend] if legend else []), *([""] if legend and notices else []), *notices]
     return notices
 
 
@@ -407,8 +409,9 @@ def _subscription_block(bundle: KeyBundle, settings: Settings, backup_host: str 
     if url is None:
         return [t("bundle_config_unavailable")]
     backup = subscription_url(settings, bundle.token, host=backup_host) if backup_host else None
-    second = [t("bundle_config_backup"), code(backup), ""] if backup is not None and backup != url else []
-    return [code(url), "", *second, t("bundle_config_hint"), t("bundle_config_secret_warning")]
+    second = ["", t("bundle_config_backup"), code(backup)] if backup is not None and backup != url else []
+    footnotes = [text for text in (user_text("bundle_config_hint"), user_text("bundle_config_secret_warning")) if text]
+    return [code(url), *second, *([""] if footnotes else []), *footnotes]
 
 
 def bundle_config_text(

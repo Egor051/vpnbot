@@ -10,7 +10,7 @@ from models.dto import TelegramUserProfile
 from models.enums import UserRole, VpnKeyType
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
-from services.key_expiry import KeyExpiryService, _days_noun_for
+from services.key_expiry import KeyExpiryService, days_noun_for
 
 
 # ---------------------------------------------------------------------------
@@ -49,10 +49,10 @@ def test_unknown_locale_falls_back_to_default() -> None:
         assert i18n.resolve_locale() == "ru"
 
 
-def test_days_noun_for_en() -> None:
-    assert _days_noun_for("en", 1) == "day"
-    assert _days_noun_for("en", 3) == "days"
-    assert _days_noun_for("ru", 1) == "день"
+def testdays_noun_for_en() -> None:
+    assert days_noun_for("en", 1) == "day"
+    assert days_noun_for("en", 3) == "days"
+    assert days_noun_for("ru", 1) == "день"
 
 
 # ---------------------------------------------------------------------------

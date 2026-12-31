@@ -839,6 +839,28 @@ CREATE TABLE IF NOT EXISTS warp_split_runs (
   metrics_json TEXT    NOT NULL DEFAULT '{}'
 );
 
+-- What the owner of the bot says to its users (docs/user-texts.md): one row per text and language.
+--   slot     — services/user_texts.SLOTS: a key of the catalogue, or 'faq:<topic>', a whole FAQ answer.
+--   text     — with the marks of services/template_text.py, never HTML; NULL: none of the owner's own,
+--              the placeholder of the catalogue is shown (the answer put together by itself for 'faq:').
+--   previous — the owner's text before the last change.
+-- Filled by _migrate_v58 for a bot that had users; a new one starts empty.
+CREATE TABLE IF NOT EXISTS user_texts (
+  slot TEXT NOT NULL,
+  language TEXT NOT NULL CHECK (language IN ('ru', 'en')),
+  text TEXT,
+  previous TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  PRIMARY KEY (slot, language)
+);
+
+-- hidden: the text is not shown at all, in either language, whoever wrote it.
+CREATE TABLE IF NOT EXISTS user_text_flags (
+  slot TEXT PRIMARY KEY NOT NULL,
+  hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))
+);
+
 CREATE TABLE IF NOT EXISTS server_status_settings (
   id               INTEGER PRIMARY KEY DEFAULT 1,
   detailed_enabled INTEGER NOT NULL DEFAULT 0,

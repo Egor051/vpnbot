@@ -15,6 +15,7 @@ from repositories.users import UserRepository
 from services.audit import AuditService
 from services.errors import AccessDenied, NotFound
 from services.notices import with_ok
+from services.user_texts import user_text
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,6 @@ class TrialAccessService:
             return
         try:
             with i18n.use_locale(language):
-                await self.bot.send_message(user_id, i18n.t("trial_request_rejected_notify"), reply_markup=with_ok())
+                await self.bot.send_message(user_id, user_text("trial_request_rejected_notify"), reply_markup=with_ok())
         except Exception:
             logger.debug("Could not notify user %s about the rejected trial request", user_id, exc_info=True)

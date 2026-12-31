@@ -46,6 +46,7 @@ from services.protocol_availability import Protocol
 from services.server_status import ServerStatus
 from services.service_text import say, say_code
 from services.traffic_stats import reason_said
+from services.user_texts import paragraphs, user_text
 
 if TYPE_CHECKING:
     # The subscription's process renders its links with this module and never needs aiogram, which
@@ -175,8 +176,13 @@ def key_display_label(key: VpnKey, viewer_user_id: int | None = None) -> str:
 
 def main_menu_text(user: "TgUser") -> str:
     name = format_greeting_name(user.id, user.first_name, user.username)
-    return t("main_menu_text", name=name, rules=t("usage_rules"),
-             warning=t("server_restart_warning", when=server_restart_when()))
+    return paragraphs(user_text("menu_greeting", name=name), user_text("usage_rules"),
+                      user_text("server_restart_warning", when=server_restart_when()), user_text("menu_footer"))
+
+
+def note_prompt_text() -> str:
+    """The «note» step of the wizards, the user's and the admin's."""
+    return paragraphs(user_text("note_create_warning"), t("key_note_prompt"))
 
 
 def settings_intro_text() -> str:
@@ -339,9 +345,9 @@ def keys_page_text(
     """
     title = t("keys_user_title") if owner_user_id else t("keys_my_title")
     if not items:
-        return f"{title}\n\n{t('one_key_one_device')}\n\n{t('keys_page_empty')}"
+        return paragraphs(title, user_text("one_key_one_device"), t("keys_page_empty"))
     cards = [list_item_card(item, viewer_user_id=viewer_user_id) for item in items]
-    return "\n\n".join([t("keys_page_title", title=title, page=page + 1), t("one_key_one_device"), *cards])
+    return paragraphs(t("keys_page_title", title=title, page=page + 1), user_text("one_key_one_device"), *cards)
 
 
 def key_screen_text(key: VpnKey, *, viewer_user_id: int, stats: TrafficStats | None) -> str:
@@ -577,11 +583,9 @@ def xhttp_profile_label(profile: str) -> str:
 
 def xhttp_profile_prompt() -> str:
     """Header plus each profile's name + description."""
-    blocks = "\n\n".join(
-        f"<b>{h(xhttp_profile_label(profile))}</b>\n{t(f'xhttp_profile_{profile}_desc')}"
-        for profile in XHTTP_PROFILE_CHOICES
-    )
-    return f"{t('choose_xhttp_profile')}\n\n{blocks}"
+    return paragraphs(t("choose_xhttp_profile"), *(
+        f"<b>{h(xhttp_profile_label(profile))}</b>\n{user_text(f'xhttp_profile_{profile}_desc')}".rstrip()
+        for profile in XHTTP_PROFILE_CHOICES))
 
 
 def create_type_label(
@@ -644,15 +648,15 @@ def note_confirm_text(key: VpnKey, note: str | None) -> str:
 
 
 def xray_config_text(config_text: str) -> str:
-    return f"{config_text}\n\n{t('xray_config_hint')}"
+    return paragraphs(config_text, user_text("xray_config_hint"))
 
 
 def awg_config_text(config_text: str) -> str:
-    return f"{config_text}\n\n{t('awg_config_hint')}"
+    return paragraphs(config_text, user_text("awg_config_hint"))
 
 
 def hysteria2_config_text(config_text: str) -> str:
-    return f"{config_text}\n\n{t('hy2_config_hint')}"
+    return paragraphs(config_text, user_text("hy2_config_hint"))
 
 
 def format_hysteria2_link(

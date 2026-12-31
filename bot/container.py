@@ -77,6 +77,7 @@ from services.totp import TotpService
 from services.wizard import WizardService
 from services.traffic_stats import TrafficStatsService
 from services.trial_access import TrialAccessService
+from services.user_texts_admin import UserTextAdmin
 from services.users import UserService
 from services.vpn_keys import VpnKeyQueryService
 from services.warp_split_feeds import WarpSplitFeedService
@@ -265,6 +266,8 @@ class Services:
     key_templates: KeyTemplateService | None = None
     # The admin's own key types (services/key_types_admin.py, docs/key-types.md). None in test doubles.
     key_types: KeyTypeService | None = None
+    # «✏️ Тексты бота» (services/user_texts_admin.py, docs/user-texts.md). None in test doubles.
+    user_texts: UserTextAdmin | None = None
     # «🧭 Маршрутизация» (services/routing_admin.py, docs/routing.md).
     routing: RoutingService | None = None
     # «📦 Geo-файлы» (services/geo_admin.py, docs/geo-files.md).

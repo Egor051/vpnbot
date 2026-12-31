@@ -64,6 +64,10 @@ Built by **root** — the setup wizard's read-only mode `backup`
 *mirror* — the host ends up exactly as the backup (a file the backup does not have is removed);
 *replace* — every file of the backup is written, others stay.
 
+The database also holds the [texts for the users](user-texts.md): your own ones, the one before each and what is
+hidden come back with it. A backup of an older version (schema 57 and below) goes through the migration, which writes the
+texts its users read then: a restore resets nothing to the placeholders.
+
 **Kept, never restored** (`archive`): what the old system bundle carried beyond the table above —
 `/etc/nginx/nginx.conf`, `/etc/sysctl.d` and `/etc/sysctl.conf`, the UFW rules and
 `/etc/default/ufw`, `/etc/fail2ban/jail.local`, `/etc/ssh` (the host's private keys left out),

@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   What a backend was not told while it was down is repeated every minute. **There are no buttons yet, and the update
   pauses and limits nobody.**
 - `KEY_EXPIRED_KEEP_DAYS` (30): how long an expired key is kept before it is revoked. In «⚙️ Параметры» → «⏳ Сроки ключей».
+- **What the bot says to the users is the owner's own text** (docs/user-texts.md): the rules, the greeting, the support
+  contact, the answers to requests, the notifications and the FAQ are changed in «📢 Рассылки → ✏️ Тексты бота», in
+  Russian and English apart. Before a save the bot shows the whole screen as a user will see it; the previous text comes
+  back with one button. The texts are in the database, so in every backup. **An update keeps your texts by itself,
+  there is nothing to press**: the users see the same screens. A new installation starts with neutral placeholders.
 - **The bot gives every relay its own time of the scheduled reboot by itself** (docs/relay.md#scheduled-reboot). Relays
   paired before the slots existed all rebooted at 01:30 UTC, together. A time you set by hand is never changed; two
   relays set to one time by hand are told once, with the button that separates them.
@@ -25,11 +30,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
   would bring the same key back. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is
-  switched off.
+  switched off: a short neutral text, yours to change in «✏️ Тексты бота».
 - «🚨 Компрометация» and the REALITY rotation change the secrets of the stopped keys too, a block and the closing of a
   server take them along. The dashboard, the card of a relay and «Прокси» name them when there are any.
 - **The subscription's port opens within seconds of its start, not after ~20** (docs/subscription.md#start-to-bind-delay).
   The process no longer loads the Telegram library it never used: a tenth of the CPU time, and 117 MB of memory less.
+- The broadcasts about maintenance go to every user in the language they chose, not in the admin's.
 - The alert about dead upstreams says that it is most likely main itself: the spare servers lead to it too. When only the
   subscription's port is closed, it says that the VPN port answers.
 

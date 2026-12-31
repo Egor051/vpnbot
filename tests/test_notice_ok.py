@@ -124,6 +124,8 @@ EXCEPTIONS: dict[str, tuple[int, str]] = {
     "bot/handlers/admin_template_text._ask": (1, COPY),
     "bot/handlers/admin_key_type_sources._send_text": (1, COPY),
     "bot/handlers/admin_template_text.review_template": (1, COPY),
+    "bot/handlers/admin_user_texts.text_ask": (1, COPY),
+    "bot/handlers/admin_user_texts.text_input": (1, COPY),
     "bot/handlers/first_setup.setup_ask": (1, "«Отправьте …»: bot/input_prompt.py deletes it once it is answered"),
     "bot/handlers/admin_fallback.fallback_proxy_notice_send": (
         1, "the source of the copies: the button is added when nothing is left to copy (failed == 0)"),

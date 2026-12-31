@@ -43,6 +43,7 @@ from bot.fsm.states import (
     GeoStates,
     KeyTemplateStates,
     RoutingStates,
+    UserTextStates,
 )
 from bot.handlers import (
     admin_fallback,
@@ -56,6 +57,7 @@ from bot.handlers import (
     admin_key_templates,
     admin_key_type_sources,
     admin_key_types,
+    admin_user_texts,
     admin_template_text,
     admin_maintenance,
     admin_modules,
@@ -105,6 +107,7 @@ from bot.keyboards import servers as kb_srv
 from bot.keyboards import admin_modules as kb_mod
 from bot.keyboards import admin_relays as kb_rel
 from bot.keyboards import admin_resilience as kb_res
+from bot.keyboards import admin_user_texts as kb_utx
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
 from bot.keyboards import geo as kb_geo
@@ -136,12 +139,16 @@ from config.settings_catalog import CATALOG, GROUPS
 from services.settings_param import SettingsChange
 from services.settings_params import HistoryEntry, ParamState, ParamsView, spell
 from services.site import SiteStatus
+from services.user_texts import GROUPS as USER_TEXT_GROUPS
+from services.user_texts import SLOTS
+from services.user_texts_admin import SlotState
 from models.dto import WizardRun
 from i18n import use_locale
 from models.dto import AccessRequest, Relay, RelayAgent, RelayName, RelayPairing, ServerPolicy, User, VpnKey
 from models.enums import AccessRequestStatus, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.announcements import AnnouncementBatch
 from repositories.protocol_modules import ProtocolModule
+from repositories.user_texts import StoredText
 from bot.resilience import Screen
 from models.failover_settings import FailoverSettings, FailoverView
 from services.failover_outlook import Facts
@@ -166,7 +173,7 @@ ROUTERS = [
     admin_wizard, admin_fleet, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue, first_setup,
     admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
-    admin_key_type_sources, routing_rules, keys,
+    admin_key_type_sources, admin_user_texts, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
 
@@ -581,6 +588,14 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("site_screen_unavailable", lambda: sv.screen_keyboard(None), None),
     ("site_upload", sv.upload_keyboard, SiteStates.archive.state),
     ("site_pages", lambda: sv.pages_keyboard(SiteStatus({"pages": [f"/p{i}.html" for i in range(90)]}), 1), None),
+    ("utx_menu", lambda: kb_utx.menu_keyboard(_texts()), None),
+    *[(f"utx_group:{group}", lambda group=group: kb_utx.group_keyboard(kb_utx.listed(_texts(), group), group, 1), None)
+      for group in (*USER_TEXT_GROUPS, kb_utx.PLACEHOLDERS)],
+    *[(f"utx_card:{slot}", lambda slot=slot: kb_utx.card_keyboard(_texts(stored=True)[slot]), None) for slot in SLOTS],
+    ("utx_ask", lambda: kb_utx.cancel_keyboard("faq:connect"), UserTextStates.text.state),
+    ("utx_save", lambda: kb_utx.save_keyboard("trial_request_rejected_notify"), UserTextStates.text.state),
+    ("utx_view", lambda: kb_utx.view_keyboard("faq:connect", "ru"), None),
+    ("utx_reset", lambda: kb_utx.reset_keyboard(_texts(stored=True)["faq:server_restart"]), None),
     ("params_menu", lambda: prv.menu_keyboard(_params(drafted=True)), None),
     *[(f"params_group:{group}", lambda group=group: prv.group_keyboard(_params(drafted=True), group), None) for group in GROUPS],
     *[(f"params_card:{param.name}", lambda param=param: prv.card_keyboard(_params(drafted=True), _params(drafted=True).states[param.name]), None)
@@ -609,6 +624,13 @@ def _pkg_host(*, reboot: bool = False, relay_id: int | None = None) -> HostPacka
     return HostPackages(host="main" if relay_id is None else "ru1", relay_id=relay_id, checked_at=1766000000, ok=True,
                         security=2, kernel=1, other=3, kernel_security=1, digest="a" * 16, reboot_required=reboot,
                         reboot_reasons=("glibc",) if reboot else ())
+
+
+def _texts(*, stored: bool = False) -> dict[str, SlotState]:
+    """The owner's texts of a new bot; *stored*: every slot has one in both languages and one before it."""
+    return {slot.id: SlotState(slot, {
+        language: StoredText(slot.id, language, "x", "y", language, 1) for language in ("ru", "en")} if stored else {})
+        for slot in SLOTS.values()}
 
 
 def _params(*, drafted: bool = False) -> ParamsView:
@@ -684,6 +706,12 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("dashboard", kb.dashboard_keyboard, "admin:grp:mon"),
     ("server_status", kb.server_status_keyboard, "admin:grp:mon"),
     ("announce_batches", lambda: kb.announcement_batches_keyboard([]), "admin:grp:comms"),
+    ("utx_menu", lambda: kb_utx.menu_keyboard(_texts()), "admin:grp:comms"),
+    ("utx_group", lambda: kb_utx.group_keyboard(kb_utx.listed(_texts(), "faq"), "faq", 1), "utx:menu"),
+    ("utx_left", lambda: kb_utx.group_keyboard(kb_utx.listed(_texts(), "stub"), "stub", 0), "utx:menu"),
+    ("utx_card", lambda: kb_utx.card_keyboard(_texts(stored=True)["faq:support"]), "utx:g:faq:2"),
+    ("utx_card_left", lambda: kb_utx.card_keyboard(_texts()["usage_rules"], from_placeholders=True), "utx:g:stub:0"),
+    ("utx_view", lambda: kb_utx.view_keyboard("faq:connect", "ru"), "utx:s:faq:connect"),
     ("maintenance", lambda: kb.maintenance_panel_keyboard(False), "admin:grp:ops"),
     ("modules", lambda: kb_mod.modules_panel_keyboard([]), "admin:grp:infra"),
     ("relays", lambda: kb_rel.relays_list_keyboard([]), "admin:grp:infra"),
@@ -762,7 +790,7 @@ ADMIN_MODULES = [admin, admin_dashboard, admin_warp, admin_warp_split, admin_war
                  admin_warp_split_sources, admin_modules, admin_relays, admin_relay_setup, admin_fallback, admin_maintenance, admin_bundles,
                  admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
-                 admin_key_type_sources, admin_miniapp, admin_resilience]
+                 admin_key_type_sources, admin_user_texts, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}
 
 

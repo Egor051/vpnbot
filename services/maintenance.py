@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import logging
 
-from i18n import t
 from models.enums import AuditEntityType
 from repositories.maintenance_settings import MaintenanceSettingsRepository, MaintenanceState
 from services.audit import AuditService
+from services.user_texts import user_text
 from services.users import UserService
 from utils.formatting import h
 
@@ -79,7 +79,7 @@ class MaintenanceService:
         message = self._state.message
         if message:
             return h(message)
-        return t("maintenance_default_banner")
+        return user_text("maintenance_default_banner")
 
     def alert_text(self) -> str:
         """The banner for a button press: a callback alert is plain text (no HTML,
@@ -89,7 +89,7 @@ class MaintenanceService:
         message = self._state.message
         if message:
             return message
-        return t("maintenance_default_alert")
+        return user_text("maintenance_default_alert")
 
     async def enable(self, actor_id: int, message: str | None) -> None:
         await self._users.require_superadmin(actor_id)

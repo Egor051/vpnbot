@@ -16,6 +16,7 @@ from services.access_state import AccessStateService
 from services.audit import AuditService
 from services.notices import with_ok
 from services.retention import DataRetentionService
+from services.user_texts import user_text
 
 logger = logging.getLogger(__name__)
 
@@ -237,8 +238,8 @@ class KeyExpiryService:
         type_label = key.key_type.value.upper()
         locale = owner.language if owner is not None else None
         with i18n.use_locale(locale):
-            noun = _days_noun_for(i18n.resolve_locale(), days)
-            message = i18n.t("key_expiry_reminder", type=type_label, id=key.id, days=days, noun=noun)
+            noun = days_noun_for(i18n.resolve_locale(), days)
+            message = user_text("key_expiry_reminder", type=type_label, id=key.id, days=days, noun=noun)
             markup = with_ok()
         # Let send errors propagate so mark_expiry_notified is not called on failure.
         await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
@@ -251,13 +252,13 @@ class KeyExpiryService:
             owner = await self.users.get_by_id(key.owner_user_id)
             locale = owner.language if owner is not None else None
             with i18n.use_locale(locale):
-                message, markup = i18n.t(text, type=type_label, id=key.id), with_ok()
+                message, markup = user_text(text, type=type_label, id=key.id), with_ok()
             await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
         except Exception:  # noqa: S110
             pass
 
 
-def _days_noun_for(locale: str, days: int) -> str:
+def days_noun_for(locale: str, days: int) -> str:
     """Return the day-noun matching the given locale and count."""
     if locale == "en":
         return "day" if days == 1 else "days"
