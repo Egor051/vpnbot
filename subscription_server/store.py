@@ -11,7 +11,7 @@ import aiosqlite
 
 from db.database import Database
 from hy2_auth.store import readonly_uri
-from models.dto import KeyBundle, OwnerTrafficTotals, VpnKey
+from models.dto import KeyBundle, OwnerTrafficTotals, UserLimits, VpnKey
 from models.enums import KeyBundleStatus, VpnKeyStatus
 from repositories.key_bundles import KeyBundleRepository
 from repositories.failover import FailoverRepository
@@ -19,7 +19,10 @@ from repositories.key_templates import KeyTemplateRepository
 from repositories.key_types import KeyTypeRepository
 from repositories.relays import RelayRepository
 from repositories.routing_profiles import RoutingRepository
+from repositories.user_limits import UserLimitsRepository
+from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
+from services.display_zone import META_KEY, load_zone
 from services.key_templates import BundleTemplate, Placeholder
 from services.key_types import NO_TYPES, KeyTypes
 from services.relay import EMPTY_RELAYS, RelaySnapshot
@@ -172,10 +175,17 @@ class BundleView:
     # The routing rules for the ``routing`` header (docs/routing.md); None while they have never been
     # switched on: the response is then exactly what it was before them.
     routing: RoutingView | None = None
+    # The children that are suspended, when none is active (docs/access-limits.md): the subscription
+    # says why instead of giving links, in the language of its owner (None: the bot's).
+    stopped: tuple[VpnKey, ...] = ()
+    language: str | None = None
+    # The owner's pause and traffic quota; None: they have none.
+    limits: UserLimits | None = None
 
     @property
     def expires_at(self) -> str | None:
-        """The earliest expiry among the active children, or None if unlimited.
+        """The earliest expiry among the active children (of a stopped subscription: the suspended
+        ones), or None if unlimited.
 
         Children of a bundle are created with one shared ``expires_at``; taking
         the earliest is the truthful answer if that ever stops holding, because
@@ -183,7 +193,7 @@ class BundleView:
         instant, not by the string: two offsets (``+03:00`` / ``Z``) do not sort
         as text (audit Z10-021); an unparseable value sorts last.
         """
-        stamps = [key.expires_at for key in self.keys if key.expires_at]
+        stamps = [key.expires_at for key in self.keys or self.stopped if key.expires_at]
         return min(stamps, key=_expiry_sort_key) if stamps else None
 
 
@@ -217,6 +227,10 @@ class ReadOnlyBundleStore:
         self._templates = KeyTemplateRepository(self._db)
         self._types = KeyTypeRepository(self._db)
         self._routing = RoutingRepository(self._db)
+        self._limits = UserLimitsRepository(self._db)
+        self._users = UserRepository(self._db)
+        # The display zone as it is stored; None: not asked for yet.
+        self._zone: str | None = None
         self._lock = asyncio.Lock()
         self._infra_failures = 0
 
@@ -252,6 +266,11 @@ class ReadOnlyBundleStore:
                     return None
                 children = await self._bundles.list_keys_of_bundle(bundle.id)
                 active = tuple(key for key in children if key.status is VpnKeyStatus.ACTIVE)
+                stopped = () if active else tuple(key for key in children if key.status is VpnKeyStatus.SUSPENDED)
+                owner = await self._users.get_by_id(bundle.user_id) if stopped else None
+                limits = await self._limits.get(bundle.user_id)
+                if stopped or limits is not None:
+                    await self._follow_zone()
                 totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id)
                 relays = RelaySnapshot.of(
                     await self._relays.list_all(), direct_host=await self._relays.direct_host(),
@@ -288,7 +307,18 @@ class ReadOnlyBundleStore:
             placeholders=placeholders,
             types=types,
             routing=routing,
+            stopped=stopped,
+            language=owner.language if owner is not None else None,
+            limits=limits,
         )
+
+    async def _follow_zone(self) -> None:
+        """The days this process names, and the midnight a quota starts anew at, are of the bot's zone
+        (docs/timezone.md): a change made in the bot is seen here at the next request that needs it."""
+        stored = await self._db.get_meta(META_KEY) or ""
+        if stored != self._zone:
+            await load_zone(self._db)
+            self._zone = stored
 
     async def active_tokens(self, limit: int) -> list[str]:
         """The tokens :meth:`load_active_bundle` finds a bundle for, the newest *limit* of them.

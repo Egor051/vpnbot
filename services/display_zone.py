@@ -22,10 +22,26 @@ logger = logging.getLogger(__name__)
 META_KEY = "display_timezone"
 
 
-class MetaStore(Protocol):
+class MetaReader(Protocol):
     async def get_meta(self, key: str) -> str | None: ...
 
+
+class MetaStore(MetaReader, Protocol):
     async def set_meta(self, key: str, value: str) -> None: ...
+
+
+async def load_zone(store: MetaReader) -> Zone:
+    """The stored zone into force: at the bot's start, and in the subscription endpoint, a process of
+    its own (subscription_server/store.py). One the host no longer knows — its zone database lost it —
+    is the default, with a warning."""
+    stored = await store.get_meta(META_KEY) or DEFAULT_ZONE
+    try:
+        found = await asyncio.to_thread(parse_zone, stored)
+    except ValueError:
+        logger.warning("The display time zone %r is not known on this host — %s is shown", stored[:64], DEFAULT_ZONE)
+        found = parse_zone(DEFAULT_ZONE)
+    use_zone(found)
+    return found
 
 
 class DisplayZoneService:
@@ -35,16 +51,7 @@ class DisplayZoneService:
         self.audit = audit
 
     async def load(self) -> Zone:
-        """The stored zone into force (the bot's start). One the host no longer knows — its zone
-        database lost it — is the default, with a warning: the bot starts all the same."""
-        stored = await self.store.get_meta(META_KEY) or DEFAULT_ZONE
-        try:
-            found = await asyncio.to_thread(parse_zone, stored)
-        except ValueError:
-            logger.warning("The display time zone %r is not known on this host — %s is shown", stored[:64], DEFAULT_ZONE)
-            found = parse_zone(DEFAULT_ZONE)
-        use_zone(found)
-        return found
+        return await load_zone(self.store)
 
     async def set(self, actor_user_id: int, text: str) -> Zone:
         await self.users.require_superadmin(actor_user_id)

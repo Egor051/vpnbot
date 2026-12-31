@@ -9,17 +9,17 @@ from aiosqlite import Row
 
 from db.database import Database
 
-# The last four columns of a proxy access: it has no pause or term of its own and no subscription.
+# The last five columns of a proxy access: it has no pause or term of its own and no subscription.
 _ROWS = """
 SELECT k.key_type AS kind, k.id AS id, k.owner_user_id AS owner_user_id, k.status AS status,
        k.suspend_reason AS suspend_reason, k.suspended_at AS suspended_at, k.expires_at AS expires_at,
        k.paused_at AS paused_at, k.paused_until AS paused_until,
-       b.paused_at AS bundle_paused_at, b.paused_until AS bundle_paused_until
+       b.paused_at AS bundle_paused_at, b.paused_until AS bundle_paused_until, k.bundle_id AS bundle_id
 FROM vpn_keys k LEFT JOIN key_bundles b ON b.id = k.bundle_id
 WHERE k.status IN ('active','suspended') AND {keys}
 UNION ALL
 SELECT p.access_type, p.id, p.owner_user_id, p.status, p.suspend_reason, p.suspended_at, NULL,
-       NULL, NULL, NULL, NULL
+       NULL, NULL, NULL, NULL, NULL
 FROM proxy_accesses p
 WHERE p.access_type = 'socks5' AND p.status IN ('active','suspended') AND {proxies}
 """
@@ -53,6 +53,8 @@ class AccessRow:
     paused_at: str | None
     paused_until: str | None
     bundle: Pause
+    # The subscription of the key; None: a single one.
+    bundle_id: int | None = None
 
 
 def _access_row(row: Row) -> AccessRow:
@@ -67,6 +69,7 @@ def _access_row(row: Row) -> AccessRow:
         paused_at=row["paused_at"],
         paused_until=row["paused_until"],
         bundle=Pause(row["bundle_paused_at"], row["bundle_paused_until"]),
+        bundle_id=int(row["bundle_id"]) if row["bundle_id"] is not None else None,
     )
 
 

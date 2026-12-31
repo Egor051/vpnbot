@@ -50,3 +50,15 @@ def next_start(period: QuotaPeriod, started_at: str | None, now: datetime) -> st
     else:
         start = _first_day(period, today)
     return _midnight(start) if start > began else None
+
+
+def next_reset(period: QuotaPeriod, started_at: str | None, now: datetime) -> datetime | None:
+    """When the period *now* is in ends and the count starts anew; None: never."""
+    if period is QuotaPeriod.NEVER:
+        return None
+    start = datetime.fromisoformat(next_start(period, started_at, now) or started_at or "").date()
+    if period is QuotaPeriod.MONTH:
+        end = (start.replace(day=1) + timedelta(days=31)).replace(day=1)
+    else:
+        end = start + timedelta(days={QuotaPeriod.DAY: 1, QuotaPeriod.WEEK: 7}.get(period, _DAYS30))
+    return datetime.combine(end, time.min, tzinfo=zone().tz)

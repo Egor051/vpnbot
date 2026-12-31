@@ -5,12 +5,14 @@ import time
 from urllib.parse import quote
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from bot.formatters import hysteria2_key_link
 from config.settings import Settings
+from i18n import use_locale
 from models.dto import VpnKey
 from models.enums import VpnKeyType
+from services.access_view import Stop, in_period, joint, stop_of, stop_sentence
 from services.geo_serving import Serving, base_url, dressed
 from services.key_bundles import child_slot, served_children, template_order
 from services.key_naming import (
@@ -39,6 +41,13 @@ from subscription_server.store import BundleView
 from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
+
+# The one entry of a subscription whose keys are all suspended (docs/access-limits.md): its name says why.
+# 192.0.2.1 is of the documentation range, so it exists nowhere. Not 0.0.0.0 or 127.0.0.1: on a phone a
+# local proxy may listen there.
+REASON_LINK = "vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&security=none&type=tcp#"
+# In hours: the app asks for such a subscription again this soon, so the servers are back in it soon as well.
+STOPPED_UPDATE_INTERVAL_HOURS = "1"
 
 # The display name of each child is built by services.key_naming.key_display_name
 # — the same function the bot's per-key screen uses — with the bundle's naming
@@ -142,6 +151,8 @@ class RenderedSubscription:
     # How many links the body holds — what the endpoint logs as served (a relay
     # child skipped or a server its policy leaves out is not one of them).
     link_count: int = 0
+    # Why the body holds a reason and no link; None: it holds links.
+    stop: Stop | None = None
 
 
 def render_links(
@@ -250,19 +261,32 @@ def render_subscription(
     *user_agent*: which app asks — the ``routing`` header is written for it (:func:`routing_header`).
     *host*: the one the request came to; *serving*: the geo files given here (docs/geo-files.md).
 
+    A subscription whose keys are all suspended has one entry instead of links: it says why, and an
+    ``announce`` header says the same. A ``404`` would leave the app with servers that do not work.
+
     Raises :class:`SubscriptionRenderError` when the bundle has nothing to serve
     or any child fails to render — the caller must translate that into a 404 with
     an empty body, never a partial config and never a 500.
     """
-    links = render_links(view, settings, clock=clock)
-    if not links:
-        raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
-    body = base64.b64encode("\n".join(links).encode("utf-8")).decode("ascii")
-    headers = _headers(view, settings)
+    now = datetime.fromtimestamp(clock(), UTC)
+    headers = _headers(view, settings, now)
+    stop = joint([stop_of(key, view.bundle, view.limits, now) for key in view.stopped])
+    if stop is None:
+        links = render_links(view, settings, clock=clock)
+        if not links:
+            raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
+        body = "\n".join(links)
+    else:
+        with use_locale(view.language):
+            reason = stop_sentence(stop, now)
+        links, body = (), REASON_LINK + quote(reason, safe="")
+        headers["announce"] = _base64_value(reason)
+        headers["Profile-Update-Interval"] = STOPPED_UPDATE_INTERVAL_HOURS
     routing = routing_header(view, settings, user_agent, now=int(clock()), host=host, serving=serving)
     if routing is not None:
         headers["routing"] = routing
-    return RenderedSubscription(body=body, headers=headers, link_count=len(links))
+    return RenderedSubscription(
+        body=base64.b64encode(body.encode("utf-8")).decode("ascii"), headers=headers, link_count=len(links), stop=stop)
 
 
 def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
@@ -315,12 +339,12 @@ def routing_header(
         return None
 
 
-def _headers(view: BundleView, settings: Settings) -> dict[str, str]:
+def _headers(view: BundleView, settings: Settings, now: datetime) -> dict[str, str]:
     headers = {
         "Profile-Title": _profile_title(view.bundle.label),
         "Profile-Update-Interval": str(settings.subscription_update_interval_hours),
     }
-    userinfo = _subscription_userinfo(view)
+    userinfo = _subscription_userinfo(view, now)
     if userinfo:
         headers["Subscription-Userinfo"] = userinfo
     fallback = fallback_url(view, settings)
@@ -364,12 +388,15 @@ def _profile_title(label: str) -> str:
     names; bot-generated labels (``bundle_XXXXX``) never need it, but a
     hand-edited label must not break the header encoding.
     """
-    if label.isascii() and label.isprintable():
-        return label
-    return "base64:" + base64.b64encode(label.encode("utf-8")).decode("ascii")
+    return label if label.isascii() and label.isprintable() else _base64_value(label)
 
 
-def _subscription_userinfo(view: BundleView) -> str:
+def _base64_value(text: str) -> str:
+    """*text* in a header, in any language: the client apps know the prefix."""
+    return "base64:" + base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _subscription_userinfo(view: BundleView, now: datetime) -> str:
     """Build ``Subscription-Userinfo`` from values that actually exist.
 
     Emitted only when measured: ``upload``/``download`` are the owner's traffic of
@@ -380,12 +407,18 @@ def _subscription_userinfo(view: BundleView) -> str:
     this account has used", and without them deleting a key made that counter go
     backwards. Omitted entirely when nothing
     has ever been measured for that owner. ``expire`` comes from the children's
-    shared expiry. ``total`` is NEVER emitted — this deployment has no traffic
-    quota, so any number there would be invented, and clients read a fabricated
-    quota as a hard limit.
+    shared expiry.
+
+    An owner with a traffic quota (docs/access-limits.md) gets the count of its
+    current period and ``total``, the quota: what is left is what the app shows.
+    Without a quota ``total`` is NEVER emitted: any number there would be
+    invented, and clients read it as a hard limit.
     """
     parts: list[str] = []
-    if view.traffic is not None:
+    limits = in_period(view.limits, now)
+    if limits is not None and limits.quota_bytes is not None:
+        parts += [f"upload={limits.used_up_bytes}", f"download={limits.used_down_bytes}", f"total={limits.quota_bytes}"]
+    elif view.traffic is not None:
         parts.append(f"upload={view.traffic.uploaded_bytes}")
         parts.append(f"download={view.traffic.downloaded_bytes}")
     expire = _expire_timestamp(view.expires_at)

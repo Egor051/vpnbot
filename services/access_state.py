@@ -315,6 +315,11 @@ class AccessStateService:
         the pass of the minute does not take it away again."""
         await self._in_force(self._now())
 
+    async def of_person(self, user_id: int) -> tuple[list[AccessRow], UserLimits | None, datetime]:
+        """What services/access_view.py makes the screens of: every access of the person that is active or
+        suspended, their limits as they are stored, and the moment of it. Only reads."""
+        return await self.rows.of_user(user_id), await self.limits.get(user_id), self._now()
+
     # ── what the issuing services ask ─────────────────────────────────────────
 
     async def require_not_stopped(self, user_id: int) -> None:

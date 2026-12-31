@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from base64 import b64decode
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -100,7 +101,8 @@ async def test_a_paused_person_has_no_access_anywhere_and_gets_the_same_one_back
     assert await world.access.pause_user(ADMIN, ANN) == Settled(stopped=9)
 
     assert await world.all_work([*singles, *children], proxy) == {False}
-    assert await world.subscription(bundle) is None
+    stopped = b64decode(await world.subscription(bundle) or "").decode()
+    assert "@192.0.2.1:1?" in stopped and "\n" not in stopped, "no link of a key (tests/test_subscription_reason.py)"
     assert await world.all_work(others) == {True}, "somebody else's keys"
     for key in await world.vpn_keys.list_by_owner(ANN, limit=100):
         assert (key.status, key.suspend_reason) == (VpnKeyStatus.SUSPENDED, "user_paused") and key.suspended_at
