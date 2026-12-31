@@ -16,12 +16,12 @@ from aiogram.types import CallbackQuery, Chat, Message, Update, User
 from test_input_prompt import Phone
 from test_key_type_screens import Session, _Limiter
 
-from bot.handlers import admin, admin_access, callbacks, key_bundles, keys, proxy, settings
+from bot.handlers import admin, admin_access, callbacks, devices, key_bundles, keys, proxy, settings
 from services.key_bundle_views import KeyBundleViewService
 from services.proxy import ProxyService
 from services.vpn_keys import VpnKeyQueryService
 
-ROUTERS = (admin, admin_access, keys, key_bundles, proxy, settings, callbacks)
+ROUTERS = (admin, admin_access, devices, keys, key_bundles, proxy, settings, callbacks)
 
 
 class Desk(Phone):
@@ -37,7 +37,8 @@ class Desk(Phone):
         self.services = SimpleNamespace(
             users=world.users, settings=world.settings, relays=world.relays, xray=world.xray, awg=world.awg,
             hysteria=world.hysteria, socks5=world.socks5, key_bundles=world.bundles, audit=world.audit, health=world.health,
-            modules=world.xray.modules, traffic_stats=world.polls, access_state=world.access, key_templates=None,
+            modules=world.xray.modules, traffic_stats=world.polls, access_state=world.access, devices=world.devices,
+            key_templates=None,
             trial_access=SimpleNamespace(can_request_trial=no_trial),
             proxy=ProxyService(accesses=world.accesses, users=world.users, settings=world.settings),
             vpn_keys=VpnKeyQueryService(vpn_keys=world.vpn_keys, users=world.users),
@@ -86,6 +87,11 @@ class Desk(Phone):
     @property
     def buttons(self) -> list[str]:
         return self.chat.buttons.get(self.last(), [])
+
+    @property
+    def labels(self) -> list[str]:
+        """What is written on :attr:`buttons`."""
+        return self.chat.labels.get(self.last(), [])
 
     def line(self, start: str) -> str:
         """The line of the screen that begins with *start*; "" without one."""

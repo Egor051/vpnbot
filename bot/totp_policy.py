@@ -91,6 +91,12 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_access.access_usage_reset": "safe: the traffic one person has used counts from zero; audited, no access is closed by it",
     "admin_access.access_quota_own": "step: the traffic limit asks for an amount",
     "admin_access.access_quota_typed": "safe: the traffic limit, a typed amount — as admin_access.access_quota",
+    # A user's own devices go through the same handlers; the staff role is checked for anybody else's.
+    "devices.devices_list": "view: the devices of a user",
+    "devices.device_unbind_ask": "view: the confirmation of the unbinding",
+    "devices.device_unbind": "safe: one device gives its place back and takes the next free one by itself; audited",
+    "devices.device_limit_menu": "view: the device limit of a user",
+    "devices.device_limit": "safe: the device limit of one user — changed back the same way, who is bound stays; audited",
     "admin.admin_edit_user_note": "step: the user's note asks for the text",
     "admin.admin_edit_user_note_input": "safe: the admin's private note on a user; no access or server state",
     "admin.admin_trial_list": "view: the trial requests",

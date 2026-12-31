@@ -57,6 +57,7 @@ class ChatSession(BaseSession):
         super().__init__()
         self.screen: dict[int, str] = {}
         self.buttons: dict[int, list[str]] = {}
+        self.labels: dict[int, list[str]] = {}  # as buttons, what is written on them
         self.last_id = 100
 
     async def close(self) -> None:
@@ -69,6 +70,7 @@ class ChatSession(BaseSession):
         self.screen[message_id] = text
         rows = markup.inline_keyboard if isinstance(markup, InlineKeyboardMarkup) else []
         self.buttons[message_id] = [str(b.callback_data) for row in rows for b in row]
+        self.labels[message_id] = [b.text for row in rows for b in row]
         return Message(message_id=message_id, date=datetime.now(timezone.utc), chat=CHAT, text=text)
 
     async def make_request(self, bot: Bot, method: Any, timeout: Any = None) -> Any:

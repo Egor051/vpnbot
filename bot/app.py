@@ -41,7 +41,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_access, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_access, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, devices, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -79,6 +79,7 @@ from repositories.announcements import AnnouncementRepository
 from repositories.audit_log import AuditLogRepository
 from repositories.claimed_superadmins import ClaimedSuperadminRepository
 from repositories.dashboard import DashboardRepository
+from repositories.devices import FILE_NAME as DEVICES_FILE, DeviceStore
 from repositories.key_bundles import KeyBundleRepository
 from repositories.key_templates import KeyTemplateRepository
 from repositories.key_types import KeyTypeRepository
@@ -110,6 +111,7 @@ from services.awg import AwgService
 from services.backend_health import HY2_AUTH_SILENT, STARTUP_FAILED, BackendHealth, BackendType
 from services.backend_recovery import BackendRecovery, RecoveryTarget
 from services.dashboard import DashboardService
+from services.devices import DeviceService
 from services.hysteria import HysteriaService
 from services.key_bundle_views import KeyBundleViewService
 from services.key_bundles import KeyBundleService
@@ -760,9 +762,10 @@ async def _build_app(
     # Who has access now, and why not (services/access_state.py): the one place that suspends and
     # returns the keys and the SOCKS5 access of a person. The issuing services ask it first.
     key_bundles_repo = KeyBundleRepository(db)
+    user_limits_repo = UserLimitsRepository(db)
     access_state_service = AccessStateService(
         rows=AccessStateRepository(db),
-        limits=UserLimitsRepository(db),
+        limits=user_limits_repo,
         vpn_keys=vpn_keys_repo,
         accesses=proxy_accesses_repo,
         bundles=key_bundles_repo,
@@ -816,6 +819,11 @@ async def _build_app(
     # Nothing new for a person who is paused or out of traffic.
     for issuer in (xray_service, awg_service, hysteria_service, socks5_service, mtproto_service, key_bundle_service):
         issuer.access = access_state_service
+    device_service = DeviceService(
+        store=DeviceStore(settings.db_path.with_name(DEVICES_FILE)), limits=user_limits_repo, bundles=key_bundles_repo,
+        vpn_keys=vpn_keys_repo, users=user_service, settings=settings, audit=audit_service, clock=clock,
+    )
+    xray_service.devices = awg_service.devices = hysteria_service.devices = device_service
     access_state_service.hold_bundles = key_bundle_service.still
     access_notifier = AccessNotifier(
         access=access_state_service,
@@ -1614,6 +1622,7 @@ async def _build_app(
         miniapp=miniapp_service,
         servers=server_service,
         access_state=access_state_service,
+        devices=device_service,
         access_notifier=access_notifier,
     )
 
@@ -1817,6 +1826,7 @@ async def _build_app(
     dp.include_router(settings_handler.router)
     dp.include_router(admin.router)
     dp.include_router(admin_access.router)
+    dp.include_router(devices.router)
     dp.include_router(admin_dashboard.router)
     dp.include_router(admin_warp.router)
     dp.include_router(admin_warp_split.router)

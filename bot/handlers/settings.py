@@ -8,15 +8,16 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 import i18n
 from bot.availability import current_availability
 from bot.container import Services
+from bot.device_views import CABINET, Origin
 from bot.formatters import personal_cabinet_text, settings_intro_text
-from bot.handlers.common import access_for_screen, answer_callback_error, answer_message_error
+from bot.handlers.common import access_for_screen, answer_callback_error, answer_message_error, devices_button
 from bot.keyboards.settings import personal_cabinet_keyboard, settings_menu_keyboard
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
 from bot.rate_limit import RateLimiter
 from i18n import t
 from models.dto import User
-from models.enums import ProxyAccessStatus
+from models.enums import ProxyAccessStatus, UserRole
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -87,7 +88,8 @@ async def settings_cabinet_callback(callback: CallbackQuery, services: Services)
     try:
         user = await services.users.require_approved_or_admin(callback.from_user.id)
         text = await _build_cabinet_text(services, user)
-        await safe_edit_message_text(callback.message, text, reply_markup=personal_cabinet_keyboard())
+        devices = await devices_button(services, user.telegram_user_id, Origin(CABINET), superadmin=user.role is UserRole.SUPERADMIN)
+        await safe_edit_message_text(callback.message, text, reply_markup=personal_cabinet_keyboard(devices))
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
