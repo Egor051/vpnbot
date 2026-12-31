@@ -34,9 +34,12 @@ _MAY_MOVE_TRAFFIC = {
     VpnKeyStatus.PENDING_DELETE,
     VpnKeyStatus.DELETE_FAILED,
 }
-# An open connection can outlive its key. So a key that was taken away is polled on until nothing has
-# moved for so many hours; so many keys at most, the latest ones.
-_GONE_HOURS = 24
+# An open connection can outlive its key. So a key that was taken away is polled on until its counter has
+# stood still for so many hours; so many keys at most, the latest ones. Xray hands TLS 1.3 inside XTLS Vision to
+# the kernel (proxy.CopyRawConnIfExist) and looks once in 24 hours whether anything went up since: a silent
+# connection may last 48 hours, and up to v26.11.9 all it has sent down is added when it closes. The hour more is
+# for whole hours being compared.
+_GONE_HOURS = 49
 _GONE_KEYS = 1000
 # Between two polls of Hysteria2 at the least: keys can go by the dozen.
 _SOON_SECONDS = 1

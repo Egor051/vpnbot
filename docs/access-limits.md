@@ -59,9 +59,12 @@ backup.
   revoked or deleted, and before a stop removes the peer of AmneziaWG, whose counter goes with it. For Hysteria2 it is
   counted right after, in the background: a revoke does not wait for its API. An open connection can outlive its key, in
   Xray until it closes and in Hysteria2 [until it is ended](hysteria.md#an-open-session-after-a-revoke): it is counted on
-  until nothing has moved for a day, or the bot is restarted.
+  until its counter has stood still for two days, by when the core has closed a silent one, or the bot is restarted.
 - With `XRAY_APPLY_MODE=restart` or `reload` every change of a key sets the counters of Xray back to zero: what the other
   keys have moved since the last poll is not counted.
+- **Up to Xray v26.11.9 a download over VLESS TCP is counted when its connection closes.** The core hands TLS 1.3 inside
+  XTLS Vision to the kernel and learns the amount at the end, so one long download can go far past the quota. Xray v26.12.22
+  counts it as it goes ([updating the core](core-update.md)).
 - It is checked once a minute, on the numbers of the last poll (`XRAY_STATS_INTERVAL`, `HYSTERIA2_STATS_INTERVAL`,
   `AWG_STATS_INTERVAL`): a person can use a little more than the quota.
 - When one of these intervals is 0, or Hysteria2 is on without the secret of its Traffic Stats API, a quota cannot be set:

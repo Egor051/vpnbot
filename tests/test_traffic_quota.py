@@ -488,19 +488,33 @@ async def test_a_key_that_is_gone_is_followed_until_its_connections_must_be_over
     assert set(world.polls._gone) == {restarted.id, silent.id, lively.id}
     assert all(not one.key.payload and one.key.uuid is None for one in world.polls._gone.values()), "no secret is kept"
 
-    world.clock.shift(hours=20)
+    world.clock.shift(hours=40)
     for name in [name for name in world.stats.counters if str(restarted.email_label) in name]:
         del world.stats.counters[name]
     _move(world, lively, MB)
     await world.poll()
     assert set(world.polls._gone) == {silent.id, lively.id}, "a core that was restarted has no connection left"
-    world.clock.shift(hours=20)
+    world.clock.shift(hours=40)
     await world.poll()
-    assert set(world.polls._gone) == {lively.id}, "a day without a byte"
-    world.clock.shift(hours=20)
+    assert set(world.polls._gone) == {lively.id}, "two days without a byte"
+    world.clock.shift(hours=40)
     await world.poll()
     assert world.polls._gone == {}
     assert await _used(world) == (4 * MB,) * 3
+
+
+async def test_a_connection_that_was_silent_for_two_days_is_counted_when_it_closes(world: World) -> None:
+    """The longest one Xray lets be, and up to v26.11.9 it adds a download over TLS 1.3 to the counter at its end only."""
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    key = await world.xray_key()
+    _move(world, key, MB)
+    await _take_away(world, "delete", key)
+    for _ in range(48):
+        world.clock.shift(hours=1)
+        await world.poll()
+    _move(world, key, 5 * MB)
+    await world.poll()
+    assert await _used(world) == (6 * MB,) * 3
 
 
 async def test_so_many_keys_that_are_gone_are_followed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
