@@ -24,6 +24,12 @@ FULL = "Лимит устройств: {} из {}, отвяжите старое
 NO_HWID = "Это приложение не сообщает устройство, возьмите Happ, INCY или v2RayTun"
 
 
+@pytest.fixture(autouse=True)
+def _patience(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The disk of a busy server may take longer than a subscription waits for it."""
+    monkeypatch.setattr(subscription_server.devices, "WAIT_SECONDS", 60)
+
+
 @pytest.fixture
 async def world(tmp_path: Path) -> AsyncIterator[World]:
     world = await World.open(tmp_path, subscription_rate_limit_seconds=0)

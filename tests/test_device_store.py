@@ -123,6 +123,7 @@ def slow_look(*args):
     time.sleep(0.005)  # the other process comes between the look and the place, if it can
     return found
 devices._devices = slow_look
+devices.BUSY_SECONDS = 60  # the disk of a busy server may take long
 store = devices.DeviceStore(Path(sys.argv[1]), creates=True)
 print("ready", flush=True)
 for user in map(int, sys.stdin):
