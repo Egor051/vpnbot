@@ -17,7 +17,7 @@ async def _auth_handler(request: web.Request) -> web.Response:
     We use only ``auth`` (the client's single token = our per-key secret); ``tx``
     is ignored. The endpoint ALWAYS replies HTTP 200 — even on rejection, a
     malformed body or an infra fault — so Hysteria never sees a 5xx (which it would
-    treat differently). On success the body is ``{"ok": true, "id": "<label>"}``;
+    treat differently). On success the body is ``{"ok": true, "id": "<auth id>"}``;
     on any rejection/error it is ``{"ok": false}`` (no ``id``). The mismatch-vs-infra
     distinction lives in the store: a wrong token is quiet (debug), a broken DB is
     loud (error + counter), both fail closed.
@@ -33,13 +33,13 @@ async def _auth_handler(request: web.Request) -> web.Response:
         if not isinstance(incoming, str) or not incoming:
             return web.json_response({"ok": False})
         try:
-            label = await store.match(incoming)
+            auth_id = await store.match(incoming)
         except KeyStoreUnavailable:
             # Infra fault: the store already logged it at error and bumped the
             # failure counter. Fail closed without re-logging or surfacing a 5xx.
             return web.json_response({"ok": False})
-        if label is not None:
-            return web.json_response({"ok": True, "id": label})
+        if auth_id is not None:
+            return web.json_response({"ok": True, "id": auth_id})
         return web.json_response({"ok": False})
     except Exception:
         # Final safety net: anything unexpected still fails closed as a plain

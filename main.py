@@ -58,6 +58,7 @@ async def main() -> None:
     from services.anomaly_detection import anomaly_detection_loop
     from services.backend_recovery import backend_recovery_loop
     from services.host_check import host_check_loop
+    from services.hysteria_sessions import hysteria_sessions_loop
     from services.ssh_port import ssh_port_loop
     from services.ufw import ufw_deadman_loop
     from services.wizard import wizard_loop
@@ -80,6 +81,7 @@ async def main() -> None:
         xray_stats_task: asyncio.Task[None] | None = None
         hysteria_stats_task: asyncio.Task[None] | None = None
         hysteria_health_task: asyncio.Task[None] | None = None
+        hysteria_sessions_task: asyncio.Task[None] | None = None
         expiry_task: asyncio.Task[None] | None = None
         access_state_task: asyncio.Task[None] | None = None
         anomaly_task: asyncio.Task[None] | None = None
@@ -144,6 +146,11 @@ async def main() -> None:
                 )
                 logger.info(
                     "Hysteria2 health probe started (interval=%ds)", settings.hysteria2_health_interval
+                )
+            # The sessions that outlive a revoked or deleted key, or its old secret (docs/hysteria.md).
+            if services.hysteria.sessions is not None:
+                hysteria_sessions_task = asyncio.create_task(
+                    hysteria_sessions_loop(services.hysteria.sessions, uninstalled), name="hysteria-sessions"
                 )
             if settings.key_expiry_check_interval > 0:
                 expiry_task = asyncio.create_task(
@@ -364,6 +371,9 @@ async def main() -> None:
             if hysteria_health_task is not None:
                 hysteria_health_task.cancel()
                 await asyncio.gather(hysteria_health_task, return_exceptions=True)
+            if hysteria_sessions_task is not None:
+                hysteria_sessions_task.cancel()
+                await asyncio.gather(hysteria_sessions_task, return_exceptions=True)
             if expiry_task is not None:
                 expiry_task.cancel()
                 await asyncio.gather(expiry_task, return_exceptions=True)

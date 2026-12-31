@@ -42,6 +42,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`XRAY_MANAGE_SHORT_IDS=true`, off by default) and when Xray did not confirm the change.
 - A revoked XHTTP key opens nothing new in an app that is running. Up to Xray v26.11.9 the app could go on in the
   connection it had to the replaced inbound.
+- **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
+  With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
+  session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a
+  deletion, a block, an auto-revoke and the end of a term. After «🚨 Компрометация» it ends the sessions of the old
+  password and leaves those of the new one alone. A revoke no longer waits for the Traffic Stats API; when that is down,
+  the sessions end once it is back. The first start after the update also ends what earlier revokes had left open; what an
+  earlier «🚨 Компрометация» left open ends with `sudo systemctl restart hysteria-server`. Without
+  `HYSTERIA2_STATS_SECRET` nothing changes.
+- **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
+  `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
 - **No «neither main nor any spare server answers» after a scheduled reboot of the main server**
   (docs/failover.md#in-the-bot). The bot used to send the report the relay had written while main was down. Now
   it tells the trouble only when it lasts for 2 minutes and in two different reports; meanwhile it asks the

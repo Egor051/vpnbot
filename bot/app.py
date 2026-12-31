@@ -280,7 +280,7 @@ async def _hysteria_stats_loop(
             except Exception:
                 logger.warning("Hysteria2 background stats collection failed", exc_info=True)
         await _prune_traffic_history(traffic_stats)
-        await asyncio.sleep(interval)
+        await traffic_stats.until_next_hysteria_poll(interval)
 
 
 async def _hysteria_health_loop(

@@ -561,6 +561,9 @@ class _PagedKeysRepo:
         ]
         return page[:limit]
 
+    async def missing_ids(self, key_ids: set[int]) -> set[int]:
+        return set()
+
 
 class _CountingXray:
     def __init__(self, counters: dict[str, int]) -> None:
@@ -624,7 +627,7 @@ def test_manual_refresh_views_polls_xray_live() -> None:
         )
         service = TrafficStatsService(
             stats=repo,  # type: ignore[arg-type]
-            vpn_keys=SimpleNamespace(),
+            vpn_keys=_PagedKeysRepo([]),  # type: ignore[arg-type]
             users_repo=_EmptyUsersRepo(),
             users=SimpleNamespace(clock=SimpleNamespace(now=lambda: "now")),
             awg=SimpleNamespace(),

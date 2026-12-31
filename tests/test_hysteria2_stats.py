@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable
+from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable, label_of, new_auth_id
 from models.dto import TrafficStats, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
 from services.anomaly_detection import AnomalyDetectionService
@@ -71,6 +71,27 @@ async def test_query_online_counts_connections() -> None:
     try:
         result = await _adapter_for(server).query_online()
         assert result == {"hy2_a": 2, "hy2_b": 0, "hy2_c": 1}
+    finally:
+        await server.close()
+
+
+async def test_the_ids_of_one_key_are_one_label() -> None:
+    """With another secret a key gets another auth id, and its label stays."""
+    ids = ["hy2_a", new_auth_id("hy2_a"), new_auth_id("hy2_a"), "hy2_b"]
+    assert len(set(ids)) == 4 and [label_of(one) for one in ids] == ["hy2_a"] * 3 + ["hy2_b"]
+
+    async def traffic(request: web.Request) -> web.Response:
+        return web.json_response({one: {"tx": 10**n, "rx": 2 * 10**n} for n, one in enumerate(ids)})
+
+    async def online(request: web.Request) -> web.Response:
+        return web.json_response({one: n for n, one in enumerate(ids)})
+
+    server = await _serve({("GET", "/traffic"): traffic, ("GET", "/online"): online})
+    try:
+        adapter = _adapter_for(server)
+        assert await adapter.query_all() == {"hy2_a": (111, 222), "hy2_b": (1000, 2000)}
+        assert await adapter.query_online() == {"hy2_a": 3, "hy2_b": 3}
+        assert await adapter.query_online_ids() == {one: n for n, one in enumerate(ids)}
     finally:
         await server.close()
 

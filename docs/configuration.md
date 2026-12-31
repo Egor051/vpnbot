@@ -265,12 +265,14 @@ trafficStats:
   secret: s3cret           # must equal HYSTERIA2_STATS_SECRET
 ```
 
-The bot only *reads* it (`GET /traffic`, `GET /online`) and POSTs `/kick` when a
-key is revoked/deleted/expired. Without `HYSTERIA2_STATS_SECRET` set, hy2 keys
-show no traffic and no online count, and a revoke blocks only new handshakes
-(the live session survives until the client reconnects) — the pre-Stats-API
-behaviour. The `id` reported by the API is the key's stats label (`hy2_<rnd>`),
-the same id `hy2_auth` returns.
+The bot only *reads* it (`GET /traffic`, `GET /online`) and POSTs `/kick` for
+whoever is online with a key that was revoked, deleted or has expired, until no
+session is left ([how](hysteria.md#an-open-session-after-a-revoke)). Without
+`HYSTERIA2_STATS_SECRET` set, hy2 keys show no traffic and no online count, and a
+revoke blocks only new handshakes (the live session survives until the client
+reconnects) — the pre-Stats-API behaviour. The `id` reported by the API is the
+key's stats label (`hy2_<rnd>`), with a suffix once the secret of the key was
+changed: the same id `hy2_auth` returns.
 
 ### `HYSTERIA2_INSECURE` — off by default (valid cert)
 

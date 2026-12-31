@@ -13,7 +13,7 @@ from db.exceptions import ConcurrentModificationError
 from models.dto import OwnerTrafficTotals, VpnKey
 from models.enums import SuspendReason, VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
-from repositories.suspension import SuspensionStore
+from repositories.suspension import ISSUED, SuspensionStore
 from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
 from services.key_types import OwnTypeGone
@@ -44,7 +44,7 @@ BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle
 _BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
 # Whether there is a key type of the admin's own with the code ? (a deleted one keeps its row).
 _OWN_TYPE_THERE = "EXISTS (SELECT 1 FROM key_types WHERE code = ? AND deleted_at IS NULL)"
-# Ids bound to one statement (an older SQLite takes 999 parameters at most).
+# Ids or labels bound to one statement (an older SQLite takes 999 parameters at most).
 _IDS_PER_QUERY = 500
 
 
@@ -644,6 +644,17 @@ class VpnKeyRepository(SuspensionStore):
             keys += [key for row in await cursor.fetchall() if (key := _row_to_vpn_key(row)) is not None]
         return keys
 
+    async def missing_ids(self, key_ids: Collection[int]) -> set[int]:
+        """Those of *key_ids* that have no row any more: the keys that were deleted."""
+        missing = set(key_ids)
+        ids = sorted(missing)
+        for start in range(0, len(ids), _IDS_PER_QUERY):
+            page = ids[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT id FROM vpn_keys WHERE id IN ({','.join('?' for _ in page)})", tuple(page))
+            missing -= {int(row["id"]) for row in await cursor.fetchall()}
+        return missing
+
     async def list_active_hysteria2(self, *, suspended: bool = False) -> list[VpnKey]:
         """Return all active Hysteria2 keys (label + secret live in payload_json).
         *suspended*: the suspended ones too.
@@ -661,6 +672,23 @@ class VpnKeyRepository(SuspensionStore):
         )
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
+
+    async def hysteria2_auth_ids(self, labels: Collection[str]) -> set[str]:
+        """The auth ids of the Hysteria2 keys with these *labels* that give access or may give it again (a
+        suspended one). As hy2_auth/store.py reads them: whoever is online with another id is cut."""
+        there: set[str] = set()
+        asked = sorted(labels)
+        for start in range(0, len(asked), _IDS_PER_QUERY):
+            page = asked[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT email_label, payload_json FROM vpn_keys WHERE key_type = ? AND {ISSUED} "
+                f"AND email_label IN ({','.join('?' for _ in page)})",
+                (VpnKeyType.HYSTERIA2.value, *page),
+            )
+            for row in await cursor.fetchall():
+                auth_id = _json_loads(row["payload_json"]).get("auth_id")
+                there.add(auth_id if isinstance(auth_id, str) and auth_id else str(row["email_label"]))
+        return there
 
     async def mark_active(
         self,

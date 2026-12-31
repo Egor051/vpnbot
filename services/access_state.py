@@ -328,8 +328,8 @@ class AccessStateService:
 
     async def count_leaving(self, key: VpnKey) -> None:
         """*key* is about to be taken away, or its peer: what it has moved since the last poll is counted
-        first when its owner has a quota. Otherwise a new key a minute would be traffic for nothing.
-        A count that fails holds no key back."""
+        first when its owner has a quota (of Hysteria2: right after, in the background). Otherwise a new
+        key a minute would be traffic for nothing. A count that fails holds no key back."""
         try:
             limits = await self.limits.get(key.owner_user_id)
             if limits is not None and limits.quota_bytes is not None:

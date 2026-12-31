@@ -44,8 +44,9 @@ class IdGenerator:
         (``HysteriaService._generate_unique_label``), not from the suffix width.
 
         Existing keys keep their old ``hy2_<16 hex>`` labels: the label is the
-        connection identity ``hy2_auth`` hands to the server and the key into the
-        traffic-stats/kick APIs, so renaming a live key would orphan its stats.
+        connection identity ``hy2_auth`` hands to the server (with a suffix once the
+        secret was changed) and the key into the traffic-stats/kick APIs, so renaming a
+        live key would orphan its stats.
         """
         return self.generated_key_name("hy2")
 

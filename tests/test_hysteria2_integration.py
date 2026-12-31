@@ -113,8 +113,12 @@ class _FakeStats:
     """Traffic Stats API stub recording every /kick call (and optionally failing)."""
 
     def __init__(self, *, fail: bool = False) -> None:
+        self.online: dict[str, int] = {}
         self.kicked: list[list[str]] = []
         self._fail = fail
+
+    async def query_online_ids(self) -> dict[str, int]:
+        return dict(self.online)
 
     async def kick(self, labels: list[str]) -> None:
         self.kicked.append(list(labels))
@@ -398,6 +402,13 @@ def test_disable_protocol_purges_hysteria2_keys(tmp_path: Path) -> None:
 
 
 # ── revoke/delete kick live sessions via the Traffic Stats API ────────────────
+# In the background: tests/test_hysteria2_sessions.py has the whole of it.
+
+async def _look(service: HysteriaService) -> bool:
+    """One pass of the loop main.py runs."""
+    assert service.sessions is not None
+    return await service.sessions.try_look()
+
 
 def test_revoke_kicks_live_session_when_stats_configured(tmp_path: Path) -> None:
     async def run() -> None:
@@ -405,9 +416,11 @@ def test_revoke_kicks_live_session_when_stats_configured(tmp_path: Path) -> None
         db, service = await _build(tmp_path, stats=stats)
         try:
             result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
-            label = result.key.email_label
+            label = str(result.key.email_label)
+            stats.online[label] = 1
+            assert not await _look(service) and stats.kicked == []
             await service.revoke(100, result.key.id)
-            assert stats.kicked == [[label]]
+            assert await _look(service) and stats.kicked == [[label]]
         finally:
             await db.close()
 
@@ -420,9 +433,10 @@ def test_delete_kicks_live_session_when_stats_configured(tmp_path: Path) -> None
         db, service = await _build(tmp_path, stats=stats)
         try:
             result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
-            label = result.key.email_label
+            label = str(result.key.email_label)
+            stats.online[label] = 1
             await service.delete_hysteria2_key(100, result.key.id)
-            assert stats.kicked == [[label]]
+            assert await _look(service) and stats.kicked == [[label]]
         finally:
             await db.close()
 
@@ -435,10 +449,11 @@ def test_system_revoke_kicks_live_session(tmp_path: Path) -> None:
         db, service = await _build(tmp_path, stats=stats)
         try:
             result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
-            label = result.key.email_label
+            label = str(result.key.email_label)
+            stats.online[label] = 1
             # The path used by expiry + block-user (no interactive role check).
             await service.revoke_hysteria2_key_system(result.key.id)
-            assert stats.kicked == [[label]]
+            assert await _look(service) and stats.kicked == [[label]]
         finally:
             await db.close()
 
@@ -452,11 +467,12 @@ def test_revoke_succeeds_even_if_kick_fails(tmp_path: Path) -> None:
         repo = VpnKeyRepository(db)
         try:
             result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
+            stats.online[str(result.key.email_label)] = 1
             # A failing /kick must not abort the revoke: the DB flip is what blocks
             # new handshakes, so the key still lands in REVOKED.
             updated = await service.revoke(100, result.key.id)
             assert updated.status == VpnKeyStatus.REVOKED
-            assert stats.kicked == [[result.key.email_label]]
+            assert not await _look(service) and stats.kicked == [[result.key.email_label]]
             row = await repo.get_by_id(result.key.id)
             assert row is not None and row.status == VpnKeyStatus.REVOKED
         finally:
@@ -469,6 +485,7 @@ def test_revoke_without_stats_adapter_skips_kick(tmp_path: Path) -> None:
     async def run() -> None:
         # No stats adapter wired: revoke still works, just no kick (pre-API behaviour).
         db, service = await _build(tmp_path, stats=None)
+        assert service.sessions is None
         try:
             result = await service.issue(100, TelegramUserProfile(100, "user100", "User"), note=None)
             updated = await service.revoke(100, result.key.id)
