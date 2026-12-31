@@ -5,9 +5,9 @@ elsewhere, update `deploy/vpn-bot.service` before installing it.
 
 There are two deployment models:
 
-- **Root deployment (current default — `XRAY_APPLY_MODE=api`, `User=root`).** Zero-downtime
-  key changes via the Xray gRPC API; no sudo helpers needed. This is what the shipped
-  `deploy/vpn-bot.service` is configured for.
+- **Root deployment (current default — `XRAY_APPLY_MODE=api`, `User=root`).** Keys change in
+  the running Xray through its gRPC API, and [nobody else's connection breaks](#open-connections-when-a-key-changes);
+  no sudo helpers needed. This is what the shipped `deploy/vpn-bot.service` is configured for.
 - **Non-root deployment (privilege-helper mode, `User=vpn-bot`).** Hardened: every
   privileged backend change goes through fixed sudo helpers. Opt in by editing the unit
   and setting `PRIVILEGE_HELPERS_ENABLED=true`.
@@ -36,6 +36,31 @@ There are two deployment models:
 
 For a hardened production deployment, prefer the non-root privilege-helper model: it keeps
 the bot unprivileged at the cost of a brief Xray restart on each key change.
+
+### Open connections when a key changes
+
+In api mode a key that is issued or revoked changes the users of the running inbound
+(`xray api adu` and `rmu`), the inbound itself stays. **Nobody else's connection breaks**
+(checked with Xray 25.10.15 to 26.12.22). A revoked key opens no new connection from that
+moment on; one it has open lives until the app closes it, and on Xray 26.12.22 it ends at once.
+
+The inbound is still rebuilt (`xray api rmi` + `adi`) in two cases:
+
+- **The key has a shortId of its own** (`XRAY_MANAGE_SHORT_IDS=true`, off by default). The API
+  cannot change the list of shortIds in a running inbound. A key issued while it was on keeps
+  its shortId, so its revoke is a rebuild too.
+- **Xray did not confirm the change**, for example because `config.json` was edited by hand and
+  Xray was not restarted, or the client has no label (`email`) there. The log says
+  `rebuilding the inbound` and why.
+
+Up to Xray 26.11.9 open connections outlive a rebuild. **On Xray 26.12.22 it ends the open
+connections of everybody on the inbound**, those of the XHTTP keys too: they come in through
+`vless-in`. The apps reconnect by themselves, but a call or a download breaks. So on this
+version leave `XRAY_MANAGE_SHORT_IDS=false` unless you need it.
+
+One change restarts Xray as a whole and breaks everybody's connections on any version: the first
+key issued or revoked after `WARP_PROXY_EGRESS_ENABLED` or the address of the WARP tunnel changed
+([warp.md](warp.md)).
 
 ### Required `.env` variables for api mode
 
