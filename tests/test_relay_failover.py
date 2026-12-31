@@ -4,7 +4,8 @@ docs/failover.md. Three layers, each without a network beyond loopback:
 
 * ``decide`` — the state machine as a pure function: N failures in a row within T, the
   switch by priority, stickiness, the minimum interval, no switch while the relay's OWN
-  network is broken, the automatic return (off by default);
+  network is broken or for failures of a main that was down for everybody, the automatic
+  return (off by default);
 * ``one_pass`` — a relay whose upstreams a test turns on and off, pass by pass, and the
   commands it runs (vpn-relay-apply failover-set / failover-clear);
 * the probe against a real TLS server on loopback: a body cut half-way, a wrong
@@ -84,11 +85,11 @@ class Machine:
         others = [u for i, u in ups.items() if i != self.current]
         decision = fo.decide(self.cfg, self.memory, self.now, current=ups[self.current], others=others, net=net)
         auto = self.memory.auto_at
-        fails = decision.fails
+        fails, cut_off = decision.fails, decision.cut_off
         if decision.to is not None:
             self.switches.append((self.now, decision.to.ident, decision.reason))
-            self.current, auto, fails = decision.to.ident, self.now, ()
-        self.memory = fo.Memory(fails=fails, auto_at=auto, main_ok_since=decision.main_ok_since)
+            self.current, auto, fails, cut_off = decision.to.ident, self.now, (), ()
+        self.memory = fo.Memory(fails=fails, cut_off=cut_off, auto_at=auto, main_ok_since=decision.main_ok_since)
         return decision
 
 
@@ -176,12 +177,43 @@ def test_the_relays_own_broken_network_never_switches(net: str) -> None:
     assert [m.step({"he2"}).status for _ in range(3)] == ["failing", "failing", "switch"]
 
 
-def test_nothing_alive_changes_nothing_and_a_revival_is_taken_at_once() -> None:
+def test_nothing_alive_changes_nothing_and_a_revival_needs_a_full_count() -> None:
+    """What failed while EVERY upstream was dead (main down: the backups forward to it) is no
+    evidence that main is cut off."""
     m = Machine(_config())
     assert [m.step(set()).status for _ in range(5)] == ["failing", "failing", "dead", "dead", "dead"]
     assert m.current == "main"
-    m.step({"nl1"})
+    assert [m.step({"nl1"}).status for _ in range(3)] == ["failing", "failing", "switch"]
     assert m.current == "nl1"
+
+
+@pytest.mark.parametrize("down", [2, 3, 10])
+def test_a_reboot_of_main_moves_nobody(down: int) -> None:
+    """Main is down for everybody, then comes up between the probe of main and the probe of he2:
+    two passes before it («failing») or many («dead»), it is no switch."""
+    m = Machine(_config(return_after=21600))
+    for _ in range(down):
+        m.step(set())
+    decision = m.step({"he2"})
+    assert (decision.status, decision.to) == ("failing", None) and len(decision.cut_off) == 1
+    assert m.step(ALL).status == "ok" and m.switches == [] and m.memory.cut_off == ()
+
+
+def test_a_pass_with_everything_dead_starts_the_count_of_the_cut_again() -> None:
+    m = Machine(_config())
+    m.step({"he2"})
+    m.step({"he2"})
+    assert m.step(set()).status == "dead", "three failures in a row, and nobody lives"
+    assert [m.step({"he2"}).status for _ in range(3)] == ["failing", "failing", "switch"]
+
+
+def test_the_count_of_the_cut_goes_on_while_the_interval_holds_the_switch() -> None:
+    m = Machine(_config(interval=600))
+    for _ in range(3):
+        m.step({"he2", "nl1"})
+    while m.now - m.switches[0][0] < 570:
+        m.step({"nl1"})
+    assert m.memory.cut_off and m.step({"nl1"}).status == "switch", "at once when the interval is over"
 
 
 def test_a_candidate_at_the_same_address_is_no_candidate() -> None:
@@ -210,7 +242,7 @@ def test_the_automatic_return_waits_for_a_stable_main() -> None:
 
 def test_a_clock_that_went_back_does_not_hold_the_switch_for_ever() -> None:
     cfg = _config()
-    memory = fo.Memory(fails=(500, 530), auto_at=9_000_000)
+    memory = fo.Memory(fails=(500, 530), cut_off=(500, 530), auto_at=9_000_000)
     decision = fo.decide(cfg, memory, 560, current=_up("main", MAIN_IP, False), others=[_up("he2", HE_IP, True)])
     assert decision.status == "switch"
 
@@ -241,6 +273,8 @@ class FakeRelay:
         self.now = 1_000_000.0
         self.apply_fails = ""
         self.probed: list[str] = []
+        # Called with every probe, before its answer: the world changes between two probes.
+        self.on_probe: Callable[[str], None] = lambda ip: None
         self.calls: list[list[str]] = []
         self.file("/opt/vpn-service/.env").write_text(
             "RELAY_UPSTREAM_HOST=main.example.com\nRELAY_FORWARD_TCP_PORTS=443,2096,31337\nRELAY_OPTIONAL_TCP_PORTS=31337\n", encoding="utf-8")
@@ -255,6 +289,7 @@ class FakeRelay:
 
     def _probe(self, ip: str, sni: str, what: Any) -> dict[str, Any]:
         assert sni == SNI and what.needed == (2096,) and what.optional == (31337,)
+        self.on_probe(ip)
         self.probed.append(ip)
         ok = ip in self.alive
         return {"ok": ok, "stage": "" if ok else "tls", "error": "" if ok else "timed out", "ports": {}, "udp": ok, "ms": 5}
@@ -331,6 +366,63 @@ def test_main_dies_and_every_port_moves_once(relay: FakeRelay) -> None:
         state = relay.tick()
     assert len(relay.calls) == 1 and state["current"] == "he2"
     assert state["upstreams"]["main"]["ok"] is True, "the admin sees that main is back"
+
+
+def test_a_reboot_of_main_leaves_the_relay_where_it_is(relay: FakeRelay) -> None:
+    """The external relays forward to main: with it every upstream dies, and lives again. The pass
+    that falls on the moment probes main (dead yet), then he2 (alive already)."""
+    relay.enable("return=21600")
+    relay.alive = set()
+    assert [relay.tick()["status"] for _ in range(4)] == ["failing", "failing", "dead", "dead"]
+
+    def boots(ip: str) -> None:
+        if ip != MAIN_IP:
+            relay.alive = {HE_IP, NL_IP}
+
+    relay.on_probe = boots
+    state = relay.tick()
+    assert (state["status"], state["current"], len(state["cut_off"])) == ("failing", "main", 1)
+    relay.on_probe = lambda ip: None
+    relay.alive = {MAIN_IP, HE_IP, NL_IP}
+    state = relay.tick()
+    assert (state["status"], state["cut_off"], state["last_switch"]) == ("ok", [], None) and relay.calls == []
+
+
+def test_main_that_answers_the_second_look_is_not_left(relay: FakeRelay) -> None:
+    relay.enable()
+    relay.alive -= {MAIN_IP}
+    relay.tick()
+    relay.tick()
+    looks: list[str] = []
+
+    def up(ip: str) -> None:
+        if ip == MAIN_IP and looks.count(MAIN_IP) == 1:
+            relay.alive |= {MAIN_IP}
+        looks.append(ip)
+
+    relay.on_probe = up
+    state = relay.tick()
+    assert looks[0] == looks[-1] == MAIN_IP and looks.count(MAIN_IP) == 2, "once more, after the others"
+    assert relay.calls == [] and relay.live == MAIN_IP
+    assert (state["status"], state["current"], state["last_switch"], state["auto_at"]) == ("ok", "main", None, None)
+    assert state["fails"] == state["cut_off"] == [] and state["main_ok_since"] == int(relay.now)
+    assert state["upstreams"]["main"]["ok"] is True, "the report says what the second look saw"
+
+
+def test_a_state_of_an_older_release_is_an_empty_count(relay: FakeRelay) -> None:
+    """Updated in the middle of an outage: the failures it wrote do not say who else lived then."""
+    relay.enable()
+    relay.alive -= {MAIN_IP}
+    relay.tick()
+    relay.tick()
+    path = relay.file("/var/lib/vpn-relay/failover.json")
+    state = json.loads(path.read_text(encoding="utf-8"))
+    del state["cut_off"]
+    path.write_text(json.dumps(state), encoding="utf-8")
+    assert [relay.tick()["current"] for _ in range(3)] == ["main", "main", "he2"]
+    for junk in ("x", 7, {"a": 1}, [None, "1"], None):
+        path.write_text(json.dumps({**state, "current": "he2", "cut_off": junk}), encoding="utf-8")
+        assert relay.tick()["status"] == "ok", junk
 
 
 def test_the_upstreams_nobody_uses_are_probed_rarely(relay: FakeRelay) -> None:
@@ -747,6 +839,18 @@ def test_2096_decides_and_socks_is_only_reported(monkeypatch: pytest.MonkeyPatch
     closed["port"] = 2096
     result = fo.probe_upstream(HE_IP, SNI, what)
     assert not result["ok"] and result["stage"] == "port:2096"
+
+
+def test_the_vpn_port_is_asked_before_the_subscriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«port:2096» therefore says that 443 answered: services/relay_failover_monitor.py dead_text."""
+    def dead(*a: Any, **k: Any) -> int:
+        raise fo.ProbeFailed("tcp", "refused")
+
+    asked: list[int] = []
+    monkeypatch.setattr(fo, "https", dead)
+    monkeypatch.setattr(fo, "tcp_open", lambda ip, port, deadline: asked.append(port) or "refused")
+    result = fo.probe_upstream(HE_IP, SNI, fo.load_ports("RELAY_FORWARD_TCP_PORTS=443,2096\n"))
+    assert (result["ok"], result["stage"], asked) == (False, "tcp", [])
 
 
 def test_the_probe_follows_the_vpn_port(monkeypatch: pytest.MonkeyPatch) -> None:

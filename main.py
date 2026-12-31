@@ -328,11 +328,11 @@ async def main() -> None:
                 await services.auto_refresh.shutdown()
             except Exception:
                 logger.warning("Live refresh loops shutdown failed", exc_info=True)
-            # The relays' failover brought up to its settings, the DNS names' way back and a
-            # check from Russia: the first is taken up again by the next status, the others by
-            # the next pass. A switch cut short here is finished after the start. The relays that
-            # watch this server: as the first.
-            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "main_watch")):
+            # The relays' failover brought up to its settings, the DNS names' way back, a check from
+            # Russia and the watch over a relay in trouble: the first and the last are taken up again
+            # by the next status, the others by the next pass. A switch cut short here is finished
+            # after the start. The relays that watch this server: as the first.
+            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "relay_failover_monitor", "main_watch")):
                 if background is not None:
                     try:
                         await background.shutdown()

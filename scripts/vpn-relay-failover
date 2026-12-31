@@ -29,9 +29,15 @@ THE DECISION (`decide`, a pure function):
   main is back (sticky);
 * it fails and the relay's own network is broken (vpn-relay-netcheck: dns | egress) -> the
   failure is not counted, the counter restarts, no switch: this is the relay's problem;
-* N failures in a row within T seconds -> it is dead: ONE switch to the first live upstream
-  by priority whose address differs, not sooner than the minimum interval after the last
-  automatic switch; none alive -> nothing changes, the state says so;
+* N failures in a row within T seconds and no other upstream alive -> «dead»: nothing changes,
+  the state says so. The external relays forward to main, so that is what a main that is down
+  looks like (a reboot, a stopped port);
+* N failures in a row within T seconds, in EACH of which another upstream was alive in the very
+  same pass -> main is cut off: ONE switch to the first live upstream by priority whose address
+  differs, not sooner than the minimum interval after the last automatic switch. A pass in which
+  everything is dead starts this count again: what failed while main was down says nothing about
+  the way to it. Right before the switch the current upstream is asked once more — it was
+  probed before the others and may have come up meanwhile;
 * back to main: `return`, or — off by default — once main has been stable long enough.
 
 A DRILL (`drill`) moves the relay to a backup for a while on purpose. It ends HERE, by the
@@ -625,6 +631,7 @@ class Decision:
 
     status: str  # ok | failing | network | waiting | dead | switch
     fails: tuple[int, ...] = ()
+    cut_off: tuple[int, ...] = ()
     to: Upstream | None = None
     reason: str = ""  # dead | removed | return
     main_ok_since: int | None = None
@@ -635,6 +642,7 @@ class Memory:
     """What a pass remembers from the previous ones."""
 
     fails: tuple[int, ...] = ()       # when the failures of the current run of them happened
+    cut_off: tuple[int, ...] = ()     # those since the last pass that found every upstream dead
     auto_at: int | None = None        # the last AUTOMATIC switch
     main_ok_since: int | None = None  # main's current run of passed probes
 
@@ -662,13 +670,19 @@ def decide(cfg: Config, memory: Memory, now: int, *, current: Upstream, others: 
         return Decision("ok", main_ok_since=main_since)
     if net != "ok":
         return Decision("network", main_ok_since=main_since)
-    fails = (*(t for t in memory.fails if 0 <= now - t <= cfg.window), now)[-cfg.fails:]
-    if len(fails) < cfg.fails:
-        return Decision("failing", fails=fails, main_ok_since=main_since)
-    if alive is None:
+
+    def run(before: Sequence[int]) -> tuple[int, ...]:
+        return (*(t for t in before if 0 <= now - t <= cfg.window), now)[-cfg.fails:]
+
+    fails = run(memory.fails)
+    # Every upstream dead is main being down, not the way to it being cut: the backups go there too.
+    cut_off = run(memory.cut_off) if alive is not None else ()
+    if len(fails) >= cfg.fails and alive is None:
         return Decision("dead", fails=fails, reason=phrase("no_live_upstream", "no live upstream"), main_ok_since=main_since)
+    if len(cut_off) < cfg.fails:
+        return Decision("failing", fails=fails, cut_off=cut_off, main_ok_since=main_since)
     if held:
-        return Decision("waiting", fails=fails, reason="interval", main_ok_since=main_since)
+        return Decision("waiting", fails=fails, cut_off=cut_off, reason="interval", main_ok_since=main_since)
     return Decision("switch", to=alive, reason="dead", main_ok_since=main_since)
 
 
@@ -747,6 +761,10 @@ def main_address(env: str, host: Host, live: str | None) -> str:
 
 def table(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def times(value: Any) -> tuple[int, ...]:
+    return tuple(t for t in value if isinstance(t, int)) if isinstance(value, list) else ()
 
 
 def int_or_none(value: Any) -> int | None:
@@ -841,7 +859,10 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
     # Another address (main moved, the relay was pointed at another name) has to prove itself
     # from the start.
     same_main = table(seen.get(MAIN)).get("ip") in (None, "", addresses[MAIN])
-    memory = Memory(fails=tuple(t for t in state.get("fails") or () if isinstance(t, int)) if state.get("current") == current_id else (),
+    same_current = state.get("current") == current_id
+    memory = Memory(fails=times(state.get("fails")) if same_current else (),
+                    # Not in the state of a release before it: an empty count.
+                    cut_off=times(state.get("cut_off")) if same_current else (),
                     auto_at=int_or_none(state.get("auto_at")),
                     main_ok_since=int_or_none(state.get("main_ok_since")) if same_main else None)
     current = Upstream(current_id, current_ip, current_ok)
@@ -859,12 +880,20 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
         # While the drill goes on, main that works is no reason to return.
         running = drill is not None and drill.get("ended") is None
         step = decide(replace(cfg, return_after=0) if running else cfg, memory, now, current=current, others=others, net=net, known=known)
+    if step.to is not None and step.reason == "dead":
+        # It was probed before the others: up again meanwhile, it is not cut off from this relay.
+        again = probed({"": current_ip})[""]
+        if again["ok"]:
+            note(f"{current_id} ({current_ip}) answers again: no switch to {step.to.ident}")
+            current_result, current_ok = again, True
+            rows[current_id] = {**again, "ip": current_ip, "at": now}
+            step = Decision("ok", main_ok_since=now if current_id == MAIN else step.main_ok_since)
     # Main was not looked at in this pass: its stable run goes on as it was.
     main_since = step.main_ok_since if MAIN in results or current_id == MAIN else memory.main_ok_since
 
     out: dict[str, Any] = {
         "v": VERSION, "at": now, "current": current_id, "ip": current_ip, "status": step.status, "net": net,
-        "fails": list(step.fails), "reason": step.reason, "upstreams": rows, "order": order,
+        "fails": list(step.fails), "cut_off": list(step.cut_off), "reason": step.reason, "upstreams": rows, "order": order,
         "auto_at": auto_at, "main_ok_since": main_since,
         "others_at": now if due else others_at, "last_switch": last_switch, "error": "",
         "conntrack": conntrack_present(), "drill": drill if drill is not None else state.get("drill"),
@@ -874,12 +903,13 @@ def one_pass(cfg: Config, host: Host, *, force_all: bool = False) -> dict[str, A
              + (f" [{current_result['stage']}: {current_result['error']}]" if not current_ok else ""))
         error = host.switch(None if step.to.ident == MAIN else step.to)
         if error:
-            # The counter stays full, so the next pass tries again.
-            out.update(status="switch_failed", error=error, fails=[now] * cfg.fails if step.reason == "dead" else [])
+            # The counters stay full, so the next pass tries again.
+            full = [now] * cfg.fails if step.reason == "dead" else []
+            out.update(status="switch_failed", error=error, fails=full, cut_off=full)
             if step.reason == "drill" and drill is not None:
                 drill.update(ended=None)
         else:
-            out.update(status="ok", current=step.to.ident, ip=step.to.ip, fails=[], reason="",
+            out.update(status="ok", current=step.to.ident, ip=step.to.ip, fails=[], cut_off=[], reason="",
                        # An upstream the admin took off the list is no flap, nor is the end of a
                        # drill: the interval does not start.
                        auto_at=memory.auto_at if step.reason in ("removed", "drill") else now,
@@ -950,7 +980,7 @@ def cmd_return(host: Host) -> int:
     drill = running_drill(state)
     if drill is not None:
         state["drill"] = {**drill, "ended": now, "why": "stopped"}
-    state.update(v=VERSION, at=now, current=MAIN, ip=ip, status="ok", fails=[], error="", reason="", main_ok_since=now)
+    state.update(v=VERSION, at=now, current=MAIN, ip=ip, status="ok", fails=[], cut_off=[], error="", reason="", main_ok_since=now)
     write_json(P(STATE_FILE), state)
     note(f"{before} -> {MAIN} ({ip}): by hand")
     return answer({"ok": True, "enabled": True, "state": state})
@@ -978,7 +1008,7 @@ def cmd_pin(args: Sequence[str], host: Host) -> int:
     if error:
         return answer({"ok": False, "reason": "switch_failed", "error": error}, E_FAILED)
     state = read_json(P(STATE_FILE))
-    state.update(v=VERSION, current=ident, ip=live, fails=[], main_ok_since=None, auto_at=int(host.clock()))
+    state.update(v=VERSION, current=ident, ip=live, fails=[], cut_off=[], main_ok_since=None, auto_at=int(host.clock()))
     write_json(P(STATE_FILE), state)
     note(f"{MAIN} -> {ident} ({live}): the same address under its own name")
     return answer({"ok": True, "enabled": True, "state": state})
@@ -1018,7 +1048,7 @@ def cmd_drill(args: Sequence[str], host: Host) -> int:
     if error:
         write_json(P(STATE_FILE), {**state, "drill": {**drill, "ended": now, "why": "not_started"}})
         return answer({"ok": False, "reason": "switch_failed", "error": error}, E_FAILED)
-    state.update(v=VERSION, at=now, current=ident, ip=found[0], status="ok", fails=[], error="", reason="", drill=drill,
+    state.update(v=VERSION, at=now, current=ident, ip=found[0], status="ok", fails=[], cut_off=[], error="", reason="", drill=drill,
                  upstreams={**table(state.get("upstreams")), ident: {**results[ident], "ip": found[0], "at": now},
                             MAIN: {**results[MAIN], "ip": main_ip, "at": now}},
                  last_switch={"at": now, "from": MAIN, "to": ident, "reason": "drill", "auto": False, "stage": "", "error": ""})
