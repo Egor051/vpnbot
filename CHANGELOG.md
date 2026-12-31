@@ -8,11 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **The traffic quota and the term of an access, the core** (docs/access-limits.md), next to the pause of 3.12.0. The
-  quota counts Xray, Hysteria2 and AmneziaWG together, per day, week, month, 30 days or for good; a deleted key does not
-  take its traffic out of the count. When it runs out, all of the person's keys and proxies stop, and the same ones come
-  back with the next period or a higher quota. The term of a key or of a whole subscription can be made longer, also after
-  it has ended. **There are no buttons yet, and the update limits nobody.**
+- **«⏸ Приостановить», «⏳ Срок» and «📊 Лимит трафика» on the card of a person** (docs/access-limits.md#the-buttons), the
+  first two also on the cards of their subscriptions and keys. A pause lasts until it is lifted, for some days or until
+  a date, and the same keys come back. A term grows by days, ends on a date or has no end, for everything a person has
+  at once if need be. The quota counts Xray, Hysteria2 and AmneziaWG together, per day, week, month, 30 days or for
+  good, and a deleted key does not take its traffic out of the count; when it runs out, the keys and the proxies stop
+  until the next period or a higher quota. A moderator pauses and resumes, the rest is the superadmin's. **The update
+  itself pauses and limits nobody.**
+- **The person gets a message** when 80 % of the traffic quota is used and when all of it is, when the access is paused and
+  when it is back, and when the term has changed. They are five new texts in «✏️ Тексты бота», placeholders until you write
+  your own.
 - **The bot and the app itself say why an access is stopped and when it is back** (docs/access-limits.md#what-the-person-sees).
   A subscription whose keys are all stopped gives the app one entry instead of servers that do not work, «⏸ Закончился
   трафик, вернётся 1 января», and the app asks every hour until the servers are back. A revoked, a deleted and an unknown
@@ -23,13 +28,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- «Ключи пользователя» of a superadmin lists the person's subscriptions too, each with a card of its own.
+- The answers of the FAQ no longer say that a key cannot be extended: they say who extends it and until when, and what «⏸»
+  means. Before a block the bot says that an unblock does not bring the keys back, and that a pause does.
 - **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
-  would bring the same key back, and «🚨 Компрометация», the REALITY rotation, a block and the closing of a server treat it
+  brings the same key back, and «🚨 Компрометация», the REALITY rotation, a block and the closing of a server treat it
   like a paused one. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is switched
   off. That is a new text: «✏️ Тексты бота» has it among the placeholders until you write your own.
 
 ### Fixed
 
+- A moderator's card of a person no longer says «Ключей нет» of keys the moderator does not see.
 - **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
   With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
   session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a

@@ -8,8 +8,8 @@ address. That is what the pause, the traffic quota and the end of a term do. A r
 The person sees the reason and the day it is back, in the bot and in the app itself
 ([What the person sees](#what-the-person-sees)).
 
-The bot has no buttons for the pause, the quota and the term yet: they come with the next step, and until then nobody
-is paused or limited. One thing works from the update on: **a key whose term has ended is switched off first and
+An admin sets and lifts all of it on the card of a person, a subscription or a key ([The buttons](#the-buttons)). Until
+then nobody is paused or limited. One thing works by itself: **a key whose term has ended is switched off first and
 revoked `KEY_EXPIRED_KEEP_DAYS` days later** ([The term](#the-term)).
 
 ## What stops an access
@@ -30,6 +30,28 @@ access looks for exactly `active`, so a new place cannot forget to ask.
 
 MTProto has no pause: an access that is there goes on, a new one is refused.
 
+## The buttons
+
+| Card | «⏸ Приостановить», «▶️ Возобновить» | «⏳ Срок» | «📊 Лимит трафика» |
+|---|---|---|---|
+| a person: «🛡 Админ-панель → 👥 Пользователи» | a superadmin; a moderator for everybody but the staff | a superadmin | a superadmin |
+| their subscription or key: «Ключи пользователя» | a superadmin | a superadmin | — |
+
+- **The pause** lasts until it is lifted, for 1, 7 or 30 days, or until a date: the access is back at the start of that
+  day. «⏸ Изменить паузу» changes the end of the same pause. When something else holds the access after «▶️ Возобновить»,
+  the card says what.
+- **The term**: 7, 30 or 90 days more, a date (the access ends at the end of that day) or «Бессрочно». A button with days
+  works once: a second press on the same message adds nothing. On the card of a person the days are added to the term of
+  each of their keys and subscriptions, those without a term stay without one; when nothing has a term, everything gets it.
+  A date and «Бессрочно» are for all of them at once. When one of the terms would go past the limit, none is changed. A key
+  of a subscription has no term of its own: its card has «К подписке» in place of «⏳ Срок».
+- **The traffic quota**: the period first, then 50, 100, 200, 500 GB or an amount of your own, to 0.1 GB. Only the choice
+  of an amount changes the quota. «Обнулить расход» starts the count at zero, the period ends when it would have. A GB is
+  1024³ bytes.
+
+The code of the second factor is not asked for: it is about one person, the next press undoes it, and it is written to the
+audit. When a server has not taken a change yet, the bot says so and repeats it within a minute.
+
 ## What the person sees
 
 - **In place of the status**, in «🔑 Мои ключи» and on the card of a key and of a subscription, the reason and the day it
@@ -41,9 +63,14 @@ MTProto has no pause: an access that is there goes on, a new one is refused.
   reason ([subscription.md](subscription.md#a-stopped-subscription)). When only some of the keys are stopped, the app
   gets the others, and the card names the stopped ones under «Состав».
 - **«Прокси»** shows the reason in place of the login and the password, and offers no second SOCKS5.
+- **Messages** come when 80 % of the quota is used and when all of it is, each once a period, and only the second one when
+  both are passed at once; when the access, a subscription or a key is paused; when the access is back, by itself or by a
+  button; when the term has changed. Nobody is told what they have done themselves, and nothing is said of the traffic
+  during a pause. The texts are changed in «✏️ Тексты бота» ([user-texts.md](user-texts.md)). A restart of the bot loses the
+  messages that have not gone out yet; the screens and the app go on showing the reason and the day.
 
-The admin reads the same words on the cards of that person's keys. The language is the reader's, in a subscription its
-owner's.
+The admin reads the same words on the cards of the person, their keys and their subscriptions. The language is the
+reader's, in a subscription its owner's.
 
 ## What each backend does
 
@@ -108,8 +135,8 @@ There is no automatic renewal: «no term and a monthly quota» is the same thing
 - The check runs every `KEY_EXPIRY_CHECK_INTERVAL` seconds. A key whose term has ended is switched off and its owner is
   told once; `KEY_EXPIRED_KEEP_DAYS` days after the term (30) it is revoked for good, without a second message. `0` —
   revoked at once, as before. `KEY_EXPIRY_CHECK_INTERVAL=0` closes nothing, as before.
-- A term is set for a single key, or for a whole subscription: one for all of its keys. «30 more days» count from the
-  later of now and the present term. The longest is `KEY_MAX_TRIAL_DAYS` from now.
+- A term is set for a single key, for a whole subscription — one for all of its keys — or for everything a person has.
+  «30 more days» count from the later of now and the present term. The longest is `KEY_MAX_TRIAL_DAYS` from now.
 - A longer term brings the key back as it was, and the reminders start anew.
 
 ## What does not forget a stopped access
@@ -131,8 +158,8 @@ superadmin's.
 
 What was asked: `user_paused`, `user_resumed`, `key_bundle_paused`, `key_bundle_resumed`, `vpn_key_paused`,
 `vpn_key_resumed`, `user_quota_set`, `user_quota_cleared`, `user_usage_reset`, `vpn_key_expiry_changed`,
-`key_bundle_expiry_changed`. What came of it: `access_suspended`, `access_resumed`, `access_suspend_reason_changed`, one
-record a person with the accesses and the reason.
+`key_bundle_expiry_changed`, `user_expiry_changed`. What came of it: `access_suspended`, `access_resumed`,
+`access_suspend_reason_changed`, one record a person with the accesses and the reason.
 
 ## In the database
 
