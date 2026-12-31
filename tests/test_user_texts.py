@@ -17,7 +17,7 @@ from bot.protocol_texts import _FAQ_SPECS, _FAQ_VISIBLE, faq_answer, faq_topics
 from db.database import Database
 from db.legacy_user_texts import LEGACY_USER_TEXTS
 from i18n import en, ru, t, use_locale
-from repositories.user_texts import StoredText, UserTextRepository
+from repositories.user_texts import TEXT_BYTES_MAX, StoredText, UserTextRepository
 from services.protocol_availability import ALL_PROTOCOLS, Protocol
 from services.template_text import LANGUAGES, fill_html, plain
 from services.user_texts import (
@@ -234,3 +234,27 @@ async def test_a_damaged_table_does_not_stop_the_bot(tmp_path: Path, caplog: pyt
         topics = dict(faq_topics(FULL_AVAILABILITY))
         assert "stats" not in topics and "mtu" in topics
     assert "usage_rules" in caplog.text
+
+
+async def test_a_value_too_long_is_not_read_at_all(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    longest = max(slot.max_len for slot in SLOTS.values()) + RAW_EXTRA
+    assert longest * 4 == TEXT_BYTES_MAX
+    db = Database(tmp_path / "vpn.db")
+    await db.connect()
+    try:
+        await db.bootstrap()
+        for slot, text, previous in (("usage_rules", "x" * (TEXT_BYTES_MAX + 1), None), ("trial_offer", "😀" * longest, None),
+                                     ("menu_footer", "Низ", "x" * (TEXT_BYTES_MAX + 1)), ("s" * 101, "x", None)):
+            await db.conn.execute(
+                "INSERT INTO user_texts (slot, language, text, previous, updated_at) VALUES (?, 'ru', ?, ?, 't')", (slot, text, previous))
+        await db.conn.execute("INSERT INTO user_text_flags (slot, hidden) VALUES (?, 1), ('faq:stats', 1)", ("s" * 101,))
+        await db.commit()
+        repo = UserTextRepository(db)
+        with caplog.at_level(logging.WARNING):
+            rows = {row.slot: (row.text, row.previous) for row in await repo.texts()}
+            hidden = await repo.hidden()
+    finally:
+        await db.close()
+    assert rows == {"usage_rules": (None, None), "trial_offer": ("😀" * longest, None), "menu_footer": ("Низ", None), "b''": ("x", None)}
+    assert "faq:stats" in hidden and not [name for name in hidden if len(name) > 100]
+    assert "usage_rules" in caplog.text and "menu_footer" in caplog.text
