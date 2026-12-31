@@ -63,6 +63,7 @@ from services.failover_start import FailoverStart
 from services.fallback_auto import FallbackAutoSwitch
 from services.domain_change import DomainChangeService
 from services.ip_change import IpChangeService
+from services.relay_reboot_slots import RelayRebootSlots
 from services.relays import RelayService
 from services.server_status import ServerStatusService
 from services.relay_hardening import RelayHardeningMonitor
@@ -196,6 +197,8 @@ class Services:
     relay_failover_monitor: RelayFailoverMonitor | None = None
     # It switches itself on (services/failover_start.py). None in test doubles.
     failover_start: FailoverStart | None = None
+    # The relays' slots of the scheduled reboot (services/relay_reboot_slots.py).
+    relay_reboot_slots: RelayRebootSlots | None = None
     # «🧪 Учебная проверка» (services/relay_drill.py). None in test doubles.
     relay_drill: RelayDrillService | None = None
     # The bot installs a relay itself (services/relay_setup.py). None in test doubles.

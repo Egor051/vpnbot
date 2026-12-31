@@ -45,6 +45,7 @@ pass on a host only records the boot.
 | Item | Red | Yellow | Green |
 |---|---|---|---|
 | `boot` | — | GRUB booted another kernel than the gate expected; a reboot is still required | the boot id, the kernel, the uptime |
+| `ports` | — | the VPN port or the subscription's opened later than 90 s after the kernel's start, or is still closed | how many seconds it took (the VPN: the start of xray's unit as systemd has it; the subscription: its own «listening on» line in this boot's journal) |
 | `module` | AmneziaWG used and `/sys/module/amneziawg` missing | no module for the newest kernel installed | loaded, or not used |
 | `listeners`, `warp`, `warp:rule`, `warp:clients_nat`, `warp:egress`, `failed_units` | the self-check's own checks ([wizard.md](wizard.md#-самопроверка-read-only)): the listeners against the firewall set, WARP's table and rules against the intent, the egress of the proxies, failed units |||
 | `egress` | the HOST's own way out (`ip -4 route get 1.1.1.1`, a route lookup) goes through `out-warp` — warp-failsafe's own criterion; no route | — | via the WAN |
@@ -57,3 +58,18 @@ other boot — the scheduled `even-day-reboot.timer` (days 5, 10, 15, 20, 25, 30
 hoster, a crash — on a deviation only, or always, as «📨 Отчёт после загрузки» in the wizard's menu
 says (`wizard_postboot_report`: `deviations`, the default, or `always`). Audit:
 `wizard_postboot_policy_changed`.
+
+## What takes the time at a boot
+
+* **Emptying `/tmp`.** `systemd-tmpfiles-setup` deletes everything `/tmp` has gathered since the last boot, one file
+  at a time and before the services start (measured on main: from 0.2 to 52 s). The one part of the project that left many files
+  there was the tests' run of Phase 1: about 120 000 files and 1.5 GB each, and pytest keeps the last three. Now a test
+  cleans up after itself at once, and `deploy.sh` removes the run's directory however the deploy ends
+  ([deployment.md](deployment.md#the-memory-limit-of-the-phase-1-tests)).
+* **The subscription's port.** It opens only after the process's imports
+  ([subscription.md](subscription.md#start-to-bind-delay)): 21 s next to the bot's own start before; now they take a
+  tenth of the CPU time.
+* **Why there is no `StartupCPUWeight=`.** That weight holds only until systemd has worked off the jobs of the boot, and a
+  `Type=simple` service is such a job only until its process is started. The imports come after that, at the normal
+  weight. A server can be checked without changing anything: `systemd-analyze` shows the end of that phase, the report's item
+  `ports` when the ports opened.

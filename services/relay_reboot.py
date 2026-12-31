@@ -6,7 +6,8 @@ its .env — minutes after 01:00, 0..REBOOT_OFFSET_MAX, absent = REBOOT_OFFSET_D
 (scripts/vpn-relay-reboot; the agent's ``reboot-offset-set``, agent 11). The bot's own
 proposal (:func:`reboot_slots`): REBOOT_STEP minutes times the relay's place — by id, the
 spare server of the failover (*last*) after all the others — so main, the spare and the rest
-never reboot at once.
+never reboot at once. :func:`plan_slots` is that proposal for the relays as they run: what the bot
+sets by itself (services/relay_reboot_slots.py).
 
 Pure: no I/O. The agent's facts arrive as ``status["reboot"]`` (:func:`reboot_status_of`).
 """
@@ -95,6 +96,78 @@ def last_slot(relays: Iterable[Relay], slots: Mapping[int, int], offsets: Iterab
     if last not in {r.id for r in relays} or last is None:
         return {}
     return {last: min(max(slots[last], max(offsets, default=0) + reboot_step(len(relays))), REBOOT_OFFSET_MAX)}
+
+
+@dataclass(frozen=True, slots=True)
+class SlotPlan:
+    """What :func:`plan_slots` found."""
+
+    # {relay id: the slot the bot gives it}, the earliest first. Empty: nothing to do.
+    moves: dict[int, int]
+    # The relays the admin put on one slot, by the slot: only told, never moved.
+    clashes: dict[int, tuple[int, ...]]
+    # {relay id: the slot it runs now}, as its agent last said.
+    offsets: dict[int, int]
+
+
+def plan_slots(relays: Iterable[Relay], last: int | None, own: Mapping[int, int]) -> SlotPlan:
+    """The slots the bot sets by itself: for a relay that has none (``source`` "default": nobody gave
+    it one, so it reboots together with every other such relay), and for one of two on the same slot.
+
+    *own*: {relay id: the slot the bot gave it last}. A slot of ``.env`` that is not this one is
+    the admin's: it stays, and the others go around it. A slot of the bot's own stays too while
+    nobody else has it. The rest get their places of :func:`reboot_slots`, or the earliest one
+    nobody has; the spare server (*last*) goes after all the others, unless one of them has the last
+    slot there is. A relay without the facts
+    (an agent before 11, no status yet, garbage in ``.env``) keeps its place and is not touched."""
+    relays = sorted(relays, key=lambda r: (r.id == last, r.id))
+    runs: dict[int, RebootStatus] = {}
+    for relay in relays:
+        status = reboot_status_of(relay.agent.last_status) if relay.agent is not None else None
+        if status is not None and status.offset_min is not None:
+            runs[relay.id] = status
+    offsets = {relay_id: status.offset_min for relay_id, status in runs.items() if status.offset_min is not None}
+    by_hand = {i for i, status in runs.items() if status.source == "env" and own.get(i) != offsets[i]}
+    groups: dict[int, list[int]] = {}
+    for relay_id, offset in offsets.items():
+        groups.setdefault(offset, []).append(relay_id)
+    clashes = {
+        offset: tuple(sorted(hand)) for offset, ids in sorted(groups.items())
+        if len(hand := [i for i in ids if i in by_hand]) > 1
+    }
+    free_hand = [i for i in runs if i not in by_hand]
+    if not any(runs[i].source == "default" or len(groups[offsets[i]]) > 1 for i in free_hand):
+        return SlotPlan({}, clashes, offsets)
+
+    slots = {i: offsets[i] for i in by_hand}
+    for relay_id in free_hand:
+        if relay_id != last and runs[relay_id].source == "env" and offsets[relay_id] not in slots.values():
+            slots[relay_id] = offsets[relay_id]
+    places = reboot_slots(relays, last)
+    waiting = [i for i in free_hand if i not in slots and i != last]
+    # Those whose place is free, then the rest: nobody takes the place of another.
+    for relay_id in waiting:
+        if places[relay_id] not in slots.values():
+            slots[relay_id] = places[relay_id]
+    # Not handed out: the places of the relays whose facts are unknown, and the last one's while it
+    # goes there. A slot set by hand leaves its relay's place to the others, so there is always one.
+    kept = {place for i, place in places.items() if i not in by_hand and (i not in runs or i == last)}
+    for relay_id in waiting:
+        if relay_id not in slots:
+            free = [place for place in sorted(places.values()) if place not in slots.values() and place not in kept]
+            slots[relay_id] = free[0] if free else places[relay_id]
+    if last is not None and last in free_hand:
+        taken = set(slots.values())
+        latest, step = max(taken, default=0), reboot_step(len(relays))
+        now = offsets[last] if runs[last].source == "env" and offsets[last] not in taken else None
+        if latest >= REBOOT_OFFSET_MAX:
+            # Nothing comes after a slot set by hand at the very end: the latest one nobody has.
+            before = range(REBOOT_OFFSET_MAX - step, 0, -step)
+            slots[last] = now if now is not None else next((slot for slot in before if slot not in taken), places[last])
+        else:
+            slots[last] = now if now is not None and now > latest else min(max(places[last], latest + step), REBOOT_OFFSET_MAX)
+    moves = {i: slots[i] for i in free_hand if runs[i].source == "default" or slots[i] != offsets[i]}
+    return SlotPlan(dict(sorted(moves.items(), key=lambda item: (item[1], item[0]))), clashes, offsets)
 
 
 def next_slot(offset: int, now: datetime) -> datetime:

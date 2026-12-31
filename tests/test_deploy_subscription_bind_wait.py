@@ -1,6 +1,6 @@
 """Phase 1 subscription port check: never fatal, and tolerant of a slow bind.
 
-`vpn-bot-subscription.service` needs ~20 seconds between `systemctl start` and
+`vpn-bot-subscription.service` needs seconds (~20 up to v3.11.2) between `systemctl start` and
 holding its sockets: before binding it imports `services.xray` +
 `bot.formatters` (the single source of truth for the vless:// and hy2:// link
 formats, reused so subscription links stay byte-identical to the per-key ones),
@@ -191,7 +191,7 @@ def test_missing_unit_is_reported_but_not_fatal(tmp_path: Path) -> None:
 # Start-to-bind tolerance
 # --------------------------------------------------------------------------- #
 def test_slow_bind_is_waited_out_and_reported_healthy(tmp_path: Path) -> None:
-    """~20s start-to-bind must not be reported as a broken endpoint."""
+    """A slow start-to-bind must not be reported as a broken endpoint."""
     proc = _run(
         tmp_path,
         'MSG="$(subscription_endpoint_status)" && RC=0 || RC=$?\n'
@@ -203,7 +203,7 @@ def test_slow_bind_is_waited_out_and_reported_healthy(tmp_path: Path) -> None:
     assert "listening on 127.0.0.1:8445 and :2096" in proc.stdout
     assert "NOT listening" not in proc.stdout
     # The measured wait is reported, next to the reason for it.
-    assert re.search(r"\(bound after \d+s, ~20s start-to-bind delay\)", proc.stdout), proc.stdout
+    assert re.search(r"\(bound after \d+s, start-to-bind delay\)", proc.stdout), proc.stdout
     # Bound on the 4th probe: three re-tests, at the 2s poll interval.
     assert _sleeps(tmp_path) == ["2", "2", "2"]
 

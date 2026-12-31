@@ -293,7 +293,7 @@ class FailoverStart:
                 return
             if not any(now and not then for now, then in zip(ready, state.told, strict=True)):
                 return
-        if await self._busy() is not None:
+        if await self.busy() is not None:
             self._later(AGAIN_SECONDS)
             return
         if not begun and (away := moves(plan, await self.fallback.main_ipv4())):
@@ -353,7 +353,7 @@ class FailoverStart:
                 return True
         return False
 
-    async def _busy(self) -> str | None:
+    async def busy(self) -> str | None:
         """What is running now and must not be met half-way: a text's key, or None."""
         repo = self.fallback.repo
         if self.fallback.busy or await repo.switching():
@@ -390,7 +390,7 @@ class FailoverStart:
             return tuple(missing)
         if not begun and (away := moves(plan, await self.fallback.main_ipv4())):
             return (Need("ft_need_elsewhere", _away(away[0]), _card(away[0])),)
-        busy = await self._busy()
+        busy = await self.busy()
         return (Need(busy),) if busy is not None else ()
 
     async def _missing(self, plan: FailoverPlan) -> list[Need]:

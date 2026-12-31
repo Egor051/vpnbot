@@ -86,6 +86,9 @@ RELAY_FAILOVER_META_KEY = "relay_failover"
 # schema_meta key of the operators' SSH keys the bot pushes to a new relay (a JSON list
 # of key lines; services/relay_operator_keys.py OPERATOR_KEYS_META_KEY is the same string).
 OPERATOR_KEYS_META_KEY = "relay_operator_ssh_keys"
+# schema_meta key of the scheduled reboots' slots the bot itself gave ({relay id: minutes}, JSON):
+# any other slot in a relay's .env is the admin's (services/relay_reboot.py plan_slots).
+REBOOT_SLOTS_META_KEY = "relay_reboot_slots"
 # What is read of it at most (8 keys of an ssh-rsa 16384 and a comment fit many times).
 OPERATOR_KEYS_META_MAX = 256 * 1024
 
@@ -403,6 +406,28 @@ class RelayRepository:
 
     async def set_operator_ssh_keys(self, lines: Sequence[str]) -> None:
         await self.db.set_meta(OPERATOR_KEYS_META_KEY, json.dumps(list(lines)))
+
+    # ── the reboot slots the bot gave (schema_meta) ───────────────────────────
+
+    async def own_reboot_slots(self) -> dict[int, int]:
+        """{relay id: minutes} of the slots the bot itself gave; {} when none or unreadable (every
+        slot then counts as the admin's, and is left alone)."""
+        try:
+            value = json.loads(await self.db.get_meta(REBOOT_SLOTS_META_KEY) or "{}")
+        except ValueError:
+            return {}
+        if not isinstance(value, dict):
+            return {}
+        return {int(key): minutes for key, minutes in value.items() if key.isascii() and key.isdigit() and type(minutes) is int}
+
+    async def set_own_reboot_slot(self, relay_id: int, minutes: int | None) -> None:
+        """The slot the bot gave that relay; None: it has one of the admin's now. The relays that
+        are gone are forgotten with it."""
+        slots = await self.own_reboot_slots()
+        known = {relay.id for relay in await self.list_all()}
+        after = {i: m for i, m in {**slots, relay_id: minutes}.items() if m is not None and i in known}
+        if after != slots:
+            await self.db.set_meta(REBOOT_SLOTS_META_KEY, json.dumps({str(i): m for i, m in sorted(after.items())}))
 
     # ── writes ────────────────────────────────────────────────────────────────
 

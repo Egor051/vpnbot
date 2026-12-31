@@ -481,9 +481,9 @@ sudo /usr/local/sbin/vpn-bot-ufw-apply apply
 #    endpoint (see the paragraph above). Nothing to install by hand.
 sudo bash /opt/vpn-service/scripts/redeploy.sh
 
-# 5. Wait ~20s. The endpoint imports the link renderers before it binds, so the
-#    sockets do not exist for roughly 20 seconds after the restart (see below).
-sleep 25
+# 5. Wait a few seconds. The endpoint imports the link renderers before it binds, so the
+#    sockets do not exist right after the restart (see below).
+sleep 10
 
 # 6. Verify: sockets, then the journal
 sudo ss -tlnp | grep -E '8445|2096'         # expect BOTH: loopback 8445 + public 2096
@@ -505,7 +505,7 @@ exit `1` (`Settings.validate_subscription_ready`, called from `subscription_serv
 The same one line, with no traceback, ends every other start the endpoint cannot make: a TLS pair
 it cannot read (checked before the database is opened or any port is bound), a
 `SUBSCRIPTION_PUBLIC_PORT` equal to `SUBSCRIPTION_BIND_PORT`, and a port another process holds.
-Under `Restart=on-failure` systemd then retries every 5 s, and every attempt pays the ~20 s import
+Under `Restart=on-failure` systemd then retries every 5 s, and every attempt pays the import
 of the [start-to-bind delay](#start-to-bind-delay) on the 1-vCPU host, until the configuration is
 fixed — stop the unit while you fix it. **This is the feature, not a bug**: the response body is a
 complete set of a user's client links, so the only alternative — binding the public port in
@@ -515,21 +515,20 @@ exactly which value is missing.
 
 ### Start-to-bind delay
 
-The process needs **roughly 20 seconds** between `systemctl start` and holding its sockets: before
+The process needs **a few seconds** between `systemctl start` and holding its sockets: before
 binding it imports `services.xray` and `bot.formatters` (the single source of truth for the
 `vless://` and `hy2://` link formats, reused so subscription links stay byte-identical to the
-per-key ones), and that chain pulls in `aiogram`, which is nearly all of the cost.
+per-key ones).
 
-This is **not** worth "fixing" with a lazy import. `XrayService` is the base class of the link
-renderer — a module-level subclass, so its import cannot move into a function — and
-`services.xray` imports `bot.formatters` itself, so deferring only the formatters import in
-`subscription_server/render.py` would save nothing. A genuinely fast bind means restructuring the
-shared link-rendering code, and a divergence between subscription links and per-key links is not
-a risk worth taking to save 20 seconds of startup.
+It used to be about 20 seconds: the same chain pulled in `aiogram`, nine tenths of the CPU time and
+117 MB of memory (measured: 3.52 s of CPU and 170 MB with it, 0.36 s and 53 MB without). The
+subscription has no use for it: the shared modules need `aiogram` only for type annotations and where a
+keyboard is built, so that is where it is imported now. `tests/test_subscription_imports.py` keeps it
+from coming back.
 
 Practical consequences:
 
-- After a restart, `ss` shows nothing on `8445`/`2096` for ~20s. Wait it out before concluding
+- After a restart, `ss` shows nothing on `8445`/`2096` for a few seconds. Wait it out before concluding
   anything is wrong — `journalctl -u vpn-bot-subscription` prints one `listening on ...` line per
   socket the moment each bind succeeds.
 - `scripts/deploy.sh` re-checks the ports for up to `SUBSCRIPTION_BIND_WAIT` seconds (default

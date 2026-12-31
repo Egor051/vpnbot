@@ -106,6 +106,7 @@ from services.relay_reboot import (
 )
 from services.relay_sshd_override import remove_button
 from services.service_text import said_params, say, say_sentence, service_text
+from services.relay_reboot_slots import push_line
 from services.relays import (
     AGENT_AUTHORIZED_KEY,
     AGENT_REBOOT_OFFSET,
@@ -115,7 +116,6 @@ from services.relays import (
     AuthorizedKeyPush,
     IssuedPairing,
     PairingCheckFailed,
-    RebootPush,
     RelayDeletionReport,
     RelayDeployDetached,
     RelayUpdateFailed,
@@ -2264,17 +2264,6 @@ async def _window_conflict(services: Services) -> list[str]:
     return ["", line + " " + t("sched_conflict_where")] if line else []
 
 
-def _reboot_push_line(push: RebootPush) -> str:
-    name = h(f"{push.relay.label} · {push.relay.name}")
-    if push.unchanged:
-        return t("relay_reboot_auto_unchanged", name=name, time=reboot_clock(push.minutes))
-    if push.outcome is not None:
-        key = "relay_reboot_auto_set" if push.outcome.applied else "relay_reboot_auto_set_pending"
-        return t(key, name=name, time=reboot_clock(push.minutes), minutes=push.minutes)
-    error = service_error_text(push.error) if push.error is not None else t("internal_error")
-    return t("relay_reboot_auto_failed", name=name, error=h(error))
-
-
 @router.callback_query(F.data.regexp(_RELAY_ACTION + r":ag:rbt:auto$"))
 async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services: Services) -> None:
     """«⚙️ Авто для всех relay»: every managed relay to the bot's slot, the one that carries the others last."""
@@ -2294,7 +2283,7 @@ async def relay_reboot_auto(callback: CallbackQuery, state: FSMContext, services
             await show_callback_error(callback, exc, relay_back_keyboard(relay_id))
             return
         lines = [title]
-        lines.extend(_reboot_push_line(push) for push in pushes)
+        lines.extend(map(push_line, pushes))
         if not pushes:
             lines.append(t("relay_reboot_auto_none"))
         lines += await _window_conflict(services)

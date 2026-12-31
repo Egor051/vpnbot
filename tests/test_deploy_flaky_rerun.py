@@ -72,7 +72,7 @@ def _project(tmp_path: Path, body: str) -> tuple[Path, Path]:
     return wt, venv
 
 
-def _gate(tmp_path: Path, body: str, *, total: str = "3") -> subprocess.CompletedProcess[str]:
+def _gate(tmp_path: Path, body: str, *, total: str = "3", before: str = ":") -> subprocess.CompletedProcess[str]:
     wt, venv = _project(tmp_path, body)
     driver = tmp_path / "driver.sh"
     driver.write_text(
@@ -80,7 +80,7 @@ def _gate(tmp_path: Path, body: str, *, total: str = "3") -> subprocess.Complete
         f'export PHASE1_SELFTEST_LOG="{tmp_path}/runs.log"\n'
         f'source "{DEPLOY_SH}"\nVENV=/nonexistent; VENV_PREV=/nonexistent; STAGE=""\n'
         f'WT="{wt}"; TEST_VENV="{venv}"; DEPLOY_TARGET_LABEL="tag v9.9.9"\n'
-        "step tests\nDEPLOY_FAIL_REASON=tests\n"
+        f"{before}\nstep tests\nDEPLOY_FAIL_REASON=tests\n"
         f'phase1_pytest "{total}"\n'
         'echo "FLAKY=${PHASE1_FLAKY[*]}"\nWT=""\ndeploy_result_ok\n',
         encoding="utf-8",
@@ -166,3 +166,43 @@ def test_the_agent_carries_the_warning_and_the_bot_says_it_loud() -> None:
     from i18n.en import STRINGS as EN
 
     assert "deploy_warn_flaky_tests" in EN
+
+
+# The project of these tests has a pytest.ini of its own, so pytest keeps every tmp_path here:
+# what is gone afterwards deploy.sh removed.
+LEAVES = """
+import os, tempfile, time
+
+def test_writes(tmp_path):
+    (tmp_path / "left").write_text("x")
+    tempfile.mkdtemp()
+    open(os.environ["PHASE1_SELFTEST_LOG"], "a").write(tempfile.gettempdir() + "\\n")
+    {end}
+"""
+
+
+@pytest.mark.parametrize(("end", "code"), [("pass", 0), ("assert False", 1), ("raise SystemExit(3)", 1)],
+                         ids=["green", "red-twice", "broken-off"])
+def test_the_tests_leave_nothing_in_the_hosts_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str, code: int) -> None:
+    """~120 000 files of a full run waited in /tmp for the next boot, which deleted them one by one
+    before xray and the bot started (docs/reboot.md)."""
+    host_tmp = tmp_path / "host-tmp"
+    host_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(host_tmp))
+    proc = _gate(tmp_path, LEAVES.format(end=end), total="1")
+    assert proc.returncode == code, proc.stdout + proc.stderr
+    used = {Path(line) for line in _runs(tmp_path)}
+    assert used and all(host_tmp in path.parents for path in used), "a directory of the run's own"
+    assert list(host_tmp.iterdir()) == []
+
+
+def test_a_stopped_deploy_leaves_nothing_either(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host_tmp = tmp_path / "host-tmp"
+    host_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(host_tmp))
+    # `systemctl stop` of the deploy: SIGTERM to the script while its pytest runs (and ends with it).
+    proc = _gate(tmp_path, LEAVES.format(end="os.kill(int(os.environ['DEPLOY_PID']), 15)").replace(
+        "import os,", "import os; os.environ.setdefault('DEPLOY_PID', open(os.path.join(os.path.dirname("
+        "os.environ['PHASE1_SELFTEST_LOG']), 'pid')).read())\nimport"), total="1", before='echo "$$" > "$(dirname "$PHASE1_SELFTEST_LOG")/pid"')
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert _runs(tmp_path) and list(host_tmp.iterdir()) == []

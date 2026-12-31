@@ -567,6 +567,10 @@ systemd-run --scope --quiet --collect --unit=vpn-bot-deploy-tests-<pid>-<n>-<ran
   tests». The bot shows: «Причина: тесты: превышен лимит памяти — pytest убит в своём cgroup (прод
   не затронут), без повтора…», «Шаг деплоя: тесты», «Тесты: превышен лимит памяти на тесте 2731 из
   7203: `tests/test_x.py::test_y`», «Лимит: MemoryMax=640M, MemorySwapMax=512M; пик: 640 MiB».
+- **The tests' temporary files.** They go to a private directory of the run (`TMPDIR`), which `deploy.sh` removes
+  however it ends, a stopped deploy included; a test that passed removes its own at once
+  (`tmp_path_retention_policy` in `pyproject.toml`). The ~120 000 files of every run used to stay in
+  `/tmp`, and the next boot deleted them ([reboot.md](reboot.md#what-takes-the-time-at-a-boot)).
 - **Stopping the deploy still stops the tests.** The scope is outside the deploy unit's cgroup, so
   it is bound to it (`BindsTo=`): `systemctl stop vpn-bot-deploy` takes the tests down too. A
   `deploy.sh` run by hand from a shell has no unit to bind to.

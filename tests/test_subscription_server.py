@@ -2082,7 +2082,7 @@ async def test_a_port_that_cannot_be_bound_is_a_refusal_not_a_traceback(tmp_path
 
 def test_a_public_port_equal_to_the_bind_port_is_refused(tmp_path: Path) -> None:
     """Z10-008: the public site binds every interface, loopback included, so the same
-    port as the loopback site could only fail with EADDRINUSE after ~20 s of imports."""
+    port as the loopback site could only fail with EADDRINUSE after the imports."""
     clash = dict(
         subscription_bind_port=2096,
         subscription_public_port=2096,
@@ -2498,7 +2498,7 @@ def test_deploy_check_flags_a_missing_unit_and_a_dead_port(tmp_path: Path) -> No
     assert rc == 1
     assert "NOT listening" in message and "2096" in message
     # The default 30s window was waited out as 15 re-tests 2s apart (stubbed).
-    assert "the ~20s start-to-bind window has passed" in message
+    assert "the start-to-bind window has passed" in message
     assert (tmp_path / "sleeps").read_text(encoding="utf-8").splitlines() == ["2"] * 15
 
 

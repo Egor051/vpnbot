@@ -30,10 +30,7 @@ from collections.abc import Awaitable, Callable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
-
-from aiogram import Bot
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from typing import TYPE_CHECKING, Protocol
 
 from adapters.privileged_helpers import PrivilegedHelperRunner
 from i18n import t
@@ -41,6 +38,13 @@ from services.errors import InvalidOperation
 from services.notices import with_ok
 from services.service_text import say, say_code
 from utils.formatting import h
+
+if TYPE_CHECKING:
+    # Not at run time: the subscription's process imports this module (services/notices.py).
+    from aiogram import Bot
+    from aiogram.types import InlineKeyboardMarkup
+
+    Sender = Callable[[str, InlineKeyboardMarkup | None], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +175,8 @@ def parse_callback_data(data: str) -> int | None:
 
 
 def confirm_keyboard(s: DeadmanState) -> InlineKeyboardMarkup:
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
     return InlineKeyboardMarkup(
         inline_keyboard=[[InlineKeyboardButton(text=t("btn_ufw_confirm"), callback_data=confirm_callback_data(s))]]
     )
@@ -201,9 +207,6 @@ class MetaStore(Protocol):
     async def get_meta(self, key: str) -> str | None: ...
 
     async def set_meta(self, key: str, value: str) -> None: ...
-
-
-Sender = Callable[[str, InlineKeyboardMarkup | None], Awaitable[None]]
 
 
 class UfwDeadmanMonitor:

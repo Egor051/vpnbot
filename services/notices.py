@@ -11,9 +11,15 @@ and fails on a new message without the button.
 
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from typing import TYPE_CHECKING
 
 from i18n import t
+
+if TYPE_CHECKING:
+    # At run time only where a keyboard is built: the subscription's process imports this module
+    # through services.ufw and warp.manager, and aiogram is nine tenths of its start
+    # (tests/test_subscription_imports.py).
+    from aiogram.types import InlineKeyboardMarkup
 
 OK_CALLBACK = "notice:ok"
 # The buttons of messages sent before the common one; they are still in the chats.
@@ -22,6 +28,8 @@ OK_CALLBACKS = frozenset({OK_CALLBACK, "note:ok", "admin:anomaly:dismiss", "admi
 
 def with_ok(markup: InlineKeyboardMarkup | None = None) -> InlineKeyboardMarkup:
     """The rows of *markup* (left as it is) and «✅ Ок» as the last one — once."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
     rows = [list(row) for row in markup.inline_keyboard] if markup is not None else []
     if not any(button.callback_data == OK_CALLBACK for row in rows for button in row):
         rows.append([InlineKeyboardButton(text=t("btn_notice_ok"), callback_data=OK_CALLBACK)])
@@ -30,5 +38,7 @@ def with_ok(markup: InlineKeyboardMarkup | None = None) -> InlineKeyboardMarkup:
 
 def leads_on(markup: object) -> bool:
     """Whether *markup* has an inline button besides «✅ Ок»: one that opens or does something."""
+    from aiogram.types import InlineKeyboardMarkup
+
     return isinstance(markup, InlineKeyboardMarkup) and any(
         button.callback_data != OK_CALLBACK for row in markup.inline_keyboard for button in row)

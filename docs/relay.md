@@ -1481,6 +1481,18 @@ offset**, so main and the relays never go down together: 01:00 UTC +
   is touched. The spare goes after every other as they run: its place's slot, or a step after the
   latest one when it still runs at or after that place (360 at most). «⚙️ Авто для всех relay»
   puts every relay back on its place.
+- **The bot hands the slots out by itself** (`services/relay_reboot_slots.py`): nobody gave a slot to the
+  relays paired before this order, and all of them rebooted at 01:30 UTC, together. On every pass of the health
+  loop, and once after its start, the bot looks at the slots the agents report (agent 11) and sets one where
+  `.env` has none, or where two relays share it. After that nothing changes any more.
+  - A slot you set («✏️ Задать сдвиг», or `.env` itself) is left alone, and the others go around it. The bot
+    remembers its own (`schema_meta` `relay_reboot_slots`): anything else in `.env` counts as set by hand. Two
+    relays set to one time by hand are told once, with the button «⚙️ Авто для всех relay».
+  - Not while a relay is being updated, another operation or a drill runs, the DNS names are at the spare server,
+    or a reboot — of main or of any relay, by the old slots or the new ones — is less than an hour away.
+    On a reboot day it waits for the last of them: no relay reboots twice.
+  - A relay that did not answer gets its slot later, tried again every 30 minutes at most. One message tells the
+    result; the audit has `relay_reboot_offset_set` without a user, with `auto`.
 - **In the admin panel.** The card shows the slot, where it comes from and the next run as
   systemd has it, with a warning when the timer is not enabled/active, when `.env` holds an
   invalid value, or when systemd still runs an older slot (the next update applies it); `status`
