@@ -182,12 +182,13 @@ def _restarts(services: tuple[str, ...]) -> str:
     return t("param_restarts_subscription") if SUBSCRIPTION in services else t("param_restarts_bot")
 
 
-def card_text(state: ParamState, notice: str | None = None) -> str:
+def card_text(state: ParamState, facts: str = "") -> str:
+    """*facts*: what to know before the value is changed."""
     param = state.param
-    lines = [f"<b>{h(t(param.text_key))}</b>"]
-    if notice:
-        lines += ["", notice]
-    lines += ["", h(t(param.about_key)), "", t("param_now", value=h(value_text(param, state.value)))]
+    lines = [f"<b>{h(t(param.text_key))}</b>", "", h(t(param.about_key))]
+    if facts:
+        lines += ["", facts]
+    lines += ["", t("param_now", value=h(value_text(param, state.value)))]
     if state.drafted:
         lines.append(t("param_drafted", value=h(value_text(param, state.draft))))
     lines += [

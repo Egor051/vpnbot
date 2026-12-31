@@ -12,7 +12,9 @@ from config.settings import Settings
 from i18n import use_locale
 from models.dto import VpnKey
 from models.enums import VpnKeyType
+from repositories.devices import Places
 from services.access_view import Stop, in_period, joint, stop_of, stop_sentence
+from services.devices import NoHwid, refusal_sentence
 from services.geo_serving import Serving, base_url, dressed
 from services.key_bundles import child_slot, served_children, template_order
 from services.key_naming import (
@@ -42,11 +44,12 @@ from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
 
-# The one entry of a subscription whose keys are all suspended (docs/access-limits.md): its name says why.
+# The one entry of an answer without servers: its name says why there are none. All the keys are suspended
+# (docs/access-limits.md), or the device gets none (docs/devices.md).
 # 192.0.2.1 is of the documentation range, so it exists nowhere. Not 0.0.0.0 or 127.0.0.1: on a phone a
 # local proxy may listen there.
 REASON_LINK = "vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&security=none&type=tcp#"
-# In hours: the app asks for such a subscription again this soon, so the servers are back in it soon as well.
+# In hours: the app asks again this soon, so the servers are back in it soon as well.
 STOPPED_UPDATE_INTERVAL_HOURS = "1"
 
 # The display name of each child is built by services.key_naming.key_display_name
@@ -151,7 +154,7 @@ class RenderedSubscription:
     # How many links the body holds — what the endpoint logs as served (a relay
     # child skipped or a server its policy leaves out is not one of them).
     link_count: int = 0
-    # Why the body holds a reason and no link; None: it holds links.
+    # Why the subscription is stopped; None: it is not.
     stop: Stop | None = None
 
 
@@ -254,7 +257,7 @@ def _hysteria2_link(
 
 def render_subscription(
     view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time, user_agent: str | None = None,
-    host: str | None = None, serving: Serving | None = None,
+    host: str | None = None, serving: Serving | None = None, refusal: Places | NoHwid | None = None,
 ) -> RenderedSubscription:
     """Build the full base64 subscription body and its headers.
 
@@ -263,6 +266,7 @@ def render_subscription(
 
     A subscription whose keys are all suspended has one entry instead of links: it says why, and an
     ``announce`` header says the same. A ``404`` would leave the app with servers that do not work.
+    *refusal*: why the device that asks gets no servers (docs/devices.md); it is told the same way.
 
     Raises :class:`SubscriptionRenderError` when the bundle has nothing to serve
     or any child fails to render — the caller must translate that into a 404 with
@@ -271,15 +275,21 @@ def render_subscription(
     now = datetime.fromtimestamp(clock(), UTC)
     headers = _headers(view, settings, now)
     stop = joint([stop_of(key, view.bundle, view.limits, now) for key in view.stopped])
-    if stop is None:
+    reason = None
+    with use_locale(view.language):
+        if stop is not None:
+            reason = stop_sentence(stop, now)
+        elif refusal is not None:
+            reason = refusal_sentence(refusal)
+            headers["x-hwid-active"] = "true"
+    links: tuple[str, ...] = ()
+    if reason is None:
         links = render_links(view, settings, clock=clock)
         if not links:
             raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
         body = "\n".join(links)
     else:
-        with use_locale(view.language):
-            reason = stop_sentence(stop, now)
-        links, body = (), REASON_LINK + quote(reason, safe="")
+        body = REASON_LINK + quote(reason, safe="")
         headers["announce"] = _base64_value(reason)
         headers["Profile-Update-Interval"] = STOPPED_UPDATE_INTERVAL_HOURS
     routing = routing_header(view, settings, user_agent, now=int(clock()), host=host, serving=serving)

@@ -1,4 +1,6 @@
 
+from collections.abc import Sequence
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import i18n
@@ -21,10 +23,12 @@ def settings_menu_keyboard(*, expiry_notifications_enabled: bool) -> InlineKeybo
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def personal_cabinet_keyboard() -> InlineKeyboardMarkup:
-    """Build the personal cabinet keyboard with back-to-settings and back-to-menu."""
+def personal_cabinet_keyboard(devices: Sequence[list[InlineKeyboardButton]] = ()) -> InlineKeyboardMarkup:
+    """Build the personal cabinet keyboard with back-to-settings and back-to-menu.
+    *devices*: bot/device_views.devices_row."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            *devices,
             [InlineKeyboardButton(text=t("btn_back_to_settings"), callback_data="settings:open")],
             [InlineKeyboardButton(text=t("btn_back_to_menu"), callback_data="menu:main")],
         ]

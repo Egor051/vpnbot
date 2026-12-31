@@ -87,6 +87,7 @@ from bot.handlers import (
     backend_buttons,
     callbacks,
     common,
+    devices,
     first_setup,
     key_bundles,
     keys,
@@ -167,7 +168,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 # Same order as bot/app.py (pinned by test_router_order_matches_app below).
 ROUTERS = [
-    start, security, admin_miniapp, common, settings_handler, admin, admin_access, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
+    start, security, admin_miniapp, common, settings_handler, admin, admin_access, devices, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
     admin_warp_split_sources, admin_modules, admin_fallback, admin_resilience, admin_servers, admin_relays, admin_relay_setup,
     admin_maintenance,
     ssh_port, relay_hardening, relay_sshd, relay_watch, backend_buttons, ufw,

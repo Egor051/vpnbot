@@ -13,6 +13,7 @@ from services.awg import AwgService
 from services.backend_health import BackendHealth
 from services.backend_recovery import BackendRecovery
 from services.dashboard import DashboardService
+from services.devices import DeviceService
 from services.host_check import HostCheckMonitor
 from services.hysteria import HysteriaService
 from services.key_bundle_views import KeyBundleViewService
@@ -281,6 +282,9 @@ class Services:
     # The pause, the traffic quota and the term of a person's access (services/access_state.py,
     # docs/access-limits.md). None in test doubles.
     access_state: AccessStateService | None = None
+    # The devices of the subscriptions and the device limit (services/devices.py, docs/devices.md). None in
+    # test doubles.
+    devices: DeviceService | None = None
     # Tells the people about it (bot/access_notifier.py). None in test doubles.
     access_notifier: AccessNotifier | None = None
     # Long operations the bot watches across a dropped connection and its own restart

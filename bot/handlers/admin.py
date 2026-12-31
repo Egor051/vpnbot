@@ -13,6 +13,7 @@ from bot import nav
 from bot.commands import clear_moderator_commands, publish_moderator_commands
 from bot.access_views import person_buttons, person_lines
 from bot.container import Services
+from bot.device_views import PERSON, Origin
 from bot.formatters import (
     access_request_text,
     access_request_decision_confirm_text,
@@ -47,6 +48,7 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    devices_button,
     own_types_offered,
     owner_traffic_for_screen,
     parse_int_callback,
@@ -1058,11 +1060,14 @@ async def user_card_view(services: Services, actor_user_id: int, user_id: int) -
     has_used_trial = not await services.trial_access.can_request_trial(user_id)
     access = await access_for_screen(services, user_id)
     superadmin = actor.role is UserRole.SUPERADMIN
+    buttons = person_buttons(user, access, superadmin=superadmin)
+    if buttons and superadmin:
+        buttons += await devices_button(services, user_id, Origin(PERSON, user_id), superadmin=True)
     return (
         user_card_text(user, keys, stats_by_key_id, viewer_user_id=actor_user_id, traffic=traffic, access=access,
                        access_lines=person_lines(user, access, superadmin=superadmin)),
         user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id,
-                              access=person_buttons(user, access, superadmin=superadmin)),
+                              access=buttons),
     )
 
 

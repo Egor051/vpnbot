@@ -37,6 +37,7 @@ from services.backend_health import (
     entry_tag,
     unknown_entry,
 )
+from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import XHTTP_DEFAULT_PROFILE as XHTTP_DEFAULT_PROFILE
 from services.key_naming import XHTTP_PROFILES as XHTTP_PROFILES
@@ -228,6 +229,8 @@ class XrayService:
         # services/access_state.py: whether the person is stopped, asked before anything new is issued,
         # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
+        # services/devices.py: a single key takes a place of the person's device limit.
+        self.devices: DeviceService | None = None
 
     async def _ensure_module_enabled(self) -> None:
         if self.modules is not None and not await self.modules.is_enabled("xray"):
@@ -398,6 +401,8 @@ class XrayService:
 
         async with self.user_locks.lock(owner.telegram_user_id):
             await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
+            if self.devices is not None and not in_bundle:
+                await self.devices.require_place(owner.telegram_user_id)
             async with self._lock:
                 # Re-check under the serialization lock: the backend may have been
                 # marked degraded (by reconcile or a failed compensation) while we

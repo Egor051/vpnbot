@@ -112,6 +112,13 @@ class KeyBundleRepository:
         )
         return [str(row["token"]) for row in await cursor.fetchall()]
 
+    async def active_owners(self, user_id: int | None = None) -> dict[int, int]:
+        """{id: owner} of the ACTIVE bundles, of *user_id* only when it is given."""
+        whose, params = ("", ()) if user_id is None else (" AND user_id = ?", (user_id,))
+        cursor = await self.db.conn.execute(
+            f"SELECT id, user_id FROM key_bundles WHERE status = ?{whose}", (KeyBundleStatus.ACTIVE.value, *params))
+        return {int(row["id"]): int(row["user_id"]) for row in await cursor.fetchall()}
+
     async def list_by_user(self, user_id: int, limit: int = 50, offset: int = 0) -> list[KeyBundle]:
         """Return a user's bundles, newest first, paginated.
 

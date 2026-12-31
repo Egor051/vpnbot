@@ -311,3 +311,5 @@ geosite
 Geo
 geoip
 example.com
+# Лимит устройств (docs/devices.md): так это называется в настройках приложения
+HWID

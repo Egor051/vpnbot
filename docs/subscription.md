@@ -216,14 +216,21 @@ vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&securit
 - A revoked, a deleted and an unknown subscription answer the same empty `404` as before: only whoever has the token of
   an active one sees a reason.
 
+### A device without a place
+
+With a [device limit](devices.md) a new device beyond it, and an app that sends no HWID, get the same answer: one entry
+whose name is the reason. The endpoint writes the devices into `data/subscription.db`, also without a limit; `vpn.db` stays
+read-only for it. When that file cannot be used, the subscription is served.
+
 ### Response headers
 
 | Header | Value |
 |---|---|
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
-| `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the subscription is [stopped](#a-stopped-subscription). |
+| `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the answer is a reason instead of servers. |
 | `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. For an owner with a [traffic quota](access-limits.md#the-traffic-quota) `upload=`/`download=` are the use of the current period, and `total=` is the quota in bytes. |
-| `announce` | The reason, only while the subscription is [stopped](#a-stopped-subscription), as `base64:`. |
+| `announce` | The reason, as `base64:`, only when the subscription is [stopped](#a-stopped-subscription) or [the device has no place](#a-device-without-a-place). |
+| `x-hwid-active` | `true`, only when the device has no place. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 | `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
@@ -287,7 +294,7 @@ guard before any service is reached; a superadmin sees one screen, «🔗 All-in
 |---|---|
 | **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **template** (each described, in the user's language), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
 | **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. A superadmin's «Ключи пользователя» lists a person's subscriptions the same way, for [the pause and the term](access-limits.md#the-buttons). |
-| **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. A stopped subscription has the reason and the day it is back in place of the status; a stopped key of one that works is named under «Состав». |
+| **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. A stopped subscription has the reason and the day it is back in place of the status; a stopped key of one that works is named under «Состав». With a [device limit](devices.md#the-screens) «📱 Устройства: 2 из 3» leads to the person's devices. |
 | **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
 
 - **Config** shows `https://<host>[:<port>]/sub/<token>`. The host is **not a setting of its

@@ -15,7 +15,7 @@
 | ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_EXPIRED_KEEP_DAYS`, `KEY_MAX_TRIAL_DAYS` |
 | ⏱ Интервалы | статистика Xray, Hysteria2 и AWG, проверки Hysteria2, relay, хоста и адреса, отложенные объявления, бэкап в чат |
 | 🌐 WARP | пороги монитора туннеля, лимиты и режим списков split |
-| 🔗 Подписка | интервал обновления, лимиты запросов |
+| 🔗 Подписка | интервал обновления, лимиты запросов, [лимит устройств](devices.ru.md) |
 | 🏷 Ссылки | `XRAY_FINGERPRINT`, `XRAY_SPIDER_X_ROTATION_HOURS`, `SERVER_FLAG_EMOJI` |
 | 🗄 Хранение | `AUDIT_RETENTION_DAYS`, сколько копий конфигов держать |
 

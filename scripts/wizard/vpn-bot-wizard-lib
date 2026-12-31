@@ -310,6 +310,7 @@ SETTINGS: dict[str, Setting] = {
     "SUBSCRIPTION_UPDATE_INTERVAL_HOURS": Setting("int", 1, 168, services=_SUB),
     "SUBSCRIPTION_RATE_LIMIT_SECONDS": Setting("int", 0, 3600, services=_SUB),
     "SUBSCRIPTION_RATE_LIMIT_BURST": Setting("int", 1, 100, services=_SUB),
+    "DEVICE_LIMIT_DEFAULT": Setting("int", 0, 100, services=_SUB),
     "SUBSCRIPTION_HUB_MISS_PER_MINUTE": Setting("int", 0, 6000, services=_SUB),
     "XRAY_FINGERPRINT": Setting("choice", choices=("chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized", "randomizedalpn", "randomizednoalpn"), services=_SUB),
     "XRAY_SPIDER_X_ROTATION_HOURS": Setting("int", 0, 720, services=_SUB),

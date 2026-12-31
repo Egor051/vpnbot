@@ -68,6 +68,9 @@ The database also holds the [texts for the users](user-texts.md): your own ones,
 hidden come back with it. A backup of an older version (schema 57 and below) goes through the migration, which writes the
 texts its users read then: a restore resets nothing to the placeholders.
 
+[The devices of the subscriptions](devices.md#what-is-stored) (`data/subscription.db`) are in no backup: they are written
+down again as they come.
+
 **Kept, never restored** (`archive`): what the old system bundle carried beyond the table above —
 `/etc/nginx/nginx.conf`, `/etc/sysctl.d` and `/etc/sysctl.conf`, the UFW rules and
 `/etc/default/ufw`, `/etc/fail2ban/jail.local`, `/etc/ssh` (the host's private keys left out),

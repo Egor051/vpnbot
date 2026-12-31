@@ -7,8 +7,10 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message, User as TgUser
 
+from bot.access_views import Rows
 from bot.availability import Availability, current_availability
 from bot.container import Services
+from bot.device_views import Origin, devices_row
 from bot.formatters import main_menu_text
 from bot.keyboards.common import back_to_menu, faq_answer_keyboard, faq_keyboard, faq_page_count, main_menu
 from bot.messages import (
@@ -28,6 +30,7 @@ from models.dto import KeyTrafficStatsView, OwnerTrafficTotals, Relay, TelegramU
 from models.enums import UserRole, VpnKeyType
 from services.access_state import AccessStateService
 from services.access_view import PersonAccess, person_access
+from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.key_bundles import member_of, member_protocol
 from services.key_titles import own_types
@@ -270,6 +273,21 @@ async def access_for_screen(services: Services, owner_user_id: int) -> PersonAcc
     except Exception:
         logger.warning("what is stopped for the user %s is not known", owner_user_id, exc_info=True)
         return None
+
+
+async def devices_button(services: Services, owner_user_id: int, origin: Origin, *, superadmin: bool) -> Rows:
+    """«📱 Устройства» on a card of the person (docs/devices.md): people have it once there is a limit for
+    them, a superadmin always. Best effort, as :func:`access_for_screen`."""
+    service: DeviceService | None = getattr(services, "devices", None)
+    if service is None:
+        return []
+    try:
+        if not superadmin and not await service.limit(owner_user_id):
+            return []
+        return [devices_row((await service.of_person(owner_user_id)).places, origin)]
+    except Exception:
+        logger.warning("the devices of the user %s are not known", owner_user_id, exc_info=True)
+        return []
 
 
 async def _cached_stats_views(services: Services, keys: list[VpnKey]) -> list[KeyTrafficStatsView] | None:

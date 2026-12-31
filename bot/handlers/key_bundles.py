@@ -34,11 +34,13 @@ from bot.bundles import (
 from bot.access_views import subscription_buttons
 from bot.availability import current_availability
 from bot.container import Services
+from bot.device_views import SUBSCRIPTION, Origin
 from bot.fsm.states import EditFpStates, EditNoteStates
 from bot.handlers.common import (
     InvalidCallbackData,
     access_for_screen,
     answer_callback_error,
+    devices_button,
     is_superadmin,
     owner_traffic_for_screen,
     parse_int_callback,
@@ -60,7 +62,7 @@ from bot.private_chat import ensure_private_callback
 from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
-from models.enums import AuditEntityType, VpnKeyType
+from models.enums import AuditEntityType, KeyBundleStatus, VpnKeyType
 from services.errors import InvalidOperation
 
 router = Router()
@@ -112,7 +114,8 @@ async def bundle_card_view(
     views = await stats_views_for_screen(services, rate_limiter, actor, keys, message=screen)
     routing = await person_routing(services, bundle)
     access = await access_for_screen(services, bundle.user_id)
-    pause_and_term = subscription_buttons(bundle, access, page) if await is_superadmin(services, actor) else []
+    superadmin = await is_superadmin(services, actor)
+    pause_and_term = subscription_buttons(bundle, access, page) if superadmin else []
     text = bundle_detail_text(
         bundle,
         keys,
@@ -127,6 +130,8 @@ async def bundle_card_view(
     )
     if page is not None:
         return text, bundle_of_user_keyboard(bundle, page, pause_and_term)
+    if bundle.user_id == actor and bundle.status is KeyBundleStatus.ACTIVE:
+        pause_and_term += await devices_button(services, actor, Origin(SUBSCRIPTION, bundle.id), superadmin=superadmin)
     return text, bundle_actions_keyboard(
         bundle, has_vless=bundle_has_vless(keys),
         personal=await personal_template_offered(services, actor), routing=routing, access=pause_and_term)

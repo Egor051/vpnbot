@@ -8,6 +8,8 @@ address. That is what the pause, the traffic quota and the end of a term do. A r
 The person sees the reason and the day it is back, in the bot and in the app itself
 ([What the person sees](#what-the-person-sees)).
 
+How many devices a person may have is a limit of its own: [devices.md](devices.md).
+
 An admin sets and lifts all of it on the card of a person, a subscription or a key ([The buttons](#the-buttons)). Until
 then nobody is paused or limited. One thing works by itself: **a key whose term has ended is switched off first and
 revoked `KEY_EXPIRED_KEEP_DAYS` days later** ([The term](#the-term)).

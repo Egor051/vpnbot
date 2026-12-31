@@ -22,6 +22,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from bot.container import Services
+from bot.device_views import common_limit_text
 from bot.fsm.states import ParamStates
 from bot.guards import require_superadmin
 from bot.handlers.common import answer_callback_error, answer_message_error, service_error_text
@@ -82,9 +83,15 @@ def _parameter(name: str) -> Parameter:
     return param
 
 
-def _card(view: ParamsView, param: Parameter, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+async def _card(services: Services, view: ParamsView, param: Parameter) -> tuple[str, InlineKeyboardMarkup]:
     state = view.states[param.name]
-    return card_text(state, notice), card_keyboard(view, state)
+    facts = ""
+    if param.name == "DEVICE_LIMIT_DEFAULT" and services.devices is not None:
+        try:
+            facts = common_limit_text(await services.devices.common_limit_facts())
+        except ServiceError as exc:
+            facts = f"⚠️ {h(service_error_text(exc))}"
+    return card_text(state, facts), card_keyboard(view, state)
 
 
 @router.callback_query(F.data == "prm:menu")
@@ -125,7 +132,7 @@ async def params_card(callback: CallbackQuery, state: FSMContext, services: Serv
         assert callback.data is not None
         param = _parameter(callback.data.rsplit(":", 1)[-1])
         await state.clear()
-        text, markup = _card(await _service(services).view(callback.from_user.id), param)
+        text, markup = await _card(services, await _service(services).view(callback.from_user.id), param)
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -142,7 +149,7 @@ async def params_pick(callback: CallbackQuery, state: FSMContext, services: Serv
         name, value = callback.data.split(":", 3)[2:]
         param = _parameter(name)
         await state.clear()
-        text, markup = _card(await _service(services).pick(callback.from_user.id, name, value), param)
+        text, markup = await _card(services, await _service(services).pick(callback.from_user.id, name, value), param)
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -158,7 +165,7 @@ async def params_reset(callback: CallbackQuery, state: FSMContext, services: Ser
         assert callback.data is not None
         param = _parameter(callback.data.rsplit(":", 1)[-1])
         await state.clear()
-        text, markup = _card(await _service(services).pick(callback.from_user.id, param.name, None), param)
+        text, markup = await _card(services, await _service(services).pick(callback.from_user.id, param.name, None), param)
         await safe_callback_answer(callback)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
@@ -212,7 +219,7 @@ async def params_typed(message: Message, state: FSMContext, services: Services) 
             return
         view = await _service(services).pick(message.from_user.id, param.name, value)
         await state.clear()
-        text, markup = _card(view, param)
+        text, markup = await _card(services, view, param)
         await message.answer(text, reply_markup=markup)
     except Exception as exc:
         await answer_message_error(message, exc)

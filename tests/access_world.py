@@ -29,6 +29,7 @@ from models.dto import KeyBundle, ProxyAccess, ShellResult, TelegramUserProfile,
 from models.enums import KeyBundleKind, ProxyAccessType, UserRole, VpnKeyType
 from repositories.access_state import AccessStateRepository
 from repositories.audit_log import AuditLogRepository
+from repositories.devices import FILE_NAME, DeviceStore
 from repositories.key_bundles import KeyBundleRepository
 from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.traffic_stats import TrafficStatsRepository
@@ -39,6 +40,7 @@ from services.access_state import AccessStateService
 from services.audit import AuditService
 from services.awg import AwgService
 from services.backend_health import BackendHealth
+from services.devices import DeviceService
 from services.hysteria import HysteriaService
 from services.key_bundles import KeyBundleService
 from services.key_expiry import KeyExpiryService
@@ -286,6 +288,9 @@ class World:
         )
         for issuer in (self.xray, self.awg, self.hysteria, self.socks5, self.bundles):
             issuer.access = self.access
+        self.devices = DeviceService(store=DeviceStore(self.settings.db_path.with_name(FILE_NAME)), limits=self.limits,
+                                     bundles=self.bundles_repo, vpn_keys=self.vpn_keys, **common)
+        self.xray.devices = self.awg.devices = self.hysteria.devices = self.devices
         self.access.hold_bundles = self.bundles.still
         self.polls.begin_periods = self.access.begin_periods
         self.expiry = self.expiry_job(keep_days=30)
