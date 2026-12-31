@@ -41,10 +41,11 @@ from i18n import en, ru, t, use_locale
 from models.dto import User
 from repositories.user_texts import UserTextRepository
 from services.errors import AccessDenied, InvalidOperation
+from services.key_templates import TemplateError
 from services.protocol_availability import VPN_PROTOCOLS, Protocol
 from services.relay import EMPTY_RELAYS
 from services.template_text import LANGUAGES, fill_html, from_html, parse
-from services.user_texts import ALERT, FAQ_PREFIX, HTML, SLOTS, UserTexts, UserTextService, drafted, show, shown, user_text
+from services.user_texts import ALERT, FAQ_PREFIX, HTML, RAW_MAX, SLOTS, UserTexts, UserTextService, drafted, show, shown, user_text
 from services.user_texts_admin import BOTH, StaleText, UserTextAdmin
 
 
@@ -241,6 +242,35 @@ async def test_two_changes_are_brought_back_one_by_one(desk: Desk) -> None:
     assert [data.split(":")[3] for data in undo] == ["ru", "en"]
     await desk.tap(undo[0])
     assert "МАКС" in desk.seen() and "Новые en" in desk.seen("en")
+
+
+async def test_what_two_admins_changed_in_one_second_is_brought_back_apart(desk: Desk) -> None:
+    for who, language in ((ADMIN, "ru"), (OTHER, "en")):
+        desk.svc._clock.seconds = 0  # type: ignore[attr-defined]
+        await desk.svc.save(who, "usage_rules", language, f"Новые {language}", (await desk.svc.state(who, "usage_rules")).version(language))
+    state = await desk.svc.state(ADMIN, "usage_rules")
+    assert len({row.updated_at for row in state.rows.values()}) == 1 and state.undoable == ("ru", "en")
+
+
+async def test_a_text_that_was_saved_is_the_one_that_is_seen(desk: Desk) -> None:
+    """Links may take far more room than their words. The longest text the check lets in is not a damaged one
+    for the reader of the table."""
+    link = "[a](https://e.com/" + "y" * 400 + ") "
+    longest = 0
+    for slot in SLOTS.values():
+        if slot.kind != HTML or slot.required:
+            continue
+        for count in range(RAW_MAX // len(link), 0, -1):
+            text = (link * count).strip()
+            try:
+                await desk.svc.save(ADMIN, slot.id, "ru", text, (await desk.svc.state(ADMIN, slot.id)).version("ru"))
+            except TemplateError:
+                continue
+            assert shown().own(slot.id, "ru") == text, slot.id
+            longest = max(longest, len(text) - slot.max_len)
+            break
+    # Over what the reader once added to the words of a slot, and still seen.
+    assert longest > 3000
 
 
 async def test_a_text_is_hidden_and_shown(desk: Desk) -> None:

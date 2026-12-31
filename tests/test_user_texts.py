@@ -25,7 +25,7 @@ from services.user_texts import (
     GROUPS,
     HTML,
     MESSAGE_MAX,
-    RAW_EXTRA,
+    RAW_MAX,
     SLOTS,
     UserTexts,
     UserTextService,
@@ -204,7 +204,7 @@ def _row(slot: str, text: str | None, language: str = "ru") -> StoredText:
 
 
 def test_a_damaged_row_is_logged_and_its_placeholder_shown(caplog: pytest.LogCaptureFixture) -> None:
-    rows = [_row("usage_rules", "  "), _row("menu_footer", "a\x00b"), _row("menu_greeting", "x" * (300 + RAW_EXTRA + 1)),
+    rows = [_row("usage_rules", "  "), _row("menu_footer", "a\x00b"), _row("menu_greeting", "x" * (RAW_MAX + 1)),
             _row("no_such_slot", "x"), _row("one_key_one_device", "Правило"), _row("trial_offer", None)]
     with caplog.at_level(logging.WARNING):
         texts = readable(rows, frozenset({"usage_rules", "menu_footer", "gone"}))
@@ -247,8 +247,8 @@ async def test_a_damaged_table_does_not_stop_the_bot(tmp_path: Path, caplog: pyt
 
 
 async def test_a_value_too_long_is_not_read_at_all(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    longest = max(slot.max_len for slot in SLOTS.values()) + RAW_EXTRA
-    assert longest * 4 == TEXT_BYTES_MAX
+    longest = RAW_MAX
+    assert longest * 4 == TEXT_BYTES_MAX and longest > max(slot.max_len for slot in SLOTS.values())
     db = Database(tmp_path / "vpn.db")
     await db.connect()
     try:

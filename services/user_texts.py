@@ -36,8 +36,9 @@ GROUPS: tuple[str, ...] = ("menu", "keys", "access", "notify", "faq")
 ALERT_MAX, BUTTON_MAX = 200, 64
 # A text that is a message of its own; Telegram takes 4096.
 MESSAGE_MAX = 3500
-# The marks and the addresses of the links are on top of what is seen: a bound for the reader of the table.
-RAW_EXTRA = 3000
+# A text with its marks and the addresses of its links: it is sent back to be copied, in one message. The
+# check of a new text and the reader of the table keep to the same number.
+RAW_MAX = 4000
 FAQ_PREFIX = "faq:"
 # These may be left out of a text; without any other one the text would lie or say nothing.
 OPTIONAL_PARAMS = frozenset({"name", "noun"})
@@ -198,7 +199,7 @@ def drafted(texts: UserTexts) -> Iterator[None]:
 def damaged(slot: Slot, text: str) -> bool:
     """A stored text no check would have let in. What is seen of it is measured apart from its marks: a
     longer one might not be sent at all."""
-    if not text.strip() or len(text) > slot.max_len + RAW_EXTRA or any(ord(ch) < 32 and ch != "\n" for ch in text):
+    if not text.strip() or len(text) > RAW_MAX or any(ord(ch) < 32 and ch != "\n" for ch in text):
         return True
     return len(plain(text) if slot.kind == HTML else text) > slot.max_len
 

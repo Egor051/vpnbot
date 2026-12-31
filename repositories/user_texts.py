@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 _ROWS_MAX = 1000
 # Bytes of the longest text a slot takes with its marks, at four a character (services/user_texts.py), and of
 # the other columns. More than that is damage, and SQLite does not hand it over.
-TEXT_BYTES_MAX = 26_000
+TEXT_BYTES_MAX = 16_000
 _NAME_BYTES_MAX = 100
 
 
