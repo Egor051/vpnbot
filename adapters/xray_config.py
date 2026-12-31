@@ -235,7 +235,11 @@ class XrayConfigAdapter:
         flow: str,
         manage_short_id: bool,
     ) -> XrayClientApplyResult:
-        """Add a VLESS/REALITY client to the inbound and apply the config."""
+        """Add a VLESS/REALITY client to the inbound and apply the config.
+
+        In ``api`` mode the running inbound takes the client in and is not rebuilt, unless the
+        client brings a shortId of its own (``_install_candidate_api``).
+        """
         # Defence-in-depth: email_label is server-generated, but enforce the safe charset
         # at the adapter boundary so a malformed/crafted label can never reach the config
         # (and never a CLI flag position). Leading '-' is rejected to prevent flag injection.
@@ -267,12 +271,11 @@ class XrayConfigAdapter:
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
                 if not self._using_helper() and self.apply_mode == "api" and not self._egress_changed and short_id_inserted:
-                    # A shortId insert: rmi + adi too (audit Z03-007, option b). A changed
+                    # A shortId insert: rmi + adi (audit Z03-007, option b). A changed
                     # sendThrough takes the restart path instead (_install_with_egress).
                     await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="add")
                 elif not self._using_helper() and self.apply_mode == "api" and not self._egress_changed:
-                    # Pure client add: reload the inbound via the API.
-                    await self._install_candidate_api(temp_path, snapshot, backup_path, action="add")
+                    await self._install_candidate_api(temp_path, snapshot, backup_path, action="add", users=((), (client,)))
                 else:
                     await self._install_with_egress(temp_path, snapshot, backup_path)
                 return XrayClientApplyResult(short_id_inserted=short_id_inserted)
@@ -287,7 +290,11 @@ class XrayConfigAdapter:
         short_id: str | None,
         remove_short_id: bool,
     ) -> None:
-        """Remove a client from the inbound and apply the config."""
+        """Remove a client from the inbound and apply the config.
+
+        In ``api`` mode the running inbound lets the client go and is not rebuilt, unless a
+        shortId goes with it (``_install_candidate_api``).
+        """
         lock_dir = self.helper_staging_dir if self._using_helper() else None
         async with ConfigFileLock(self.config_path, lock_dir=lock_dir):
             if not self._using_helper():
@@ -300,28 +307,22 @@ class XrayConfigAdapter:
                 await self._assert_config_unchanged(snapshot)
                 inbound = self._target_inbound(config)
                 clients = self._clients(inbound)
-                changed = False
 
-                new_clients = [client for client in clients if not self._matches_client_for_remove(client, uuid_value, email_label)]
-                if len(new_clients) != len(clients):
-                    inbound["settings"]["clients"] = new_clients
-                    changed = True
+                gone = [client for client in clients if self._matches_client_for_remove(client, uuid_value, email_label)]
+                if gone:
+                    inbound["settings"]["clients"] = [client for client in clients if client not in gone]
                 short_id_removed = bool(remove_short_id and short_id and self._remove_short_id(inbound, short_id))
-                if short_id_removed:
-                    changed = True
-
-                if not changed:
+                if not gone and not short_id_removed:
                     return
 
                 backup_path = await self._backup_before_change(snapshot)
                 temp_path = await self._write_temp_config(config, self.config_path)
                 if not self._using_helper() and self.apply_mode == "api" and not self._egress_changed and short_id_removed:
-                    # A shortId removal: rmi + adi too (audit Z03-007, option b). A changed
+                    # A shortId removal: rmi + adi (audit Z03-007, option b). A changed
                     # sendThrough takes the restart path instead (_install_with_egress).
                     await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="remove")
                 elif not self._using_helper() and self.apply_mode == "api" and not self._egress_changed:
-                    # Pure client remove: reload the inbound via the API.
-                    await self._install_candidate_api(temp_path, snapshot, backup_path, action="remove")
+                    await self._install_candidate_api(temp_path, snapshot, backup_path, action="remove", users=(gone, ()))
                 else:
                     await self._install_with_egress(temp_path, snapshot, backup_path)
             finally:
@@ -411,6 +412,11 @@ class XrayConfigAdapter:
         restart-applied rename the runtime is verified best-effort against
         ``xray api statsquery`` (logged, never raised). It has no effect when a
         privileged helper performs the apply.
+
+        It is a restart in ``api`` mode too, though ``rmu`` + ``adu`` could change a label
+        in the running inbound: up to Xray 26.11.9 an open connection would go on counting
+        its traffic under the old one. The labels change once, on the first start after an
+        upgrade from a schema before v28.
         """
         if not renames:
             return 0
@@ -741,11 +747,11 @@ class XrayConfigAdapter:
     ) -> None:
         """Install through systemctl, by a restart when sendThrough changed.
 
-        The ``api`` path re-creates only the inbound (``rmi`` + ``adi``), so a new
-        ``sendThrough`` on the freedom outbound would sit in config.json while the
-        running Xray kept the old egress address until something restarted it. A
-        reload is no better for an outbound. So a write that changes it takes the
-        restart path, whatever the apply mode, and says so in the log.
+        The ``api`` path touches only the inbound, so a new ``sendThrough`` on the
+        freedom outbound would sit in config.json while the running Xray kept the old
+        egress address until something restarted it. A reload is no better for an
+        outbound. So a write that changes it takes the restart path, whatever the apply
+        mode, and says so in the log.
         """
         if self._egress_changed and not self._using_helper():
             logger.info(
@@ -901,21 +907,21 @@ class XrayConfigAdapter:
         backup_path: Path | None,
         *,
         action: str,
-        users: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] | None = None,
+        users: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] | None,
     ) -> None:
-        """Apply a client add/remove or a shortId change in ``api`` mode by rebuilding
-        the inbound.
-
-        The inbound is removed and added back from the new config.json (``rmi`` +
-        ``adi`` via ``_api_reload_inbound``), its ``realitySettings.shortIds``
-        included: since audit Z03-007 (option b) a shortId insert or removal takes
-        this path too (``_install_short_id_change_api``, which falls back to the
-        restart path). Renames still take the reload/restart path (see the call
-        sites). A failed rebuild restores the backup and rebuilds again from it;
-        ``action`` ("add", "remove", "short-id") only labels the error.
+        """Apply a change of the clients or the shortIds in ``api`` mode.
 
         *users*: the clients that go and those that come, when nothing else changes. The
-        inbound then stays, and is rebuilt only if the core did not take every one of them.
+        running inbound stays and changes its users alone (``_api_change_users``); it is
+        rebuilt only if the core did not confirm every one of them.
+
+        None: the shortIds change (``_install_short_id_change_api``, audit Z03-007, option b),
+        which the API cannot do in a running inbound. It is rebuilt: removed and added back
+        from the new config.json (``rmi`` + ``adi`` via ``_api_reload_inbound``).
+
+        A failed rebuild restores the backup and rebuilds again from it. ``action`` ("add",
+        "remove", "change", "short-id") only labels the error. Renames take the
+        reload/restart path (``rename_clients``).
         """
         if backup_path is None:
             raise XrayApplyError("Xray backup is not available for API apply")
@@ -956,13 +962,14 @@ class XrayConfigAdapter:
         Before audit Z03-007 a shortId change took ``systemctl reload``, which the
         shipped xray.service (deploy/xray/) cannot do — it has no ``ExecReload=`` —
         so the change was rolled back and the key issue failed. Now the inbound is
-        rebuilt through the API like a client add/remove. If the API refuses
+        rebuilt through the API, which from Xray 26.12.22 on ends the connections of
+        everybody on it (``_api_change_users``). If the API refuses
         (``_install_candidate_api`` has put config.json and the inbound back), the
         same config is staged again and applied through the existing restart path,
         with a WARNING: the shortId still goes live, at the cost of the connections.
         """
         try:
-            await self._install_candidate_api(temp_path, snapshot, backup_path, action=action)
+            await self._install_candidate_api(temp_path, snapshot, backup_path, action=action, users=None)
             return
         except _XrayApiApplyError:
             # Only the API step itself: a candidate that fails `xray -test`, a missing
@@ -1031,15 +1038,17 @@ class XrayConfigAdapter:
         """Take *gone* out of the running inbound and put *new* in, without rebuilding it (``rmu`` + ``adu``).
 
         A rebuild is rough on open connections. An app with an XHTTP key keeps its connection to the
-        inbound that was replaced: in it a paused key works on, and a key that returned is refused
-        until the app opens another one. And from Xray 26.12.22 on a rebuild ends the connections
-        of everybody on the inbound.
+        inbound that was replaced: in it a paused or revoked key works on, and a key that returned is
+        refused until the app opens another one. And from Xray 26.12.22 on a rebuild ends the
+        connections of everybody on the inbound.
 
         False: the core did not confirm every one of them, so the inbound has to be rebuilt.
         """
         labels = [client.get("email") for client in gone]
         if not all(isinstance(label, str) and _EMAIL_SAFE_RE.match(label) for label in labels):
-            return False  # the API knows a user by the label alone
+            # The API knows a user by the label alone.
+            logger.warning("A client of %r has no label xray api can take, rebuilding the inbound", self.inbound_tag)
+            return False
         if labels and not await self._api_users("rmu", len(labels), f"-tag={self.inbound_tag}", *map(str, labels)):
             return False
         if not new:
@@ -1061,7 +1070,7 @@ class XrayConfigAdapter:
             return True
         logger.warning(
             "xray api %s did not take all %d user(s) of %r, rebuilding the inbound: %s",
-            command, expected, self.inbound_tag, redact((result.stderr or result.stdout)[-500:]),
+            command, expected, self.inbound_tag, redact((result.stderr or result.stdout)[-500:], 500),
         )
         return False
 

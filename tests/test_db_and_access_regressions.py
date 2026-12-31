@@ -2362,14 +2362,14 @@ def test_awg_client_config_skips_empty_interface_options(tmp_path: Path) -> None
         assert "DNS = 9.9.9.9" not in config
 
 
-def test_xray_api_mode_add_client_calls_xray_rmi_adi_not_systemctl(tmp_path: Path) -> None:
+def test_xray_api_mode_add_client_calls_xray_adu_not_systemctl(tmp_path: Path) -> None:
     class FakeShell:
         def __init__(self) -> None:
             self.calls: list[list[str]] = []
 
         async def run(self, args: list[str], **kwargs: object) -> ShellResult:
             self.calls.append(list(args))
-            return ShellResult(tuple(args), 0, "", "")
+            return ShellResult(tuple(args), 0, "Added 1 user(s) in total.\n", "")
 
     class FakeSystemctl:
         def __init__(self) -> None:
@@ -2428,26 +2428,22 @@ def test_xray_api_mode_add_client_calls_xray_rmi_adi_not_systemctl(tmp_path: Pat
 
         updated = json.loads(config_path.read_text(encoding="utf-8"))
         assert updated["inbounds"][0]["settings"]["clients"][0]["email"] == "user"
-        rmi_call = next((c for c in shell.calls if c[:3] == ["xray", "api", "rmi"]), None)
-        adi_call = next((c for c in shell.calls if c[:3] == ["xray", "api", "adi"]), None)
-        assert rmi_call is not None, "xray api rmi должен вызываться"
-        assert adi_call is not None, "xray api adi должен вызываться"
-        assert "--server=127.0.0.1:10085" in rmi_call
-        assert "--server=127.0.0.1:10085" in adi_call
+        [call] = shell.calls
+        assert call[:4] == ["xray", "api", "adu", "--server=127.0.0.1:10085"]
         assert not systemctl.reload_called
         assert not systemctl.restart_called
 
     asyncio.run(run())
 
 
-def test_xray_api_mode_remove_client_calls_xray_rmi_adi_not_systemctl(tmp_path: Path) -> None:
+def test_xray_api_mode_remove_client_calls_xray_rmu_not_systemctl(tmp_path: Path) -> None:
     class FakeShell:
         def __init__(self) -> None:
             self.calls: list[list[str]] = []
 
         async def run(self, args: list[str], **kwargs: object) -> ShellResult:
             self.calls.append(list(args))
-            return ShellResult(tuple(args), 0, "", "")
+            return ShellResult(tuple(args), 0, "Removed 1 user(s) in total.\n", "")
 
     class FakeSystemctl:
         def __init__(self) -> None:
@@ -2504,13 +2500,8 @@ def test_xray_api_mode_remove_client_calls_xray_rmi_adi_not_systemctl(tmp_path: 
 
         updated = json.loads(config_path.read_text(encoding="utf-8"))
         assert updated["inbounds"][0]["settings"]["clients"] == []
-        rmi_call = next((c for c in shell.calls if c[:3] == ["xray", "api", "rmi"]), None)
-        adi_call = next((c for c in shell.calls if c[:3] == ["xray", "api", "adi"]), None)
-        assert rmi_call is not None, "xray api rmi должен вызываться"
-        assert "--server=127.0.0.1:10085" in rmi_call
-        assert "vless-in" in rmi_call
-        assert adi_call is not None, "xray api adi должен вызываться"
-        assert "--server=127.0.0.1:10085" in adi_call
+        # Found by its uuid, taken out of the core by its label.
+        assert shell.calls == [["xray", "api", "rmu", "--server=127.0.0.1:10085", "-tag=vless-in", "user@example"]]
         assert not systemctl.systemctl_called
 
     asyncio.run(run())
