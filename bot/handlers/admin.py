@@ -25,6 +25,7 @@ from bot.formatters import (
     XHTTP_PROFILE_CHOICES,
     xhttp_profile_prompt,
     keys_page_text,
+    note_prompt_text,
     unblock_user_confirm_text,
     unblock_user_success_text,
     user_card_text,
@@ -101,6 +102,7 @@ from services.notices import with_ok
 from services.protocol_availability import Protocol
 from services.relay import require_server_for_issue
 from services.user_locks import UserLockManager
+from services.user_texts import paragraphs, user_text
 from utils.display_time import parse_local, when, zone_label
 from utils.formatting import h
 
@@ -1604,7 +1606,7 @@ async def admin_issue_user_selected(callback: CallbackQuery, state: FSMContext, 
             owner_is_pending=owner_is_pending,
             cancel_target=f"admin:user:{user.telegram_user_id}",
         )
-        text = f"{user_card_text(user)}\n\n{t('one_key_one_device')}\n\n{t('choose_key_type')}"
+        text = paragraphs(user_card_text(user), user_text("one_key_one_device"), t("choose_key_type"))
         # The same availability snapshot the user wizard renders from
         # (services/protocol_availability.py: .env flag AND module toggle).
         available = await current_availability(services)
@@ -1781,14 +1783,14 @@ async def _admin_prompt_route_or_note(
         await state.set_state(AdminCreateKeyStates.waiting_route)
         await safe_edit_message_text(
             callback.message,
-            t("choose_relay_route"),
+            user_text("choose_relay_route"),
             reply_markup=admin_relay_route_keyboard(owner_user_id, relays, direct=direct),
         )
         return
     await state.set_state(AdminCreateKeyStates.waiting_note)
     await safe_edit_message_text(
         callback.message,
-        f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+        note_prompt_text(),
         reply_markup=cancel_keyboard(),
     )
 
@@ -1831,7 +1833,7 @@ async def admin_issue_route(callback: CallbackQuery, state: FSMContext, services
         await state.update_data(relay=relay)
         await safe_edit_message_text(
             callback.message,
-            f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+            note_prompt_text(),
             reply_markup=cancel_keyboard(),
         )
     except Exception as exc:
@@ -2428,7 +2430,7 @@ async def _safe_notify(bot: Bot, services: Services, user_id: int, key: str) -> 
     """Send the *key* notice to another user, in that user's language."""
     try:
         with i18n.use_locale(await recipient_locale(services, user_id)):
-            text, markup = t(key), with_ok()
+            text, markup = user_text(key), with_ok()
         await bot.send_message(user_id, text, reply_markup=markup)
     except Exception:
         logger.warning("Failed to notify user %s", user_id, exc_info=True)

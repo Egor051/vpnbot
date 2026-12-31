@@ -499,6 +499,25 @@ def _isolate_ip_asn_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_user_texts() -> Generator[None, None, None]:
+    """The owner's texts (services/user_texts.py) are module state too: a test that loads or shows them
+    leaves none behind, so every other one reads the placeholders of the catalogues."""
+    yield
+    module = sys.modules.get("services.user_texts")
+    if module is not None:
+        module.show(module.UserTexts())
+
+
+@pytest.fixture
+def owner_texts(_isolate_user_texts: None) -> None:
+    """The users read what a bot updated from schema 57 tells them: every text of its owner's."""
+    from db.legacy_user_texts import LEGACY_USER_TEXTS
+    from services.user_texts import UserTexts, show
+
+    show(UserTexts({(slot, language): text for slot, texts in LEGACY_USER_TEXTS.items() for language, text in texts.items()}))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_deploy_knobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Strip deploy.sh's operator knobs from every test's environment.
 

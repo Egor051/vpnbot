@@ -29,6 +29,7 @@ from bot.totp_gate import require_totp, still_elevated
 from utils.display_time import when
 from i18n import t
 from services.maintenance import MAX_BANNER_LENGTH, banner_input_ok
+from services.user_texts import user_text
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -185,7 +186,7 @@ async def admin_maintenance_disable(callback: CallbackQuery, state: FSMContext, 
             result = await services.announcements.send_text_to_all(
                 actor_user_id=callback.from_user.id,
                 bot=bot,
-                text=t("maintenance_broadcast_off"),
+                text=lambda: user_text("maintenance_broadcast_off"),
                 on_stage=view.stage,
             )
         await safe_edit_message_text(
@@ -207,6 +208,6 @@ async def _enable_and_broadcast(actor_id: int, message: str | None, services: Se
     await services.announcements.send_text_to_all(
         actor_user_id=actor_id,
         bot=bot,
-        text=t("maintenance_broadcast_on", banner=services.maintenance.banner_text()),
+        text=lambda: user_text("maintenance_broadcast_on", banner=services.maintenance.banner_text()),
         on_stage=view.stage,
     )

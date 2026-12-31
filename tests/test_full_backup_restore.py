@@ -37,6 +37,7 @@ from full_backup_fakes import (
 from reality_fakes import shown_steps
 
 from db.database import CURRENT_SCHEMA_VERSION
+from db.legacy_user_texts import LEGACY_USER_TEXTS
 
 pytestmark = pytest.mark.timeout(180)
 RUN = 7
@@ -384,8 +385,9 @@ def _latest_snapshot() -> tuple[int, Path]:
     return max(found)
 
 
-def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: FbHost) -> None:
-    version, schema_sql = _latest_snapshot()
+@pytest.mark.parametrize("version", [56, None], ids=["v56", "latest"])
+def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: FbHost, version: int | None) -> None:
+    version, schema_sql = (version, SNAPSHOT_DIR / f"v{version}.sql") if version else _latest_snapshot()
     assert version < CURRENT_SCHEMA_VERSION
     db = source.db
     for suffix in ("", "-wal", "-shm"):
@@ -395,6 +397,7 @@ def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: Fb
     seed = SNAPSHOT_DIR / f"v{version}.seed.sql"
     if seed.exists():
         conn.executescript(seed.read_text(encoding="utf-8"))
+    conn.execute("INSERT OR IGNORE INTO users (telegram_user_id, role, created_at, updated_at) VALUES (111, 'SUPERADMIN', 't', 't')")
     conn.execute("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)", (str(version),))
     conn.commit()
     conn.close()
@@ -404,9 +407,28 @@ def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: Fb
     apply = target.wizard("vpn-bot-wizard-restore", "apply", RUN, f"digest={digest}")
     assert apply.returncode == 0, target.file(f"/var/log/vpn-bot-wizard/{RUN}.log").read_text()
     assert target.sql("SELECT value FROM schema_meta WHERE key = 'schema_version'") == [(str(CURRENT_SCHEMA_VERSION),)]
+    # What its users read then is in the database now (docs/user-texts.md).
+    assert set(target.sql("SELECT slot, language, text FROM user_texts")) == {
+        (slot, language, text) for slot, texts in LEGACY_USER_TEXTS.items() for language, text in texts.items()}
     # The run that does the restore is in the migrated database (the bot reports it after its restart).
     assert target.sql("SELECT id, mode, active FROM wizard_runs WHERE id = 7") == [(7, "restore", 1)]
     assert target.wizard("vpn-bot-wizard-restore", "verify", RUN, f"digest={digest}").returncode == 0
+
+
+def test_restore_brings_the_owners_texts(source: FbHost, target: FbHost) -> None:
+    """A changed text, the one before it and what is hidden (docs/user-texts.md)."""
+    source.sql("INSERT INTO user_texts (slot, language, text, previous, updated_at, updated_by) VALUES "
+               "('usage_rules', 'ru', '**Свои** правила', 'Прежние', 't', 111), ('faq_device', 'en', NULL, 'Old', 't', 111)")
+    source.sql("INSERT INTO user_text_flags (slot, hidden) VALUES ('faq:stats', 1)")
+    # The new server's own bot has a text of its own: the backup replaces it.
+    target.sql("INSERT INTO user_texts (slot, language, text, updated_at) VALUES ('usage_rules', 'en', 'Target', 't')")
+    digest = stage(target, take_backup(source))
+    for command in ("plan", "apply", "verify"):
+        run = target.wizard("vpn-bot-wizard-restore", command, RUN, f"digest={digest}")
+        assert run.returncode == 0, target.file(f"/var/log/vpn-bot-wizard/{RUN}.log").read_text()
+    assert target.sql("SELECT slot, language, text, previous, updated_by FROM user_texts ORDER BY slot") == [
+        ("faq_device", "en", None, "Old", 111), ("usage_rules", "ru", "**Свои** правила", "Прежние", 111)]
+    assert target.sql("SELECT slot, hidden FROM user_text_flags") == [("faq:stats", 1)]
 
 
 # --------------------------------------------------------------------------- #

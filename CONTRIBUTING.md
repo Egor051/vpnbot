@@ -253,6 +253,18 @@ is for the log. A phrase of theirs never goes into a message as it is:
 render the screens with typical answers, `tests/test_no_raw_answers.py` refuses a raw `message`, `error` or `why` in a
 message and a Russian literal in the code.
 
+### Texts of the Owner
+
+What the owner of the bot says to the users — a rule, an advice, a contact, a promise, a notification — is not a string
+of the catalogues but a slot of `SLOTS` in `services/user_texts.py`, shown by `user_text()` alone
+([docs/user-texts.md](docs/user-texts.md)). The catalogues keep its placeholder: a short neutral phrase without rules,
+contacts, promises, opinions and names of apps. A neutral technical text (a status, an error, the question of a step)
+stays a plain string.
+
+A new slot of a bot that is already running needs its words in the database as well: when the text replaces a string the
+users read today, the migration of that version writes that string, as `_migrate_v58` does. `tests/test_user_texts_guard.py`
+refuses a slot shown through `t()` and a placeholder that says too much.
+
 ### No Console
 
 The owner runs the bot, main and the relays from Telegram. A text of the catalogues does not ask to do anything on

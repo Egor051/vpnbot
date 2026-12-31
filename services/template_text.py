@@ -1,19 +1,21 @@
-"""What a subscription template is called and described as (docs/key-templates.md).
+"""The text an admin writes for the people of the bot: a template's description (docs/key-templates.md)
+and the owner's own texts (services/user_texts.py, docs/user-texts.md). Also what a template is called.
 
-The admin's description is stored as TEXT with four marks, never as HTML: ``**bold**``,
-``__italic__``, ``[words](https://…)`` and ``{protocols}``. They are the marks Telegram's own
-clients turn into formatting while typing, so the text the bot sends out can be copied, changed
-and sent back whether or not the client converts it; :func:`from_message` turns what it did
-convert back into marks. ``\\`` in front of a mark keeps it a character. A mark without its
-pair is a character too: a description is always shown, whatever is stored.
+It is stored as TEXT with a few marks, never as HTML: ``**bold**``, ``__italic__``,
+``[words](https://…)`` and the placeholders of the very text, ``{protocols}`` for a description.
+They are the marks Telegram's own clients turn into formatting while typing, so the text the bot
+sends out can be copied, changed and sent back whether or not the client converts it;
+:func:`from_message` turns what it did convert back into marks. ``\\`` in front of a mark keeps it
+a character. A mark without its pair is a character too: a text is always shown, whatever is stored.
 
-:func:`to_html` is the only way out, and it escapes everything it did not write itself.
+:func:`fill_html` is the only way out, and it escapes everything it did not write itself but the
+values of the placeholders, which come as HTML.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from html import escape
 from typing import Protocol
@@ -101,7 +103,7 @@ def _tokens(text: str) -> list[tuple[str, str]]:
 
 
 def parse(text: str) -> tuple[Run, ...]:
-    """The runs of a stored description. Never raises: an unpaired mark is text."""
+    """The runs of a stored text. Never raises: an unpaired mark is text."""
     tokens = _tokens(text)
     for mark in ("**", "__"):
         places = [i for i, (kind, _) in enumerate(tokens) if kind == mark]
@@ -125,15 +127,22 @@ def parse(text: str) -> tuple[Run, ...]:
 
 
 def plain(text: str) -> str:
-    """The words of a stored description without its marks."""
+    """The words of a stored text without its marks."""
     return "".join(run.text for run in parse(text))
 
 
-def to_html(text: str, *, protocols: str = "") -> str:
-    """The description as Telegram HTML, ``{protocols}`` filled in."""
+def fill(text: str, values: Mapping[str, str]) -> str:
+    """The placeholders of *text* that *values* names, in ONE pass: a value is never read again, so a
+    person called ``{rules}`` stays exactly that. A placeholder nobody knows stays as it is written."""
+    return _PLACEHOLDER_RE.sub(lambda found: values.get(found.group(1), found.group(0)), text)
+
+
+def fill_html(text: str, values: Mapping[str, str]) -> str:
+    """The stored text as Telegram HTML. *values*: ``{placeholder: its HTML}``, already escaped by
+    whoever made it."""
     out: list[str] = []
     for run in parse(text):
-        piece = escape(run.text.replace("{" + PROTOCOLS + "}", protocols), quote=False)
+        piece = fill(escape(run.text, quote=False), values)
         if run.italic:
             piece = f"<i>{piece}</i>"
         if run.bold:
@@ -142,6 +151,11 @@ def to_html(text: str, *, protocols: str = "") -> str:
             piece = f'<a href="{escape(run.url)}">{piece}</a>'
         out.append(piece)
     return "".join(out)
+
+
+def to_html(text: str, *, protocols: str = "") -> str:
+    """The description as Telegram HTML, ``{protocols}`` filled in."""
+    return fill_html(text, {PROTOCOLS: escape(protocols, quote=False)})
 
 
 def from_message(text: str, entities: Sequence[Entity] | None) -> str:
@@ -177,21 +191,28 @@ def from_message(text: str, entities: Sequence[Entity] | None) -> str:
 
 
 def normalize_description(text: str) -> str:
-    """The line ends, spaces and empty lines a stored description has."""
+    """The line ends, spaces and empty lines a stored text has."""
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").strip()
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \xa0]+\n", "\n", text))
 
 
-def clean_description(text: str) -> str:
-    """*text* as it is stored; :class:`TemplateError` when it cannot be a description."""
+def clean_text(text: str, *, limit: int, raw_limit: int, known: Collection[str], errors: str) -> str:
+    """*text* as it is stored; :class:`TemplateError` when it cannot be: a control character, more than
+    *limit* characters without the marks (*raw_limit* with them), a placeholder that is not one of
+    *known*. *errors*: the common beginning of the three i18n keys."""
     text = normalize_description(text)
     if any(ord(ch) < 32 and ch != "\n" for ch in text):
-        raise TemplateError("a control character", key="tpl_err_desc_control")
+        raise TemplateError("a control character", key=f"{errors}_control")
     seen = plain(text)
-    if len(seen) > DESCRIPTION_MAX or len(text) > DESCRIPTION_RAW_MAX:
-        raise TemplateError("description", key="tpl_err_desc", params={"max": DESCRIPTION_MAX, "got": len(seen)})
+    if len(seen) > limit or len(text) > raw_limit:
+        raise TemplateError("too long", key=errors, params={"max": limit, "got": len(seen)})
     for token in _PLACEHOLDER_RE.findall(seen):
-        if token != PROTOCOLS:
-            raise TemplateError(f"unknown placeholder {{{token}}}", key="tpl_err_desc_placeholder",
-                                params={"name": token, "known": "{" + PROTOCOLS + "}"})
+        if token not in known:
+            raise TemplateError(f"unknown placeholder {{{token}}}", key=f"{errors}_placeholder",
+                                params={"name": token, "known": ", ".join(f"{{{name}}}" for name in known)})
     return text
+
+
+def clean_description(text: str) -> str:
+    """A template's description as it is stored; :class:`TemplateError` when it cannot be one."""
+    return clean_text(text, limit=DESCRIPTION_MAX, raw_limit=DESCRIPTION_RAW_MAX, known=(PROTOCOLS,), errors="tpl_err_desc")

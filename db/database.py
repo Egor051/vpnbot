@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 57
+CURRENT_SCHEMA_VERSION = 58
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -71,6 +71,24 @@ CREATE TABLE IF NOT EXISTS key_types (
   updated_at TEXT NOT NULL,
   created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
   deleted_at TEXT
+)
+"""
+# user_texts / user_text_flags (v58, docs/user-texts.md) — restated in schema.sql.
+USER_TEXTS_DDL = """
+CREATE TABLE IF NOT EXISTS user_texts (
+  slot TEXT NOT NULL,
+  language TEXT NOT NULL CHECK (language IN ('ru', 'en')),
+  text TEXT,
+  previous TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  PRIMARY KEY (slot, language)
+)
+"""
+USER_TEXT_FLAGS_DDL = """
+CREATE TABLE IF NOT EXISTS user_text_flags (
+  slot TEXT PRIMARY KEY NOT NULL,
+  hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))
 )
 """
 # v57 (docs/access-limits.md): the two tables whose status learns 'suspended'. A CHECK changes only by a
@@ -698,6 +716,10 @@ class Database:
             await self._migrate_v57()
             await self._set_schema_version(57)
             version = 57
+        if version < 58:
+            await self._migrate_v58()
+            await self._set_schema_version(58)
+            version = 58
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2741,6 +2763,31 @@ class Database:
         await self.conn.execute("DROP INDEX IF EXISTS idx_v57_archive_key")
         await self.conn.execute("DROP INDEX IF EXISTS idx_vpn_keys_client_ip_reserved")
         await self.conn.execute("DROP INDEX IF EXISTS idx_proxy_accesses_one_live_per_user_type")
+
+    async def _migrate_v58(self) -> None:
+        # The texts the owner says to the users (docs/user-texts.md). Idempotent and additive, mirrored in
+        # schema.sql:
+        #
+        #  1) user_texts — the owner's text of a slot in a language; text NULL: the placeholder of the
+        #     catalogue is shown, previous: what one button brings back.
+        #  2) user_text_flags — the slots that are not shown at all.
+        #
+        # Up to here these texts were strings of the catalogues, where only neutral placeholders stay. A bot
+        # that has users keeps every word it said to them: all of them are written here, also those whose
+        # placeholder is the same today, so that a later change of a placeholder never changes the owner's
+        # words. A new bot (nobody in `users` yet) gets none.
+        from db.legacy_user_texts import LEGACY_USER_TEXTS  # only ever needed once in the life of a database
+
+        await self.conn.execute(USER_TEXTS_DDL)
+        await self.conn.execute(USER_TEXT_FLAGS_DDL)
+        if await self.conn.execute_fetchone("SELECT 1 FROM users LIMIT 1") is None:
+            return
+        for slot, texts in LEGACY_USER_TEXTS.items():
+            for language, text in texts.items():
+                await self.conn.execute(
+                    "INSERT OR IGNORE INTO user_texts (slot, language, text, updated_at) VALUES (?, ?, ?, ?)",
+                    (slot, language, text, BUILTIN_TEMPLATE_CREATED_AT),
+                )
 
     async def _rebuild_table(self, table: str, ddl: str, *, unless: str) -> None:
         """Replace *table* by the one *ddl* describes, with every row, value and id it has and with its

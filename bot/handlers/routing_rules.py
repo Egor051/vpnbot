@@ -19,6 +19,7 @@ from bot.rate_limit import RateLimiter
 from i18n import t
 from services.errors import InvalidOperation
 from services.routing_admin import RoutingService
+from services.user_texts import user_text
 from utils.formatting import code
 
 router = Router()
@@ -63,7 +64,7 @@ async def key_rules(callback: CallbackQuery, state: FSMContext, services: Servic
         if not client:
             await svc.key_link(actor, key_id, "happ")  # whose key it is, and that there are rules for it
             await safe_callback_answer(callback)
-            await safe_edit_message_text(callback.message, t("rt_key_text"), reply_markup=key_rules_keyboard(key_id))
+            await safe_edit_message_text(callback.message, user_text("rt_key_text"), reply_markup=key_rules_keyboard(key_id))
             return
         rate_limiter.check(actor, "key_rules", 3)
         link = await svc.key_link(actor, key_id, client)

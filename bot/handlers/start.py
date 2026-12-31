@@ -21,6 +21,7 @@ from models.dto import TelegramUserProfile
 from models.enums import UserRole
 from services.notices import with_ok
 from services.superadmin_claim import ClaimOutcome, claim_payload
+from services.user_texts import user_text
 from utils.formatting import h
 
 router = Router()
@@ -57,18 +58,18 @@ async def start_command(
             # no admin ping, only a neutral note with the time left (Z02-022).
             minutes_left = -(-result.retry_after_seconds // 60)
             await message.answer(
-                t("request_cooldown", hours=minutes_left // 60, minutes=minutes_left % 60), reply_markup=with_ok()
+                user_text("request_cooldown", hours=minutes_left // 60, minutes=minutes_left % 60), reply_markup=with_ok()
             )
             return
         if is_blocked_user(result.user):
             if result.request is None:
-                await message.answer(t("blocked_no_request"), reply_markup=with_ok())
+                await message.answer(user_text("blocked_no_request"), reply_markup=with_ok())
                 return
             if result.created:
-                await message.answer(t("blocked_request_created"), reply_markup=with_ok())
+                await message.answer(user_text("blocked_request_created"), reply_markup=with_ok())
                 await _notify_admins(services, bot, result.request.id, profile.telegram_user_id, profile.username)
             else:
-                await message.answer(t("blocked_request_pending"), reply_markup=with_ok())
+                await message.answer(user_text("blocked_request_pending"), reply_markup=with_ok())
             return
         # A moderator has access too: before, /start filed an access request for
         # them (see AccessApprovalService.create_or_get_request) and showed no menu.
@@ -80,12 +81,12 @@ async def start_command(
             return
 
         if result.request is None:
-            await message.answer(t("request_already_processed"), reply_markup=with_ok())
+            await message.answer(user_text("request_already_processed"), reply_markup=with_ok())
         elif result.created:
-            await message.answer(t("request_created"), reply_markup=with_ok())
+            await message.answer(user_text("request_created"), reply_markup=with_ok())
             await _notify_admins(services, bot, result.request.id, profile.telegram_user_id, profile.username)
         else:
-            await message.answer(t("request_pending"), reply_markup=with_ok())
+            await message.answer(user_text("request_pending"), reply_markup=with_ok())
 
         await _send_trial_offer(message, services, profile.telegram_user_id)
     except Exception as exc:
@@ -134,7 +135,7 @@ async def _send_trial_offer(message: Message, services: Services, user_id: int) 
             reply_markup=trial_key_show_keyboard(key.id),
         )
     elif await services.trial_access.can_request_trial(user_id):
-        await message.answer(t("trial_offer"), reply_markup=request_trial_keyboard())
+        await message.answer(user_text("trial_offer"), reply_markup=request_trial_keyboard())
 
 
 async def _notify_admins(services: Services, bot: Bot, request_id: int, user_id: int, username: str | None) -> None:

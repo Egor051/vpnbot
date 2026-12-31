@@ -90,6 +90,7 @@ from repositories.relays import RelayRepository
 from repositories.traffic_stats import TrafficStatsRepository
 from repositories.trial_requests import TrialKeyRequestRepository
 from repositories.user_limits import UserLimitsRepository
+from repositories.user_texts import UserTextRepository
 from repositories.users import UserRepository
 from repositories.maintenance_settings import MaintenanceSettingsRepository
 from repositories.server_status_settings import ServerStatusSettingsRepository
@@ -192,6 +193,7 @@ from services.wizard import WizardService
 from services.mtproto import MtProtoService
 from services.traffic_stats import TrafficStatsService
 from services.trial_access import TrialAccessService
+from services.user_texts import UserTextService
 from services.user_locks import UserLockManager
 from services.users import UserService
 from services.vpn_keys import VpnKeyQueryService
@@ -367,6 +369,10 @@ async def _build_app(
     settings: Settings, db: Database
 ) -> tuple[Bot, Dispatcher, Database, BackendHealth, Services]:
     await db.bootstrap()
+
+    # What the owner says to the users (docs/user-texts.md): read before anything can be sent.
+    user_text_service = UserTextService(UserTextRepository(db))
+    await user_text_service.load()
 
     # The effective superadmins (services/superadmins.py): ADMIN_IDS + the users who
     # claimed the bot. From here on settings.admin_ids IS that live set, so every
