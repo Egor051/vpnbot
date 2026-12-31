@@ -1114,9 +1114,10 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
     scope by design — an admin must see a disabled protocol to re-enable it.
     """
     composed = _spec_keys()
-    # Admin-panel screens (block/unblock reports, the module toggle itself).
+    # Admin-panel screens (the module toggle itself).
     admin_only = {
-        "unblock_no_auto_fix",
+        # «📊 Лимит трафика» of a person (superadmin): whose traffic is counted.
+        "acc_quota_about",
         # «🗑 Убрать из конфига» (superadmin): what the TOTP code confirms.
         "dangerous_backend_unknown_remove",
         "modules_panel_title",

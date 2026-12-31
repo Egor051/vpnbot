@@ -212,16 +212,16 @@ STRINGS: dict[str, str] = {
     # ── block / unblock ───────────────────────────────────────────────────────
     "block_confirm_title": "<b>Confirm user block</b>",
     "block_keys_to_check": "Keys to check/revoke: {count}",
-    "block_action_warning": "This action blocks bot access and revokes the VPN keys and proxies. If something cannot be revoked at once, «🔁 Revoke the rest» appears under the result.",
+    "block_action_warning": "This action blocks bot access and revokes the VPN keys and proxies: after an unblock new ones are needed. To stop the access for a while, use «⏸ Pause» on the user's card. If something cannot be revoked at once, «🔁 Revoke the rest» appears under the result.",
     "unblock_confirm_title": "<b>Confirm user unblock</b>",
     "unblock_manual_check": "<b>The access was not revoked completely</b>",
     "unblock_manual_check_desc": "There may be previously active or problematic VPN keys.",
     "unblock_warning_last_error": "Last block error: {at}",
-    "unblock_no_auto_fix": "Unblocking will restore bot access, but will not fix Xray/AWG on the server automatically.",
+    "unblock_no_auto_fix": "Unblocking will restore bot access. It does not bring the revoked keys back: new ones have to be created in their place.",
     "unblock_reason_revoke_errors": "the previous block ended with revoke errors: {count}",
     "unblock_reason_live_access": "keys/accesses in states where access may remain: {count}",
     "unblock_reason_static_mtproto": "static MTProto is deactivated, but the shared secret works until MTPROTO_SECRET is rotated: {count}",
-    "unblock_confirm_success": "After confirmation, the user will regain access to the bot.",
+    "unblock_confirm_success": "After confirmation, the user will regain access to the bot. The keys revoked by the block do not come back: new ones have to be created in their place.",
     "unblock_success": "User unblocked. Unfinished dialogs were reset, flows will restart.",
     "unblock_vpn_check_warning": "The block did not revoke everything: some of the user's keys kept working and still do. «User's keys» lists them; revoke the ones not needed there.",
     # ── audit log ─────────────────────────────────────────────────────────────
@@ -405,7 +405,10 @@ STRINGS: dict[str, str] = {
     "faq_trouble_support": "If the problem persists, contact support.",
     "faq_key_statuses": (
         "<b>Active</b> — the key is working.\n"
-        "<b>Expired</b> — the key is switched off because its term has ended. The bot revokes it later.\n"
+        "<b>⏸</b> — the key is switched off for a while. The reason stands next to it, with the day it is back when that is known. "
+        "The same key comes back, a new one is not needed.\n"
+        "<b>⏸ Expired</b> — the key is switched off because its term has ended. The administrator can still extend it, "
+        "the bot revokes it later.\n"
         "<b>Applying / Revoking / Deleting</b> — an operation is in progress, please wait.\n"
         "<b>Revoked</b> — the key is disabled on the server; stats and note are kept in the bot.\n"
         "<b>Deleted</b> — the key is fully removed along with its statistics.\n"
@@ -414,12 +417,14 @@ STRINGS: dict[str, str] = {
     "faq_revoke_delete": (
         "<b>Revoke</b> — irreversibly disables the key on the server. "
         "Stats and note are kept in the bot; the key remains visible in the list with the \"Revoked\" status.\n\n"
-        "<b>Delete</b> — irreversibly removes the key along with its stats and note from the bot."
+        "<b>Delete</b> — irreversibly removes the key along with its stats and note from the bot.\n\n"
+        "To switch a key off only for a while, ask the administrator to pause it: the same key works again afterwards."
     ),
     "faq_expired": (
-        "Create a new key via \"Create key\". "
-        "The validity period is chosen at creation time: 7 days, 30 days, custom, or permanent. "
-        "Extending an existing key is not possible."
+        "Ask the administrator to extend the key or the subscription: the same link works again, nothing has to be changed in the app. "
+        "It can be done in advance and while the key says \"expired\". A revoked key cannot be extended any more.\n\n"
+        "Create a new one in its place via \"Create key\". "
+        "The validity period is chosen at creation time: 7 days, 30 days, custom, or permanent."
     ),
     "faq_device": "The rule about devices has not been set yet. Ask the administrator.",
     "faq_stats": (
