@@ -15,7 +15,7 @@ no copy of them, only the draft and the list of the last changes.
 | ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_EXPIRED_KEEP_DAYS`, `KEY_MAX_TRIAL_DAYS` |
 | ⏱ Интервалы | the statistics of Xray, Hysteria2 and AWG, the checks of Hysteria2, the relays, the host and its address, scheduled announcements, the backup into the chat |
 | 🌐 WARP | the thresholds of the tunnel's monitor, the limits and the mode of the split lists |
-| 🔗 Подписка | the update interval, the request limits |
+| 🔗 Подписка | the update interval, the request limits, [the device limit](devices.md) |
 | 🏷 Ссылки | `XRAY_FINGERPRINT`, `XRAY_SPIDER_X_ROTATION_HOURS`, `SERVER_FLAG_EMOJI` |
 | 🗄 Хранение | `AUDIT_RETENTION_DAYS`, how many copies of the configs to keep |
 

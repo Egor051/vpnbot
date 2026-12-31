@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The device limit** (docs/devices.md): how many devices a person may have, for everybody (`DEVICE_LIMIT_DEFAULT`,
+  «⚙️ Параметры → 🔗 Подписка → Лимит устройств») and for one person on their card. A place is taken by each device a
+  subscription is on, known by the HWID its app sends, and by each single key. A new device beyond the limit gets one
+  entry instead of the servers: «Лимит устройств: 3 из 3, отвяжите старое в боте»; the ones that are there keep their
+  places. «📱 Устройства: 2 из 3» lists them: a superadmin unbinds any of them, the person one in 24 hours. **The update
+  itself limits nobody, it only begins to count.** Before you set the common limit, look at its card: an app that sends no
+  HWID gets no subscription then, and the card says which ones your people use. Happ, INCY and v2RayTun send it.
 - **«⏸ Приостановить», «⏳ Срок» and «📊 Лимит трафика» on the card of a person** (docs/access-limits.md#the-buttons), the
   first two also on the cards of their subscriptions and keys. A pause lasts until it is lifted, for some days or until
   a date, and the same keys come back. A term grows by days, ends on a date or has no end, for everything a person has
