@@ -644,6 +644,17 @@ class VpnKeyRepository(SuspensionStore):
             keys += [key for row in await cursor.fetchall() if (key := _row_to_vpn_key(row)) is not None]
         return keys
 
+    async def missing_ids(self, key_ids: Collection[int]) -> set[int]:
+        """Those of *key_ids* that have no row any more: the keys that were deleted."""
+        missing = set(key_ids)
+        ids = sorted(missing)
+        for start in range(0, len(ids), _IDS_PER_QUERY):
+            page = ids[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT id FROM vpn_keys WHERE id IN ({','.join('?' for _ in page)})", tuple(page))
+            missing -= {int(row["id"]) for row in await cursor.fetchall()}
+        return missing
+
     async def list_active_hysteria2(self, *, suspended: bool = False) -> list[VpnKey]:
         """Return all active Hysteria2 keys (label + secret live in payload_json).
         *suspended*: the suspended ones too.

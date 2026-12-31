@@ -50,6 +50,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the sessions end once it is back. The first start after the update also ends what earlier revokes had left open; what an
   earlier «🚨 Компрометация» left open ends with `sudo systemctl restart hysteria-server`. Without
   `HYSTERIA2_STATS_SECRET` nothing changes.
+- **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
+  `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
 - **No «neither main nor any spare server answers» after a scheduled reboot of the main server**
   (docs/failover.md#in-the-bot). The bot used to send the report the relay had written while main was down. Now
   it tells the trouble only when it lasts for 2 minutes and in two different reports; meanwhile it asks the

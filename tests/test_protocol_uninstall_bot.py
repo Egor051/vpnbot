@@ -321,7 +321,7 @@ async def test_stats_loops_skip_a_removed_protocol(loop: str, method: str, name:
     async def refresh() -> None:
         calls.append(method)
 
-    stats = SimpleNamespace(**{method: refresh})
+    stats = SimpleNamespace(**{method: refresh, "until_next_hysteria_poll": asyncio.sleep})
     await _one_pass(getattr(app_module, loop)(stats, 3600, _Reg(name)))
     assert calls == []
     await _one_pass(getattr(app_module, loop)(stats, 3600, _Reg()))

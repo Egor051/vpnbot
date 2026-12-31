@@ -56,10 +56,10 @@ backup.
 - The bytes are added in the same write as the hourly statistics, to the period in which the poll saw them. A deleted key
   leaves its traffic in the count, and so does the last minute before a stop.
 - A key that goes between two polls takes nothing with it: what it has moved since the last one is counted before it is
-  revoked or deleted, and before a stop removes the peer of AmneziaWG, whose counter goes with it. For Hysteria2 the next
-  poll counts it: a revoke does not wait for its API. An open connection can outlive its key, in Xray until it closes and
-  in Hysteria2 [until it is ended](hysteria.md#an-open-session-after-a-revoke): it is counted on until nothing has moved
-  for a day, or the bot is restarted.
+  revoked or deleted, and before a stop removes the peer of AmneziaWG, whose counter goes with it. For Hysteria2 it is
+  counted right after, in the background: a revoke does not wait for its API. An open connection can outlive its key, in
+  Xray until it closes and in Hysteria2 [until it is ended](hysteria.md#an-open-session-after-a-revoke): it is counted on
+  until nothing has moved for a day, or the bot is restarted.
 - With `XRAY_APPLY_MODE=restart` or `reload` every change of a key sets the counters of Xray back to zero: what the other
   keys have moved since the last poll is not counted.
 - It is checked once a minute, on the numbers of the last poll (`XRAY_STATS_INTERVAL`, `HYSTERIA2_STATS_INTERVAL`,

@@ -3,9 +3,10 @@ happens when it runs out."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,8 +14,10 @@ import pytest
 from access_world import ADMIN, ANN, BOB, MB, World
 
 from adapters.errors import XrayApplyError
-from models.dto import VpnKey
+from bot.app import _hysteria_stats_loop
+from models.dto import TrafficStats, VpnKey
 from models.enums import QuotaPeriod, UserRole, VpnKeyStatus, VpnKeyType
+from repositories import vpn_keys
 from repositories.traffic_scope import traffic_rows_query
 from services import traffic_stats
 from services.access_state import Settled
@@ -303,13 +306,133 @@ async def test_what_a_key_moved_since_the_last_poll_is_counted_when_it_goes(worl
     for key in (*seen, *never_polled):
         _move(world, key, 2 * MB)
     await _take_away(world, how, *seen, *never_polled)
-    assert await _used(world) == (8 * MB,) * 3, "a revoke does not wait for the API of Hysteria2: the next poll counts"
+    assert await _used(world) == (8 * MB,) * 3, "a revoke does not wait for the API of Hysteria2: a poll counts that"
     for _ in range(2):
         await world.poll()
         assert await _used(world) == (12 * MB,) * 3
     with pytest.raises(InvalidOperation) as refused:
         await world.xray_key()
     assert refused.value.key == "err_access_quota"
+
+
+@pytest.mark.parametrize("how", ["revoke", "delete"])
+async def test_that_poll_does_not_wait_for_its_time(world: World, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """It may be an hour until then, and a restart of the bot would forget what is not counted."""
+    monkeypatch.setattr(traffic_stats, "_SOON_SECONDS", 0)
+    await world.access.set_quota(ADMIN, ANN, 10 * MB, NEVER)
+    keys = [await world.hy2_key(), await world.hy2_key()]
+    polls = asyncio.create_task(_hysteria_stats_loop(world.polls, 3600))
+    try:
+        async with asyncio.timeout(10):
+            while await world.traffic.get_by_key_id(keys[-1].id) is None:
+                await asyncio.sleep(0.01)
+            for count, key in enumerate(keys, 1):
+                _move(world, key, 2 * MB)
+                await _take_away(world, how, key)
+                while await _used(world) != (count * 2 * MB,) * 3:
+                    await asyncio.sleep(0.01)
+    finally:
+        polls.cancel()
+        await asyncio.gather(polls, return_exceptions=True)
+
+
+async def test_the_polls_of_hysteria_keep_their_distance(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keys can go by the dozen, and a poll writes a row for every key there is."""
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    await world.access.set_quota(ADMIN, ANN, 10 * MB, NEVER)
+    await _take_away(world, "revoke", await world.hy2_key(), await world.hy2_key())
+    async with asyncio.timeout(10):
+        await world.polls.until_next_hysteria_poll(3600)
+    assert slept == [1]
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await world.polls.until_next_hysteria_poll(3600)
+    # Xray is read before its key goes.
+    await _take_away(world, "revoke", await world.xray_key())
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await world.polls.until_next_hysteria_poll(3600)
+
+
+def _during_the_next_poll(world: World, monkeypatch: pytest.MonkeyPatch, happens: Callable[[], Awaitable[object]]) -> None:
+    """The poll has its list of keys by then, and waits for the API of Hysteria2."""
+    query_all = world.core.query_all
+
+    async def meanwhile() -> dict[str, tuple[int, int]]:
+        monkeypatch.setattr(world.core, "query_all", query_all)
+        await happens()
+        return await query_all()
+
+    monkeypatch.setattr(world.core, "query_all", meanwhile)
+
+
+@pytest.mark.parametrize("quota", [True, False], ids=["quota", "no_quota"])
+@pytest.mark.parametrize("how", ["revoke", "delete", "revoke, then delete"])
+async def test_a_key_that_goes_during_a_poll(
+    world: World, monkeypatch: pytest.MonkeyPatch, how: str, quota: bool,
+) -> None:
+    """A deleted key has no row to count into: that must not cost the others their count."""
+    monkeypatch.setattr(vpn_keys, "_IDS_PER_QUERY", 1)
+    if quota:
+        await world.access.set_quota(ADMIN, ANN, 10 * MB, NEVER)
+    seen, others = await world.hy2_key(), await world.hy2_key(BOB)
+    await world.poll()
+    keys = [seen, await world.hy2_key(), await world.hy2_key()]  # two of them are new to the poll
+    for key in (*keys, others):
+        _move(world, key, 2 * MB)
+
+    async def go() -> None:
+        for step in how.split(", then "):
+            await _take_away(world, step, *keys)
+
+    _during_the_next_poll(world, monkeypatch, go)
+    for _ in range(2):
+        await world.polls.refresh_all_hysteria()
+        for key in (others, *(keys if how == "revoke" else ())):
+            stats = await world.traffic.get_by_key_id(key.id)
+            assert stats is not None and stats.downloaded_bytes == 2 * MB
+        if quota:
+            assert await _used(world) == (6 * MB,) * 3, "in this poll, and once"
+
+
+async def test_a_key_that_goes_while_a_poll_writes(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deletion waits for the write, or the write for the deletion: never one between two halves of the other."""
+    await world.access.set_quota(ADMIN, ANN, 10 * MB, NEVER)
+    key, others = await world.hy2_key(), await world.hy2_key(BOB)
+    await world.poll()
+    for one in (key, others):
+        _move(world, one, 2 * MB)
+    read, list_by_key_ids = asyncio.Event(), world.traffic.list_by_key_ids
+
+    async def go() -> None:
+        await read.wait()
+        await _take_away(world, "delete", key)
+
+    async def slow(key_ids: list[int]) -> dict[int, TrafficStats]:
+        rows = await list_by_key_ids(key_ids)
+        read.set()
+        await asyncio.sleep(0.05)
+        return rows
+
+    gone = asyncio.create_task(go())
+    monkeypatch.setattr(world.traffic, "list_by_key_ids", slow)
+    await world.polls.refresh_all_hysteria()
+    await gone
+    for _ in range(2):
+        stats = await world.traffic.get_by_key_id(others.id)
+        assert stats is not None and stats.downloaded_bytes == 2 * MB and await _used(world) == (2 * MB,) * 3
+        await world.poll()
+
+
+async def test_the_card_of_a_key_that_is_deleted_meanwhile(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = await world.hy2_key()
+    _during_the_next_poll(world, monkeypatch, lambda: _take_away(world, "delete", key))
+    assert (await world.polls.refresh_for_actor(ANN, key.id)).stats is None
 
 
 @pytest.mark.parametrize("how", ["revoke", "delete", "revoke, then delete", "pause, then delete"])
@@ -383,9 +506,15 @@ async def test_a_key_that_is_gone_is_followed_until_its_connections_must_be_over
 async def test_so_many_keys_that_are_gone_are_followed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(traffic_stats, "_GONE_KEYS", 2)
     await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
-    keys = [await world.hy2_key() for _ in range(3)]
-    await _take_away(world, "revoke", *keys)
-    assert list(world.polls._gone) == [key.id for key in keys[1:]]
+    keys = [await world.hy2_key() for _ in range(4)]
+    await _take_away(world, "revoke", *keys[:3])
+    assert list(world.polls._gone) == [key.id for key in keys[1:3]]
+    for key in keys:
+        _move(world, key, MB)
+    _during_the_next_poll(world, monkeypatch, lambda: _take_away(world, "delete", keys[3]))
+    await world.poll()
+    assert list(world.polls._gone) == [key.id for key in keys[2:]]
+    assert await _used(world) == (3 * MB,) * 3
 
 
 async def test_a_key_that_could_not_be_taken_away_is_counted_once(world: World) -> None:
