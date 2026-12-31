@@ -272,18 +272,19 @@ class World:
             VpnKeyType.HYSTERIA2: lambda actor, key_id: self.hysteria.revoke_hysteria2_key_system(key_id, actor_user_id=actor),
         })
         self.users.attach_proxy_access_management(self.accesses, {ProxyAccessType.SOCKS5: self.socks5.revoke_socks5_proxy_system})
-        self.access = AccessStateService(
-            rows=AccessStateRepository(db), limits=self.limits, vpn_keys=self.vpn_keys, accesses=self.accesses,
-            bundles=self.bundles_repo, user_locks=self.locks, backends={
-                "hysteria2": self.hysteria, "socks5": self.socks5, "awg": self.awg, "xray": self.xray}, **common,
-        )
-        for issuer in (self.xray, self.awg, self.hysteria, self.socks5, self.bundles):
-            issuer.access = self.access
-        self.access.hold_bundles = self.bundles.still
         stats: Any = self.stats
         transfers: Any = self.transfers
         self.polls = TrafficStatsService(stats=self.traffic, vpn_keys=self.vpn_keys, users_repo=self.users_repo, users=self.users,
                                          awg=transfers, xray=stats, hysteria=core)
+        self.access = AccessStateService(
+            rows=AccessStateRepository(db), limits=self.limits, vpn_keys=self.vpn_keys, accesses=self.accesses,
+            bundles=self.bundles_repo, user_locks=self.locks, backends={
+                "hysteria2": self.hysteria, "socks5": self.socks5, "awg": self.awg, "xray": self.xray},
+            traffic=self.polls, **common,
+        )
+        for issuer in (self.xray, self.awg, self.hysteria, self.socks5, self.bundles):
+            issuer.access = self.access
+        self.access.hold_bundles = self.bundles.still
         self.polls.begin_periods = self.access.begin_periods
         self.expiry = self.expiry_job(keep_days=30)
 

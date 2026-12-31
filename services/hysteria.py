@@ -91,7 +91,8 @@ class HysteriaService:
             user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         )
         self._lock = asyncio.Lock()
-        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        # services/access_state.py: whether the person is stopped, asked before anything new is issued,
+        # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
@@ -229,6 +230,7 @@ class HysteriaService:
             if key.status not in HYSTERIA2_REVOCABLE_STATUSES:
                 raise InvalidOperation("Отозвать можно только активный Hysteria2-ключ", key="err_revoke_active_hy2_only")
             await self.vpn_keys.mark_revoked(key_id, actor_user_id, self.clock.now())
+            await self._count_leaving(key)
             await self._kick_best_effort(key.email_label)
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
@@ -261,6 +263,7 @@ class HysteriaService:
                 raise InvalidOperation("Отозвать можно только активный Hysteria2-ключ", key="err_revoke_active_hy2_only")
             revoked_by = actor_user_id if actor_user_id is not None else key.created_by
             await self.vpn_keys.mark_revoked(key_id, revoked_by, self.clock.now())
+            await self._count_leaving(key)
             await self._kick_best_effort(key.email_label)
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
@@ -310,6 +313,7 @@ class HysteriaService:
         async with self._lock:
             key = await self._get_key_for_manage(actor_user_id, key_id)
             previous_status = key.status
+            await self._count_leaving(key)
             await self.vpn_keys.hard_delete_with_stats(key_id, self.clock.now())
             await self._kick_best_effort(key.email_label)
             await self._write_audit_best_effort(
@@ -420,6 +424,10 @@ class HysteriaService:
             details={"owner_user_id": key.owner_user_id, "label": key.email_label},
         )
         return await self._get_key(key.id)
+
+    async def _count_leaving(self, key: VpnKey) -> None:
+        if self.access is not None:
+            await self.access.count_leaving(key)
 
     async def _kick_best_effort(self, label: str | None) -> None:
         """Terminate any live session for *label* via the Traffic Stats API.

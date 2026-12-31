@@ -770,6 +770,7 @@ async def _build_app(
             VpnKeyType.AWG.value: awg_service,
             VpnKeyType.XRAY.value: xray_service,
         },
+        traffic=traffic_stats_service,
     )
     key_expiry_service = KeyExpiryService(
         vpn_keys=vpn_keys_repo,

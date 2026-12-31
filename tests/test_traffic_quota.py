@@ -3,6 +3,7 @@ happens when it runs out."""
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
@@ -11,7 +12,11 @@ from pathlib import Path
 import pytest
 from access_world import ADMIN, ANN, BOB, MB, World
 
-from models.enums import QuotaPeriod, UserRole, VpnKeyStatus
+from adapters.errors import XrayApplyError
+from models.dto import VpnKey
+from models.enums import QuotaPeriod, UserRole, VpnKeyStatus, VpnKeyType
+from repositories.traffic_scope import traffic_rows_query
+from services import traffic_stats
 from services.access_state import Settled
 from services.errors import InvalidOperation
 from services.quota_period import first_start, next_start
@@ -246,6 +251,211 @@ async def test_without_a_quota_nothing_is_counted_against_it(world: World) -> No
     world.stats.move(str(key.email_label), down=1 * MB)
     await world.poll()
     assert (await world.limits_of()).used_bytes == 0
+
+
+# ── a key that is taken away ──────────────────────────────────────────────────
+
+def _move(world: World, key: VpnKey, amount: int) -> None:
+    """*amount* bytes down through *key*."""
+    if key.key_type is VpnKeyType.XRAY:
+        world.stats.move(str(key.email_label), down=amount)
+    elif key.key_type is VpnKeyType.HYSTERIA2:
+        world.core.move(str(key.email_label), down=amount)
+    else:
+        up, down = world.transfers.moved.get(str(key.public_key), (0, 0))
+        world.transfers.moved[str(key.public_key)] = (up, down + amount)
+
+
+async def _take_away(world: World, how: str, *keys: VpnKey) -> None:
+    """The owner revokes or deletes *keys*, or an admin pauses the owner."""
+    if how == "pause":
+        await world.access.pause_user(ADMIN, ANN)
+        return
+    for key in keys:
+        actor = key.owner_user_id
+        if key.key_type is VpnKeyType.XRAY:
+            await (world.xray.revoke_xray_key if how == "revoke" else world.xray.delete_xray_key)(actor, key.id)
+        elif key.key_type is VpnKeyType.HYSTERIA2:
+            await (world.hysteria.revoke if how == "revoke" else world.hysteria.delete_hysteria2_key)(actor, key.id)
+        else:
+            await (world.awg.revoke_awg_key if how == "revoke" else world.awg.delete_awg_key)(actor, key.id)
+
+
+async def _used(world: World) -> tuple[int, int, int]:
+    """What ANN has used of the quota, by the hours and in all: the three say the same."""
+    query, params = traffic_rows_query(owner_user_id=ANN)
+    counts = [(await world.limits_of()).used_bytes]
+    for sql, values in (("traffic_hourly WHERE owner_user_id = ?", (ANN,)), (query, params)):
+        row = await world.db.conn.execute_fetchone(
+            f"SELECT COALESCE(SUM(downloaded_bytes + uploaded_bytes), 0) AS moved FROM {sql}", values)  # noqa: S608
+        assert row is not None
+        counts.append(int(row["moved"]))
+    return counts[0], counts[1], counts[2]
+
+
+@pytest.mark.parametrize("how", ["revoke", "delete"])
+async def test_what_a_key_moved_since_the_last_poll_is_counted_when_it_goes(world: World, how: str) -> None:
+    """Otherwise: use a key for a minute, delete it, take a new one, and the quota never ends."""
+    await world.access.set_quota(ADMIN, ANN, 10 * MB, NEVER)
+    seen = [await world.xray_key(), await world.awg_key(), await world.hy2_key()]
+    await world.poll()
+    never_polled = [await world.xray_key(), await world.awg_key(), await world.hy2_key()]
+    for key in (*seen, *never_polled):
+        _move(world, key, 2 * MB)
+    await _take_away(world, how, *seen, *never_polled)
+    assert await _used(world) == (12 * MB,) * 3
+    with pytest.raises(InvalidOperation) as refused:
+        await world.xray_key()
+    assert refused.value.key == "err_access_quota"
+    await world.poll()
+    assert await _used(world) == (12 * MB,) * 3, "and not once more"
+
+
+@pytest.mark.parametrize("how", ["revoke", "delete", "revoke, then delete", "pause, then delete"])
+async def test_a_connection_that_outlives_its_key_is_counted(world: World, how: str) -> None:
+    """Xray lets an open one live, and one kick of Hysteria2 ends one session."""
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    keys = [await world.xray_key(), await world.hy2_key()]
+    for key in keys:
+        _move(world, key, MB)
+    await world.poll()
+    for step in how.split(", then "):
+        await _take_away(world, step, *keys)
+        world.core.kicks.clear()  # taken by another session of the key
+        for key in keys:
+            _move(world, key, 3 * MB)
+        await world.poll()
+        await world.poll()
+    moved = (2 + 6 * (1 + how.count("then"))) * MB
+    assert await _used(world) == (moved,) * 3
+    # It uses up the quota: nothing new after that.
+    await world.access.resume_user(ADMIN, ANN)
+    _move(world, keys[0], 100 * MB)
+    await world.poll()
+    with pytest.raises(InvalidOperation) as refused:
+        await world.hy2_key()
+    assert refused.value.key == "err_access_quota"
+
+
+async def test_a_key_that_is_gone_is_followed_until_its_connections_must_be_over(world: World) -> None:
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    restarted, silent, lively = await world.xray_key(), await world.hy2_key(), await world.xray_key()
+    for key in (restarted, silent, lively):
+        _move(world, key, MB)
+    await _take_away(world, "delete", restarted, silent, lively)
+    assert set(world.polls._gone) == {restarted.id, silent.id, lively.id}
+    assert all(not one.key.payload and one.key.uuid is None for one in world.polls._gone.values()), "no secret is kept"
+
+    world.clock.shift(hours=20)
+    for name in [name for name in world.stats.counters if str(restarted.email_label) in name]:
+        del world.stats.counters[name]
+    _move(world, lively, MB)
+    await world.poll()
+    assert set(world.polls._gone) == {silent.id, lively.id}, "a core that was restarted has no connection left"
+    world.clock.shift(hours=20)
+    await world.poll()
+    assert set(world.polls._gone) == {lively.id}, "a day without a byte"
+    world.clock.shift(hours=20)
+    await world.poll()
+    assert world.polls._gone == {}
+    assert await _used(world) == (4 * MB,) * 3
+
+
+async def test_so_many_keys_that_are_gone_are_followed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(traffic_stats, "_GONE_KEYS", 2)
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    keys = [await world.hy2_key() for _ in range(3)]
+    await _take_away(world, "revoke", *keys)
+    assert list(world.polls._gone) == [key.id for key in keys[1:]]
+
+
+async def test_a_key_that_could_not_be_taken_away_is_counted_once(world: World) -> None:
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    key = await world.xray_key()
+    _move(world, key, MB)
+    world.host.down = True
+    with pytest.raises(XrayApplyError):
+        await _take_away(world, "revoke", key)
+    assert (await world.key(key.id)).status is VpnKeyStatus.ACTIVE
+    for _ in range(2):
+        _move(world, key, MB)
+        await world.poll()
+    assert await _used(world) == (3 * MB,) * 3
+    world.host.down = False
+    _move(world, key, MB)
+    await _take_away(world, "delete", key)
+    _move(world, key, MB)
+    await world.poll()
+    assert await _used(world) == (5 * MB,) * 3
+
+
+@pytest.mark.parametrize("how", ["revoke", "delete"])
+async def test_counters_that_cannot_be_read_hold_no_key_back(
+    world: World, how: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    late, lost = await world.hy2_key(), await world.hy2_key()
+    _move(world, late, MB)
+    world.core.down = True
+    await _take_away(world, how, late)
+    await world.poll()
+    assert (await world.limits_of()).used_bytes == 0 and not await world.works(late)
+    world.core.down = False
+    await world.poll()
+    assert (await world.limits_of()).used_bytes == MB, "counted when the core answers again"
+
+    async def fails(*_: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(world.polls, "refresh_views", fails)
+    with caplog.at_level(logging.WARNING, logger="services.access_state"):
+        await _take_away(world, how, lost)
+    assert f"key {lost.id}" in caplog.text and not await world.works(lost)
+
+
+async def test_a_revoked_key_of_hysteria2_is_closed_before_it_is_counted(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Traffic Stats API may take its time to answer."""
+    await world.access.set_quota(ADMIN, ANN, 100 * MB, NEVER)
+    key = await world.hy2_key()
+    open_while_counting: list[bool] = []
+
+    async def count(leaving: VpnKey) -> None:
+        open_while_counting.append(await world.works(leaving))
+
+    monkeypatch.setattr(world.polls, "count_leaving", count)
+    await _take_away(world, "revoke", key)
+    second = await world.hy2_key()
+    await world.hysteria.revoke_hysteria2_key_system(second.id)
+    assert open_while_counting == [False, False]
+
+
+async def test_the_keys_of_somebody_without_a_quota_are_taken_away_as_before(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = [await world.xray_key(BOB), await world.awg_key(BOB), await world.hy2_key(BOB)]
+    await world.access.pause_user(ADMIN, BOB)
+    await world.access.resume_user(ADMIN, BOB)
+    asked: list[object] = []
+
+    async def count(key: VpnKey) -> None:
+        asked.append(key)
+
+    monkeypatch.setattr(world.polls, "count_leaving", count)
+    await _take_away(world, "delete", *keys)
+    assert asked == [] and await world.vpn_keys.get_by_id(keys[0].id) is None
+
+
+async def test_the_last_minute_of_amneziawg_before_a_stop_is_counted(world: World) -> None:
+    """Its counter goes with the peer."""
+    awg, hy2 = await world.awg_key(), await world.hy2_key()
+    await world.access.set_quota(ADMIN, ANN, 5 * MB, DAY)
+    _move(world, hy2, 5 * MB)
+    await world.poll()
+    _move(world, awg, 2 * MB)
+    assert await world.access.settle_due() == Settled(stopped=2)
+    assert await _used(world) == (7 * MB,) * 3
 
 
 # ── the admin's hand ──────────────────────────────────────────────────────────

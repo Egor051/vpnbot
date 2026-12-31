@@ -1,7 +1,8 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from adapters.awg_config import AwgConfigAdapter
 from adapters.hysteria_stats import HysteriaStatsAdapter
@@ -32,6 +33,10 @@ _MAY_MOVE_TRAFFIC = {
     VpnKeyStatus.PENDING_DELETE,
     VpnKeyStatus.DELETE_FAILED,
 }
+# An open connection can outlive its key. So a key that was taken away is polled on until nothing has
+# moved for so many hours; so many keys at most, the latest ones.
+_GONE_HOURS = 24
+_GONE_KEYS = 1000
 PUBLIC_BACKEND_STATS_ERROR = "Не удалось получить данные от backend"
 _AWG_NO_KEY = "У AWG-ключа нет public key для сопоставления статистики"
 _AWG_NOT_RUNNING = "AWG peer не найден в выводе transfer"
@@ -52,6 +57,16 @@ def reason_said(reason: str) -> str:
     """A stored reason in the reader's language."""
     key = _REASON_KEYS.get(reason)
     return t(key) if key else say(reason)
+
+
+@dataclass(slots=True)
+class _Gone:
+    """A key that was taken away: whose counter it is, what is counted so far (the database forgets
+    that with the key) and the hour of the last byte."""
+
+    key: VpnKey
+    stats: TrafficStats
+    hour_utc: int
 
 
 class TrafficStatsService:
@@ -79,6 +94,8 @@ class TrafficStatsService:
         # traffic quotas that are due begin before the bytes of a poll are added to them.
         self.begin_periods: Callable[[], Awaitable[None]] | None = None
         self._refresh_lock = asyncio.Lock()
+        # By key id, the oldest first. A restart of the bot forgets them.
+        self._gone: dict[int, _Gone] = {}
         # Hour of the last traffic_hourly retention pass; see prune_hourly_history.
         self._pruned_hour_utc: int | None = None
 
@@ -106,8 +123,25 @@ class TrafficStatsService:
         keys = await self.vpn_keys.list_traffic_supported(limit=limit, offset=offset)
         return await self.refresh_views(keys)
 
-    async def refresh_views(self, keys: list[VpnKey]) -> list[KeyTrafficStatsView]:
+    async def count_leaving(self, key: VpnKey) -> None:
+        """*key* is about to be taken away: count what it has moved since the last poll. The counter of
+        AmneziaWG goes with the peer.
+
+        The other two keep theirs, and a connection may outlive the key: Xray lets an open one live, a
+        kick of Hysteria2 ends one session. The polls to come count that (:meth:`_poll_gone`).
+        """
+        stats = (await self.refresh_views([key]))[0].stats
+        if stats is None or key.key_type is VpnKeyType.AWG:
+            return
+        self._gone.pop(key.id, None)
+        self._gone[key.id] = _Gone(replace(key, uuid=None, payload={}, public_payload={}), stats, self._hour_utc())
+        if len(self._gone) > _GONE_KEYS:
+            del self._gone[next(iter(self._gone))]
+
+    async def refresh_views(self, keys: list[VpnKey], *, gone: VpnKeyType | None = None) -> list[KeyTrafficStatsView]:
         """Sample backend counters for the given keys and return updated stats views.
+
+        *gone*: count the keys of this type that were taken away as well. They get no view.
 
         Both backends are read non-destructively. AWG (``wg/awg show transfer``)
         counters are idempotent to read, and Xray's stats API is queried with
@@ -132,6 +166,9 @@ class TrafficStatsService:
         # also serialises the background loops against manual refreshes of the same
         # keys, so concurrent live reads never interleave their commits.
         async with self._refresh_lock:
+            asked = set(key_ids)
+            followed = [one for one in self._gone.values() if one.key.key_type is gone and one.key.id not in asked]
+            polled = [*keys, *(one.key for one in followed)]
             # AWG, Xray and Hysteria2 queries run in parallel to keep the lock time
             # bounded by max(latencies) rather than their sum.
             (
@@ -139,12 +176,13 @@ class TrafficStatsService:
                 (xray_stats, xray_error),
                 (hysteria_stats, hysteria_error),
             ) = await asyncio.gather(
-                self._load_awg_transfers(keys),
-                self._load_xray_stats(keys),
-                self._load_hysteria_stats(keys),
+                self._load_awg_transfers(polled),
+                self._load_xray_stats(polled),
+                self._load_hysteria_stats(polled),
             )
-            current_stats = await self.stats.list_by_key_ids(key_ids)
+            current_stats = await self.stats.list_by_key_ids([key.id for key in polled])
             views: list[KeyTrafficStatsView] = []
+            outlived: dict[int, TrafficStats | None] = {}
             # Coalesce the per-key upserts into a single commit. Each upsert's own
             # commit() is a no-op inside an explicit transaction, so a batch of N
             # keys flushes once instead of issuing N fsyncs (synchronous=FULL).
@@ -164,7 +202,56 @@ class TrafficStatsService:
                     else:
                         stats = None
                     views.append(KeyTrafficStatsView(key=key, owner=owners.get(key.owner_user_id), stats=stats))
+                if xray_error is None and hysteria_error is None:
+                    for one in followed:
+                        outlived[one.key.id] = await self._poll_gone(
+                            one, current_stats.get(one.key.id), xray_stats, hysteria_stats)
+            # Only now: a transaction that was rolled back has counted nothing.
+            if self._gone:
+                self._note_gone(views, outlived)
         return views
+
+    async def _poll_gone(
+        self, gone: _Gone, stored: TrafficStats | None, xray: Mapping[str, int], hysteria: Mapping[str, tuple[int, int]]
+    ) -> TrafficStats | None:
+        """Count what the connections of a key that was taken away have moved; *stored* None: it is deleted.
+        None: the counter is gone, so its core was restarted, and the connections ended with it."""
+        down: int | None
+        up: int | None
+        if gone.key.key_type is VpnKeyType.XRAY:
+            source = "xray statsquery"
+            down, up = (xray.get(f"user>>>{gone.key.email_label}>>>traffic>>>{way}") for way in ("downlink", "uplink"))
+        else:
+            source = "hysteria2 trafficStats"
+            up, down = hysteria.get(str(gone.key.email_label), (None, None))
+        if down is None and up is None:
+            return None
+        return await self._store_success(
+            key=gone.key, previous=stored or gone.stats, raw_downloaded_bytes=down, raw_uploaded_bytes=up, source=source,
+            now=self.users.clock.now(), deleted=stored is None,
+        )
+
+    def _note_gone(self, views: Sequence[KeyTrafficStatsView], outlived: Mapping[int, TrafficStats | None]) -> None:
+        """Remember what this poll has counted of the keys that were taken away, and forget those whose
+        connections are over."""
+        hour = self._hour_utc()
+        for view in views:
+            # Not gone yet, or somebody looks at the card of a revoked one.
+            if view.stats is not None and (one := self._gone.get(view.key.id)) is not None:
+                one.stats = view.stats
+        for key_id, stats in outlived.items():
+            one = self._gone[key_id]
+            if stats is None:
+                del self._gone[key_id]
+                continue
+            if (stats.downloaded_bytes, stats.uploaded_bytes) != (one.stats.downloaded_bytes, one.stats.uploaded_bytes):
+                one.hour_utc = hour
+            one.stats = stats
+        for key_id in [key_id for key_id, one in self._gone.items() if hour - one.hour_utc >= _GONE_HOURS]:
+            del self._gone[key_id]
+
+    def _hour_utc(self) -> int:
+        return hour_utc_from_iso(self.users.clock.now())
 
     async def refresh_all_awg(self) -> None:
         """Refresh traffic stats for all AWG keys whose peer may still exist."""
@@ -203,8 +290,8 @@ class TrafficStatsService:
                 break
             keys.extend(batch)
             after_id = batch[-1].id
-        if keys:
-            await self.refresh_views(keys)
+        if keys or self._gone:
+            await self.refresh_views(keys, gone=VpnKeyType.XRAY)
 
     async def refresh_all_hysteria(self) -> None:
         """Refresh traffic stats for all Hysteria2 keys whose session may still exist.
@@ -230,8 +317,8 @@ class TrafficStatsService:
                 break
             keys.extend(batch)
             after_id = batch[-1].id
-        if keys:
-            await self.refresh_views(keys)
+        if keys or self._gone:
+            await self.refresh_views(keys, gone=VpnKeyType.HYSTERIA2)
 
     async def prune_hourly_history(self) -> int:
         """Drop ``traffic_hourly`` buckets older than the retention window.
@@ -411,6 +498,7 @@ class TrafficStatsService:
         raw_uploaded_bytes: int | None,
         source: str,
         now: str,
+        deleted: bool = False,
     ) -> TrafficStats:
         previous_downloaded = previous.downloaded_bytes if previous else 0
         previous_uploaded = previous.uploaded_bytes if previous else 0
@@ -428,6 +516,18 @@ class TrafficStatsService:
         # totals — new total minus the stored one — so a counter reset or a first
         # sample is booked the same way in both places. upsert_success writes the
         # two together.
+        moved = HourlyTrafficDelta(
+            protocol=key.key_type.value,
+            downloaded_bytes=downloaded - previous_downloaded,
+            uploaded_bytes=uploaded - previous_uploaded,
+        )
+        if deleted:
+            await self.stats.add_to_deleted(key_id=key.id, owner_user_id=key.owner_user_id, moved=moved, now=now)
+            return TrafficStats(
+                key_id=key.id, downloaded_bytes=downloaded, uploaded_bytes=uploaded,
+                last_raw_downloaded_bytes=stored_raw_downloaded, last_raw_uploaded_bytes=stored_raw_uploaded,
+                last_success_at=now, last_attempt_at=now, available=True, unavailable_reason=None, source=source,
+            )
         return await self.stats.upsert_success(
             key_id=key.id,
             downloaded_bytes=downloaded,
@@ -436,11 +536,7 @@ class TrafficStatsService:
             raw_uploaded_bytes=stored_raw_uploaded,
             now=now,
             source=source,
-            hourly=HourlyTrafficDelta(
-                protocol=key.key_type.value,
-                downloaded_bytes=downloaded - previous_downloaded,
-                uploaded_bytes=uploaded - previous_uploaded,
-            ),
+            hourly=moved,
         )
 
     def _next_total_for_direction(

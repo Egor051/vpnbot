@@ -38,6 +38,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound
 from services.quota_period import first_start, next_start
+from services.traffic_stats import TrafficStatsService
 from services.user_locks import UserLockManager
 from services.users import UserService
 from utils.display_time import moment
@@ -77,9 +78,11 @@ class Backend(Protocol):
 
 
 class AccessGate(Protocol):
-    """What the services that issue keys and proxies ask before they do."""
+    """What the services that issue keys and proxies, and take keys away, call before they do."""
 
     async def require_not_stopped(self, user_id: int) -> None: ...
+
+    async def count_leaving(self, key: VpnKey) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +142,7 @@ class AccessStateService:
         clock: ClockProvider,
         user_locks: UserLockManager,
         backends: Mapping[str, Backend],
+        traffic: TrafficStatsService,
     ) -> None:
         self.rows = rows
         self.limits = limits
@@ -152,6 +156,7 @@ class AccessStateService:
         self.user_locks = user_locks
         # By AccessRow.kind, told in this order.
         self.backends = backends
+        self.traffic = traffic
         # KeyBundleService.still, which is built after this service: no key is on its way into a
         # subscription until the block ends. Taken before the lock of a person, as everywhere.
         self.hold_bundles: Callable[[], AbstractAsyncContextManager[None]] = nullcontext
@@ -320,6 +325,17 @@ class AccessStateService:
             raise InvalidOperation("the access of the person is paused", key="err_access_paused")
         if reason is SuspendReason.QUOTA:
             raise InvalidOperation("the person is out of traffic", key="err_access_quota")
+
+    async def count_leaving(self, key: VpnKey) -> None:
+        """*key* is about to be taken away, or its peer: what it has moved since the last poll is counted
+        first when its owner has a quota. Otherwise a new key a minute would be traffic for nothing.
+        A count that fails holds no key back."""
+        try:
+            limits = await self.limits.get(key.owner_user_id)
+            if limits is not None and limits.quota_bytes is not None:
+                await self.traffic.count_leaving(key)
+        except Exception:
+            logger.warning("Access state: the last traffic of the key %d is not counted", key.id, exc_info=True)
 
     # ── the pause ─────────────────────────────────────────────────────────────
 

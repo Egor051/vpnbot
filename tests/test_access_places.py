@@ -62,6 +62,7 @@ def test_the_app_wires_the_access_state() -> None:
     text = (Path(__file__).resolve().parents[1] / "bot" / "app.py").read_text(encoding="utf-8")
     for wired in ("issuer.access = access_state_service", "access_state_service.hold_bundles = key_bundle_service.still",
                   "traffic_stats_service.begin_periods = access_state_service.begin_periods",
+                  "       traffic=traffic_stats_service,",
                   "backend_recovery.after_ok = access_state_service.settle_due"):
         assert f" {wired}\n" in text, wired
 
