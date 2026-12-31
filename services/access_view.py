@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Protocol
 
@@ -20,7 +20,7 @@ from repositories.access_state import AccessRow
 from services.access_state import Paused, Termed, verdict
 from services.quota_period import next_reset, next_start
 from utils.display_time import moment
-from utils.formatting import format_day, format_gb
+from utils.formatting import format_day, format_gb, sentence
 
 # In the order services/access_state.verdict asks: from the widest to the narrowest.
 _ORDER = tuple(SuspendReason)
@@ -53,6 +53,14 @@ class PersonAccess:
     # The subscriptions with no key left that works.
     bundles: Mapping[int, Stop]
     proxies: Mapping[int, Stop]
+    # Of each single key and each subscription; None: without a term.
+    terms: Collection[str | None] = ()
+    # The subscription of each key that is in one.
+    bundle_of: Mapping[int, int] = field(default_factory=dict)
+
+    @property
+    def term(self) -> str | None:
+        return term_text(self.terms, self.now)
 
     @property
     def stop(self) -> Stop | None:
@@ -70,15 +78,15 @@ class PersonAccess:
         return quota_text(self.limits, self.now)
 
     def key_state(self, key_id: int) -> str | None:
-        return self._state(self.keys.get(key_id))
+        return self.state_of(self.keys.get(key_id))
 
     def bundle_state(self, bundle_id: int) -> str | None:
-        return self._state(self.bundles.get(bundle_id))
+        return self.state_of(self.bundles.get(bundle_id))
 
     def proxy_state(self, access_id: int) -> str | None:
-        return self._state(self.proxies.get(access_id))
+        return self.state_of(self.proxies.get(access_id))
 
-    def _state(self, stop: Stop | None) -> str | None:
+    def state_of(self, stop: Stop | None) -> str | None:
         return f"⏸ {stop_text(stop, self.now)}" if stop is not None else None
 
 
@@ -102,6 +110,13 @@ def stop_of(access: Stoppable, bundle: Paused | None, limits: UserLimits | None,
     if reason is SuspendReason.EXPIRED:
         return Stop(reason, moment(access.expires_at))
     return Stop(reason, _back_at(access, bundle, limits, now))
+
+
+def pause_of(
+    reason: SuspendReason, access: Termed | None, bundle: Paused | None, limits: UserLimits | None, now: datetime
+) -> Stop:
+    """A pause just set, also where something wider holds the access already. The day is the one it is back."""
+    return Stop(reason, _back_at(access, bundle, in_period(limits, now), now))
 
 
 def _back_at(access: Termed | None, bundle: Paused | None, limits: UserLimits | None, now: datetime) -> datetime | None:
@@ -139,19 +154,25 @@ def person_access(rows: Iterable[AccessRow], limits: UserLimits | None, now: dat
     keys: dict[int, Stop] = {}
     proxies: dict[int, Stop] = {}
     of_bundle: dict[int, list[Stop | None]] = defaultdict(list)
+    terms: dict[tuple[str, int], str | None] = {}
+    bundle_of: dict[int, int] = {}
     for row in rows:
         stop = stop_of(row, row.bundle, limits, now) if row.suspended else None
         if stop is not None:
             (proxies if row.kind == "socks5" else keys)[row.id] = stop
         if row.bundle_id is not None:
             of_bundle[row.bundle_id].append(stop)
+            bundle_of[row.id] = row.bundle_id
+            terms["subscription", row.bundle_id] = row.expires_at
+        elif row.kind != "socks5":
+            terms["key", row.id] = row.expires_at
     bundles = {}
     for bundle_id, stops in of_bundle.items():
         stopped = [stop for stop in stops if stop is not None]
         whole = joint(stopped) if len(stopped) == len(stops) else None
         if whole is not None:
             bundles[bundle_id] = whole
-    return PersonAccess(now, limits, keys, bundles, proxies)
+    return PersonAccess(now, limits, keys, bundles, proxies, tuple(terms.values()), bundle_of)
 
 
 # ── the words ─────────────────────────────────────────────────────────────────
@@ -168,8 +189,19 @@ def stop_text(stop: Stop, now: datetime) -> str:
 
 def stop_sentence(stop: Stop, now: datetime) -> str:
     """:func:`stop_text` that stands alone."""
-    text = stop_text(stop, now)
-    return f"⏸ {text[:1].upper()}{text[1:]}"
+    return f"⏸ {sentence(stop_text(stop, now))}"
+
+
+def term_text(terms: Collection[str | None], now: datetime) -> str | None:
+    """«до 30 января», «бессрочно»; of several different *terms* the one that ends first. None: there are none."""
+    if not terms:
+        return None
+    ends = [at for at in map(moment, terms) if at is not None]
+    if not ends:
+        return t("term_none")
+    first = min(ends)
+    text = t("term_ended" if first <= now else "term_until", day=format_day(first, now, time=False))
+    return text if len(set(terms)) == 1 else t("term_first", term=text)
 
 
 def quota_text(limits: UserLimits | None, now: datetime) -> str | None:

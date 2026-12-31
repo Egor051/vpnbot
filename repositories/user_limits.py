@@ -76,7 +76,8 @@ class UserLimitsRepository:
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                   quota_bytes = excluded.quota_bytes, quota_period = excluded.quota_period,
-                  updated_at = excluded.updated_at, updated_by = excluded.updated_by, warned_percent = 0
+                  updated_at = excluded.updated_at, updated_by = excluded.updated_by,
+                  warned_percent = CASE WHEN quota_bytes IS excluded.quota_bytes THEN warned_percent ELSE 0 END
                 """,
                 (user_id, quota_bytes, QuotaPeriod(period).value, period_started_at, now, actor_user_id),
             )

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -117,6 +117,17 @@ def test_a_typed_time_is_read_in_the_zone() -> None:
     twice = dt.parse_local("25.10.2026 02:30")
     assert twice == datetime(2026, 10, 25, 0, 30, tzinfo=UTC), "the first of the two"
     assert dt.parse_local("29.03.2026 03:30") == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
+
+
+def test_a_typed_day_begins_at_midnight_of_the_zone() -> None:
+    assert dt.parse_day(" 16.01.2026 ") == datetime(2026, 1, 15, 21, tzinfo=UTC)
+    for typed in ("16.01.2026 01:30", "2026-01-16", "31.02.2026", "16.01", "", "16.01.20266"):
+        assert dt.parse_day(typed) is None, typed
+    _use("Europe/Berlin")
+    # 23 hours of the day the clocks go forward: to its last second is a sum of the wall clock.
+    day = dt.parse_day("29.03.2026")
+    assert day == datetime(2026, 3, 28, 23, tzinfo=UTC)
+    assert day is not None and day + timedelta(hours=23, minutes=59, seconds=59) == datetime(2026, 3, 29, 21, 59, 59, tzinfo=UTC)
 
 
 def test_a_scheduled_announcement_is_stored_in_utc() -> None:
