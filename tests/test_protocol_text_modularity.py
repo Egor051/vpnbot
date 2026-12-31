@@ -3,14 +3,16 @@
 Pinned here:
 
 1. **golden** — with everything on, every text that is now composed from
-   fragments is byte-identical to what the catalogue held before
+   fragments is byte-identical to what the catalogue held before (the owner's
+   pieces come from ``user_texts``, as in a bot updated from schema 57)
    (``tests/fixtures/protocol_texts/full_availability_golden.json``), and the
    «Какой протокол выбрать?» answer is byte-identical to the spec text;
 2. **the whole matrix** — every subset of {xray_tcp, xhttp, awg, hy2} (XHTTP only
    together with Xray, as the code has it), in both locales: the FAQ, the create
    menu with its follow-up steps, the card of every available key type, the
    All-in-One wizard start and the bundle screens name no switched-off protocol,
-   the «что выбрать» block follows its rules, and no fragment seam leaves a gap;
+   the «что выбрать» block follows its rules, and no fragment seam leaves a gap —
+   both with the texts of an owner and with the placeholders of a new bot;
 3. the All-in-One wizard without AWG has no «✅ Понятно» step — checked on the
    keyboard, not only on the text;
 4. **runtime** — a module switched off through the real toggle, in the same
@@ -645,7 +647,7 @@ def test_spec_choice_text_is_byte_identical_with_everything_on() -> None:
 
 @pytest.mark.parametrize("locale", LOCALES)
 @pytest.mark.parametrize("topic", [topic for topic, _ in FAQ_TOPICS])
-def test_every_faq_answer_is_unchanged_with_everything_on(locale: str, topic: str) -> None:
+def test_every_faq_answer_is_unchanged_with_everything_on(locale: str, topic: str, owner_texts: None) -> None:
     with use_locale(locale):
         assert faq_answer(topic, FULL_AVAILABILITY) == GOLDEN[locale][f"faq_{topic}"]
 
@@ -685,7 +687,13 @@ def test_full_list_of_faq_topics_with_everything_on() -> None:
 
 @pytest.mark.parametrize("locale", LOCALES)
 @pytest.mark.parametrize("vpn", VPN_SUBSETS, ids=_ids)
-def test_no_screen_mentions_a_switched_off_protocol(vpn: frozenset[str], locale: str) -> None:
+@pytest.mark.parametrize("texts_of", ["placeholders", "owner"])
+def test_no_screen_mentions_a_switched_off_protocol(
+    vpn: frozenset[str], locale: str, texts_of: str, request: pytest.FixtureRequest
+) -> None:
+    if texts_of == "owner":
+        request.getfixturevalue("owner_texts")
+
     async def run() -> None:
         services = _services(vpn)
         available = await current_availability(services)  # type: ignore[arg-type]

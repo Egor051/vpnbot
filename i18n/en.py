@@ -55,8 +55,8 @@ STRINGS: dict[str, str] = {
     "key_status_deleted": "deleted",
     "key_status_failed": "failed",
     # ── warnings / banners ────────────────────────────────────────────────────
-    "one_key_one_device": "<b>⚠️ 1 KEY ➜ 1 DEVICE</b>",
-    "note_create_warning": "<b>We recommend filling in this field to avoid confusing your keys.</b>",
+    "one_key_one_device": "ℹ️ The rule about devices has not been set yet.",
+    "note_create_warning": "A note helps to tell the keys apart.",
     "server_restart_warning": (
         "<b>⚠️ The server restarts {when}. "
         "The restart takes a few tens of seconds; your connection may briefly drop during this time.</b>"
@@ -94,12 +94,9 @@ STRINGS: dict[str, str] = {
     "field_revoked": "Revoked",
     "field_deleted": "Deleted",
     # ── main menu ─────────────────────────────────────────────────────────────
-    "usage_rules": (
-        "USAGE RULES:\n"
-        "🚫🚫🚫 STRICTLY PROHIBITED: downloading or using the MAX messenger on the same device where VPN is used\n"
-        "🚫🚫🚫 STRICTLY PROHIBITED: downloading torrent content through VPN"
-    ),
-    "main_menu_text": "Hello, {name}!\n\n{rules}\n\n{warning}\n\n✅ All systems operational.\n\nChoose an action.",
+    "usage_rules": "📋 The usage rules have not been set yet.",
+    "menu_greeting": "Hello, {name}!",
+    "menu_footer": "Choose an action.",
     # ── keys page ─────────────────────────────────────────────────────────────
     "keys_user_title": "<b>User's keys</b>",
     "keys_my_title": "<b>My keys</b>",
@@ -114,8 +111,8 @@ STRINGS: dict[str, str] = {
     "note_confirm_new_note": "New note",
     # ── config hints ─────────────────────────────────────────────────────────
     "xray_config_hint": "Add the link to a VLESS/REALITY-compatible client.",
-    "awg_config_hint": "Add the link to an AmneziaVPN client or use the configuration file.",
-    "hy2_config_hint": "Add the link to a Hysteria2-capable client (e.g. NekoBox or Hiddify).",
+    "awg_config_hint": "Add the link to an app that supports AmneziaWG or use the configuration file.",
+    "hy2_config_hint": "Add the link to an app that supports Hysteria2.",
     # ── traffic stats ─────────────────────────────────────────────────────────
     "stats_block_title": "<b>Statistics</b>",
     "stats_unavailable_now": "Stats are currently unavailable. Last successful snapshot:",
@@ -268,8 +265,8 @@ STRINGS: dict[str, str] = {
     "faq_connect_delivery_link": "The key is added to the app via a link (profile).",
     "faq_connect_enable": "After importing, enable the connection in your app.",
     "faq_connect_apps": "<b>Recommended apps:</b> {apps}.",
-    "faq_connect_apps_awg": "for AWG — the official AmneziaVPN client",
-    "faq_connect_apps_links": "for {protocols} — v2RayTun or Happ (or alternatives such as v2RayNG or NekoBox)",
+    "faq_connect_apps_awg": "for AWG — ask the administrator",
+    "faq_connect_apps_links": "for {protocols} — ask the administrator",
     "faq_connect_tip_protocols_transports": (
         "<b>Tip:</b> keep several different keys — with different protocols and/or transports "
         "(e.g. {examples}). If one of them starts to degrade due to blocking, "
@@ -319,7 +316,7 @@ STRINGS: dict[str, str] = {
         "right away — those are the most stable options. Changing the fingerprint on an already-created "
         "key is not recommended: it won't fix a connection problem and can even make things worse."
     ),
-    "faq_trouble_hy2": "<b>Hysteria2:</b> make sure your client supports Hysteria2 (e.g. NekoBox or Hiddify).",
+    "faq_trouble_hy2": "<b>Hysteria2:</b> make sure your app supports Hysteria2.",
     "faq_trouble_hy2_udp_switch_xray_awg": (
         "The protocol runs over UDP — if your network throttles or blocks it, try a different network "
         "(e.g. mobile instead of Wi-Fi) or switch to an Xray/AWG key."
@@ -357,13 +354,7 @@ STRINGS: dict[str, str] = {
         "The validity period is chosen at creation time: 7 days, 30 days, custom, or permanent. "
         "Extending an existing key is not possible."
     ),
-    "faq_device": (
-        "Yes: 1 key ➜ 1 device. One key is meant strictly for one device. Using the same key on multiple "
-        "devices will inevitably cause problems: connections become unstable (devices keep dropping each "
-        "other), and statistics and access management get mixed up. Create a separate key for each device.\n\n"
-        "The reverse, however, is fine: one device can have several keys installed at once (for example, "
-        "for different protocols, or as a backup), and you can enable whichever one you like."
-    ),
+    "faq_device": "The rule about devices has not been set yet. Ask the administrator.",
     "faq_stats": (
         "Open \"My keys\", select the key, and tap \"Statistics\". "
         "You'll see incoming and outgoing traffic volumes. Data is updated automatically."
@@ -451,10 +442,7 @@ STRINGS: dict[str, str] = {
         "Yes, this is expected. The server restarts {when}. "
         "The restart takes a few tens of seconds — the connection briefly drops and reconnects automatically."
     ),
-    "faq_security_logs": (
-        "<b>We don't log your activity.</b> We don't record which sites you open, and we don't "
-        "store the contents of your traffic — the tunnel is opaque to us."
-    ),
+    "faq_security_logs": "The administrator has not described yet what data the server keeps.",
     "faq_security_encryption_many": (
         "<b>Encryption.</b> The connection is protected by modern protocols ({protocols}), "
         "and the traffic can't be read from the outside."
@@ -468,7 +456,7 @@ STRINGS: dict[str, str] = {
         "not shown to anyone."
     ),
     "faq_security_contact": "Still have privacy questions? Contact support.",
-    "faq_support_contact": "Support: @ktotakmoje",
+    "faq_support_contact": "The support contact has not been set yet.",
     "faq_support_include": "To help you faster, please include up front:",
     "faq_support_key_type": "• the key type ({protocols}) and its number;",
     "faq_support_key_number": "• the key number;",
@@ -476,7 +464,7 @@ STRINGS: dict[str, str] = {
         "• your device and app;\n"
         "• what you've already tried (see \"Why doesn't it work?\")."
     ),
-    "faq_support_reply": "We usually reply within a day.",
+    "faq_support_reply": "The response time has not been set yet.",
     # Conjunctions for lists of protocol names built at render time.
     "list_and": "and",
     "list_or": "or",
@@ -571,17 +559,9 @@ STRINGS: dict[str, str] = {
     "choose_xhttp_profile": "Choose the XHTTP transport profile:",
     "xhttp_profile_invalid": "Unknown transport profile.",
     "xhttp_profile_recommended": "{name} (recommended)",
-    "xhttp_profile_base_desc": "Universal mode. The best balance of speed and stability, suitable for most users.",
-    "xhttp_profile_multi_desc": (
-        "Use it if the connection slows down or drops over time. Rotates background "
-        "sessions automatically without tearing down the VPN. Slower than Basic.\n"
-        "(Not to be confused with the system killing the app to save battery)."
-    ),
-    "xhttp_profile_antisib_desc": (
-        "The \"last resort\" mode. Helps when the VPN is dropped in the very first "
-        "second of the connection. Turn it on only if no other preset works — "
-        "it is the slowest mode."
-    ),
+    "xhttp_profile_base_desc": "The regular mode.",
+    "xhttp_profile_multi_desc": "A mode with several connections.",
+    "xhttp_profile_antisib_desc": "A spare mode for difficult networks.",
     "key_unknown_type": "Unknown key type.",
     "key_run_title": "<b>🔑 VPN key</b>",
     "key_step_create": "Creating the key",
@@ -1204,10 +1184,7 @@ STRINGS: dict[str, str] = {
     "bundle_created_title": "<b>Subscription created.</b>",
     "bundle_created_skipped": "Left out of the subscription (protocol currently disabled): {skipped}",
     "bundle_create_failed": "Could not create the subscription — please try again later.",
-    "bundle_config_hint": (
-        "Add the link to your client as a subscription (NekoBox, Hiddify, v2rayNG, …) — "
-        "the client pulls in every protocol and keeps them updated."
-    ),
+    "bundle_config_hint": "Add the link to your app as a subscription.",
     "bundle_config_secret_warning": "🔒 This link is an access credential. Do not forward it to anyone.",
     "bundle_config_unavailable": (
         "The public subscription address is not configured. Contact the administrator — "
@@ -1290,7 +1267,7 @@ STRINGS: dict[str, str] = {
     "btn_faq_key_statuses": "What do key statuses mean?",
     "btn_faq_revoke_delete": "Revoke vs delete a key?",
     "btn_faq_expired": "What if my key has expired?",
-    "btn_faq_device": "1 key ➜ 1 device?",
+    "btn_faq_device": "How many devices per key?",
     "btn_faq_stats": "How to check key statistics?",
     "btn_faq_choice": "Which protocol to choose?",
     "btn_faq_fingerprint": "What is a fingerprint?",
@@ -4826,7 +4803,7 @@ STRINGS: dict[str, str] = {
     "rt_person_notice_rules": "🧭 With the subscription Happ and INCY get routing rules. The sites that go direct see your real IP. You can switch it off on the card of the subscription.",
     "rt_person_now_on": "On. Update the subscription in the app. The sites that go direct see your real IP.",
     "rt_person_now_off": "Off. Update the subscription: the app switches its routing off, the one you set up yourself too. You can switch your own on again in the app.",
-    "rt_key_text": "📋 <b>Routing rules</b>\n\nWith them Russian and other chosen sites open direct, and the rest goes through the VPN. ⚠️ The sites that open direct see your real IP.\n\nWhich app is your key in?",
+    "rt_key_text": "📋 <b>Routing rules</b>\n\nThe chosen sites open direct and see your real IP, the rest goes through the VPN.\n\nWhich app is your key in?",
     "rt_key_link": "📋 <b>The rules for {app}</b>\n\nCopy the link into the app or scan the QR code:",
     "rt_key_warning": "⚠️ The sites that open direct see your real IP. The rules take the place of the ones you set up yourself.",
     "rt_doc_field_name": "routing|profile",
@@ -5974,4 +5951,36 @@ STRINGS: dict[str, str] = {
     "rsetup_work_end": "Tidying up on the server",
     "rsetup_work_log": "Downloading the installation log",
     "rsetup_log_caption": "The installation log of relay {name}",
+    # ── «✏️ Тексты бота» (docs/user-texts.md) ──────────────────────────────────
+    # Where a text of the owner's is seen (services/user_texts.py).
+    "utx_where_menu": "The main menu.",
+    "utx_where_keys": "Above the list of keys and above the choice of a protocol when a key is made. You see it too when you issue a key to a user.",
+    "utx_where_note": "The «note» step when a key is made, the user's and yours.",
+    "utx_where_route": "The step that asks how a new key connects: direct or via a relay. Only while a relay is on.",
+    "utx_where_xhttp": "The choice of a VLESS XHTTP profile: the description under its name.",
+    "utx_where_key": "Under the link of a key.",
+    "utx_where_bundle": "Under the link of a subscription.",
+    "utx_where_marks": "At the bottom of a subscription's card and under its link, when the names of its keys have circles.",
+    "utx_where_rules": "The card of a key, the button «📋 Routing rules».",
+    "utx_where_start": "The answer to /start for a person who has no access yet.",
+    "utx_where_start_blocked": "The answer to /start for a person who is blocked.",
+    "utx_where_trial_offer": "The second message after /start for a person without access who has had no trial key.",
+    "utx_where_trial_sent": "After the choice of a protocol for a trial key.",
+    "utx_where_decision": "The message to a user when you have decided on their request.",
+    "utx_where_blocking": "The message to a user when you block them.",
+    "utx_where_blocked": "The answer to a blocked person on any message but /start.",
+    "utx_where_blocked_button": "The pop-up when a blocked person presses a button.",
+    "utx_where_expiry": "The message to a key's owner some days before its term ends.",
+    "utx_where_expired": "The message to a key's owner when the term is over.",
+    "utx_where_banner": "The answer to any message during maintenance, unless you typed a text of your own when you switched it on.",
+    "utx_where_banner_button": "The pop-up on a button during maintenance, unless you typed a text of your own when you switched it on.",
+    "utx_where_maintenance_on": "The broadcast to everybody when you switch maintenance on.",
+    "utx_where_maintenance_off": "The broadcast to everybody when you switch maintenance off.",
+    "utx_where_faq_connect": "FAQ → «How to connect?», the list of apps.",
+    "utx_where_faq_trouble": "FAQ → «Why doesn't it work?».",
+    "utx_where_faq_device": "FAQ, the answer about the number of devices.",
+    "utx_where_faq_button": "FAQ, the button of the question about the number of devices.",
+    "utx_where_faq_security": "FAQ → «Security & privacy».",
+    "utx_where_faq_support": "FAQ → «Support».",
+    "utx_where_faq_answer": "FAQ, the whole answer to this question.",
 }

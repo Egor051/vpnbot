@@ -181,6 +181,26 @@ async def test_the_text_broadcast_counts_the_blocked_apart(world: tuple[Database
     assert result.delivered_user_ids == (ADMIN, OK_USER)
 
 
+async def test_a_text_as_a_function_is_read_in_every_recipients_language(
+    world: tuple[Database, AnnouncementRepository, AnnouncementService],
+) -> None:
+    """«Включены технические работы» in the language of the reader, not of the admin (docs/user-texts.md)."""
+    db, _repo, service = world
+    await db.conn.execute("UPDATE users SET language = 'en' WHERE telegram_user_id = ?", (OK_USER,))
+    await db.conn.commit()
+    said: dict[int, str] = {}
+
+    class Reader(_Bot):
+        async def send_message(self, *, chat_id: int, text: str, reply_markup: object = None) -> None:
+            said[chat_id] = text
+            await super().send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+
+    with i18n.use_locale("ru"):
+        await service.send_text_to_all(  # type: ignore[arg-type]
+            actor_user_id=ADMIN, bot=Reader(), text=lambda: i18n.t("menu_footer"))
+    assert said[ADMIN] == i18n.ru.STRINGS["menu_footer"] and said[OK_USER] == i18n.en.STRINGS["menu_footer"]
+
+
 async def test_a_403_is_not_retried(world: tuple[Database, AnnouncementRepository, AnnouncementService]) -> None:
     _db, _repo, service = world
     bot = _Bot()

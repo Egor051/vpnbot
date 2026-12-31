@@ -15,6 +15,7 @@ from bot.formatters import (
     hysteria2_config_text,
     key_screen_text,
     keys_page_text,
+    note_prompt_text,
     note_confirm_text,
     xhttp_profile_prompt,
     xray_config_text,
@@ -107,6 +108,7 @@ from services.key_titles import own_types, type_fingerprint, type_sets_fingerpri
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import Protocol
 from services.template_text import template_title
+from services.user_texts import paragraphs, user_text
 from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
@@ -240,7 +242,7 @@ async def create_key_menu_view(
     offered = await _single_offered(services, user_id)
     http_offered = Protocol.XHTTP in available and any(m.startswith("xray_http_") for m in offered)
     return (
-        f"{t('one_key_one_device')}\n\n{t('choose_key_type')}",
+        paragraphs(user_text("one_key_one_device"), t("choose_key_type")),
         create_key_keyboard(
             xray_enabled=Protocol.XRAY in available and ("xray_tcp" in offered or http_offered),
             awg_enabled=Protocol.AWG in available and await _awg_offered(services, user_id),
@@ -402,7 +404,7 @@ async def _to_bundle_note(
     )
     await safe_edit_message_text(
         callback.message,
-        f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+        note_prompt_text(),
         reply_markup=cancel_keyboard(),
     )
 
@@ -576,13 +578,13 @@ async def _prompt_route_or_note(
     if relays:
         await state.set_state(CreateKeyStates.waiting_route)
         await safe_edit_message_text(
-            callback.message, t("choose_relay_route"), reply_markup=relay_route_keyboard(relays, direct=direct)
+            callback.message, user_text("choose_relay_route"), reply_markup=relay_route_keyboard(relays, direct=direct)
         )
         return
     await state.set_state(CreateKeyStates.waiting_note)
     await safe_edit_message_text(
         callback.message,
-        f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+        note_prompt_text(),
         reply_markup=cancel_keyboard(),
     )
 
@@ -617,7 +619,7 @@ async def create_key_choose_route(callback: CallbackQuery, state: FSMContext, se
         await state.update_data(relay=relay)
         await safe_edit_message_text(
             callback.message,
-            f"{t('note_create_warning')}\n\n{t('key_note_prompt')}",
+            note_prompt_text(),
             reply_markup=cancel_keyboard(),
         )
     except Exception as exc:
@@ -1391,7 +1393,7 @@ async def trial_request_start(callback: CallbackQuery, state: FSMContext, servic
     try:
         user = await services.users.get_user(callback.from_user.id)
         if is_blocked_user(user):
-            await safe_callback_answer(callback, t("blocked_callback"), show_alert=True)
+            await safe_callback_answer(callback, user_text("blocked_callback"), show_alert=True)
             return
         can = await services.trial_access.can_request_trial(callback.from_user.id)
         if not can:
@@ -1434,7 +1436,7 @@ async def trial_request_proto(callback: CallbackQuery, state: FSMContext, servic
         user = await services.users.get_user(callback.from_user.id)
         if is_blocked_user(user):
             await state.clear()
-            await safe_callback_answer(callback, t("blocked_callback"), show_alert=True)
+            await safe_callback_answer(callback, user_text("blocked_callback"), show_alert=True)
             return
         rate_limiter.check(callback.from_user.id, "trial_request", 300)
         proto = callback.data.rsplit(":", 1)[-1]
@@ -1453,7 +1455,7 @@ async def trial_request_proto(callback: CallbackQuery, state: FSMContext, servic
         await safe_callback_answer(callback, t("trial_request_sent"))
         await safe_edit_message_text(
             callback.message,
-            t("trial_request_submitted"),
+            user_text("trial_request_submitted"),
             reply_markup=with_ok(),
         )
         from bot.keyboards.admin import trial_request_keyboard
