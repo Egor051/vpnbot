@@ -7,7 +7,6 @@ import pytest
 
 from adapters.clock import ClockProvider
 from adapters.id_generator import IdGenerator
-from bot.formatters import format_hysteria2_link
 from config.settings import Settings
 from db.database import CURRENT_SCHEMA_VERSION, Database
 from models.dto import TelegramUserProfile, User
@@ -16,6 +15,7 @@ from repositories.protocol_modules import ProtocolModulesRepository
 from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
+from services.client_nodes import Hysteria2Node
 from services.errors import AccessDenied, InvalidOperation
 from services.hysteria import HysteriaService
 from services.protocol_modules import ProtocolModulesService
@@ -190,18 +190,18 @@ def test_is_hysteria2_ready_reflects_required_settings(tmp_path: Path) -> None:
 
 # ── link formatting ─────────────────────────────────────────────────────────
 
-def test_format_hysteria2_link_round_trip() -> None:
+def test_hysteria2_link_round_trip() -> None:
     from urllib.parse import parse_qs, unquote, urlsplit
 
     secret = "deadbeef" * 6
-    link = format_hysteria2_link(
-        "hy2_abc123",
-        secret,
+    link = Hysteria2Node(
+        name="hy2_abc123",
+        secret=secret,
         host="vpn.example.com",
         port=443,
         sni="googletagmanager.com",
         insecure=True,
-    )
+    ).link
     parts = urlsplit(link)
     assert parts.scheme == "hysteria2"
     assert parts.hostname == "vpn.example.com"
@@ -217,21 +217,21 @@ def test_format_hysteria2_link_round_trip() -> None:
     assert unquote(parts.fragment) == "hy2_abc123"
 
 
-def test_format_hysteria2_link_insecure_false() -> None:
-    link = format_hysteria2_link("hy2_x", "abcd", host="h", port=1, sni="s", insecure=False)
+def test_hysteria2_link_insecure_false() -> None:
+    link = Hysteria2Node(name="hy2_x", secret="abcd", host="h", port=1, sni="s", insecure=False).link
     assert "insecure=" not in link
     assert "sni=" in link
     assert "obfs" not in link
 
 
-def test_format_hysteria2_link_default_insecure_off_valid_cert_domain() -> None:
-    link = format_hysteria2_link(
-        "hy2_abc123",
-        "deadbeef" * 6,
+def test_hysteria2_link_default_insecure_off_valid_cert_domain() -> None:
+    link = Hysteria2Node(
+        name="hy2_abc123",
+        secret="deadbeef" * 6,
         host="vpn.example.com",
         port=443,
         sni="hy2.example.net",
-    )
+    ).link
     assert "sni=hy2.example.net" in link
     assert "insecure=1" not in link
     assert "insecure=" not in link
@@ -247,12 +247,12 @@ def test_format_hysteria2_link_default_insecure_off_valid_cert_domain() -> None:
         ("vpn.example.net", "vpn.example.net"),
     ],
 )
-def test_format_hysteria2_link_brackets_an_ipv6_host(host: str, authority: str) -> None:
+def test_hysteria2_link_brackets_an_ipv6_host(host: str, authority: str) -> None:
     """An IPv6 literal has to be bracketed in a URI, or the client splits the host
     at its first ":" and reads the rest as a port (audit Z03-010)."""
     from urllib.parse import urlsplit
 
-    link = format_hysteria2_link("hy2_x", "abcd", host=host, port=443, sni="vpn.example.net")
+    link = Hysteria2Node(name="hy2_x", secret="abcd", host=host, port=443, sni="vpn.example.net").link
     assert link.startswith(f"hysteria2://abcd@{authority}:443/?")
     parts = urlsplit(link)
     assert parts.hostname == authority.strip("[]")

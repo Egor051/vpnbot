@@ -8,7 +8,6 @@ from adapters.clock import ClockProvider
 from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable, label_of, new_auth_id
 from adapters.id_generator import IdGenerator
 from bot.formatters import (
-    hysteria2_key_link,
     key_config_card,
     key_note_for_viewer,
     relay_label,
@@ -21,6 +20,7 @@ from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
 from services.access_state import AccessGate
 from services.audit import AuditService
+from services.client_nodes import hysteria2_node
 from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.hysteria_sessions import HysteriaSessions
@@ -466,7 +466,7 @@ class HysteriaService:
         """
         names = self.single_names
         name = names.name(key, self.settings, self.relays.snapshot) if names is not None else None
-        return hysteria2_key_link(key, self.settings, self.relays.snapshot, name=name)
+        return hysteria2_node(key, self.settings, self.relays.snapshot, name=name).link
 
     def _format_config(self, key: VpnKey, *, viewer_user_id: int | None = None) -> str:
         label = key.email_label or ""

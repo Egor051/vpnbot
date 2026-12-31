@@ -1,0 +1,146 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "vpn",
+        "server": "1.1.1.1",
+        "detour": "VPN"
+      },
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ],
+    "final": "vpn",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun",
+      "address": [
+        "172.19.0.1/30"
+      ],
+      "auto_route": true,
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "VPN",
+      "outbounds": [
+        "Авто",
+        "xray_tcp_00003_🇫🇮",
+        "Амстердам",
+        "🇫🇮 \"Свой TCP\": \\ # VLESS",
+        "hy2_0000000000000011_🇫🇮(alt.)"
+      ]
+    },
+    {
+      "type": "urltest",
+      "tag": "Авто",
+      "outbounds": [
+        "xray_tcp_00003_🇫🇮",
+        "Амстердам",
+        "🇫🇮 \"Свой TCP\": \\ # VLESS",
+        "hy2_0000000000000011_🇫🇮(alt.)"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "300s",
+      "tolerance": 50
+    },
+    {
+      "type": "vless",
+      "tag": "xray_tcp_00003_🇫🇮",
+      "server": "vpn.example.com",
+      "server_port": 443,
+      "uuid": "00000000-0000-4000-8000-000000000002",
+      "packet_encoding": "xudp",
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "firefox"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "short_id": "abcd"
+        }
+      },
+      "flow": "xtls-rprx-vision"
+    },
+    {
+      "type": "hysteria2",
+      "tag": "Амстердам",
+      "server": "vpn.example.com",
+      "server_port": 443,
+      "password": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "tls": {
+        "enabled": true,
+        "server_name": "hy2.example.net"
+      }
+    },
+    {
+      "type": "vless",
+      "tag": "🇫🇮 \"Свой TCP\": \\ # VLESS",
+      "server": "vpn.example.com",
+      "server_port": 443,
+      "uuid": "00000000-0000-4000-8000-000000000015",
+      "packet_encoding": "xudp",
+      "tls": {
+        "enabled": true,
+        "server_name": "example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "safari"
+        },
+        "reality": {
+          "enabled": true,
+          "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "short_id": "abcd"
+        }
+      },
+      "flow": "xtls-rprx-vision"
+    },
+    {
+      "type": "hysteria2",
+      "tag": "hy2_0000000000000011_🇫🇮(alt.)",
+      "server": "vpn.example.com",
+      "server_port": 443,
+      "password": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+      "tls": {
+        "enabled": true,
+        "server_name": "hy2.example.net"
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "final": "VPN",
+    "default_domain_resolver": "local",
+    "auto_detect_interface": true
+  }
+}

@@ -12,6 +12,8 @@ Run as root on the CI VM BEFORE the network is closed:
                                            acme.sh: the on-disk contract of acme.sh 3.1.1) — the
                                            setup's certificate step adopts it
   python3 setup_e2e_fixtures.py hosts IP   <domain> → IP in /etc/hosts (the name resolves here)
+  python3 setup_e2e_fixtures.py apps       Mihomo and sing-box, the apps a subscription is read by
+                                           (tests/e2e/check_apps.py), out of their makers' images
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -29,6 +32,16 @@ ROOT = Path(__file__).resolve().parents[2]
 DOMAIN = os.environ.get("E2E_DOMAIN", "vpn.e2e.test")
 CACHE = Path("/var/cache/vpn-bot-protocol-install")
 FAKE_HOME = Path("/var/lib/vpn-bot-e2e-acme")
+APPS_DIR = Path("/var/lib/vpn-bot-e2e-apps")
+# Name → the image by its digest (linux/amd64, as the runner), the program in it and its SHA-256.
+APPS = {
+    # v1.19.36
+    "mihomo": ("docker.io/metacubex/mihomo@sha256:56cc59a16cd78486be9d02b48a3d43ce2581c49e3392f16022ce8b79a6599cfd", "/mihomo",
+               "12ad3518eed389fa7469fceb5281686427a30d689e78f87f20e796473d94742b"),
+    # v1.14.12
+    "sing-box": ("ghcr.io/sagernet/sing-box@sha256:6b1addb0c697cf7b8eb6ae6ff10466bf75744dd09f486ec60eb48a5386ae9bbb", "/usr/local/bin/sing-box",
+                 "fdcd5bf487d0f42ab0f0e7dcb985d39af40e33da7570f7b4b81aba0851710b23"),
+}
 
 
 def helper() -> object:
@@ -118,6 +131,23 @@ def hosts(ip: str) -> None:
     print(f"/etc/hosts: {DOMAIN} -> {ip}")
 
 
+def apps() -> None:
+    APPS_DIR.mkdir(parents=True, exist_ok=True)
+    for name, (image, inside, want) in APPS.items():
+        for left in (2, 1, 0):  # a registry may be busy
+            if subprocess.run(["docker", "pull", "--quiet", image], check=False).returncode == 0:
+                break
+            if not left:
+                raise SystemExit(f"{name}: its image cannot be fetched")
+            time.sleep(10)
+        box = subprocess.run(["docker", "create", image], check=True, capture_output=True, text=True).stdout.strip()
+        run("docker", "cp", f"{box}:{inside}", str(APPS_DIR / name))
+        run("docker", "rm", box)
+        if hashlib.sha256((APPS_DIR / name).read_bytes()).hexdigest() != want:
+            raise SystemExit(f"{name}: not the pinned program")
+        print(f"app: {name} ({(APPS_DIR / name).stat().st_size} bytes)")
+
+
 if __name__ == "__main__":
     verb = sys.argv[1] if len(sys.argv) > 1 else ""
     if verb == "releases":
@@ -126,5 +156,7 @@ if __name__ == "__main__":
         acme()
     elif verb == "hosts" and len(sys.argv) == 3:
         hosts(sys.argv[2])
+    elif verb == "apps":
+        apps()
     else:
         raise SystemExit(__doc__)

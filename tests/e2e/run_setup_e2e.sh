@@ -5,7 +5,9 @@
 #   API: the domain, the Cloudflare token (a mock Cloudflare API), the certificate (an
 #   acme.sh home of a test CA, adopted), VLESS REALITY + Hysteria2 installed by the bot
 #   (the real nginx, xray and hysteria — the pinned release files from the helper's release
-#   cache), the firewall, TOTP skipped, the self-check — which must be green.
+#   cache), the firewall, TOTP skipped, the self-check — which must be green. Then keys, the full
+#   backup, «✅ Включить подписку» and a subscription, all through the bot, and real clients through
+#   them: xray, hysteria, and the apps that read a config of their own, mihomo and sing-box.
 #
 # The network is CLOSED for root while the setup runs (an iptables owner match: every
 # packet root sends off loopback is rejected): nothing the bot or its helpers do may need
@@ -72,9 +74,10 @@ wait_http "${MOCK}/_control/health"
 wait_http "${CF}/_control/health"
 
 # --------------------------------------------------------------------------- #
-step "fixtures (network still open): release cache, the acme.sh home of a test CA, /etc/hosts, .debs"
+step "fixtures (network still open): release cache, the acme.sh home of a test CA, the apps, /etc/hosts, .debs"
 python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" releases
 python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" acme
+python3 "${REPO_ROOT}/tests/e2e/setup_e2e_fixtures.py" apps
 # The domain's A record takes main's PUBLIC address first — XRAY_PUBLIC_HOST, else the address
 # the internet sees — and the interface address only when neither is known (audit Z05-006).
 # Mocked here, whatever the runner's interface holds: XRAY_PUBLIC_HOST is a documentation
@@ -209,6 +212,15 @@ fi
 step "through those keys: the internet, not the server itself (real xray and hysteria clients)"
 E2E_LOOPBACK_NAMES="$DOMAIN" python3 "${REPO_ROOT}/tests/e2e/check_closed_networks.py" "${WORK}/links.json" \
   || fail "the closed networks are not closed"
+# --------------------------------------------------------------------------- #
+step "the firewall confirmed, «🔗 All-in-One → ✅ Включить подписку», and a subscription with every kind of key"
+python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" subscription "$OPERATOR" | tee "${WORK}/subscription.out" \
+  || fail "no subscription"
+[[ "$(systemctl is-active vpn-bot-subscription.service)" == active ]] || fail "vpn-bot-subscription is not active"
+# --------------------------------------------------------------------------- #
+step "the subscription in the apps that read a config of their own (real mihomo and sing-box)"
+python3 "${REPO_ROOT}/tests/e2e/check_apps.py" "$(sed -n 's/^RESULT //p' "${WORK}/subscription.out")" \
+  || fail "the subscription does not work in an app"
 for secret in "$TOKEN" "$CF_TOKEN" "$code" ${KEY:+"$KEY"}; do
   for f in /var/log/vpn-bot-install.* "$APP_DIR"/logs/bot.log* /var/log/vpn-bot-wizard/*.log /var/log/vpn-bot-protocol-install.log; do
     [[ -f "$f" ]] || continue

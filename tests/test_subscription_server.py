@@ -684,19 +684,19 @@ async def test_render_failure_is_404_not_500_and_never_partial(
     500 with a traceback, never the subset of links that did render."""
     harness = await _seed(tmp_path)
     client, store = await _client(harness)
-    real = render_module.hysteria2_key_link
+    real = render_module.hysteria2_node
 
     def _boom(*args: object, **kwargs: object) -> str:
         raise RuntimeError("link renderer exploded")
 
-    monkeypatch.setattr(render_module, "hysteria2_key_link", _boom)
+    monkeypatch.setattr(render_module, "hysteria2_node", _boom)
     try:
         resp = await client.get(f"/sub/{harness.token}")
         assert resp.status == 404
         assert await resp.text() == ""
         assert "Traceback" not in await resp.text()
         # ... and the endpoint recovers once the fault clears (no poisoned state).
-        monkeypatch.setattr(render_module, "hysteria2_key_link", real)
+        monkeypatch.setattr(render_module, "hysteria2_node", real)
         assert (await client.get(f"/sub/{harness.token}")).status == 200
     finally:
         await client.close()
@@ -1466,6 +1466,8 @@ async def test_token_never_appears_in_logs(tmp_path: Path, caplog: pytest.LogCap
         with caplog.at_level(logging.DEBUG):
             caplog.clear()
             await client.get(f"/sub/{harness.token}")
+            for tail in ("/mihomo", "/singbox", "/nothing"):
+                await client.get(f"/sub/{harness.token}{tail}")
             await client.get("/sub/" + "y" * 43)
             await harness.bundles.set_status(harness.bundle_id, KeyBundleStatus.REVOKED, "now")
             await client.get(f"/sub/{harness.token}")
@@ -3312,6 +3314,9 @@ async def test_fallback_url_header_points_at_the_spare_when_switched_on(tmp_path
         resp = await client.get(f"/sub/{harness.token}")
         assert resp.status == 200
         assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}"
+        # The format the address names is asked for there as well.
+        resp = await client.get(f"/sub/{harness.token}/mihomo")
+        assert resp.headers["fallback-url"] == f"https://he1.example.net:2096/sub/{harness.token}/mihomo"
         # With two of them: the first of the admin's order, and while the names are at one
         # of them — that one; a relay switched off is none.
         from repositories.relays import RelayRepository

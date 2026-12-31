@@ -1,0 +1,20 @@
+proxies:
+  - name: "⏸ Подписка приостановлена"
+    type: "vless"
+    server: "192.0.2.1"
+    port: 1
+    uuid: "00000000-0000-0000-0000-000000000000"
+    network: "tcp"
+proxy-groups:
+  - name: "VPN"
+    type: "select"
+    proxies:
+      - "⏸ Подписка приостановлена"
+rules:
+  - "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"
+  - "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve"
+  - "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve"
+  - "IP-CIDR6,fc00::/7,DIRECT,no-resolve"
+  - "IP-CIDR6,fe80::/10,DIRECT,no-resolve"
+  - "MATCH,VPN"

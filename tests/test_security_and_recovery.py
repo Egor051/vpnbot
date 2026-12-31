@@ -84,7 +84,7 @@ def test_xray_vless_ipv6_host_is_bracketed() -> None:
         audit=object(),  # type: ignore[arg-type]
     )
 
-    link = service._build_vless_link("00000000-0000-4000-8000-000000000000", "abcd", "label")
+    link = service._vless_node("00000000-0000-4000-8000-000000000000", "abcd", "label").link
 
     assert "vless://00000000-0000-4000-8000-000000000000@[2001:db8::1]:443?" in link
     assert link.endswith("#label")

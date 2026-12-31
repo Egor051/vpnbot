@@ -121,7 +121,7 @@ class _RecordingAdapter:
 
 
 def _link_service(tmp_path: Path, *, pool: tuple[str, ...] = ()) -> XrayService:
-    """A service wired only for the pure ``_build_vless_link`` unit tests."""
+    """A service wired only for the pure ``_vless_node`` unit tests."""
     return XrayService(
         vpn_keys=object(),  # type: ignore[arg-type]
         users=object(),  # type: ignore[arg-type]
@@ -187,12 +187,12 @@ def test_pick_spider_x_is_deterministic_and_in_pool() -> None:
 
 def test_link_omits_spx_when_spider_x_is_none(tmp_path: Path) -> None:
     service = _link_service(tmp_path)
-    tcp = service._build_vless_link("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x=None)
+    tcp = service._vless_node("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x=None).link
     assert "spx" not in tcp
     for profile in ("base", "multi", "antisib"):
-        link = service._build_vless_link(
+        link = service._vless_node(
             "u", "abcd", f"xray_http_{profile}_A0001", transport="http", profile=profile, spider_x=None,
-        )
+        ).link
         assert "spx" not in link
 
 
@@ -201,22 +201,22 @@ def test_link_emits_urlencoded_spx_for_all_families(tmp_path: Path) -> None:
     # A value with slashes must be percent-encoded (safe="") -> %2F, and must sit
     # in the query, before the #fragment.
     value = "/api/v2"
-    tcp = service._build_vless_link("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x=value)
+    tcp = service._vless_node("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x=value).link
     assert "&spx=%2Fapi%2Fv2" in tcp
     assert tcp.endswith("#xray_tcp_A0001")
     # No raw slash leaked into the encoded value.
     assert "spx=/api" not in tcp
     for profile in ("base", "multi", "antisib"):
-        link = service._build_vless_link(
+        link = service._vless_node(
             "u", "abcd", f"xray_http_{profile}_A0001", transport="http", profile=profile, spider_x=value,
-        )
+        ).link
         assert "&spx=%2Fapi%2Fv2" in link
         assert link.endswith(f"#xray_http_{profile}_A0001")
 
 
 def test_link_spx_encodes_bare_slash(tmp_path: Path) -> None:
     service = _link_service(tmp_path)
-    link = service._build_vless_link("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x="/")
+    link = service._vless_node("u", "abcd", "xray_tcp_A0001", transport="tcp", spider_x="/").link
     assert "&spx=%2F" in link
 
 

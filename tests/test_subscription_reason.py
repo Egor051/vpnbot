@@ -65,14 +65,14 @@ def _zone() -> Iterator[None]:
     use_zone(parse_zone(DEFAULT_ZONE))
 
 
-async def fetch(world: World, bundle: KeyBundle | str, headers: Mapping[str, str] | None = None) -> Answer:
-    """What an app gets that sends *headers*."""
+async def fetch(world: World, bundle: KeyBundle | str, headers: Mapping[str, str] | None = None, path: str = "") -> Answer:
+    """What an app gets that sends *headers*. *path*: what follows the token."""
     store = ReadOnlyBundleStore(world.db.path)
     await store.connect()
     app = build_app(store, load_config(world.settings), clock=datetime.fromisoformat(world.clock.value).timestamp)
     try:
         async with TestClient(TestServer(app)) as client:
-            answer = await client.get(f"/sub/{bundle if isinstance(bundle, str) else bundle.token}", headers=headers)
+            answer = await client.get(f"/sub/{bundle if isinstance(bundle, str) else bundle.token}{path}", headers=headers)
             said = {name: value for name, value in answer.headers.items() if name not in ("Date", "Content-Length")}
             return Answer(answer.status, await answer.text(), said)
     finally:

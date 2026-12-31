@@ -3,13 +3,11 @@ import asyncio
 import contextlib
 import dataclasses
 import hashlib
-import json
 import logging
 import re
 import time
 from collections.abc import Callable, Collection
 from pathlib import Path
-from urllib.parse import quote, urlencode
 
 from adapters.clock import ClockProvider
 from adapters.errors import XrayClientAlreadyExistsError
@@ -37,6 +35,7 @@ from services.backend_health import (
     entry_tag,
     unknown_entry,
 )
+from services.client_nodes import VlessNode, Xhttp
 from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import XHTTP_DEFAULT_PROFILE as XHTTP_DEFAULT_PROFILE
@@ -60,7 +59,6 @@ from services.key_types import (
     KeyTypeCatalog,
     Value,
     canonical,
-    link_extra,
     require_type_for_issue,
 )
 from services.notes import normalize_note
@@ -195,7 +193,7 @@ class XrayService:
     ) -> None:
         self.vpn_keys = vpn_keys
         # The admin's own key types (docs/key-types.md): their settings are put into a link when
-        # it is built (_build_vless_link), never into a key. Empty by default.
+        # it is built (_vless_node), never into a key. Empty by default.
         self.types = types if types is not None else KeyTypeCatalog()
         # The runtime module toggle. Issuing a key is refused while the «Xray»
         # module is switched off — the same rule hysteria.issue() applies — so no
@@ -1615,21 +1613,7 @@ class XrayService:
                 return uuid_value, email_label
         raise InvalidOperation("Не удалось сгенерировать уникальные Xray-идентификаторы", key="err_xray_no_unique_id")
 
-    @staticmethod
-    def _spx_suffix(spider_x: str | None) -> str:
-        """Client-side spiderX (spx) query fragment, or "" when not set.
-
-        Encoded with ``quote(value, safe="")`` per the XTLS convention so path
-        separators become %2F. Emitted as ``&spx=`` and appended AFTER urlencode()
-        so it keeps this exact encoding and stays before the ``#fragment``.
-        Returns "" when *spider_x* is None so the parameter is omitted entirely
-        (never a bare ``&spx=``).
-        """
-        if not spider_x:
-            return ""
-        return f"&spx={quote(spider_x, safe='')}"
-
-    def _build_vless_link(
+    def _vless_node(
         self,
         uuid_value: str,
         short_id: str,
@@ -1641,14 +1625,15 @@ class XrayService:
         relay: str | None = None,
         flow: str | None = None,
         own_type: str | None = None,
-    ) -> str:
-        """Render a ``vless://`` link. *name* becomes the ``#fragment`` verbatim
+    ) -> VlessNode:
+        """What a client connects to with a VLESS key (services/client_nodes.py): its link and every
+        other format are written from this. *name* is what the client shows, as it is
         (callers pass :func:`services.key_naming.key_display_name`).
 
         *flow* is the key's own flow (:meth:`_key_flow`) — the value its client was
         written to the inbound with — so the link keeps matching the server after
         ``XRAY_FLOW`` changes. ``None`` falls back to ``XRAY_FLOW`` (a link that is
-        not rendered for a stored key). XHTTP links never carry a flow.
+        not rendered for a stored key). XHTTP keys never carry a flow.
 
         *relay* selects the host and nothing else: ``None`` keeps
         ``XRAY_PUBLIC_HOST``; an enabled relay gives its ``host`` (from the
@@ -1664,15 +1649,12 @@ class XrayService:
         damaged changes nothing: the link of its base.
         """
         http = self._normalize_transport(transport) == "http"
-        base = f"xray_http_{self._normalize_profile(profile)}" if http else "xray_tcp"
-        own = self.types.snapshot.serving(own_type, base)
+        profile = self._normalize_profile(profile)
+        own = self.types.snapshot.serving(own_type, f"xray_http_{profile}" if http else "xray_tcp")
         if own is not None:
             fingerprint = own.text(FINGERPRINT) or fingerprint
             spider_x = own.text(SPIDER_X) or spider_x
-        host = self._format_host(
-            relay_link_host(self.relays.snapshot, relay, direct_host=self.settings.xray_public_host)
-        )
-        fragment = quote(name or "xray")
+        xhttp = None
         if http:
             # VLESS XHTTP is a *hybrid* of the TCP link: it shares vless-in's
             # REALITY (pbk/sni/sid/fp) and rides the same public :443, differing
@@ -1683,58 +1665,43 @@ class XrayService:
             # No flow (XHTTP clients must never carry xtls-rprx-vision).
             #
             # The transport profile (base/multi/antisib) sets the client `mode`
-            # and the optional `extra` block. `extra` is carried as a single
-            # percent-encoded JSON value via `extra=`; urlencode() encodes the
-            # whole JSON string for us, and the compact JSON (no spaces) avoids
-            # any `+`/space ambiguity. base emits no `extra` (regression-identical
-            # to the pre-profile link).
-            norm_profile = self._normalize_profile(profile)
-            mode = own.text(MODE) if own is not None else _XHTTP_PROFILE_MODE.get(norm_profile)
-            params = {
-                "type": "xhttp",
-                "security": "reality",
-                "encryption": "none",
-                "pbk": self.settings.xray_reality_public_key,
-                "fp": fingerprint or self.settings.xray_fingerprint,
-                "sni": self.settings.xray_sni,
-                "sid": short_id,
-                "path": self.settings.xray_xhttp_path,
-                "mode": mode or self.settings.xray_xhttp_mode,
-            }
-            extra = link_extra(own.settings) if own is not None else _XHTTP_PROFILE_EXTRA.get(norm_profile)
-            if extra is not None:
-                params["extra"] = json.dumps(extra, separators=(",", ":"), ensure_ascii=False)
-            query = urlencode(params) + self._spx_suffix(spider_x)
-            return f"vless://{uuid_value}@{host}:{self.settings.xray_public_port}?{query}#{fragment}"
-        params = {
-            # Always advertise type=tcp (not raw) for the widest client
-            # compatibility; the server accepts both (raw is a synonym of tcp).
-            "type": "tcp",
-            "security": "reality",
-            "encryption": "none",
-            "pbk": self.settings.xray_reality_public_key,
-            "fp": fingerprint or self.settings.xray_fingerprint,
-            "sni": self.settings.xray_sni,
-            "sid": short_id,
-        }
-        tcp_flow = self.settings.xray_flow if flow is None else flow
-        if tcp_flow:
-            params["flow"] = tcp_flow
-        query = urlencode(params) + self._spx_suffix(spider_x)
-        return f"vless://{uuid_value}@{host}:{self.settings.xray_public_port}?{query}#{fragment}"
+            # and what else the client is told (`extra` in a link); base says nothing
+            # more, so its link has no `extra` at all.
+            said = own.settings if own is not None else profile_settings(profile)
+            xhttp = Xhttp(
+                path=self.settings.xray_xhttp_path,
+                mode=str(said.get(MODE) or self.settings.xray_xhttp_mode),
+                settings={name: value for name, value in said.items() if name not in (FINGERPRINT, SPIDER_X, MODE)},
+            )
+        return VlessNode(
+            name=name,
+            host=relay_link_host(self.relays.snapshot, relay, direct_host=self.settings.xray_public_host),
+            port=self.settings.xray_public_port,
+            uuid=uuid_value,
+            public_key=self.settings.xray_reality_public_key,
+            short_id=short_id,
+            sni=self.settings.xray_sni,
+            fingerprint=fingerprint or self.settings.xray_fingerprint,
+            flow="" if http else self.settings.xray_flow if flow is None else flow,
+            spider_x=spider_x,
+            xhttp=xhttp,
+        )
 
-    def _format_host(self, host: str) -> str:
-        if host.startswith("[") and host.endswith("]"):
-            return host
-        try:
-            import ipaddress
-
-            parsed = ipaddress.ip_address(host)
-        except ValueError:
-            return host
-        if parsed.version == 6:
-            return f"[{host}]"
-        return host
+    def _key_node(self, key: VpnKey, name: str, spider_x: str | None) -> VlessNode:
+        """:meth:`_vless_node` of a stored key, called *name*, with *spider_x* (:meth:`link_spider_x`)."""
+        return self._vless_node(
+            str(key.payload.get("uuid") or key.uuid or ""),
+            str(key.payload.get("short_id") or key.public_payload.get("short_id") or ""),
+            name,
+            fingerprint=str(key.payload.get("fingerprint")) if key.payload.get("fingerprint") else None,
+            transport=self._key_transport(key),
+            profile=self._key_profile(key),
+            spider_x=spider_x,
+            relay=key.relay,
+            # Z03 (audit Z03-015): the key's own flow, not today's setting.
+            flow=self._key_flow(key),
+            own_type=key.own_type,
+        )
 
     def connection_link(self, key: VpnKey, *, bundle_member: bool = False, now_unix: int | None = None) -> str:
         """Return the ``vless://`` URI for ``key`` — the string the user connects with.
@@ -1750,17 +1717,8 @@ class XrayService:
         the defaults (or rotation off) the link is the stored-spx link as before.
         A caller rendering the same key twice (text + QR) passes one *now_unix*.
         """
-        uuid_value = str(key.payload.get("uuid") or key.uuid or "")
-        short_id = str(key.payload.get("short_id") or key.public_payload.get("short_id") or "")
-        fingerprint = str(key.payload.get("fingerprint")) if key.payload.get("fingerprint") else None
-        return self._build_vless_link(
-            uuid_value, short_id, self._single_name(key),
-            fingerprint=fingerprint, transport=self._key_transport(key), profile=self._key_profile(key),
-            spider_x=self.link_spider_x(key, bundle_member=bundle_member, now_unix=now_unix),
-            relay=key.relay,
-            flow=self._key_flow(key),
-            own_type=key.own_type,
-        )
+        spider_x = self.link_spider_x(key, bundle_member=bundle_member, now_unix=now_unix)
+        return self._key_node(key, self._single_name(key), spider_x).link
 
     def _cache_link(self, public_payload: dict[str, object], key: VpnKey) -> None:
         """Put *key*'s link into *public_payload*, or take a stale one out when there is none now. A key
