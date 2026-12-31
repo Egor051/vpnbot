@@ -236,7 +236,8 @@ async def test_an_app_that_can_use_none_of_the_keys_is_told_so(world: World, cap
             assert _reason(answer) == "Это приложение не поддерживает ключи этой подписки, возьмите Happ, INCY или v2RayTun"
             assert "x-hwid-active" not in answer.headers
         assert len(keys_in(await fetch(world, bundle, CLASH))) == 3 and (await fetch(world, bundle)).reason == ""
-    said = [record.getMessage().partition("): ")[2] or record.getMessage().partition("served ")[2] for record in caplog.records]
+    said = [record.getMessage().partition("): ")[2] or record.getMessage().partition("served ")[2]
+            for record in caplog.records if record.name == "subscription_server.server"]
     assert said[:2] == [f"none of its keys exists in the format {made} — served the reason instead" for made in ("stash", "singbox")]
     assert said[2].endswith("as mihomo with 3 links")
 
