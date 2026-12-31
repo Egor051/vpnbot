@@ -169,6 +169,23 @@ async def test_many_devices_are_read_page_by_page(desk: Desk) -> None:
     assert await desk.tap(f"dev:l:a{ANN}:99") == shown, "a page that is no more: the last one"
 
 
+async def test_a_client_with_a_new_name_every_time(params: ParamWorld, desk: Desk) -> None:  # noqa: F811
+    """Its names do not push the end of a screen out of the message."""
+    for _ in range(4):
+        bundle = await desk.world.bundle()
+        come(desk, bundle, "a", "M" * 64)
+        for n in range(20):
+            come(desk, bundle, None, app=f"{bundle.id}-{n}-".ljust(64, "a"), at=AT + n)
+    shown = await desk.tap(OF_ANN)
+    assert "и ещё 74. С лимитом" in shown and " · и ещё 1\n" in shown and shown.endswith("место освободится само.")
+    assert max(map(len, desk.labels)) <= 64
+    shown = await desk.tap(f"dev:m:a{ANN}:")
+    assert "и ещё 74. С лимитом" in shown and shown.endswith("⚙️ Параметры → 🔗 Подписка».")
+    params.services.devices = desk.world.devices
+    shown = (await params.press("prm:p:DEVICE_LIMIT_DEFAULT")).message.edits[-1][0]
+    assert "и ещё 74)" in shown and "Сейчас:" in shown
+
+
 async def test_the_screens_in_english(desk: Desk) -> None:
     bundle = await desk.world.bundle(ADMIN)
     phone = come(desk, bundle, "a", "", app="")

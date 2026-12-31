@@ -5,6 +5,7 @@ the limit. The presses are in bot/handlers/devices.py.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -22,6 +23,9 @@ from utils.formatting import h
 ON_PAGE = 6
 LIMITS = (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)
 COMMON = "common"
+# A client can send as many names as it likes, and what is too long for a message loses its end: a screen shows so
+# many apps and, of one device, so many subscriptions, and a button so much of a device's name.
+SHOWN_APPS, SHOWN_TITLES, BUTTON_NAME = 6, 3, 40
 
 # The card the screens were opened from.
 PERSON, CABINET, SUBSCRIPTION = "a", "c", "s"
@@ -67,13 +71,19 @@ def device_name(device: Device) -> str:
     return ", ".join(filter(None, (device.model, device.os))) or t("dev_unnamed")
 
 
+def _some(names: Sequence[str], shown: int) -> list[str]:
+    """The first *shown* names, and how many more there are."""
+    more = len(names) - shown
+    return [*names[:shown], *([t("access_more", count=more)] if more > 0 else [])]
+
+
 def _silent(app: str) -> str:
     """An app that names no device."""
     return t("dev_app_off", app=app) if switched_off(app) else app or t("dev_app_unnamed")
 
 
 def _silent_line(found: PersonDevices) -> str:
-    return t("dev_silent", apps=h(", ".join(map(_silent, found.silent)))) if found.silent else ""
+    return t("dev_silent", apps=h(", ".join(_some([*map(_silent, found.silent)], SHOWN_APPS)))) if found.silent else ""
 
 
 def devices_row(places: Places, origin: Origin) -> list[InlineKeyboardButton]:
@@ -109,7 +119,8 @@ def list_screen(found: PersonDevices, origin: Origin, person: User, *, one_a_day
         unbinding if found.devices else "",
     )
     rows = [] if wait is not None else [
-        [_btn(t("btn_dev_unbind", n=n, device=device_name(device)), origin.data("a", device.short_id))] for n, device in shown]
+        [_btn(t("btn_dev_unbind", n=n, device=device_name(device)[:BUTTON_NAME]), origin.data("a", device.short_id))]
+        for n, device in shown]
     if pages > 1:
         turn = [_btn(t("btn_prev"), origin.data("l", page - 1))] if page else []
         rows.append([*turn, *([_btn(t("btn_next"), origin.data("l", page + 1))] if page + 1 < pages else [])])
@@ -121,7 +132,7 @@ def list_screen(found: PersonDevices, origin: Origin, person: User, *, one_a_day
 def _device_lines(n: int, device: Device, found: PersonDevices) -> str:
     """The subscriptions stand there when the person has several of them."""
     on = [bundle_title(found.bundles[bundle_id]) for bundle_id in device.bundle_ids if bundle_id in found.bundles]
-    line = [device.app or t("dev_app_unnamed"), when(device.last_seen), *(on if len(found.bundles) > 1 else [])]
+    line = [device.app or t("dev_app_unnamed"), when(device.last_seen), *(_some(on, SHOWN_TITLES) if len(found.bundles) > 1 else [])]
     return f"{n}. <b>{h(device_name(device))}</b>\n{h(' · '.join(line))}"
 
 
@@ -159,7 +170,7 @@ def common_limit_text(facts: CommonLimitFacts) -> str:
     """On the card of DEVICE_LIMIT_DEFAULT: who would be left without a subscription."""
     lines = [t("dev_facts", fetched=facts.fetched, bundles=facts.bundles)]
     if facts.silent:
-        apps = ", ".join(f"{_silent(app)} — {count}" for app, count in facts.apps)
+        apps = ", ".join(_some([f"{_silent(app)} — {count}" for app, count in facts.apps], SHOWN_APPS))
         lines.append(t("dev_facts_silent", silent=facts.silent, apps=h(apps)))
     elif facts.bundles:
         lines.append(t("dev_facts_all_tell" if facts.fetched else "dev_facts_none"))
