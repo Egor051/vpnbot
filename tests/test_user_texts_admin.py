@@ -148,17 +148,28 @@ async def new_desk(tmp_path: Path) -> AsyncIterator[Desk]:
         yield made
 
 
+# The slots younger than the texts a bot is updated with, and what an owner might write there.
+SAID_SINCE = {
+    "key_expired_suspended": "Ключ {type} #{id} отключён, продлить — @support",
+    "quota_warning": "Осталось мало: {quota}. Нужно больше — @support",
+    "quota_ended": "Лимит вышел: {quota}. Нужно больше — @support",
+    "access_paused": "{reason}: {what}. Вопросы — @support",
+    "access_resumed": "Снова работает: {what}",
+    "access_term_changed": "Новый срок:\n{terms}",
+}
+
+
 # ── the way of a change ──────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
 async def test_from_the_menu_to_a_new_text_and_back(desk: Desk, language: str) -> None:
     before = desk.seen(language)
-    # Every text the users read before the update is the owner's. The one message the bot has said since is not yet.
+    # Every text the users read before the update is the owner's. The messages the bot has sent since are not yet.
     await desk.tap("utx:g:stub:0")
-    assert [data for data in desk.buttons if data.startswith("utx:s:")] == ["utx:s:key_expired_suspended"]
+    assert [data for data in desk.buttons if data.startswith("utx:s:")] == [f"utx:s:{slot}" for slot in SAID_SINCE]
     await desk.tap("utx:menu")
-    assert t("utx_menu_left", count=1) in desk.shown
+    assert t("utx_menu_left", count=len(SAID_SINCE)) in desk.shown
     await desk.tap(desk.button("utx:g:menu"))
     await desk.tap(desk.button("utx:s:usage_rules"))
     assert "МАКС" in desk.shown and "MAX" in desk.shown and t("utx_where_menu") in desk.shown
@@ -187,8 +198,9 @@ async def test_from_the_menu_to_a_new_text_and_back(desk: Desk, language: str) -
 
 
 async def test_with_every_text_written_no_placeholder_is_offered(desk: Desk) -> None:
-    await desk.edit("key_expired_suspended", "ru", "Ключ {type} #{id} отключён, продлить — @support")
-    await desk.tap(desk.button("utx:w:"))
+    for slot, text in SAID_SINCE.items():
+        await desk.edit(slot, "ru", text)
+        await desk.tap(desk.button("utx:w:"))
     with use_locale("ru"):
         assert user_text("key_expired_suspended", type="AWG", id=5) == "Ключ AWG #5 отключён, продлить — @support"
     await desk.tap("utx:menu")

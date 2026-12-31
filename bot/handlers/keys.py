@@ -8,6 +8,7 @@ from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
+from bot.access_views import key_buttons
 from bot.formatters import (
     XHTTP_PROFILE_CHOICES,
     awg_config_text,
@@ -46,6 +47,7 @@ from bot.handlers.common import (
     single_key_routes,
     single_member,
     config_delivery,
+    is_superadmin,
     own_types_offered,
     parse_int_callback,
     profile_from_tg,
@@ -949,9 +951,6 @@ async def open_key(callback: CallbackQuery, services: Services, rate_limiter: Ra
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
         if owner_context is not None and owner_context != key.owner_user_id:
             raise AccessDenied(t("invalid_callback_btn"))
-        # Before the render, never after: the figures must not reach the screen
-        # unless the record of who read them was written first.
-        await _audit_foreign_stats_view(services, callback.from_user.id, key)
         text, markup = await key_card_view(services, rate_limiter, callback.from_user.id, key, screen=callback.message,
                                            owner_user_id=owner_context, page=page_context)
         await safe_edit_message_text(callback.message, text, reply_markup=markup)
@@ -966,11 +965,16 @@ async def key_card_view(
     """THE card of one key, with its traffic: the one its button opens is the one every step about the
     key returns to. *key*: read for *actor*; *screen*: the message that says that the traffic is being
     read, when that takes long; *owner_user_id*, *page*: the list it was opened from."""
+    # Before the render, never after: the figures must not reach the screen
+    # unless the record of who read them was written first.
+    await _audit_foreign_stats_view(services, actor, key)
     views = await stats_views_for_screen(services, rate_limiter, actor, [key], message=screen)
-    text = key_screen_text(key, viewer_user_id=actor, stats=views[0].stats if views else None,
-                           access=await access_for_screen(services, key.owner_user_id))
-    return text, key_actions_keyboard(key, owner_user_id=owner_user_id or admin_owner_context(key, actor), page=page,
-                                      routing=await key_rules_offered(services, key))
+    access = await access_for_screen(services, key.owner_user_id)
+    text = key_screen_text(key, viewer_user_id=actor, stats=views[0].stats if views else None, access=access)
+    owner = owner_user_id or admin_owner_context(key, actor)
+    pause_and_term = key_buttons(key, access, page if owner is not None else None, subscriptions=subscription_ui_enabled(services))
+    return text, key_actions_keyboard(key, owner_user_id=owner, page=page, routing=await key_rules_offered(services, key),
+                                      access=pause_and_term if await is_superadmin(services, actor) else ())
 
 
 async def _audit_foreign_stats_view(services: Services, actor_user_id: int, key: VpnKey) -> None:
@@ -1732,9 +1736,8 @@ async def load_list_page(
 
     Two paths, because merging is only needed when there is something to merge:
 
-    * no subscriptions in play (the admin view of another user's keys, the feature
-      switched off, or simply a user without any) — the plain LIMIT/OFFSET query,
-      exactly as before and at the same cost;
+    * no subscriptions in play (the feature switched off, or simply a user without
+      any) — the plain LIMIT/OFFSET query, exactly as before and at the same cost;
     * otherwise both sides are fetched from the top and merged in Python. A
       window of ``(page + 1) * page_size`` rows per side is enough, since the page
       being rendered cannot contain an entry that is deeper than that in either
@@ -1746,10 +1749,10 @@ async def load_list_page(
 
     Bundle children stay hidden in the user's own view — they are revoked and
     deleted through their parent, and listing all five under it buried the card —
-    while the admin view still shows every key, since it has no bundle screen to
-    see them on instead.
+    while the admin view shows every key next to its subscription: the admin
+    revokes and pauses a single one there.
     """
-    include_bundles = owner_user_id is None and subscription_ui_enabled(services)
+    include_bundles = subscription_ui_enabled(services)
     exclude_bundled = owner_user_id is None
 
     async def load_totals() -> tuple[int, int]:
@@ -1757,7 +1760,7 @@ async def load_list_page(
             actor_user_id, owner_user_id=owner_user_id, exclude_bundled=exclude_bundled
         )
         bundles_total = (
-            await services.key_bundle_views.count_for_actor(actor_user_id) if include_bundles else 0
+            await services.key_bundle_views.count_for_actor(actor_user_id, owner_user_id=owner_user_id) if include_bundles else 0
         )
         return keys_total, bundles_total
 
@@ -1779,7 +1782,7 @@ async def load_list_page(
             offset=0,
             exclude_bundled=exclude_bundled,
         )
-        bundles = await services.key_bundle_views.list_for_actor(actor_user_id, limit=window)
+        bundles = await services.key_bundle_views.list_for_actor(actor_user_id, owner_user_id=owner_user_id, limit=window)
         merged: list[VpnKey | KeyBundle] = [*keys, *bundles]
         merged.sort(key=_list_item_sort_key, reverse=True)
         start = page_offset(current_page, page_size)

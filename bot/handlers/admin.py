@@ -11,6 +11,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 from bot import nav
 from bot.commands import clear_moderator_commands, publish_moderator_commands
+from bot.access_views import person_buttons, person_lines
 from bot.container import Services
 from bot.formatters import (
     access_request_text,
@@ -93,7 +94,7 @@ from bot.rate_limit import RateLimitExceeded, RateLimiter
 from bot.totp_gate import require_totp, still_elevated
 import i18n
 from i18n import t
-from models.dto import BlockUserResult, RecipientFilter, TelegramUserProfile, User
+from models.dto import BlockUserResult, RecipientFilter, TelegramUserProfile, User, VpnKey
 from models.access import is_blocked_user
 from models.enums import AccessRequestStatus, UserRole, VpnKeyType
 from services.errors import AccessDenied
@@ -1045,18 +1046,23 @@ async def user_card_view(services: Services, actor_user_id: int, user_id: int) -
     """
     actor = await require_moderator_or_admin(services, actor_user_id)
     user = await services.users.get_user(user_id)
+    keys: list[VpnKey] | None = None
     try:
         keys = await services.vpn_keys.list_for_actor(actor_user_id, owner_user_id=user_id, limit=10)
     except AccessDenied:
-        keys = []
-    stats_by_key_id = await services.traffic_stats.cached_for_keys(keys)
+        pass  # a moderator: the card does not say «Ключей нет» of what they may not see
+    stats_by_key_id = await services.traffic_stats.cached_for_keys(keys or [])
     # Aggregated over ALL of the user's keys, not just the ten listed above —
     # the limit bounds the list, never the total.
     traffic = await owner_traffic_for_screen(services, actor_user_id, user_id)
     has_used_trial = not await services.trial_access.can_request_trial(user_id)
+    access = await access_for_screen(services, user_id)
+    superadmin = actor.role is UserRole.SUPERADMIN
     return (
-        user_card_text(user, keys, stats_by_key_id, viewer_user_id=actor_user_id, traffic=traffic),
-        user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id),
+        user_card_text(user, keys, stats_by_key_id, viewer_user_id=actor_user_id, traffic=traffic, access=access,
+                       access_lines=person_lines(user, access, superadmin=superadmin)),
+        user_actions_keyboard(user, has_used_trial=has_used_trial, actor_role=actor.role, actor_user_id=actor.telegram_user_id,
+                              access=person_buttons(user, access, superadmin=superadmin)),
     )
 
 

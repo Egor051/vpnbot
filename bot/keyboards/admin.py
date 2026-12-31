@@ -458,10 +458,12 @@ def user_actions_keyboard(
     actor_role: UserRole = UserRole.MODERATOR,
     actor_user_id: int | None = None,
     finish_block: bool = False,
+    access: Sequence[list[InlineKeyboardButton]] = (),
 ) -> InlineKeyboardMarkup:
     """Build the user management actions keyboard for this actor and this target.
 
     ``finish_block``: the block could not revoke everything — «🔁 Снять оставшийся доступ» on top.
+    ``access``: the pause, the traffic limit and the term (bot/access_views.person_buttons).
 
     The ``actor_role`` default is intentionally the least-privileged role that
     still has a user card (MODERATOR): if a caller forgets to pass the real
@@ -485,6 +487,7 @@ def user_actions_keyboard(
     can_block = not blocked and not is_self and user.role != UserRole.SUPERADMIN
     if is_moderator_actor and target_is_staff:
         can_block = False
+    rows.extend(access)
     if can_block:
         rows.append([InlineKeyboardButton(text=t("btn_block"), callback_data=f"admin:block:{uid}")])
     if blocked:

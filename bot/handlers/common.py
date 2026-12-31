@@ -249,6 +249,16 @@ async def owner_traffic_for_screen(
         return None
 
 
+async def is_superadmin(services: Services, user_id: int) -> bool:
+    """Whether the viewer's card has the superadmin's buttons. Best effort: the services check the right
+    themselves."""
+    try:
+        return (await services.users.get_user(user_id)).role is UserRole.SUPERADMIN
+    except Exception:
+        logger.debug("the viewer's role is not known", exc_info=True)
+        return False
+
+
 async def access_for_screen(services: Services, owner_user_id: int) -> PersonAccess | None:
     """What is stopped of what the owner of a screen has, why, and their traffic quota (docs/access-limits.md).
     The caller has checked who asks. Best effort: no screen is refused for it."""

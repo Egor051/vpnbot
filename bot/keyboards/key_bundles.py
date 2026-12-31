@@ -25,8 +25,9 @@ from services.template_text import template_title
 _LIVE_STATUSES = frozenset({KeyBundleStatus.ACTIVE})
 
 
-def bundle_list_row(bundle: KeyBundle) -> list[InlineKeyboardButton]:
-    """The bundle's row in the «My keys» keyboard: one button that opens its card.
+def bundle_list_row(bundle: KeyBundle, page: int | None = None) -> list[InlineKeyboardButton]:
+    """The bundle's row in the «My keys» keyboard: one button that opens its card. *page*: of the
+    superadmin's list of the owner's keys, the card leads back to it.
 
     Singular, and only the title button. The list used to repeat every action
     (config · revoke · note · delete) under each entry — the same ones that
@@ -37,13 +38,23 @@ def bundle_list_row(bundle: KeyBundle) -> list[InlineKeyboardButton]:
     return [
         InlineKeyboardButton(
             text=f"{bundle_title(bundle)} · {bundle_status_text(bundle.status)}",
-            callback_data=f"bundle:open:{bundle.id}",
+            callback_data=f"bundle:open:{bundle.id}" if page is None else f"bundle:open:{bundle.id}:{bundle.user_id}:{page}",
         )
     ]
 
 
+def bundle_of_user_keyboard(
+    bundle: KeyBundle, page: int, access: Sequence[list[InlineKeyboardButton]] = ()
+) -> InlineKeyboardMarkup:
+    """A superadmin's card of somebody's subscription, opened from the list of their keys: the pause and the
+    term. What the owner sets on it — the note, the fingerprint, the rules — is the owner's."""
+    back = InlineKeyboardButton(text=t("btn_to_list"), callback_data=f"admin:ukeys:{bundle.user_id}:{page}")
+    return InlineKeyboardMarkup(inline_keyboard=[*access, [back]])
+
+
 def bundle_actions_keyboard(
     bundle: KeyBundle, *, has_vless: bool = False, personal: bool = False, routing: PersonRouting | None = None,
+    access: Sequence[list[InlineKeyboardButton]] = (),
 ) -> InlineKeyboardMarkup:
     """The bundle actions, in the one order every manageable entity uses:
     config · note · fingerprint · revoke · delete — the same rows, in the same
@@ -58,7 +69,7 @@ def bundle_actions_keyboard(
     There is no «Статистика» row — the traffic is on the bundle screen itself. *personal*:
     the superadmin's «личный шаблон» (bot/handlers/admin_template_text.py). *routing*: the
     switch of the rules the subscription carries (docs/routing.md); the button carries the
-    value it sets.
+    value it sets. *access*: the admin's pause and term (bot/access_views.subscription_buttons).
     """
     rows: list[list[InlineKeyboardButton]] = []
     if bundle.status in _LIVE_STATUSES:
@@ -70,6 +81,7 @@ def bundle_actions_keyboard(
         rows.append([InlineKeyboardButton(text=person_button(routing), callback_data=f"bundle:rt:{bundle.id}:{int(not routing.on)}")])
     if bundle.status in _LIVE_STATUSES and personal:
         rows.append([InlineKeyboardButton(text=t("btn_tpl_personal"), callback_data=f"bundle:personal:{bundle.id}")])
+    rows.extend(access)
     if bundle.status in _LIVE_STATUSES:
         rows.append([InlineKeyboardButton(text=t("btn_revoke"), callback_data=f"bundle:revoke:{bundle.id}")])
     rows.append([InlineKeyboardButton(text=t("btn_delete"), callback_data=f"bundle:delete:{bundle.id}")])

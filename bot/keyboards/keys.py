@@ -124,7 +124,7 @@ def keys_list_keyboard(
     rows: list[list[InlineKeyboardButton]] = []
     for item in items:
         if isinstance(item, KeyBundle):
-            rows.append(bundle_list_row(item))
+            rows.append(bundle_list_row(item, page if owner_user_id is not None else None))
             continue
         open_data = f"key:open:{item.id}"
         if owner_user_id is not None:
@@ -161,6 +161,7 @@ def keys_list_keyboard(
 
 def key_actions_keyboard(
     key: VpnKey, owner_user_id: int | None = None, page: int = 0, *, routing: bool = False,
+    access: Sequence[list[InlineKeyboardButton]] = (),
 ) -> InlineKeyboardMarkup:
     """Build the actions keyboard for a single key based on its status.
 
@@ -173,7 +174,8 @@ def key_actions_keyboard(
     There is no «Статистика» row: traffic is printed on the screen itself, so a
     button that only re-rendered the same numbers under a different heading was one
     tap between the user and something they were already looking at. *routing*: there are
-    routing rules to go with it (docs/routing.md).
+    routing rules to go with it (docs/routing.md). *access*: the admin's pause and term
+    (bot/access_views.key_buttons).
     """
     rows: list[list[InlineKeyboardButton]] = []
     if key.status == VpnKeyStatus.ACTIVE:
@@ -185,6 +187,7 @@ def key_actions_keyboard(
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"key:fp:{key.id}")])
     if key.status == VpnKeyStatus.ACTIVE and routing and owner_user_id is None:
         rows.append([InlineKeyboardButton(text=t("btn_rt_key"), callback_data=f"key:rules:{key.id}")])
+    rows.extend(access)
     if key.status in ISSUED_KEY_STATUSES:
         revoke_data = f"key:revoke:{key.id}" if owner_user_id is None else f"key:revoke:{key.id}:{owner_user_id}:{page}"
         rows.append([InlineKeyboardButton(text=t("btn_revoke"), callback_data=revoke_data)])

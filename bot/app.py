@@ -35,12 +35,13 @@ from adapters.shell_runner import ShellRunner
 from adapters.systemctl import SystemCtlAdapter
 from adapters.xray_config import XrayConfigAdapter, vless_inbound_present
 from adapters.xray_stats import XrayStatsAdapter
+from bot.access_notifier import AccessNotifier
 from bot.container import Services
 from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_access, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -816,6 +817,14 @@ async def _build_app(
     for issuer in (xray_service, awg_service, hysteria_service, socks5_service, mtproto_service, key_bundle_service):
         issuer.access = access_state_service
     access_state_service.hold_bundles = key_bundle_service.still
+    access_notifier = AccessNotifier(
+        access=access_state_service,
+        users=users_repo,
+        vpn_keys=vpn_keys_repo,
+        bundles=key_bundles_repo,
+        announcements=announcement_service,
+    )
+    access_state_service.tell = access_notifier.put
     traffic_stats_service.begin_periods = access_state_service.begin_periods
     # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
     single_names = SingleNames(key_type_catalog)
@@ -1605,6 +1614,7 @@ async def _build_app(
         miniapp=miniapp_service,
         servers=server_service,
         access_state=access_state_service,
+        access_notifier=access_notifier,
     )
 
     # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
@@ -1636,6 +1646,7 @@ async def _build_app(
     # What the bot shows while an update is handled: the prompts of the typed steps (bot/input_prompt.py).
     bot.session.middleware(ShownMessagesMiddleware())
     key_expiry_service.bot = bot
+    access_notifier.bot = bot
     trial_access_service.bot = bot
     anomaly_detection_service.bot = bot
     relay_health_supervisor.bot = bot
@@ -1805,6 +1816,7 @@ async def _build_app(
     dp.include_router(common.router)
     dp.include_router(settings_handler.router)
     dp.include_router(admin.router)
+    dp.include_router(admin_access.router)
     dp.include_router(admin_dashboard.router)
     dp.include_router(admin_warp.router)
     dp.include_router(admin_warp_split.router)

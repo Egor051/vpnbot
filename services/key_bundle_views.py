@@ -48,17 +48,25 @@ class KeyBundleViewService:
         """Whether the all-in-one subscription feature is switched on."""
         return self.settings.subscription_enabled
 
-    async def list_for_actor(self, actor_user_id: int, *, limit: int = 20, offset: int = 0) -> list[KeyBundle]:
-        """Return the actor's own bundles, newest first."""
-        self._require_enabled()
-        await self.users.require_approved_or_admin(actor_user_id)
-        return await self.bundles.list_by_user(actor_user_id, limit=limit, offset=offset)
+    async def list_for_actor(
+        self, actor_user_id: int, *, owner_user_id: int | None = None, limit: int = 20, offset: int = 0
+    ) -> list[KeyBundle]:
+        """Return the bundles of *owner_user_id* (None: the actor's own), newest first."""
+        return await self.bundles.list_by_user(await self._whose(actor_user_id, owner_user_id), limit=limit, offset=offset)
 
-    async def count_for_actor(self, actor_user_id: int) -> int:
-        """Return how many bundles the actor owns."""
+    async def count_for_actor(self, actor_user_id: int, *, owner_user_id: int | None = None) -> int:
+        """Return how many bundles *owner_user_id* (None: the actor) owns."""
+        return await self.bundles.count_by_user(await self._whose(actor_user_id, owner_user_id))
+
+    async def _whose(self, actor_user_id: int, owner_user_id: int | None) -> int:
+        """Whose bundles the actor lists: their own, or anybody's as a superadmin."""
         self._require_enabled()
-        await self.users.require_approved_or_admin(actor_user_id)
-        return await self.bundles.count_by_user(actor_user_id)
+        actor = await self.users.require_approved_or_admin(actor_user_id)
+        if owner_user_id is None or owner_user_id == actor_user_id:
+            return actor_user_id
+        if actor.role != UserRole.SUPERADMIN:
+            raise AccessDenied("Нельзя смотреть чужую подписку", key="err_foreign_bundle_view")
+        return owner_user_id
 
     async def get_for_actor(self, actor_user_id: int, bundle_id: int) -> KeyBundle:
         """Return one bundle if the actor may see it (own bundle, or superadmin)."""

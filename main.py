@@ -84,6 +84,7 @@ async def main() -> None:
         hysteria_sessions_task: asyncio.Task[None] | None = None
         expiry_task: asyncio.Task[None] | None = None
         access_state_task: asyncio.Task[None] | None = None
+        access_notifier_task: asyncio.Task[None] | None = None
         anomaly_task: asyncio.Task[None] | None = None
         scheduled_announcements_task: asyncio.Task[None] | None = None
         fsm_cleanup_task: asyncio.Task[None] | None = None
@@ -162,6 +163,8 @@ async def main() -> None:
             # was not told yet (docs/access-limits.md).
             if services.access_state is not None:
                 access_state_task = asyncio.create_task(access_state_loop(services.access_state), name="access-state")
+            if services.access_notifier is not None:
+                access_notifier_task = asyncio.create_task(services.access_notifier.run(), name="access-notifier")
             if settings.anomaly_check_interval > 0:
                 anomaly_task = asyncio.create_task(
                     anomaly_detection_loop(services.anomaly_detection, settings.anomaly_check_interval),
@@ -380,6 +383,9 @@ async def main() -> None:
             if access_state_task is not None:
                 access_state_task.cancel()
                 await asyncio.gather(access_state_task, return_exceptions=True)
+            if access_notifier_task is not None:
+                access_notifier_task.cancel()
+                await asyncio.gather(access_notifier_task, return_exceptions=True)
             if anomaly_task is not None:
                 anomaly_task.cancel()
                 await asyncio.gather(anomaly_task, return_exceptions=True)
