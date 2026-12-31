@@ -229,6 +229,7 @@ class World:
         self.transfers = AwgCounters(self.shell)
         self.config = self.settings.xray_config_path
         xray_files._write_config(self.config)
+        self.host._start(self.config)
         drift._write_awg_config(self.settings.awg_config_path)
         clock: Any = self.clock
         self.users_repo, self.vpn_keys = UserRepository(db), VpnKeyRepository(db)
@@ -246,9 +247,10 @@ class World:
         common: dict[str, Any] = {"users": self.users, "settings": self.settings, "clock": clock, "audit": self.audit}
         host: Any = self.host
         modules: Any = Modules()
+        mode = self.settings.xray_apply_mode
         self.xray = XrayService(
-            vpn_keys=self.vpn_keys, adapter=xray_files._adapter(self.config, host), ids=ids, user_locks=self.locks,
-            backend_health=self.health, xhttp_adapter=xray_files._adapter(self.config, host, tag=xray_files.XHTTP_TAG),
+            vpn_keys=self.vpn_keys, adapter=xray_files._adapter(self.config, host, mode=mode), ids=ids, user_locks=self.locks,
+            backend_health=self.health, xhttp_adapter=xray_files._adapter(self.config, host, tag=xray_files.XHTTP_TAG, mode=mode),
             relays=self.relays, modules=modules, **common,
         )
         awg_adapter = AwgConfigAdapter(config_path=self.settings.awg_config_path, interface="awg0", backup=BackupAdapter(clock),

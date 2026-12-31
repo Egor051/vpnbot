@@ -208,7 +208,7 @@ data/                      # Каталог базы SQLite (/opt/vpn-service/da
 Поставляемый systemd-юнит (`deploy/vpn-bot.service`) ожидает проект в `/opt/vpn-service`.
 Поддерживаются две модели развёртывания:
 
-- **Root-развёртывание (текущий дефолт — `XRAY_APPLY_MODE=api`, `User=root`).** Добавляет/удаляет ключи Xray без перезапуска сервиса, соединения не обрываются. Sudo-хелперы не нужны.
+- **Root-развёртывание (текущий дефолт — `XRAY_APPLY_MODE=api`, `User=root`).** Добавляет/удаляет ключи в работающем Xray, соединения других людей не рвутся ([исключения](docs/deployment.ru.md#открытые-соединения-при-изменении-ключа)). Sudo-хелперы не нужны.
 - **Non-root развёртывание (privilege-helper mode, `User=vpn-bot`).** Усиленная модель: каждое привилегированное изменение бэкенда идёт через фиксированные sudo-хелперы. Здесь используйте `XRAY_APPLY_MODE=restart`/`reload`.
 
 > ⚠️ **`XRAY_APPLY_MODE=api` требует root и несовместим с `PRIVILEGE_HELPERS_ENABLED=true`.**

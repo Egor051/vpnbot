@@ -63,7 +63,7 @@ optional with the shown default.
 |---|---|---|---|---|
 | `XRAY_CONFIG_PATH` | No | `/usr/local/etc/xray/config.json` | Path to the Xray config file. | `/usr/local/etc/xray/config.json` |
 | `XRAY_SERVICE_NAME` | No | `xray` | systemd service name for Xray. | `xray` |
-| `XRAY_APPLY_MODE` | No | `api` | How to apply Xray config changes: `restart`, `reload`, or `api`. Default `api` (root deployment, no connection drops). `api` requires root and is incompatible with helpers; use `restart`/`reload` with the non-root privilege-helper model. | `api` |
+| `XRAY_APPLY_MODE` | No | `api` | How to apply Xray config changes: `restart`, `reload`, or `api`. Default `api`: root deployment, keys change in the running Xray and nobody else's connection breaks ([the exceptions](deployment.md#open-connections-when-a-key-changes)). `api` requires root and is incompatible with helpers; use `restart`/`reload` with the non-root privilege-helper model. | `api` |
 | `XRAY_INBOUND_TAG` | No* | _(first inbound)_ | Tag of the VLESS inbound in `config.json`. Required for `api` mode. | `vless-in` |
 | `XRAY_PUBLIC_HOST` | No* | — | Public hostname/IP clients use to connect. Required to issue keys. | `vpn.example.com` |
 | `XRAY_PUBLIC_PORT` | No | `443` | Public TCP port for VLESS connections. | `443` |
@@ -73,7 +73,7 @@ optional with the shown default.
 | `XRAY_FINGERPRINT` | No | `chrome` | Global fallback TLS fingerprint (the key-creation flow lets the user pick per key). One of: `chrome`, `firefox`, `safari`, `ios`, `android`, `edge`, `360`, `qq`, `random`, `randomized`, `randomizedalpn`, `randomizednoalpn`. | `chrome` |
 | `XRAY_NETWORK_TYPE` | No | `tcp` | Network type: `tcp` or `raw`. | `tcp` |
 | `XRAY_SHORT_ID` | No* | — | Hex short ID of even length, up to 16 characters. Required if `XRAY_MANAGE_SHORT_IDS=false`. | `abcd1234` |
-| `XRAY_MANAGE_SHORT_IDS` | No | `false` | Let the bot manage short IDs automatically. With `XRAY_APPLY_MODE=api` a shortId added or removed with a key is applied like the key itself — the inbound is rebuilt through the API (`rmi` + `adi`), no reload of Xray (the shipped unit has no `ExecReload=`). If the API step fails, the change is applied through `systemctl restart`, with a WARNING. | `false` |
+| `XRAY_MANAGE_SHORT_IDS` | No | `false` | Let the bot manage short IDs automatically: every new VLESS TCP key gets its own. With `XRAY_APPLY_MODE=api` a shortId added or removed with a key rebuilds the inbound through the API (`rmi` + `adi`), no reload of Xray (the shipped unit has no `ExecReload=`). **On Xray 26.12.22 that ends the open connections of everybody on the inbound** ([details](deployment.md#open-connections-when-a-key-changes)). If the API step fails, the change is applied through `systemctl restart`, with a WARNING. | `false` |
 | `XRAY_ALLOW_RESTART_ON_ROLLBACK` | No | `false` | Allow service restart during config rollback. | `false` |
 | `XRAY_STATS_SERVER` | No* | — | Address of the Xray gRPC stats/API server. Required for `api` mode. | `127.0.0.1:10085` |
 | `XRAY_STATS_INTERVAL` | No | `60` | Background Xray traffic stats sampling interval in seconds (0–3600; 0 disables). `statsquery` is read without `-reset` (non-destructive), so manual stat views poll it live; this loop only keeps the cache warm between them so the dashboard stays fresh without user interaction. | `60` |
@@ -508,7 +508,7 @@ sudo failures. Change only if you know what you are doing.
 
 - If `XRAY_INBOUND_TAG` is empty, the adapter uses the first inbound with `settings.clients`.
 - If `XRAY_MANAGE_SHORT_IDS=false`, `XRAY_SHORT_ID` must be set.
-- `XRAY_APPLY_MODE=api` is the default apply mode (root deployment; adds/removes keys without restarting Xray, so no connections drop). Use `restart`/`reload` only in the non-root privilege-helper model — the helper ignores `api`/`reload` and always restarts Xray.
+- `XRAY_APPLY_MODE=api` is the default apply mode (root deployment; adds/removes keys in the running Xray, so nobody else's connection breaks, with [a few exceptions](deployment.md#open-connections-when-a-key-changes)). Use `restart`/`reload` only in the non-root privilege-helper model — the helper ignores `api`/`reload` and always restarts Xray.
 - `XRAY_APPLY_MODE=api` is incompatible with `PRIVILEGE_HELPERS_ENABLED=true`. When privilege helpers are enabled the bot applies Xray config changes through the `vpn-bot-xray-apply` sudo helper, which always calls `systemctl restart xray` regardless of `XRAY_APPLY_MODE`. Use `restart` mode with privilege helpers; `reload` and `api` modes are not honoured by the helper. See [Deployment → Xray API Mode](deployment.md#xray-api-mode).
 - `SQLITE_SYNCHRONOUS=FULL` is the safer default for this control-plane database. `NORMAL` is faster but can lose the last committed transactions on OS or power failure while VPN backend state has already changed.
 - `AWG_CLIENT_DNS` is supported only as a legacy alias; use `AWG_DNS` for new deployments.

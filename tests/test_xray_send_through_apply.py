@@ -1,7 +1,7 @@
 """A changed WARP ``sendThrough`` reaches the running Xray (audit Z11, sendThrough).
 
-In ``XRAY_APPLY_MODE=api`` a pure client add/remove re-creates only the inbound
-(``xray api rmi`` + ``adi``). The writer also re-asserts ``sendThrough`` on the
+In ``XRAY_APPLY_MODE=api`` a pure client add/remove touches only the inbound
+(``xray api adu`` / ``rmu``). The writer also re-asserts ``sendThrough`` on the
 freedom outbound on every write, so a changed tunnel address landed in
 config.json while the running Xray kept the old egress address until something
 restarted it. A write that changes ``sendThrough`` now takes the restart path,
@@ -30,7 +30,7 @@ class FakeShell:
 
     async def run(self, args: list[str], **kwargs: object) -> ShellResult:
         self.calls.append(list(args))
-        return ShellResult(tuple(args), 0, "", "")
+        return ShellResult(tuple(args), 0, "Added 1 user(s) in total.\n", "")
 
     def api_calls(self) -> list[str]:
         return [c[2] for c in self.calls if c[:2] == ["xray", "api"]]
@@ -127,7 +127,7 @@ def test_an_api_mode_add_that_changes_send_through_restarts(
     _add(adapter)
 
     assert systemctl.calls == ["restart"]
-    assert "rmi" not in shell.api_calls() and "adi" not in shell.api_calls()
+    assert shell.api_calls() == []
     assert _freedom(path).get("sendThrough") == provided
 
 
@@ -139,7 +139,7 @@ def test_an_api_mode_add_with_the_same_send_through_stays_on_the_api(tmp_path: P
     _add(adapter)
 
     assert systemctl.calls == []
-    assert shell.api_calls() == ["rmi", "adi"]
+    assert shell.api_calls() == ["adu"]
 
 
 def test_an_api_mode_remove_that_changes_send_through_restarts(tmp_path: Path) -> None:
@@ -150,7 +150,7 @@ def test_an_api_mode_remove_that_changes_send_through_restarts(tmp_path: Path) -
     asyncio.run(adapter.remove_client(uuid_value=UUID, email_label="user", short_id=None, remove_short_id=False))
 
     assert systemctl.calls == ["restart"]
-    assert "rmi" not in shell.api_calls()
+    assert shell.api_calls() == []
     assert _freedom(path)["sendThrough"] == TUNNEL_IP
 
 
