@@ -311,6 +311,8 @@ async def main() -> None:
             # «🛡 Отказоустойчивость» switches itself on: a first look, once things are quiet.
             if services.failover_start is not None:
                 services.failover_start.kick()
+            if services.relay_reboot_slots is not None:
+                services.relay_reboot_slots.kick()
             logger.info("VPN bot started")
             await dp.start_polling(bot)
         finally:
@@ -336,8 +338,11 @@ async def main() -> None:
             # The relays' failover brought up to its settings, the DNS names' way back, a check from
             # Russia and the watch over a relay in trouble: the first and the last are taken up again
             # by the next status, the others by the next pass. A switch cut short here is finished
-            # after the start. The relays that watch this server: as the first.
-            for background in (getattr(services, name, None) for name in ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "relay_failover_monitor", "main_watch")):
+            # after the start. The relays that watch this server: as the first. Their reboot slots: the
+            # next pass.
+            stopped = ("failover_start", "relay_failover", "fallback_auto", "ru_checks", "relay_failover_monitor", "main_watch",
+                       "relay_reboot_slots")
+            for background in (getattr(services, name, None) for name in stopped):
                 if background is not None:
                     try:
                         await background.shutdown()

@@ -7,6 +7,8 @@ even-day-reboot.timer, after any boot. One item per check, as the self-check's:
 
   boot         the boot id, the running kernel against the one the reboot's gate expected
                (reboot.json), how long the host is up; reboot-required still there (yellow)
+  ports        how many seconds after the kernel's start the VPN port and the subscription's
+               opened (yellow: later than PORTS_LATE, or still closed)
   module       only when AmneziaWG is used here: /sys/module/amneziawg loaded, else red
                (awg0 and WARP are down)
   listeners    the self-check's own check (vpn-bot-ufw-apply listeners)
@@ -71,6 +73,8 @@ FAILSAFE_TIMER = "warp-failsafe.timer"
 FAILSAFE_TAG = "warp-failsafe"
 EGRESS_PROBE = "1.1.1.1"
 RESTARTS_RED = 3
+PORTS_LATE = 90
+SUBSCRIPTION_UNIT = "vpn-bot-subscription.service"
 # The units whose restarts since the boot say something: the bot, its sidecars and the
 # backends (their names from .env, the defaults of config/settings.py), AWG and WARP.
 UNIT_ENV = (
@@ -123,6 +127,71 @@ def check_boot(ctx: Any, items: Any) -> None:
         level = "yellow"
         text += phrase("reboot_still_required_var_run_reboot", "; a reboot is still required (/var/run/reboot-required)")
     items.add(level, "boot", text)
+
+
+def unit_started(ctx: Any, unit: str) -> float | None:
+    """Seconds from the kernel's start to the unit's; None: it does not run."""
+    rc, out = ctx.run(["systemctl", "show", "-p", "ActiveState", "-p", "ActiveEnterTimestampMonotonic", unit])
+    props = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    at = props.get("ActiveEnterTimestampMonotonic", "").strip()
+    return int(at) / 1e6 if rc == 0 and props.get("ActiveState", "").strip() == "active" and at.isdecimal() and int(at) else None
+
+
+def subscription_listened(ctx: Any, port: str) -> float | None:
+    """Seconds from the kernel's start to the subscription's own «listening on :<port>» of this
+    boot, the first one; None: the journal has none. The unit's start says nothing here: it is
+    active long before its port is open."""
+    rc, out = ctx.run(["journalctl", "-b", "-u", SUBSCRIPTION_UNIT, "-n", "1000", "-o", "json", "--output-fields=MESSAGE", "--no-pager"],
+                      timeout=60)
+    for line in out.splitlines() if rc == 0 else ():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        message, at = entry.get("MESSAGE"), entry.get("__MONOTONIC_TIMESTAMP")
+        if isinstance(message, str) and re.search(rf"listening on \S*:{re.escape(port)}\b", message) and str(at).isdecimal():
+            return int(str(at)) / 1e6
+    return None
+
+
+def check_ports(ctx: Any, items: Any) -> None:
+    env = selfcheck.app_env()
+    late = False
+
+    def said(port: str, opened: float | None) -> Any:
+        nonlocal late
+        if not re.search(rf":{re.escape(port)}\s", listening):
+            late = True
+            return phrase("port_still_closed", "still closed")
+        if opened is None:
+            return phrase("port_open_time_unknown", "open, since when is not known")
+        seconds = round(opened)
+        late = late or seconds > PORTS_LATE
+        return phrase("port_seconds", "{seconds} s", seconds=seconds)
+
+    _, listening = ctx.run(["ss", "-Hltn"])
+    vpn = (env.get("XRAY_PUBLIC_PORT", "").strip() or env.get("XRAY_SERVER_PORT", "").strip() or "443"
+           ) if not selfcheck.uninstalled("xray") else ""
+    sub = env.get("SUBSCRIPTION_PUBLIC_PORT", "").strip() if selfcheck.env_bool(env, "SUBSCRIPTION_ENABLED") else ""
+    sub = "" if sub == "0" else sub
+    # xray listens within a moment of its start, and systemd knows that one to the microsecond.
+    vpn_said = said(vpn, unit_started(ctx, f"{env.get('XRAY_SERVICE_NAME', '').strip() or 'xray'}.service")) if vpn else ""
+    sub_said = said(sub, subscription_listened(ctx, sub)) if sub else ""
+    if vpn and sub:
+        text = phrase("ports_opened_vpn_and_subscription", "from the kernel's start to the open port: VPN {vpn} — {vpn_said}, subscription {sub} — {sub_said}",
+                      vpn=vpn, vpn_said=vpn_said, sub=sub, sub_said=sub_said)
+    elif vpn or sub:
+        text = phrase("ports_opened_vpn", "from the kernel's start to the open port: VPN {vpn} — {vpn_said}", vpn=vpn, vpn_said=vpn_said) \
+            if vpn else phrase("ports_opened_subscription", "from the kernel's start to the open port: subscription {sub} — {sub_said}",
+                               sub=sub, sub_said=sub_said)
+    else:
+        items.add("green", "ports", phrase("ports_none_here", "neither the VPN nor the subscription has a public port here"))
+        return
+    if late:
+        text += phrase("ports_late", " (longer than {limit} s)", limit=PORTS_LATE)
+    items.add("yellow" if late else "green", "ports", text)
 
 
 def check_module(ctx: Any, items: Any) -> None:
@@ -203,7 +272,7 @@ def check_restarts(ctx: Any, items: Any) -> None:
 
 
 CHECKS = (
-    check_boot, check_module, selfcheck.check_listeners, selfcheck.check_warp, check_egress,
+    check_boot, check_ports, check_module, selfcheck.check_listeners, selfcheck.check_warp, check_egress,
     selfcheck.check_failed_units, check_failsafe, check_restarts,
 )
 

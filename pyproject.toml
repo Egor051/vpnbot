@@ -26,6 +26,10 @@ pythonpath = ["."]
 # which is the outcome this is meant to avoid.
 timeout = 120
 timeout_method = "signal"
+# A test that passed takes its tmp_path with it; one that failed leaves it to look at. pytest's
+# own default keeps all of them, for the last three runs: ~120 000 files and 1.5 GB a run in /tmp,
+# which a server whose /tmp is emptied at boot deletes one by one before anything else starts.
+tmp_path_retention_policy = "failed"
 
 [tool.coverage.run]
 branch = true

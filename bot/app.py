@@ -177,6 +177,7 @@ from services.ip_change import IpChangeService
 from adapters.egress_ip import egress_ipv4
 from services.failover_start import FailoverStart
 from services.fallback_auto import GAP_SECONDS, FallbackAutoSwitch
+from services.relay_reboot_slots import RelayRebootSlots
 from services.relays import RelayService, resolve_ipv4, warn_legacy_relay_env
 from services.relay_ssh import RelayAgentClient, RelayKeyStore, jump_key_store
 from services.server_status import ServerStatusService
@@ -972,6 +973,9 @@ async def _build_app(
     relay_service.catalog_listeners.append(failover_start.changed)
     for changes in (dns_service.listeners, fallback_service.listeners, relay_failover_service.listeners):
         changes.append(failover_start.kick)
+    # Two relays never reboot at once (services/relay_reboot_slots.py).
+    relay_reboot_slots = RelayRebootSlots(relay_service, store=db, busy=failover_start.busy)
+    relay_health_supervisor.pass_listeners.append(relay_reboot_slots.observe)
     relay_health_supervisor.pass_listeners.append(failover_start.observe)
     # What the host check (vpn-bot-host-check.timer) last found; alerts the
     # superadmins on a change, remembering what it reported in schema_meta.
@@ -1537,6 +1541,7 @@ async def _build_app(
         ru_checks=ru_checks,
         relay_failover_monitor=relay_failover_monitor,
         failover_start=failover_start,
+        relay_reboot_slots=relay_reboot_slots,
         relay_drill=relay_drill_service,
         relay_access=relay_access,
         relay_setup=relay_setup_service,
@@ -1635,6 +1640,7 @@ async def _build_app(
     fallback_auto.notify = _failover_notify
     failover_start.notify = _failover_notify
     failover_start.ask = _relay_place_card
+    relay_reboot_slots.notify = _failover_notify
 
     async def _core_notify(component: str, tag: str) -> None:
         # Raises when no admin got it: the release is then not marked told and is tried again.

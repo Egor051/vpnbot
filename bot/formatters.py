@@ -7,8 +7,6 @@ import ipaddress
 from urllib.parse import quote
 from html import escape
 
-from aiogram.types import User as TgUser
-
 from config.settings import Settings
 from i18n import t
 from models.dto import (
@@ -49,6 +47,10 @@ from services.service_text import say, say_code
 from services.traffic_stats import reason_said
 
 if TYPE_CHECKING:
+    # The subscription's process renders its links with this module and never needs aiogram, which
+    # is nine tenths of its start (tests/test_subscription_imports.py).
+    from aiogram.types import User as TgUser
+
     # Type-only: services/{xray,awg,hysteria}.py import this module, and
     # bot.availability / bot.protocol_texts reach those services through
     # services.key_bundles — a runtime import here would close that cycle.
@@ -163,7 +165,7 @@ def key_display_label(key: VpnKey, viewer_user_id: int | None = None) -> str:
     return key_title(key)
 
 
-def main_menu_text(user: TgUser) -> str:
+def main_menu_text(user: "TgUser") -> str:
     name = format_greeting_name(user.id, user.first_name, user.username)
     return t("main_menu_text", name=name, rules=t("usage_rules"),
              warning=t("server_restart_warning", when=server_restart_when()))

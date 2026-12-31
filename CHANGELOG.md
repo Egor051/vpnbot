@@ -12,11 +12,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   until a time or until it is lifted, and comes back as the same access: the link, the UUID, the password and the
   AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
   every minute. **There are no buttons yet, and the update pauses nobody.**
+- **The bot gives every relay its own time of the scheduled reboot by itself** (docs/relay.md#scheduled-reboot). Relays
+  paired before the slots existed all rebooted at 01:30 UTC, together. A time you set by hand is never changed; two
+  relays set to one time by hand are told once, with the button that separates them.
+- **The report after a boot says how many seconds the VPN port and the subscription's took to open**
+  (docs/reboot.md), in yellow from 90 s on.
 
 ### Changed
 
 - «🚨 Компрометация» and the REALITY rotation change the secrets of the paused keys too, a block and the closing of a
   server take them along. The dashboard, the card of a relay and «Прокси» name the paused ones when there are any.
+- **The subscription's port opens within seconds of its start, not after ~20** (docs/subscription.md#start-to-bind-delay).
+  The process no longer loads the Telegram library it never used: a tenth of the CPU time, and 117 MB of memory less.
 - The alert about dead upstreams says that it is most likely main itself: the spare servers lead to it too. When only the
   subscription's port is closed, it says that the VPN port answers.
 
@@ -30,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Failures counted while every upstream was dead, that is while main itself was down, no longer count for a switch, and the relay asks main
   once more right before it leaves. A block of main with a live spare server switches as fast as before. This
   part comes with the relay's update.
+- **The deploy's tests no longer leave their files in `/tmp`** (docs/reboot.md). A full test run left about 120 000 of them,
+  three runs were kept, and the next boot had to delete them all before the VPN started.
 
 ## [3.11.2](https://github.com/Egor051/vpnbot/releases/tag/v3.11.2) — 2026-12-30
 
