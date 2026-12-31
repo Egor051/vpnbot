@@ -26,6 +26,8 @@ from config.settings import SettingsError
 from i18n import t
 from models.dto import KeyTrafficStatsView, OwnerTrafficTotals, Relay, TelegramUserProfile, VpnKey
 from models.enums import UserRole, VpnKeyType
+from services.access_state import AccessStateService
+from services.access_view import PersonAccess, person_access
 from services.errors import AccessDenied, InvalidOperation, NotFound, ServiceError
 from services.key_bundles import member_of, member_protocol
 from services.key_titles import own_types
@@ -244,6 +246,19 @@ async def owner_traffic_for_screen(
     try:
         return await services.vpn_keys.traffic_summary_for_actor(actor_user_id, owner_user_id)
     except AccessDenied:
+        return None
+
+
+async def access_for_screen(services: Services, owner_user_id: int) -> PersonAccess | None:
+    """What is stopped of what the owner of a screen has, why, and their traffic quota (docs/access-limits.md).
+    The caller has checked who asks. Best effort: no screen is refused for it."""
+    service: AccessStateService | None = getattr(services, "access_state", None)
+    if service is None:
+        return None
+    try:
+        return person_access(*await service.of_person(owner_user_id))
+    except Exception:
+        logger.warning("what is stopped for the user %s is not known", owner_user_id, exc_info=True)
         return None
 
 

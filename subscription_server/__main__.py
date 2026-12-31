@@ -6,6 +6,7 @@ from typing import NoReturn
 
 from aiohttp import web
 
+import i18n
 from subscription_server.config import (
     SubscriptionConfig,
     SubscriptionConfigError,
@@ -140,6 +141,8 @@ def main() -> None:
             build_ssl_context(config)
     except SubscriptionConfigError as exc:
         _refuse(exc)
+    # Whoever chose no language is told why their subscription is stopped in the bot's.
+    i18n.configure(config.settings.bot_language)
     try:
         # One endpoint per host: two instances would race for the same loopback
         # port anyway, and the lock turns that into a clear message instead of an

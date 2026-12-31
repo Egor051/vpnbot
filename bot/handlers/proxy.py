@@ -11,7 +11,7 @@ from bot.availability import current_availability
 from bot.container import Services
 from bot.formatters import main_menu_text, proxy_access_text, user_proxy_stats_text
 from bot.fsm.states import ProxyStates
-from bot.handlers.common import answer_callback_error, main_menu_markup, profile_from_tg
+from bot.handlers.common import access_for_screen, answer_callback_error, main_menu_markup, profile_from_tg
 from bot.keyboards.proxy import proxy_back_keyboard, proxy_confirm_keyboard, proxy_menu_keyboard
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback
@@ -214,7 +214,7 @@ async def _proxy_menu_view(services: Services, user_id: int, accesses: list[Any]
     elif not accesses:
         text = t("proxy_no_accesses")
     else:
-        text = proxy_access_text(accesses)
+        text = proxy_access_text(accesses, await access_for_screen(services, user_id))
     return text, proxy_menu_keyboard(
         accesses,
         socks5_enabled=socks5_on,

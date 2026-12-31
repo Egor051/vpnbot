@@ -19,7 +19,7 @@ import logging
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardMarkup, Message
 
 from bot.bundles import (
     bundle_config_text,
@@ -36,6 +36,7 @@ from bot.container import Services
 from bot.fsm.states import EditFpStates, EditNoteStates
 from bot.handlers.common import (
     InvalidCallbackData,
+    access_for_screen,
     answer_callback_error,
     owner_traffic_for_screen,
     parse_int_callback,
@@ -87,28 +88,35 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
 
 async def show_bundle_card(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter, bundle_id: int) -> None:
     """The card, for whoever may see it; also after a change of its routing (bot/handlers/routing_rules.py)."""
-    actor = callback.from_user.id
+    text, markup = await bundle_card_view(services, rate_limiter, callback.from_user.id, bundle_id, screen=callback.message)
+    await safe_edit_message_text(callback.message, text, reply_markup=markup)
+
+
+async def bundle_card_view(
+    services: Services, rate_limiter: RateLimiter, actor: int, bundle_id: int, *,
+    screen: Message | InaccessibleMessage | None = None,
+) -> tuple[str, InlineKeyboardMarkup]:
+    """THE card of a subscription, whichever step leads to it; refused to whoever may not see it.
+    *screen*: the message that says that the traffic is being read, when that takes long."""
     bundle = await services.key_bundle_views.get_for_actor(actor, bundle_id)
     keys = await services.key_bundle_views.list_keys_for_actor(actor, bundle_id)
-    views = await stats_views_for_screen(services, rate_limiter, actor, keys, message=callback.message)
+    views = await stats_views_for_screen(services, rate_limiter, actor, keys, message=screen)
     routing = await person_routing(services, bundle)
-    await safe_edit_message_text(
-        callback.message,
-        bundle_detail_text(
-            bundle,
-            keys,
-            viewer_user_id=actor,
-            available=await current_availability(services),
-            views=views,
-            traffic=await owner_traffic_for_screen(services, actor, bundle.user_id),
-            relays=services.relays.snapshot,
-            template_name=await bundle_template_name(services, bundle),
-            routing=routing,
-        ),
-        reply_markup=bundle_actions_keyboard(
-            bundle, has_vless=bundle_has_vless(keys),
-            personal=await personal_template_offered(services, actor), routing=routing),
+    text = bundle_detail_text(
+        bundle,
+        keys,
+        viewer_user_id=actor,
+        available=await current_availability(services),
+        views=views,
+        traffic=await owner_traffic_for_screen(services, actor, bundle.user_id),
+        relays=services.relays.snapshot,
+        template_name=await bundle_template_name(services, bundle),
+        routing=routing,
+        access=await access_for_screen(services, bundle.user_id),
     )
+    return text, bundle_actions_keyboard(
+        bundle, has_vless=bundle_has_vless(keys),
+        personal=await personal_template_offered(services, actor), routing=routing)
 
 
 @router.callback_query(F.data.startswith("bundle:show:"))

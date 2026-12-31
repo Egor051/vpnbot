@@ -240,11 +240,13 @@ async def test_the_config_button_hands_out_the_url_only(estate: _Estate, monkeyp
 def test_every_card_of_the_bot_is_given_the_servers_and_the_owners_traffic() -> None:
     """A screen that shows «Состав» without the snapshot would list the keys of a server the
     subscription does not show — the bug this file pins. One without the owner's traffic would
-    show less than the client app does for the same subscription (tests/test_account_traffic.py)."""
+    show less than the client app does for the same subscription (tests/test_account_traffic.py),
+    and one without *access* would not say why it is stopped (tests/test_access_screens.py)."""
     import ast
 
     root = Path(__file__).resolve().parents[1] / "bot"
-    needed = {"bundle_detail_text": {"relays", "traffic"}, "bundle_created_text": {"relays"}}
+    needed = {"bundle_detail_text": {"relays", "traffic", "access"}, "bundle_created_text": {"relays"},
+              "key_screen_text": {"stats", "access"}, "personal_cabinet_text": {"traffic", "access"}}
     missing: list[str] = []
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

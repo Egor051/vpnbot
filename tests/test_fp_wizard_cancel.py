@@ -18,7 +18,6 @@ from conftest import relay_services
 import bot.handlers.callbacks as callbacks_mod
 import bot.handlers.key_bundles as bundles_mod
 import bot.handlers.keys as keys_mod
-from bot.availability import FULL_AVAILABILITY
 from bot.handlers.callbacks import cancel_callback
 from bot.handlers.key_bundles import change_bundle_fp_prompt
 from bot.handlers.keys import edit_fp_prompt
@@ -128,71 +127,26 @@ def test_bundle_fp_wizard_stores_the_bundle_card_as_its_cancel_target(monkeypatc
     asyncio.run(run())
 
 
-def test_cancel_with_a_key_target_returns_to_the_key_card_not_the_main_menu(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """The other half of the fix: the shared handler honours what the wizard stored."""
+def test_cancel_returns_to_the_card_the_wizard_stored_not_the_main_menu(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The other half of the fix: the shared handler honours what the wizard stored, with the renderer the
+    card's own button uses (tests/test_access_screens.py compares the two)."""
     _patch_guards(monkeypatch)
 
-    async def run() -> None:
+    async def key_card(services, rate_limiter, actor, key, *, screen):  # type: ignore[no-untyped-def]
+        return f"KEY-CARD-{key.id}", "KB"
+
+    async def bundle_card(services, rate_limiter, actor, bundle_id, *, screen):  # type: ignore[no-untyped-def]
+        return f"BUNDLE-CARD-{bundle_id}", "KB"
+
+    monkeypatch.setattr(callbacks_mod, "key_card_view", key_card)
+    monkeypatch.setattr(callbacks_mod, "bundle_card_view", bundle_card)
+
+    async def run(target: str) -> list[tuple[str, object]]:
         state = _State()
-        state.data["cancel_target"] = "key:open:42"
+        state.data["cancel_target"] = target
         callback = _Callback("cancel")
-        services = _services()
-        rendered: list[object] = []
-
-        monkeypatch.setattr(
-            callbacks_mod,
-            "key_screen_text",
-            lambda key, viewer_user_id, stats=None: f"KEY-CARD-{key.id}",
-            raising=False,
-        )
-        monkeypatch.setattr(callbacks_mod, "key_actions_keyboard", lambda key, **kw: rendered.append(key) or "KB", raising=False)
-
-        async def no_views(services_, limiter, user_id, keys, **_kwargs):  # type: ignore[no-untyped-def]
-            return []
-
-        monkeypatch.setattr(callbacks_mod, "stats_views_for_screen", no_views, raising=False)
-
-        await cancel_callback(callback, state, SimpleNamespace(), services)  # type: ignore[arg-type]
-
-        assert callback.message.edits, "cancel rendered nothing"
-        text, _markup = callback.message.edits[-1]
-        assert text == "KEY-CARD-42"
-
-    asyncio.run(run())
-
-
-def test_cancel_with_a_bundle_target_returns_to_the_bundle_card(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    _patch_guards(monkeypatch)
-
-    async def run() -> None:
-        state = _State()
-        state.data["cancel_target"] = "bundle:open:5"
-        callback = _Callback("cancel")
-
-        monkeypatch.setattr(
-            callbacks_mod,
-            "bundle_detail_text",
-            lambda bundle, keys, viewer_user_id, available, views=None, traffic=None, relays=None,
-            template_name=None: (f"BUNDLE-CARD-{bundle.id}"),
-            raising=False,
-        )
-
-        async def full_availability(services_):  # type: ignore[no-untyped-def]
-            return FULL_AVAILABILITY
-
-        monkeypatch.setattr(callbacks_mod, "current_availability", full_availability, raising=False)
-        monkeypatch.setattr(callbacks_mod, "bundle_actions_keyboard", lambda bundle, has_vless, personal: "KB", raising=False)
-        monkeypatch.setattr(callbacks_mod, "bundle_has_vless", lambda keys: False, raising=False)
-
-        async def no_views(services_, limiter, user_id, keys, **_kwargs):  # type: ignore[no-untyped-def]
-            return []
-
-        monkeypatch.setattr(callbacks_mod, "stats_views_for_screen", no_views, raising=False)
-
         await cancel_callback(callback, state, SimpleNamespace(), _services())  # type: ignore[arg-type]
+        return callback.message.edits
 
-        assert callback.message.edits, "cancel rendered nothing"
-        text, _markup = callback.message.edits[-1]
-        assert text == "BUNDLE-CARD-5"
-
-    asyncio.run(run())
+    assert asyncio.run(run("key:open:42")) == [("KEY-CARD-42", "KB")]
+    assert asyncio.run(run("bundle:open:5")) == [("BUNDLE-CARD-5", "KB")]

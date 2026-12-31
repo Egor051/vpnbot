@@ -26,12 +26,10 @@ from bot.bundles import (
     BUNDLE_KEY_TYPE,
     bundle_create_confirm_text,
     bundle_created_text,
-    bundle_detail_text,
     bundle_fp_updated_text,
     bundle_has_vless,
     subscription_backup_host,
     bundle_note_confirm_text,
-    bundle_template_name,
     require_subscription_ui,
     subscription_ui_enabled,
 )
@@ -39,6 +37,7 @@ from bot.container import Services
 from bot.fsm.states import CreateKeyStates, EditFpStates, EditNoteStates, TrialRequestStates
 from bot.handlers.common import (
     InvalidCallbackData,
+    access_for_screen,
     admin_owner_context,
     answer_callback_error,
     answer_message_error,
@@ -48,13 +47,13 @@ from bot.handlers.common import (
     single_member,
     config_delivery,
     own_types_offered,
-    owner_traffic_for_screen,
     parse_int_callback,
     profile_from_tg,
     require_own_type_offered,
     stats_views_for_screen,
     wizard_parts,
 )
+from bot.handlers.key_bundles import bundle_card_view
 from bot.keyboards.common import cancel_keyboard, confirm_cancel_keyboard
 from bot.keyboards.key_bundles import (
     bundle_actions_keyboard,
@@ -96,7 +95,7 @@ from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
 from models.access import is_blocked_user
-from models.dto import KeyBundle, TelegramUserProfile, TrafficStats, VpnKey
+from models.dto import KeyBundle, TelegramUserProfile, VpnKey
 from models.enums import AuditEntityType, KeyBundleKind, VpnKeyType
 from config.settings import AWG_MTU_MAX, AWG_MTU_MIN
 from services.awg import is_valid_awg_mtu
@@ -148,7 +147,8 @@ async def list_keys(callback: CallbackQuery, services: Services) -> None:
         )
         await safe_edit_message_text(
             callback.message,
-            keys_page_text(items, current_page, viewer_user_id=callback.from_user.id),
+            keys_page_text(items, current_page, viewer_user_id=callback.from_user.id,
+                           access=await access_for_screen(services, callback.from_user.id)),
             reply_markup=keys_list_keyboard(
                 items, page=current_page, has_next=has_next, total_pages=total_pages
             ),
@@ -947,36 +947,30 @@ async def open_key(callback: CallbackQuery, services: Services, rate_limiter: Ra
     try:
         key_id, owner_context, page_context = _parse_key_context(callback.data, "key:open")
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
-        owner_context = owner_context or admin_owner_context(key, callback.from_user.id)
         if owner_context is not None and owner_context != key.owner_user_id:
             raise AccessDenied(t("invalid_callback_btn"))
         # Before the render, never after: the figures must not reach the screen
         # unless the record of who read them was written first.
         await _audit_foreign_stats_view(services, callback.from_user.id, key)
-        await safe_edit_message_text(
-            callback.message,
-            key_screen_text(
-                key,
-                viewer_user_id=callback.from_user.id,
-                stats=await _key_stats(services, rate_limiter, callback, key),
-            ),
-            reply_markup=key_actions_keyboard(
-                key,
-                owner_user_id=owner_context,
-                page=page_context,
-                routing=await key_rules_offered(services, key),
-            ),
-        )
+        text, markup = await key_card_view(services, rate_limiter, callback.from_user.id, key, screen=callback.message,
+                                           owner_user_id=owner_context, page=page_context)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def _key_stats(
-    services: Services, rate_limiter: RateLimiter, callback: CallbackQuery, key: VpnKey
-) -> TrafficStats | None:
-    """Traffic for one key's screen (*callback*'s message), or None when nothing could be read."""
-    views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, [key], message=callback.message)
-    return views[0].stats if views else None
+async def key_card_view(
+    services: Services, rate_limiter: RateLimiter, actor: int, key: VpnKey, *,
+    screen: Message | InaccessibleMessage | None = None, owner_user_id: int | None = None, page: int = 0,
+) -> tuple[str, InlineKeyboardMarkup]:
+    """THE card of one key, with its traffic: the one its button opens is the one every step about the
+    key returns to. *key*: read for *actor*; *screen*: the message that says that the traffic is being
+    read, when that takes long; *owner_user_id*, *page*: the list it was opened from."""
+    views = await stats_views_for_screen(services, rate_limiter, actor, [key], message=screen)
+    text = key_screen_text(key, viewer_user_id=actor, stats=views[0].stats if views else None,
+                           access=await access_for_screen(services, key.owner_user_id))
+    return text, key_actions_keyboard(key, owner_user_id=owner_user_id or admin_owner_context(key, actor), page=page,
+                                      routing=await key_rules_offered(services, key))
 
 
 async def _audit_foreign_stats_view(services: Services, actor_user_id: int, key: VpnKey) -> None:
@@ -1169,7 +1163,9 @@ async def confirm_key_action(callback: CallbackQuery, services: Services, rate_l
                 )
                 await safe_edit_message_text(
                     callback.message,
-                    t("key_deleted_with_list", list=keys_page_text(items, current_page, viewer_user_id=callback.from_user.id, owner_user_id=owner_context)),
+                    t("key_deleted_with_list", list=keys_page_text(
+                        items, current_page, viewer_user_id=callback.from_user.id, owner_user_id=owner_context,
+                        access=await access_for_screen(services, owner_context))),
                     reply_markup=keys_list_keyboard(
                         items,
                         page=current_page,
@@ -1348,37 +1344,17 @@ async def edit_fp_select(
             bundle, changed = await services.key_bundles.change_fingerprint(
                 callback.from_user.id, int(bundle_id), fp
             )
-            keys = await services.key_bundle_views.list_keys_for_actor(
-                callback.from_user.id, bundle.id
-            )
-            views = await stats_views_for_screen(services, rate_limiter, callback.from_user.id, keys, message=callback.message)
-            await safe_edit_message_text(
-                callback.message,
-                f"{bundle_fp_updated_text(keys, changed)}\n\n"
-                + bundle_detail_text(
-                    bundle, keys, viewer_user_id=callback.from_user.id,
-                    available=await current_availability(services), views=views,
-                    traffic=await owner_traffic_for_screen(services, callback.from_user.id, bundle.user_id),
-                    relays=services.relays.snapshot,
-                    template_name=await bundle_template_name(services, bundle),
-                ),
-                reply_markup=bundle_actions_keyboard(bundle, has_vless=bundle_has_vless(keys)),
-            )
+            keys = await services.key_bundle_views.list_keys_for_actor(callback.from_user.id, bundle.id)
+            card, markup = await bundle_card_view(services, rate_limiter, callback.from_user.id, bundle.id, screen=callback.message)
+            await safe_edit_message_text(callback.message, f"{bundle_fp_updated_text(keys, changed)}\n\n{card}", reply_markup=markup)
             return
         key_id = int(data["key_id"])
         await safe_callback_answer(callback)
         _require_own_fingerprint(await services.vpn_keys.get_for_actor(callback.from_user.id, key_id))
         await services.xray.change_fingerprint(callback.from_user.id, key_id, fp)
         key = await services.vpn_keys.get_for_actor(callback.from_user.id, key_id)
-        await safe_edit_message_text(
-            callback.message,
-            key_screen_text(
-                key,
-                viewer_user_id=callback.from_user.id,
-                stats=await _key_stats(services, rate_limiter, callback, key),
-            ),
-            reply_markup=key_actions_keyboard(key, owner_user_id=admin_owner_context(key, callback.from_user.id)),
-        )
+        text, markup = await key_card_view(services, rate_limiter, callback.from_user.id, key, screen=callback.message)
+        await safe_edit_message_text(callback.message, text, reply_markup=markup)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

@@ -173,7 +173,7 @@ Rules for each bundle:
 ### Fail-closed behaviour
 
 Every rejection is the **same empty `404`** — unknown token, revoked bundle, deleted bundle, a
-bundle with no active children (a paused one is that too), a malformed child row, an unreadable database, and the feature
+bundle with no active children (a [stopped one](#a-stopped-subscription) is the exception), a malformed child row, an unreadable database, and the feature
 flag being off. (A relay member whose relay is off is skipped, not fatal — see above.) A caller therefore cannot tell a token that never existed from one that was
 revoked, and never receives a partial configuration. The endpoint **never** emits a `5xx`: an
 unexpected fault is caught and answered with the same `404`, so no traceback reaches the
@@ -195,20 +195,41 @@ subscription gets `429` instead of a lookup, the subscriptions themselves are no
 within the last 10 seconds may have to ask again). A refusal never extends the window, and it is logged at `WARNING` with the
 bucket only.
 
+### A stopped subscription
+
+The bundle is active, but all of its keys are stopped: a pause, the traffic quota or the term
+([access-limits.md](access-limits.md)). On a `404` the app would keep the servers it has, and they do not work. So the
+answer is a `200` with one entry instead of the servers, and its name is the reason:
+
+```
+vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&security=none&type=tcp#⏸ Закончился трафик, вернётся 1 января
+```
+
+- The text is percent-encoded, as in any link, and repeated in the `announce` header. The language is the owner's, the
+  time zone [the bot's](timezone.md).
+- `192.0.2.1` is a documentation address (RFC 5737): nobody has it. Not `127.0.0.1` or `0.0.0.0`: on a phone a local
+  proxy may listen there.
+- `Profile-Update-Interval` becomes `1`: the app asks every hour, so the servers are back in it soon after the access is.
+- There is one reason for the whole subscription, the widest one of its keys, and the day is when the first of them is
+  back. When its keys were paused one by one, that is «подписка приостановлена».
+- When only some of the keys are stopped, the others are served as always.
+- A revoked, a deleted and an unknown subscription answer the same empty `404` as before: only whoever has the token of
+  an active one sees a reason.
+
 ### Response headers
 
 | Header | Value |
 |---|---|
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
-| `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours). |
-| `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. |
+| `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the subscription is [stopped](#a-stopped-subscription). |
+| `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. For an owner with a [traffic quota](access-limits.md#the-traffic-quota) `upload=`/`download=` are the use of the current period, and `total=` is the quota in bytes. |
+| `announce` | The reason, only while the subscription is [stopped](#a-stopped-subscription), as `base64:`. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 | `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
 
-`total=` is deliberately **never** emitted: the endpoint does not read the traffic quota
-([access-limits.md](access-limits.md)) yet, so any value there would be invented, and clients read a
-fabricated quota as a hard limit.
+`total=` is emitted **only with a traffic quota**: without one any value there would be invented, and
+clients read a fabricated quota as a hard limit.
 
 ### Logging
 
@@ -266,7 +287,7 @@ guard before any service is reached; a superadmin sees one screen, «🔗 All-in
 |---|---|
 | **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **template** (each described, in the user's language), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
 | **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. |
-| **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. |
+| **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. A stopped subscription has the reason and the day it is back in place of the status; a stopped key of one that works is named under «Состав». |
 | **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
 
 - **Config** shows `https://<host>[:<port>]/sub/<token>`. The host is **not a setting of its

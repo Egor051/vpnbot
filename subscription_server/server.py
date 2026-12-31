@@ -346,7 +346,8 @@ async def _subscription_handler(request: web.Request) -> web.Response:
     """Serve ``GET /sub/{token}``: the bundle's links, base64, or a bare 404.
 
     Fail-closed by construction — every failure path returns the same empty 404,
-    and the only 200 is one that carries a fully rendered set of links. The
+    and the only 200 is one that carries a fully rendered set of links, or the
+    reason why an active subscription has none now (docs/access-limits.md). The
     endpoint never emits a 5xx (a traceback would leak internals to the
     internet), never a partial config, and never the token itself into the log.
     """
@@ -456,12 +457,16 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         # The body is a live credential set: never let a proxy or the client
         # store it beyond the request.
         headers["Cache-Control"] = "no-store"
-        logger.info(
-            "subscription: served bundle_id=%s (token %s) with %d links",
-            view.bundle.id,
-            fingerprint,
-            rendered.link_count,
-        )
+        if rendered.stop is not None:
+            logger.info("subscription: bundle_id=%s (token %s) is stopped (%s) — served the reason instead of links",
+                        view.bundle.id, fingerprint, rendered.stop.reason.value)
+        else:
+            logger.info(
+                "subscription: served bundle_id=%s (token %s) with %d links",
+                view.bundle.id,
+                fingerprint,
+                rendered.link_count,
+            )
         counter = request.app[_HOSTS_KEY]
         if counter is not None:
             # «🌐 Смена домена»: the subscriptions still fetched through the old host.

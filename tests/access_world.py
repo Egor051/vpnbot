@@ -399,7 +399,8 @@ class World:
         await store.connect()
         try:
             view = await store.load_active_bundle(bundle.token)
-            return None if view is None else render_subscription(view, self.settings, clock=lambda: 1.0).body
+            clock = datetime.fromisoformat(self.clock.value).timestamp
+            return None if view is None else render_subscription(view, self.settings, clock=clock).body
         except SubscriptionRenderError:
             return None  # subscription_server/server.py answers 404
         finally:

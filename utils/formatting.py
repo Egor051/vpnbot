@@ -1,9 +1,10 @@
 
 import re
+from datetime import datetime, timedelta
 from html import escape, unescape
 
 from i18n import t
-from utils.display_time import moment, zone
+from utils.display_time import TIME, moment, zone, zone_label
 
 _GB = 1024**3
 
@@ -58,6 +59,24 @@ def format_expiry_date(value: str | None) -> str:
         return str(value)
     day = at.astimezone(zone().tz)
     return t("fmt_expiry_date", day=day.day, month=t(f"fmt_month_{day.month}"), year=day.year)
+
+
+def format_day(at: datetime, now: datetime, *, time: bool = True) -> str:
+    """The day of *at* in the display zone, in a sentence: «1 января», with the year only when that is
+    far away. *time*: and with the time, unless it is midnight."""
+    local = at.astimezone(zone().tz)
+    key = "fmt_day" if abs(at - now) < timedelta(days=300) else "fmt_expiry_date"
+    day = t(key, day=local.day, month=t(f"fmt_month_{local.month}"), year=local.year)
+    if not time or not (local.hour or local.minute):
+        return day
+    return t("fmt_day_time", day=day, time=local.strftime(TIME), zone=zone_label(at))
+
+
+def format_gb(value: int) -> str:
+    """*value* bytes as a number of GB with one decimal at most. Rounded down: 100 of 100 is said only
+    when nothing is left."""
+    whole, tenth = divmod(value * 10 // _GB, 10)
+    return f"{whole}{t('fmt_decimal_mark')}{tenth}" if tenth else str(whole)
 
 
 _HTML_TAG = re.compile(r"<[^<>]*>")

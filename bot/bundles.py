@@ -27,7 +27,7 @@ from bot.person_routing import person_line, person_notices
 from bot.formatters import (
     bundle_card_text,
     bundle_note_for_viewer,
-    bundle_status_text,
+    bundle_state_text,
     bundle_title,
     key_type_label,
     owner_traffic_lines,
@@ -58,6 +58,7 @@ from utils.display_time import DATETIME_S, when
 from utils.formatting import code, format_expiry_date, format_traffic, h
 
 if TYPE_CHECKING:
+    from services.access_view import PersonAccess
     from services.key_templates_admin import KeyTemplateService
 
 logger = logging.getLogger(__name__)
@@ -257,12 +258,14 @@ def bundle_detail_text(
     relays: RelaySnapshot = EMPTY_RELAYS,
     template_name: str | None = None,
     routing: PersonRouting | None = None,
+    access: PersonAccess | None = None,
 ) -> str:
     """The full bundle screen: card, what is inside it, its traffic, its notices.
 
     *template_name* is the template the subscription belongs to
     (:func:`bundle_template_name`); it replaces the kind in the kind row. *routing*: the rules
-    it carries (:func:`bot.person_routing.person_routing`).
+    it carries (:func:`bot.person_routing.person_routing`). *access*: what is stopped of what
+    its owner has (:func:`bot.handlers.common.access_for_screen`).
 
     «Состав» is what the subscription SERVES — :func:`_composition_block`, with
     *relays* (the servers and their policies) exactly as the endpoint reads them. The
@@ -278,7 +281,7 @@ def bundle_detail_text(
     note = bundle_note_for_viewer(bundle, viewer_user_id)
     lines = [
         f"<b>{h(bundle_title(bundle))}</b>",
-        f"{t('field_status')}: {h(bundle_status_text(bundle.status))}",
+        f"{t('field_status')}: {h(bundle_state_text(bundle, access))}",
         f"{t('field_bundle_kind')}: {h(template_name or bundle_kind_label(bundle.kind))}",
         f"{t('field_label')}: {code(bundle.label)}",
         f"{t('field_created')}: {h(when(bundle.created_at, DATETIME_S))}",
@@ -291,14 +294,16 @@ def bundle_detail_text(
     if routing is not None:
         lines.append(person_line(routing))
     lines.append("")
-    lines.append(_composition_block(bundle, keys, relays))
+    lines.append(_composition_block(bundle, keys, relays, access))
     lines.append("")
     lines.extend(bundle_stats_block(views, traffic))
     _with_notices(lines, bundle_notices(available, with_marks_legend=marks_legend_for(bundle)))
     return "\n".join(lines)
 
 
-def _composition_block(bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelaySnapshot) -> str:
+def _composition_block(
+    bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelaySnapshot, access: PersonAccess | None = None
+) -> str:
     """«Состав»: the preview of the profile list the client imports — the children
     the subscription serves, in the order it serves them.
 
@@ -306,15 +311,20 @@ def _composition_block(bundle: KeyBundle, keys: Sequence[VpnKey], relays: RelayS
     subscription endpoint renders with: no second filter here that could drift from
     it. A child the subscription does not serve (its server's policy leaves it out, its
     relay is switched off, it is not active) is not listed; when
-    nothing is served the block says so instead of standing empty.
+    nothing is served the block says so instead of standing empty. One that is suspended while
+    others work is named under them: it comes back.
     """
     if not keys:
         return f"{t('bundle_composition')}: {h(t('none'))}"
     served = served_children(bundle.template_id, keys, relays).keys
     if not served:
         return f"{t('bundle_composition')}: {t('bundle_composition_nothing_served')}"
-    entries = "\n".join(f"• {h(bundle_key_label(key))} #{key.id}" for key in served)
-    return f"{t('bundle_composition')}:\n{entries}"
+    entries = [f"• {h(bundle_key_label(key))} #{key.id}" for key in served]
+    for key in keys:
+        state = access.key_state(key.id) if access is not None else None
+        if state is not None:
+            entries.append(f"• {h(bundle_key_label(key))} #{key.id} · {h(state)}")
+    return "\n".join([f"{t('bundle_composition')}:", *entries])
 
 
 # ── create ────────────────────────────────────────────────────────────────────
