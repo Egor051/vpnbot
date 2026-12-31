@@ -28,13 +28,23 @@ from services.audit import AuditService
 from services.errors import InvalidOperation
 from services.key_templates import TemplateError
 from services.template_text import LANGUAGES, clean_text, parse
-from services.user_texts import ALERT, ALERT_MAX, HTML, SLOTS, Slot, UserTexts, UserTextService, damaged, drafted, shown
+from services.user_texts import (
+    ALERT,
+    ALERT_MAX,
+    HTML,
+    RAW_MAX,
+    SLOTS,
+    Slot,
+    UserTexts,
+    UserTextService,
+    damaged,
+    drafted,
+    shown,
+)
 from services.users import UserService
 
 # Telegram's limit of one message.
 SCREEN_MAX = 4096
-# The text with its marks and the addresses of its links: it is sent back to be copied, in one message.
-RAW_MAX = 4000
 # «Прошлый вариант» of both languages at once: they were changed by one press.
 BOTH = "all"
 # What the users see of a slot.
@@ -75,7 +85,8 @@ class SlotState:
         language that has one."""
         rows = [self.rows[language] for language in LANGUAGES
                 if language in self.rows and self.rows[language].previous is not None]
-        if len(rows) == 2 and rows[0].updated_at == rows[1].updated_at:
+        # The clock has a resolution of a second: two people may have changed a language each in one.
+        if len(rows) == 2 and (rows[0].updated_at, rows[0].updated_by) == (rows[1].updated_at, rows[1].updated_by):
             return (BOTH,)
         return tuple(row.language for row in rows)
 
