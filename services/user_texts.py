@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from i18n import resolve_locale, t
 from repositories.user_texts import StoredText, UserTextRepository
 from services.protocol_availability import Protocol
-from services.template_text import LANGUAGES, fill, fill_html
+from services.template_text import LANGUAGES, fill, fill_html, plain
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +196,11 @@ def drafted(texts: UserTexts) -> Iterator[None]:
 
 
 def damaged(slot: Slot, text: str) -> bool:
-    """A stored text no check would have let in."""
-    return not text.strip() or len(text) > slot.max_len + RAW_EXTRA or any(ord(ch) < 32 and ch != "\n" for ch in text)
+    """A stored text no check would have let in. What is seen of it is measured apart from its marks: a
+    longer one might not be sent at all."""
+    if not text.strip() or len(text) > slot.max_len + RAW_EXTRA or any(ord(ch) < 32 and ch != "\n" for ch in text):
+        return True
+    return len(plain(text) if slot.kind == HTML else text) > slot.max_len
 
 
 def readable(rows: Sequence[StoredText], hidden: frozenset[str]) -> UserTexts:
