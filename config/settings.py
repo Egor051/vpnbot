@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 
 from config.settings_catalog import PARAMETERS
+from utils.fingerprints import FINGERPRINTS
 from utils.mtproto_secret import DD as MTPROTO_SECRET_DD
 from utils.mtproto_secret import INVALID as MTPROTO_SECRET_INVALID
 from utils.mtproto_secret import MtprotoSecret
@@ -143,7 +144,15 @@ def _param_bool(name: str) -> bool:
 
 
 def _param_choice(name: str) -> str:
-    return _choice(name, str(PARAMETERS[name].default), set(PARAMETERS[name].choices))
+    """One of the choices. Never fatal for one that is gone (``Parameter.gone``): a bot that ran
+    with it before still starts, with the factory value and a WARNING."""
+    parameter = PARAMETERS[name]
+    factory = str(parameter.default)
+    said = _optional(name).lower()
+    if said in parameter.gone:
+        logger.warning("%s=%s is not offered any more: using %s", name, said, factory)
+        return factory
+    return _choice(name, factory, set(parameter.choices))
 
 
 def _param_days(name: str) -> tuple[int, ...]:
@@ -942,20 +951,7 @@ class Settings:
         _xray_short_id(self.xray_short_id, required=not self.xray_manage_short_ids)
         if self.xray_network_type not in {"tcp", "raw"}:
             raise SettingsError("XRAY_NETWORK_TYPE должен быть tcp или raw")
-        if self.xray_fingerprint not in {
-            "chrome",
-            "firefox",
-            "safari",
-            "ios",
-            "android",
-            "edge",
-            "360",
-            "qq",
-            "random",
-            "randomized",
-            "randomizedalpn",
-            "randomizednoalpn",
-        }:
+        if self.xray_fingerprint not in FINGERPRINTS:
             raise SettingsError("XRAY_FINGERPRINT содержит неподдерживаемое значение")
         if re.fullmatch(r"[A-Za-z0-9_-]+", self.xray_reality_public_key) is None:
             raise SettingsError("XRAY_REALITY_PUBLIC_KEY должен быть base64url-совместимой строкой")

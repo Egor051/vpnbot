@@ -42,7 +42,7 @@ REALITY = {"serverName": SNI, "publicKey": PBK, "shortId": SID, "fingerprint": "
 
 
 def _link(**params: str) -> str:
-    said = {"encryption": "none", "security": "reality", "sni": SNI, "pbk": PBK, "sid": SID, "fp": "edge", "spx": "/a", **params}
+    said = {"encryption": "none", "security": "reality", "sni": SNI, "pbk": PBK, "sid": SID, "fp": "safari", "spx": "/a", **params}
     return f"vless://{UUID}@{HOST}:443?" + "&".join(f"{name}={quote(value, safe='')}" for name, value in said.items()) + "#Somebody"
 
 
@@ -75,7 +75,7 @@ TAKEN = {"xPaddingBytes": "100-500", "noGRPCHeader": True, "scMaxEachPostBytes":
 
 
 @pytest.mark.parametrize(("text", "taken"), [
-    pytest.param(_xhttp_link(), {"fingerprint": "edge", "spiderX": "/a", "mode": "packet-up"}, id="a link"),
+    pytest.param(_xhttp_link(), {"fingerprint": "safari", "spiderX": "/a", "mode": "packet-up"}, id="a link"),
     pytest.param(json.dumps(_outbound()), {"fingerprint": "firefox", "spiderX": "/start", "mode": "packet-up"}, id="an outbound"),
     pytest.param(json.dumps(_stream()), {"fingerprint": "firefox", "spiderX": "/start", "mode": "packet-up"}, id="streamSettings"),
     pytest.param(json.dumps({"xhttpSettings": _xhttp()}), {"mode": "packet-up"}, id="xhttpSettings under its name"),
@@ -102,12 +102,12 @@ def test_the_fields_of_the_server_are_named_without_their_values() -> None:
 
 @pytest.mark.parametrize("text", [
     _link(type="tcp", flow="xtls-rprx-vision"), _link(type="raw", headerType="none"), _link(),
-    json.dumps({"network": "raw", "security": "reality", "realitySettings": {"fingerprint": "edge", "spiderX": "/a"}, "rawSettings": {}}),
-    json.dumps({"realitySettings": {"fingerprint": "edge", "spiderX": "/a"}}),
+    json.dumps({"network": "raw", "security": "reality", "realitySettings": {"fingerprint": "safari", "spiderX": "/a"}, "rawSettings": {}}),
+    json.dumps({"realitySettings": {"fingerprint": "safari", "spiderX": "/a"}}),
 ], ids=["tcp", "raw", "no type", "streamSettings", "realitySettings alone"])
 def test_a_plain_tcp_is_a_type_on_vless_tcp(text: str) -> None:
     found = read_import(text, LIMITS)
-    assert (found.base, found.settings, found.refused) == ("xray_tcp", {"fingerprint": "edge", "spiderX": "/a"}, ())
+    assert (found.base, found.settings, found.refused) == ("xray_tcp", {"fingerprint": "safari", "spiderX": "/a"}, ())
 
 
 def test_xray_reads_extra_instead_of_what_is_next_to_it() -> None:
@@ -213,7 +213,7 @@ async def test_a_new_type_from_a_link_and_the_link_is_nowhere(desk: Desk, caplog
     await desk.tap(desk.button("kt:nc:"))
     await desk.type("Чужой")
     own = await _own(desk, "chuzhoy")
-    assert own.base == "xray_http_base" and own.settings == {"fingerprint": "edge", "spiderX": "/a", "mode": "packet-up", **TAKEN}
+    assert own.base == "xray_http_base" and own.settings == {"fingerprint": "safari", "spiderX": "/a", "mode": "packet-up", **TAKEN}
     await _nowhere(desk, caplog)
     # The button of an import that is over.
     await desk.tap("kt:nc:" + "0" * 12)
@@ -222,13 +222,13 @@ async def test_a_new_type_from_a_link_and_the_link_is_nowhere(desk: Desk, caplog
 
 async def test_an_import_over_a_type_is_a_difference(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:  # noqa: F811
     own = await desk.estate.type("Свой", "xray_http_multi", settings={
-        "fingerprint": "ios", "mode": "packet-up", "xmux.maxConnections": 2, "noGRPCHeader": True})
+        "fingerprint": "chrome", "mode": "packet-up", "xmux.maxConnections": 2, "noGRPCHeader": True})
     await desk.tap("kt:im:svoy")
     await desk.type(json.dumps({"extra": {"xPaddingBytes": "200-300"}}))
     assert t("tpl_doc_diff_title", name="Свой") in desk.shown and await _own(desk, "svoy") == own
     await desk.tap(desk.button("kt:ok:"))
     # ``extra`` has a say about all of itself, and none about the fingerprint and the mode.
-    assert (await _own(desk, "svoy")).settings == {"fingerprint": "ios", "mode": "packet-up", "xPaddingBytes": "200-300"}
+    assert (await _own(desk, "svoy")).settings == {"fingerprint": "chrome", "mode": "packet-up", "xPaddingBytes": "200-300"}
     # The same again changes nothing; a link of another transport is not for this type.
     await desk.tap("kt:im:svoy")
     await desk.type(json.dumps({"extra": {"xPaddingBytes": "200-300"}}))

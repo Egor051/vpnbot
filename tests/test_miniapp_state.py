@@ -49,7 +49,7 @@ RELAYS = RelaySnapshot.of([
 ])
 HOLDERS = (Placeholder("city", "Амстердам", {"ru1": "Москва"}), Placeholder("tail", ""))
 TYPES = KeyTypes((
-    OwnType("vless-edge", "VLESS Edge", "xray_tcp", {"fingerprint": "edge"}, "{flag} {type} {rand:3}"),
+    OwnType("vless-edge", "VLESS Edge", "xray_tcp", {"fingerprint": "safari"}, "{flag} {type} {rand:3}"),
     OwnType("tihiy", "Тихий | дом", "xray_http_antisib", {"mode": "packet-up"}, visibility="approved"),
     OwnType("hy", "Второй", "hysteria2"),
 ))

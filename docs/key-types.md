@@ -23,7 +23,7 @@ Russian version: [key-types.ru.md](key-types.ru.md).
 There can be up to 20. A template, its text and the mini app write a type as `own:<code>`:
 
 ```
-own:vless-edge | all servers | {flag} {type}
+own:vless-safari | all servers | {flag} {type}
 ```
 
 ## The base and the slot
@@ -46,7 +46,7 @@ either.
 
 | Setting | Value | «As usual» |
 |---|---|---|
-| `fingerprint` | firefox, chrome, safari, ios, android, edge, 360, qq, random, randomized | what the user chose. The type's goes first |
+| `fingerprint` | firefox, chrome, safari ([why these](configuration.md#xray-vless-reality)) | what the user chose. The type's goes first |
 | `spiderX` | a path from `/`, up to 128 characters | the key's path, with the pool and the rotation. The type's does not rotate |
 | `mode` | `auto`, `stream-one`, `stream-up`, `packet-up` | `XRAY_XHTTP_MODE` |
 | `xPaddingBytes` | a number or `a-b` inside the server's range (100–1000) | the client decides |
@@ -109,13 +109,13 @@ with, and is refused when that is another one.
 «📝 Редактировать текстом» sends the type as a message and a `.txt` file, and takes either back:
 
 ```
-type: VLESS Edge
+type: VLESS Safari
 version: 3f9a1c0e
 base: vless-tcp
 access: admins
 name in the client: {flag} {type}
 
-fingerprint: edge
+fingerprint: safari
 spiderX:
 ```
 
@@ -156,7 +156,7 @@ key is issued: a button of an old message is no way around it. «🔑 Одино
 cards.
 
 When the type sets a fingerprint, the wizard does not ask for one, and the card of a key says «Fingerprint is set by the
-type: edge» in place of the button. When the fingerprint of a subscription is changed, the bot says how many keys took it
+type: safari» in place of the button. When the fingerprint of a subscription is changed, the bot says how many keys took it
 and how many kept their own; with nothing to change there is no button.
 
 ## When a change reaches people

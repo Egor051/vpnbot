@@ -74,6 +74,7 @@ from services.relay import (
 )
 from services.user_locks import UserLockManager
 from services.users import UserService
+from utils.fingerprints import link_fingerprint
 from utils.redact import redact_value
 from utils.spider_x import pick_spider_x, rotating_spider_x
 
@@ -1662,12 +1663,16 @@ class XrayService:
         and spiderX go before the key's, its mode and ``extra`` stand in place of the profile's;
         what it leaves «as usual» is what a key without a type gets. A type that is gone or
         damaged changes nothing: the link of its base.
+
+        A fingerprint REALITY refuses never gets into a link, whoever chose it and whenever: the
+        next one stands in — of the type, of the key (*fingerprint*), ``XRAY_FINGERPRINT``
+        (utils/fingerprints.py). What is stored stays as it is.
         """
         http = self._normalize_transport(transport) == "http"
         base = f"xray_http_{self._normalize_profile(profile)}" if http else "xray_tcp"
         own = self.types.snapshot.serving(own_type, base)
+        fp = link_fingerprint(own.text(FINGERPRINT) if own is not None else None, fingerprint, self.settings.xray_fingerprint)
         if own is not None:
-            fingerprint = own.text(FINGERPRINT) or fingerprint
             spider_x = own.text(SPIDER_X) or spider_x
         host = self._format_host(
             relay_link_host(self.relays.snapshot, relay, direct_host=self.settings.xray_public_host)
@@ -1695,7 +1700,7 @@ class XrayService:
                 "security": "reality",
                 "encryption": "none",
                 "pbk": self.settings.xray_reality_public_key,
-                "fp": fingerprint or self.settings.xray_fingerprint,
+                "fp": fp,
                 "sni": self.settings.xray_sni,
                 "sid": short_id,
                 "path": self.settings.xray_xhttp_path,
@@ -1713,7 +1718,7 @@ class XrayService:
             "security": "reality",
             "encryption": "none",
             "pbk": self.settings.xray_reality_public_key,
-            "fp": fingerprint or self.settings.xray_fingerprint,
+            "fp": fp,
             "sni": self.settings.xray_sni,
             "sid": short_id,
         }

@@ -45,6 +45,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **VLESS keys with a fingerprint that Xray refuses connect again, and the bot offers no such fingerprint any more**
+  (docs/configuration.md#xray-vless-reality). Xray refuses `ios`, `edge` and `qq` in every app since v26.9.9, and the bot
+  installs v26.12.22; `android` and `360` never connected. `random` and `randomized` are thrown anew at every start of the
+  app, so the same key connected today and not tomorrow. New keys, own key types and `XRAY_FINGERPRINT` now have `firefox`,
+  `chrome` and `safari` to choose from. A key issued with one of the others needs no new key: its link carries
+  `XRAY_FINGERPRINT` in its place, `chrome` unless you changed it. **A subscription gets the new link at its next update, a
+  single key has to be copied from the bot anew.** An own type loses such a fingerprint and keeps its other settings. An
+  `.env` that still says one starts the bot with `chrome` and a WARNING in the log. Old apps: with such a server `chrome`
+  needs an Xray core of v25.6.8 or later in the app, `firefox` and `safari` one of v26.3.27 or later. The FAQ
+  advises Chrome for them, and Edge no longer; an answer of your own in «✏️ Тексты бота» stays as you wrote it.
 - A moderator's card of a person no longer says «Ключей нет» of keys the moderator does not see.
 - **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
   With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one

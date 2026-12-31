@@ -295,7 +295,7 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
 --   code          — what a key (vpn_keys.own_type) and a template ('own:<code>') call it.
 --                   Never changes, never given out again: a deleted type keeps its row.
 --   base          — the factory key type under it; never changes.
---   settings      — JSON {"fingerprint": "edge", "xmux.maxConnections": 2, …}: only what is
+--   settings      — JSON {"fingerprint": "safari", "xmux.maxConnections": 2, …}: only what is
 --                   not «as usual» (services/key_types.SETTINGS).
 --   name_template — the name of its keys in a client, NULL: by the style.
 --   visibility    — who may issue a single key of it: 'approved' users or 'admins'.

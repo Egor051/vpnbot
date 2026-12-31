@@ -3025,13 +3025,13 @@
     ],
     "w": "type",
     "c": "vless-edge",
-    "v": "3c28df46",
+    "v": "d8cb2a92",
     "n": "VLESS Edge",
     "b": "xray_tcp",
     "a": "admins",
     "x": "{flag} {type} {rand:3}{city}",
     "s": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a b?q=1"
     },
     "z": [
@@ -3056,7 +3056,7 @@
     "🇳🇱 VLESS Edge k3xМосква",
     "🇳🇱 VLESS Edge k3xАмстердам"
    ],
-   "text": "# type: vless-edge\ntype: VLESS Edge\nversion: 3c28df46\nbase: vless-tcp\naccess: admins\nname in the client: {flag} {type} {rand:3}{city}\n\nfingerprint: edge\nspiderX: /a b?q=1"
+   "text": "# type: vless-edge\ntype: VLESS Edge\nversion: d8cb2a92\nbase: vless-tcp\naccess: admins\nname in the client: {flag} {type} {rand:3}{city}\n\nfingerprint: safari\nspiderX: /a b?q=1"
   },
   {
    "title": "every setting",
@@ -3100,13 +3100,13 @@
     ],
     "w": "type",
     "c": "vse",
-    "v": "44f81019",
+    "v": "5facff47",
     "n": "Все сразу | да",
     "b": "xray_http_base",
     "a": "approved",
     "x": "{relay}{type}: {proto} {profile}",
     "s": {
-     "fingerprint": "360",
+     "fingerprint": "chrome",
      "spiderX": "/новости",
      "mode": "packet-up",
      "xPaddingBytes": "100-1000",
@@ -3141,7 +3141,7 @@
     "🇷🇺➜Все сразу | да: XHTTP base",
     "de Все сразу | да: XHTTP base"
    ],
-   "text": "# type: vse\ntype: Все сразу | да\nversion: 44f81019\nbase: vless-xhttp-base\naccess: everybody\nname in the client: {relay}{type}: {proto} {profile}\n\nfingerprint: 360\nspiderX: /новости\nmode: packet-up\nxPaddingBytes: 100-1000\nnoGRPCHeader: yes\nscMaxEachPostBytes: 500000-1000000\nscMinPostsIntervalMs: 30\nxmux.maxConnections:\nxmux.maxConcurrency: 16-32\nxmux.cMaxReuseTimes: 64-128\nxmux.hMaxRequestTimes: 600-900\nxmux.hMaxReusableSecs: 1800-3000\nxmux.hKeepAlivePeriod: 0"
+   "text": "# type: vse\ntype: Все сразу | да\nversion: 5facff47\nbase: vless-xhttp-base\naccess: everybody\nname in the client: {relay}{type}: {proto} {profile}\n\nfingerprint: chrome\nspiderX: /новости\nmode: packet-up\nxPaddingBytes: 100-1000\nnoGRPCHeader: yes\nscMaxEachPostBytes: 500000-1000000\nscMinPostsIntervalMs: 30\nxmux.maxConnections:\nxmux.maxConcurrency: 16-32\nxmux.cMaxReuseTimes: 64-128\nxmux.hMaxRequestTimes: 600-900\nxmux.hMaxReusableSecs: 1800-3000\nxmux.hKeepAlivePeriod: 0"
   },
   {
    "title": "a copy of a profile",
@@ -4045,6 +4045,80 @@
    ]
   },
   {
+   "title": "a fingerprint that is gone",
+   "state": {
+    "p": 4,
+    "l": "en",
+    "r": [
+     [
+      "ru1",
+      "🇷🇺➜",
+      "internal",
+      1
+     ],
+     [
+      "de",
+      "de ",
+      "external",
+      1
+     ],
+     [
+      "off",
+      "off_",
+      "external",
+      0
+     ]
+    ],
+    "f": "🇳🇱",
+    "h": [
+     [
+      "city",
+      "Амстердам",
+      {
+       "ru1": "Москва"
+      }
+     ],
+     [
+      "tail",
+      "",
+      {}
+     ]
+    ],
+    "w": "type",
+    "c": "one",
+    "v": "7abfd94e",
+    "n": "Один",
+    "b": "xray_tcp",
+    "a": "admins",
+    "x": "",
+    "s": {
+     "fingerprint": "edge"
+    },
+    "z": [
+     [
+      "auto",
+      "stream-one",
+      "stream-up",
+      "packet-up"
+     ],
+     1000000,
+     100,
+     1000
+    ],
+    "y": "auto",
+    "g": {},
+    "t": [
+     "Занято"
+    ]
+   },
+   "problems": [
+    [
+     "fingerprint",
+     "word"
+    ]
+   ]
+  },
+  {
    "title": "a path",
    "state": {
     "p": 4,
@@ -4898,7 +4972,7 @@
  "imports": [
   {
    "title": "a link",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D&flow=xtls-rprx-vision&alpn=h2&weird=1#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D&flow=xtls-rprx-vision&alpn=h2&weird=1#Somebody",
    "limits": [
     [
      "auto",
@@ -4913,7 +4987,7 @@
    "found": {
     "base": "xray_http_base",
     "settings": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a",
      "mode": "packet-up",
      "xPaddingBytes": "100-500",
@@ -4969,7 +5043,7 @@
   },
   {
    "title": "a link of a strict server",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=xhttp&path=%2Fhidden-path&mode=packet-up&extra=%7B%22xPaddingBytes%22%3A%20%22100-500%22%2C%20%22noGRPCHeader%22%3A%20true%2C%20%22scMaxEachPostBytes%22%3A%20500000%2C%20%22scMinPostsIntervalMs%22%3A%20%7B%22from%22%3A%2010%2C%20%22to%22%3A%2030%7D%2C%20%22headers%22%3A%20%7B%22X-Token%22%3A%20%22Somebody%22%7D%2C%20%22sessionIDTable%22%3A%20%22Somebody%22%2C%20%22downloadSettings%22%3A%20%7B%22address%22%3A%20%22secret-host.example.net%22%2C%20%22port%22%3A%20443%7D%2C%20%22xmux%22%3A%20%7B%22maxConcurrency%22%3A%20%2216-32%22%2C%20%22maxConnections%22%3A%200%2C%20%22cMaxReuseTimes%22%3A%200%2C%20%22hMaxReusableSecs%22%3A%20%221800-3000%22%2C%20%22hKeepAlivePeriod%22%3A%200%2C%20%22newField%22%3A%201%7D%7D#Somebody",
    "limits": [
     [
      "auto",
@@ -4983,7 +5057,7 @@
    "found": {
     "base": "xray_http_base",
     "settings": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a",
      "noGRPCHeader": true,
      "scMaxEachPostBytes": 500000,
@@ -5042,7 +5116,7 @@
   },
   {
    "title": "a tcp link",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=tcp&flow=xtls-rprx-vision#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=tcp&flow=xtls-rprx-vision#Somebody",
    "limits": [
     [
      "auto",
@@ -5057,7 +5131,7 @@
    "found": {
     "base": "xray_tcp",
     "settings": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a"
     },
     "states": [
@@ -5082,7 +5156,7 @@
   },
   {
    "title": "a link without a type",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&headerType=none#Somebody с пробелом",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&headerType=none#Somebody с пробелом",
    "limits": [
     [
      "auto",
@@ -5097,7 +5171,7 @@
    "found": {
     "base": "xray_tcp",
     "settings": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a"
     },
     "states": [
@@ -5121,7 +5195,7 @@
   },
   {
    "title": "a link with pluses and broken percents",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=ios&spx=/a+b%zz%D0%BA%ff&fp=#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=chrome&spx=/a+b%zz%D0%BA%ff&fp=#Somebody",
    "limits": [
     [
      "auto",
@@ -5136,7 +5210,7 @@
    "found": {
     "base": "xray_tcp",
     "settings": {
-     "fingerprint": "ios",
+     "fingerprint": "chrome",
      "spiderX": "/a b%zzк�"
     },
     "states": [
@@ -5158,8 +5232,50 @@
    }
   },
   {
+   "title": "a link with a fingerprint that is gone",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa#Somebody",
+   "limits": [
+    [
+     "auto",
+     "stream-one",
+     "stream-up",
+     "packet-up"
+    ],
+    1000000,
+    100,
+    1000
+   ],
+   "found": {
+    "base": "xray_tcp",
+    "settings": {
+     "spiderX": "/a"
+    },
+    "states": [
+     "fingerprint",
+     "spiderX"
+    ],
+    "skipped": [
+     "address",
+     "port",
+     "uuid",
+     "encryption",
+     "security",
+     "sni",
+     "pbk",
+     "sid"
+    ],
+    "unsupported": [],
+    "refused": [
+     [
+      "fingerprint",
+      "word"
+     ]
+    ]
+   }
+  },
+  {
    "title": "a link of splithttp without extra",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=splithttp&mode=AUTO#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=splithttp&mode=AUTO#Somebody",
    "limits": [
     [
      "auto",
@@ -5174,7 +5290,7 @@
    "found": {
     "base": "xray_http_base",
     "settings": {
-     "fingerprint": "edge",
+     "fingerprint": "safari",
      "spiderX": "/a",
      "mode": "auto"
     },
@@ -5351,7 +5467,7 @@
   },
   {
    "title": "streamSettings of raw",
-   "text": "{\"network\": \"raw\", \"security\": \"reality\", \"realitySettings\": {\"fingerprint\": \"qq\"}, \"rawSettings\": {\"header\": 1}}",
+   "text": "{\"network\": \"raw\", \"security\": \"reality\", \"realitySettings\": {\"fingerprint\": \"firefox\"}, \"rawSettings\": {\"header\": 1}}",
    "limits": [
     [
      "auto",
@@ -5366,7 +5482,7 @@
    "found": {
     "base": "xray_tcp",
     "settings": {
-     "fingerprint": "qq"
+     "fingerprint": "firefox"
     },
     "states": [
      "fingerprint",
@@ -6018,7 +6134,7 @@
   },
   {
    "title": "two links",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa#Somebody\nvless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa#Somebody\nvless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa#Somebody",
    "limits": [
     [
      "auto",
@@ -6054,7 +6170,7 @@
   },
   {
    "title": "another transport",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=grpc#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=grpc#Somebody",
    "limits": [
     [
      "auto",
@@ -6090,7 +6206,7 @@
   },
   {
    "title": "a broken extra",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&extra=%7B%22a%22#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=xhttp&extra=%7B%22a%22#Somebody",
    "limits": [
     [
      "auto",
@@ -6108,7 +6224,7 @@
   },
   {
    "title": "a deep extra",
-   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=edge&spx=%2Fa&type=xhttp&extra=%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A1%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D#Somebody",
+   "text": "vless://0f3c1a52-7b1e-4c55-9c0e-5a1d2b3c4d5e@secret-host.example.net:443?encryption=none&security=reality&sni=sni.example.org&pbk=PUBLICkeyOfSomebody_0123456789&sid=a1b2c3d4&fp=safari&spx=%2Fa&type=xhttp&extra=%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A%7B%22a%22%3A1%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D%7D#Somebody",
    "limits": [
     [
      "auto",

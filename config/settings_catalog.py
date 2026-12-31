@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from utils import fingerprints
+
 INT = "int"
 BOOL = "bool"
 CHOICE = "choice"
@@ -58,6 +60,8 @@ class Parameter:
     # The smallest value besides 0 (load_settings raises a smaller one to it).
     floor: int = 0
     choices: tuple[str, ...] = ()
+    # Choices of the past. An .env that still says one is no broken .env: the factory value counts.
+    gone: tuple[str, ...] = ()
     # The values offered as buttons; typing stays possible for a number.
     presets: tuple[int | str, ...] = ()
     # What restarts besides the bot, which reads every one of them at its start.
@@ -141,9 +145,8 @@ CATALOG: tuple[Parameter, ...] = (
     Parameter("SUBSCRIPTION_HUB_MISS_PER_MINUTE", "subscription", INT, 60, 0, 6000, COUNT, UNLIMITED, services=_SUB,
               presets=(0, 30, 60, 120, 300)),
     # -- links -----------------------------------------------------------------
-    Parameter("XRAY_FINGERPRINT", "links", CHOICE, "chrome", services=_SUB, choices=(
-        "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized",
-        "randomizedalpn", "randomizednoalpn")),
+    Parameter("XRAY_FINGERPRINT", "links", CHOICE, fingerprints.DEFAULT, services=_SUB,
+              choices=fingerprints.FINGERPRINTS, gone=fingerprints.GONE),
     Parameter("XRAY_SPIDER_X_ROTATION_HOURS", "links", INT, 0, 0, 720, HOURS, OFF, services=_SUB,
               presets=(0, 12, 24, 72, 168)),
     Parameter("SERVER_FLAG_EMOJI", "links", TEXT, "🇫🇮", 1, 16, services=_SUB,

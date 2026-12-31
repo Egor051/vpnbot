@@ -53,6 +53,7 @@ from services.protocol_modules import ProtocolModulesService
 from services.relay import MAIN_TITLE, RelayCatalog, RelaySnapshot, relay_available, server_protocol, server_title
 from services.users import UserService
 from services.xray import XrayService
+from utils.fingerprints import usable
 from utils.stages import OnStage, nobody
 
 logger = logging.getLogger(__name__)
@@ -515,11 +516,12 @@ def _bundle_fingerprint(active: list[VpnKey], relays: RelaySnapshot) -> str | No
     Taken from the existing VLESS children in serving order (the direct TCP one
     first): :meth:`KeyBundleService.change_fingerprint` stamps them all with one
     value, and creation does too. ``None`` — no VLESS child, or one that never
-    had a fingerprint — keeps the global ``XRAY_FINGERPRINT`` default.
+    had a fingerprint or has one that is gone (utils/fingerprints.py) — keeps the
+    global ``XRAY_FINGERPRINT`` default.
     """
     for key in sorted(active, key=lambda key: subscription_sort_key(key, relays)):
-        if key.key_type is VpnKeyType.XRAY and key.payload.get("fingerprint"):
-            return str(key.payload["fingerprint"])
+        if key.key_type is VpnKeyType.XRAY and (name := usable(key.payload.get("fingerprint"))) is not None:
+            return name
     return None
 
 
