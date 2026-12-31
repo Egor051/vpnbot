@@ -161,8 +161,8 @@ Rules for each bundle:
   alone, so a repeat run is a no-op.
 - A bundle is **skipped untouched** when anything is unusual: two active children in one member
   slot, children with different expiry dates, a member child that is not active (e.g. revoked on
-  its own), no active child at all (expired), or a degraded backend the change would touch. Only
-  `active` bundles are processed.
+  its own), a paused child ([access-limits.md](access-limits.md)), no active child at all (expired),
+  or a degraded backend the change would touch. Only `active` bundles are processed.
 - Every VLESS key created or deleted is one Xray config apply (with `XRAY_APPLY_MODE=restart`,
   one Xray restart), exactly like creating or deleting a standalone key.
 - **Stopping the bot mid-run** (restart, deploy) lets the run finish the bundle it is on and
@@ -172,7 +172,7 @@ Rules for each bundle:
 ### Fail-closed behaviour
 
 Every rejection is the **same empty `404`** — unknown token, revoked bundle, deleted bundle, a
-bundle with no active children, a malformed child row, an unreadable database, and the feature
+bundle with no active children (a paused one is that too), a malformed child row, an unreadable database, and the feature
 flag being off. (A relay member whose relay is off is skipped, not fatal — see above.) A caller therefore cannot tell a token that never existed from one that was
 revoked, and never receives a partial configuration. The endpoint **never** emits a `5xx`: an
 unexpected fault is caught and answered with the same `404`, so no traceback reaches the

@@ -54,6 +54,7 @@ async def main() -> None:
     from bot.fsm.ttl_storage import TTLMemoryStorage, fsm_cleanup_loop
     from bot.handlers.admin_bundles import runner as bundle_reconcile_runner
     from bot.relay_setup_notifier import restore_setup
+    from services.access_state import access_state_loop
     from services.anomaly_detection import anomaly_detection_loop
     from services.backend_recovery import backend_recovery_loop
     from services.host_check import host_check_loop
@@ -80,6 +81,7 @@ async def main() -> None:
         hysteria_stats_task: asyncio.Task[None] | None = None
         hysteria_health_task: asyncio.Task[None] | None = None
         expiry_task: asyncio.Task[None] | None = None
+        access_state_task: asyncio.Task[None] | None = None
         anomaly_task: asyncio.Task[None] | None = None
         scheduled_announcements_task: asyncio.Task[None] | None = None
         fsm_cleanup_task: asyncio.Task[None] | None = None
@@ -149,6 +151,9 @@ async def main() -> None:
                     name="key-expiry-checker",
                 )
                 logger.info("Key expiry checker started (interval=%ds)", settings.key_expiry_check_interval)
+            # The end of a pause, a backend that was not told yet (docs/access-limits.md).
+            if services.access_state is not None:
+                access_state_task = asyncio.create_task(access_state_loop(services.access_state), name="access-state")
             if settings.anomaly_check_interval > 0:
                 anomaly_task = asyncio.create_task(
                     anomaly_detection_loop(services.anomaly_detection, settings.anomaly_check_interval),
@@ -361,6 +366,9 @@ async def main() -> None:
             if expiry_task is not None:
                 expiry_task.cancel()
                 await asyncio.gather(expiry_task, return_exceptions=True)
+            if access_state_task is not None:
+                access_state_task.cancel()
+                await asyncio.gather(access_state_task, return_exceptions=True)
             if anomaly_task is not None:
                 anomaly_task.cancel()
                 await asyncio.gather(anomaly_task, return_exceptions=True)

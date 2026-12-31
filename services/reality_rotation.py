@@ -47,9 +47,10 @@ MODE = "reality"
 META_GRACE = "reality_grace"
 META_JOURNAL = "reality_journal"
 META_NOTICE = "reality_notice"
-# Every status a key can still be served in (a subscription child, a link on the config screen).
-LIVE_STATUSES = frozenset({VpnKeyStatus.ACTIVE, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED,
-                           VpnKeyStatus.PENDING_REVOKE, VpnKeyStatus.FAILED})
+# Every status a key can still be served in (a subscription child, a link on the config screen) —
+# a suspended key as well: it returns with the shortId it stores.
+LIVE_STATUSES = frozenset({VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED, VpnKeyStatus.PENDING_APPLY,
+                           VpnKeyStatus.APPLY_FAILED, VpnKeyStatus.PENDING_REVOKE, VpnKeyStatus.FAILED})
 
 
 class MetaStore(Protocol):

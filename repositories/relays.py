@@ -42,6 +42,7 @@ from models.dto import (
 )
 from models.enums import VpnKeyStatus, VpnKeyType
 from models.failover_settings import FailoverSettings, FailoverView
+from repositories.suspension import ISSUED
 from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = (
@@ -93,6 +94,7 @@ OPERATOR_KEYS_META_MAX = 256 * 1024
 
 _DELETED = VpnKeyStatus.DELETED.value
 _ACTIVE = VpnKeyStatus.ACTIVE.value
+_SUSPENDED = VpnKeyStatus.SUSPENDED.value
 
 
 def _ports(value: str) -> tuple[int, ...]:
@@ -249,9 +251,11 @@ class RelayUsage:
     bundles: int
     # ACTIVE keys through this relay.
     active_keys: int
-    # ACTIVE keys through this relay that are NOT bundle children — the ones a user
+    # Suspended ones: they return through this relay (docs/access-limits.md).
+    suspended_keys: int
+    # Keys through this relay that are NOT bundle children, active or suspended — the ones a user
     # imported as a single link and must re-import after the relay's host changes.
-    single_active_keys: int
+    imported_keys: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,8 +269,8 @@ class RelayKeyRef:
 
 @dataclass(frozen=True, slots=True)
 class ServerUsage:
-    """The ACTIVE keys of one server: those of subscriptions, how many subscriptions they are
-    spread over, and the single ones."""
+    """The keys issued on one server, active or suspended: those of subscriptions, how many
+    subscriptions they are spread over, and the single ones."""
 
     bundle_keys: int = 0
     bundles: int = 0
@@ -871,23 +875,24 @@ class RelayRepository:
 
     async def usage(self, name: str) -> RelayUsage:
         row = await self.db.conn.execute_fetchone(
-            """
+            f"""
             SELECT
               COUNT(*) AS keys,
               COALESCE(SUM(CASE WHEN bundle_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS bundle_keys,
               COUNT(DISTINCT bundle_id) AS bundles,
               COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS active_keys,
-              COALESCE(SUM(CASE WHEN status = ? AND bundle_id IS NOT NULL THEN 1 ELSE 0 END), 0)
-                AS active_bundle_keys
+              COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS suspended_keys,
+              COALESCE(SUM(CASE WHEN {ISSUED} AND bundle_id IS NOT NULL THEN 1 ELSE 0 END), 0)
+                AS issued_bundle_keys
             FROM vpn_keys
             WHERE relay = ? AND status != ?
             """,
-            (_ACTIVE, _ACTIVE, name, _DELETED),
+            (_ACTIVE, _SUSPENDED, name, _DELETED),
         )
         if row is None:
-            return RelayUsage(0, 0, 0, 0, 0)
-        active = int(row["active_keys"])
-        # "Single" = active and NOT attached to a bundle, counted as active minus
+            return RelayUsage(0, 0, 0, 0, 0, 0)
+        active, suspended = int(row["active_keys"]), int(row["suspended_keys"])
+        # "Imported" = issued and NOT attached to a bundle, counted as issued minus
         # attached children (a set bundle_id is the unambiguous direction — see
         # tests/test_key_bundles.py::test_no_production_query_selects_keys_by_bundle_id_is_null).
         return RelayUsage(
@@ -895,7 +900,8 @@ class RelayRepository:
             bundle_keys=int(row["bundle_keys"]),
             bundles=int(row["bundles"]),
             active_keys=active,
-            single_active_keys=active - int(row["active_bundle_keys"]),
+            suspended_keys=suspended,
+            imported_keys=active + suspended - int(row["issued_bundle_keys"]),
         )
 
     async def active_key_counts(self) -> dict[str, int]:
@@ -911,7 +917,7 @@ class RelayRepository:
     async def server_usage(self) -> dict[str | None, ServerUsage]:
         rows = await self.db.conn.execute_fetchall(
             "SELECT relay, COUNT(bundle_id) AS bundled, COUNT(DISTINCT bundle_id) AS bundles, COUNT(*) AS n "
-            "FROM vpn_keys WHERE status = ? GROUP BY relay", (_ACTIVE,),
+            f"FROM vpn_keys WHERE {ISSUED} GROUP BY relay",
         )
         return {
             None if row["relay"] is None else str(row["relay"]):
@@ -920,32 +926,35 @@ class RelayRepository:
         }
 
     async def server_owners(self, server: str | None, *, bundled: bool) -> set[int]:
-        """Whose active keys of *server* there are: those of subscriptions or the single ones."""
+        """Whose keys of *server* there are, in use now or after a pause: those of subscriptions or
+        the single ones."""
         rows = await self.db.conn.execute_fetchall(
-            f"SELECT DISTINCT owner_user_id FROM vpn_keys WHERE relay IS ? AND status = ? "
-            f"AND {'' if bundled else 'NOT '}{BUNDLE_OWNED}", (server, _ACTIVE),
+            f"SELECT DISTINCT owner_user_id FROM vpn_keys WHERE relay IS ? AND {ISSUED} "
+            f"AND {'' if bundled else 'NOT '}{BUNDLE_OWNED}", (server,),
         )
         return {int(row["owner_user_id"]) for row in rows}
 
     async def single_keys(self, server: str | None) -> list[SingleKeyRef]:
-        """The single keys of *server* that give access (a revocation that was cut short
-        included), oldest first. The key of a subscription that is being created is not
+        """The single keys of *server* that give access or will again (a revocation that was cut
+        short included), oldest first. The key of a subscription that is being created is not
         attached yet and would be taken for one: ask while no bundle operation runs
         (:meth:`services.key_bundles.KeyBundleService.still`)."""
         rows = await self.db.conn.execute_fetchall(
-            f"SELECT id, key_type, owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} "
-            "AND status IN (?, ?) ORDER BY id", (server, _ACTIVE, VpnKeyStatus.PENDING_REVOKE.value),
+            "SELECT id, key_type, owner_user_id FROM vpn_keys "
+            f"WHERE relay IS ? AND NOT {BUNDLE_OWNED} AND ({ISSUED} OR status = ?) ORDER BY id",
+            (server, VpnKeyStatus.PENDING_REVOKE.value),
         )
         return [SingleKeyRef(int(row["id"]), VpnKeyType(str(row["key_type"])), int(row["owner_user_id"])) for row in rows]
 
     async def other_keys_of_single_owners(self, server: str | None) -> list[tuple[int, str | None, bool]]:
         """What else the owners of *server*'s single keys have: (owner, the key's relay,
-        whether it belongs to a subscription) of every active key but those single ones."""
+        whether it belongs to a subscription) of every key in use, now or after a pause, but
+        those single ones."""
         rows = await self.db.conn.execute_fetchall(
             f"SELECT DISTINCT owner_user_id, relay, {BUNDLE_OWNED} AS bundled FROM vpn_keys "
-            f"WHERE status = ? AND NOT (relay IS ? AND NOT {BUNDLE_OWNED}) AND owner_user_id IN "
-            f"(SELECT owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} AND status = ?)",
-            (_ACTIVE, server, server, _ACTIVE),
+            f"WHERE {ISSUED} AND NOT (relay IS ? AND NOT {BUNDLE_OWNED}) AND owner_user_id IN "
+            f"(SELECT owner_user_id FROM vpn_keys WHERE relay IS ? AND NOT {BUNDLE_OWNED} AND {ISSUED})",
+            (server, server),
         )
         return [(int(row["owner_user_id"]), None if row["relay"] is None else str(row["relay"]), bool(row["bundled"]))
                 for row in rows]

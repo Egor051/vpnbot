@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 UNBLOCK_ACCESS_MAY_EXIST_STATUSES = {
     VpnKeyStatus.ACTIVE,
+    VpnKeyStatus.SUSPENDED,
     VpnKeyStatus.PENDING_APPLY,
     VpnKeyStatus.APPLY_FAILED,
     VpnKeyStatus.PENDING_REVOKE,
@@ -263,6 +264,16 @@ class UserService:
             raise AccessDenied("Модератор не может заблокировать другого модератора", key="err_moderator_blocks_moderator")
         return target
 
+    async def require_may_pause(self, actor_user_id: int, target_user_id: int) -> User:
+        """The target, when the actor may stop and return their access (services/access_state.py): a
+        superadmin anybody's, a moderator that of the people who are not staff."""
+        actor = await self.require_moderator_or_admin(actor_user_id)
+        target = await self.get_user(target_user_id)
+        staff = target.role in {UserRole.SUPERADMIN, UserRole.MODERATOR} or target_user_id in self.settings.admin_ids
+        if staff and actor.role != UserRole.SUPERADMIN:
+            raise AccessDenied("Модератор не может приостановить доступ сотрудника", key="err_moderator_pauses_staff")
+        return target
+
     async def _revoke_access_of(self, actor_user_id: int, target_user_id: int, revoke_active_keys: bool) -> BlockUserResult:
         """Revoke every key and proxy access of a user who is blocked by now, and record how it went."""
         revoked_key_ids: list[int] = []
@@ -322,6 +333,8 @@ class UserService:
             return
         statuses = {
             VpnKeyStatus.ACTIVE,
+            # A pause ends by itself: left alone, the key would be back.
+            VpnKeyStatus.SUSPENDED,
             VpnKeyStatus.PENDING_APPLY,
             VpnKeyStatus.APPLY_FAILED,
             VpnKeyStatus.PENDING_REVOKE,
@@ -371,6 +384,7 @@ class UserService:
             return
         statuses = {
             ProxyAccessStatus.ACTIVE,
+            ProxyAccessStatus.SUSPENDED,
             ProxyAccessStatus.PENDING_APPLY,
             ProxyAccessStatus.APPLY_FAILED,
             ProxyAccessStatus.PENDING_REVOKE,
@@ -451,6 +465,7 @@ class UserService:
                 target_user_id,
                 {
                     ProxyAccessStatus.ACTIVE,
+                    ProxyAccessStatus.SUSPENDED,
                     ProxyAccessStatus.PENDING_APPLY,
                     ProxyAccessStatus.APPLY_FAILED,
                     ProxyAccessStatus.PENDING_REVOKE,

@@ -21,13 +21,13 @@ from aiosqlite import Row
 
 from db.database import Database
 from models.dto import FailoverName
-from models.enums import VpnKeyStatus
 from repositories.relays import (
     ACTING_SPARE_META_KEY,
     DIRECT_HOST_META_KEY,
     FALLBACK_MODE_META_KEY,
     RELAY_FAILOVER_META_KEY,
 )
+from repositories.suspension import ISSUED
 from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = "id, name, applied, applied_ipv4, applied_at, last_error, created_at, created_by"
@@ -67,7 +67,6 @@ META_SUB_BACKUP_HOST = "sub_backup_host"
 # services/cert_coverage.py); absent: never read.
 META_CERT_NAMES = "sub_cert_names"
 
-_ACTIVE = VpnKeyStatus.ACTIVE.value
 # Protocols whose direct link carries XRAY_PUBLIC_HOST / HYSTERIA2_HOST.
 _DIRECT_LINK_TYPES = ("xray", "hysteria2")
 
@@ -193,18 +192,18 @@ class FailoverRepository:
     # ── keys whose link carries the main server's address ─────────────────────
 
     async def single_direct_keys(self, *, issued_before: str | None = None) -> tuple[int, int]:
-        """(keys, people): ACTIVE direct keys (no relay) of VLESS/Hysteria2 that no
-        subscription owns — the user imported their link once, with the host it had then.
+        """(keys, people): the direct keys (no relay) of VLESS/Hysteria2, active or suspended, that
+        no subscription owns — the user imported their link once, with the host it had then.
 
         *issued_before* counts only the ones issued before that instant (the moment
         the direct host became a name): those were imported with the IPv4 and do not
         follow a DNS switch. An upper bound — a user may have re-imported since.
         """
         placeholders = ", ".join("?" for _ in _DIRECT_LINK_TYPES)
-        params: list[object] = [_ACTIVE, *_DIRECT_LINK_TYPES]
+        params: list[object] = [*_DIRECT_LINK_TYPES]
         query = (
             f"SELECT COUNT(*) AS keys, COUNT(DISTINCT owner_user_id) AS people FROM vpn_keys "
-            f"WHERE status = ? AND relay IS NULL AND NOT {BUNDLE_OWNED} AND key_type IN ({placeholders})"
+            f"WHERE {ISSUED} AND relay IS NULL AND NOT {BUNDLE_OWNED} AND key_type IN ({placeholders})"
         )
         if issued_before:
             query += " AND created_at < ?"
@@ -215,11 +214,11 @@ class FailoverRepository:
     async def standalone_keys(
         self, key_types: Sequence[str], *, issued_before: str | None = None, with_relays: bool = False
     ) -> list[tuple[int, int, str]]:
-        """(owner, key id, key type) of every ACTIVE standalone key of *key_types*: no
+        """(owner, key id, key type) of every standalone key of *key_types*, active or suspended: no
         relay (its link carries the main server's host) and no bundle owning it (a
         subscription child is re-rendered on every refresh — it follows by itself). The
         keys whose owners «🌐 Смена IP» asks to re-import (services/ip_change.py), ordered
-        by owner.
+        by owner. A suspended key is among them: once it is back, its old link would not work.
 
         "No bundle owning it" is the key list's own question (repositories/vpn_keys.py
         ``BUNDLE_OWNED``, an anti-join), not a NULL bundle_id: a child whose apply died
@@ -236,9 +235,9 @@ class FailoverRepository:
         if not wanted:
             return []
         placeholders = ", ".join("?" for _ in wanted)
-        params: list[object] = [_ACTIVE, *wanted]
+        params: list[object] = [*wanted]
         query = (
-            "SELECT owner_user_id, id, key_type FROM vpn_keys WHERE status = ? "
+            f"SELECT owner_user_id, id, key_type FROM vpn_keys WHERE {ISSUED} "
             + ("" if with_relays else "AND relay IS NULL ")
             + "AND NOT EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id) "
             f"AND key_type IN ({placeholders})"

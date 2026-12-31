@@ -48,7 +48,7 @@
    `hysteria-server` (`trafficStats: {listen, secret}` в `config.yaml`). Бот только **читает** его
    (`GET /traffic`, `GET /online`) и POST-ит `/kick`. Он даёт per-key трафик, счётчик онлайна,
    детект аномалий по одновременным подключениям и **немедленный разрыв сессии при
-   revoke/delete/expiry/block**. Гейтится `HYSTERIA2_STATS_SECRET`: без секрета вся эта
+   revoke/delete/expiry/block/[паузе](access-limits.ru.md#что-делает-каждый-backend)**. Гейтится `HYSTERIA2_STATS_SECRET`: без секрета вся эта
    поверхность инертна — hy2-ключи не показывают трафик/онлайн, а отзыв блокирует только новые
    handshake (живая сессия живёт до переподключения).
 

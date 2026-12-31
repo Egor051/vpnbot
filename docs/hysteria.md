@@ -49,7 +49,7 @@ Three moving parts, only one of which is the bot:
    (`trafficStats: {listen, secret}` in `config.yaml`). The bot only **reads** it (`GET /traffic`,
    `GET /online`) and POSTs `/kick`. It powers per-key traffic, the online-clients counter,
    anomaly detection by concurrent connections, and **immediate session termination on
-   revoke/delete/expiry/block**. Gated on `HYSTERIA2_STATS_SECRET`: unset, the whole surface stays
+   revoke/delete/expiry/block/[pause](access-limits.md#what-each-backend-does)**. Gated on `HYSTERIA2_STATS_SECRET`: unset, the whole surface stays
    inert — hy2 keys show no traffic/online and a revoke blocks only new handshakes (the live
    session survives until reconnect).
 

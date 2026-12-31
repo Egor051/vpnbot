@@ -10,6 +10,7 @@ from aiosqlite import Row
 from db.database import Database
 from models.dto import VpnKey
 from repositories.key_types import KeyTypeRepository
+from repositories.suspension import ISSUED
 from repositories.vpn_keys import _row_to_vpn_key
 from services.key_naming import key_slot_name
 from services.key_templates import (
@@ -176,8 +177,8 @@ class KeyTemplateRepository:
         return [int(row["id"]) for row in await cursor.fetchall()]
 
     async def issued_ways(self) -> dict[int, dict[frozenset[str | None], int]]:
-        """{template id: {the relays its subscriptions' active keys go through (None: direct):
-        how many active subscriptions}} — what they HAVE, not what the template asks for. Read
+        """{template id: {the relays its subscriptions' keys go through (None: direct): how many
+        active subscriptions}} — what they HAVE, not what the template asks for. Read
         as a stream: a few sets, however many subscriptions."""
         found: dict[int, dict[frozenset[str | None], int]] = {}
 
@@ -187,7 +188,7 @@ class KeyTemplateRepository:
 
         cursor = await self.db.conn.execute(
             "SELECT DISTINCT b.id AS bundle_id, b.template_id, k.relay FROM key_bundles b "
-            "JOIN vpn_keys k ON k.bundle_id = b.id AND k.status = 'active' "
+            f"JOIN vpn_keys k ON k.bundle_id = b.id AND k.{ISSUED} "
             "WHERE b.template_id IS NOT NULL AND b.status = 'active' ORDER BY b.id"
         )
         bundle: tuple[int, int] | None = None  # (its id, its template)
@@ -203,12 +204,12 @@ class KeyTemplateRepository:
         return found
 
     async def issued_slots(self, template_id: int) -> tuple[VpnKey, ...]:
-        """One active key per slot (services/key_naming.key_slot_name, relay) that the active subscriptions of *template_id*
+        """One key per slot (services/key_naming.key_slot_name, relay) that the active subscriptions of *template_id*
         hold — what a change of it can rename or reorder. Read as a stream."""
         found: dict[tuple[str, str | None], VpnKey] = {}
         cursor = await self.db.conn.execute(
             "SELECT k.* FROM vpn_keys k JOIN key_bundles b ON b.id = k.bundle_id "
-            "WHERE b.template_id = ? AND b.status = 'active' AND k.status = 'active' ORDER BY k.id", (template_id,)
+            f"WHERE b.template_id = ? AND b.status = 'active' AND k.{ISSUED} ORDER BY k.id", (template_id,)
         )
         async for row in cursor:
             key = _row_to_vpn_key(row)

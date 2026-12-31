@@ -73,6 +73,7 @@ from config.settings import Settings
 from db.database import Database
 from models.enums import AuditEntityType, ProxyAccessType, VpnKeyType
 from repositories.access_requests import AccessRequestRepository
+from repositories.access_state import AccessStateRepository
 from repositories.announcements import AnnouncementRepository
 from repositories.audit_log import AuditLogRepository
 from repositories.claimed_superadmins import ClaimedSuperadminRepository
@@ -88,6 +89,7 @@ from repositories.failover import FailoverRepository
 from repositories.relays import RelayRepository
 from repositories.traffic_stats import TrafficStatsRepository
 from repositories.trial_requests import TrialKeyRequestRepository
+from repositories.user_limits import UserLimitsRepository
 from repositories.users import UserRepository
 from repositories.maintenance_settings import MaintenanceSettingsRepository
 from repositories.server_status_settings import ServerStatusSettingsRepository
@@ -97,6 +99,7 @@ from repositories.totp import TotpRepository
 from repositories.dns_records import DnsRecordsRepository
 from repositories.wizard_runs import WizardRunRepository
 from services.access_approval import AccessApprovalService
+from services.access_state import AccessStateService
 from services.anomaly_detection import AnomalyDetectionService
 from services.auto_refresh import LiveRefreshManager
 from services.announcements import AnnouncementService
@@ -746,6 +749,27 @@ async def _build_app(
         announcements=announcement_repo,
         audit=audit_service,
     )
+    # Who has access now, and why not (services/access_state.py): the one place that suspends and
+    # returns the keys and the SOCKS5 access of a person. The issuing services ask it first.
+    key_bundles_repo = KeyBundleRepository(db)
+    access_state_service = AccessStateService(
+        rows=AccessStateRepository(db),
+        limits=UserLimitsRepository(db),
+        vpn_keys=vpn_keys_repo,
+        accesses=proxy_accesses_repo,
+        bundles=key_bundles_repo,
+        users=user_service,
+        audit=audit_service,
+        clock=clock,
+        user_locks=user_locks,
+        # Hysteria2 first: a database write and a kick. A change of Xray's config takes seconds.
+        backends={
+            VpnKeyType.HYSTERIA2.value: hysteria_service,
+            ProxyAccessType.SOCKS5.value: socks5_service,
+            VpnKeyType.AWG.value: awg_service,
+            VpnKeyType.XRAY.value: xray_service,
+        },
+    )
     key_expiry_service = KeyExpiryService(
         vpn_keys=vpn_keys_repo,
         users=users_repo,
@@ -761,7 +785,6 @@ async def _build_app(
     # (it never re-implements their create/revoke/delete paths) and inert until
     # SUBSCRIPTION_ENABLED is turned on: with the flag off the UI offers nothing
     # and both services refuse every call.
-    key_bundles_repo = KeyBundleRepository(db)
     key_templates_repo = KeyTemplateRepository(db)
     key_bundle_service = KeyBundleService(
         bundles=key_bundles_repo,
@@ -778,6 +801,9 @@ async def _build_app(
         templates=key_templates_repo,
         types=key_type_catalog,
     )
+    # Nothing new for a person who is paused.
+    for issuer in (xray_service, awg_service, hysteria_service, socks5_service, mtproto_service, key_bundle_service):
+        issuer.access = access_state_service
     # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
     single_names = SingleNames(key_type_catalog)
     xray_service.single_names = single_names
@@ -1418,6 +1444,7 @@ async def _build_app(
         busy=_units_in_work,
         can_start=not settings.privilege_helpers_enabled,
     )
+    backend_recovery.after_ok = access_state_service.settle_due
 
     # «🧭 Первичная настройка» (services/first_setup.py): walks the superadmin from a bare
     # install to a working protocol through the services above — never a second way.
@@ -1560,6 +1587,7 @@ async def _build_app(
         geo=geo_service,
         miniapp=miniapp_service,
         servers=server_service,
+        access_state=access_state_service,
     )
 
     # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
@@ -1567,6 +1595,11 @@ async def _build_app(
     await key_type_service.refresh()
     await key_template_service.refresh()
     await _startup_reconcile_keys(services)
+    try:
+        # What ended while the bot was down, and what an earlier run could not finish.
+        await access_state_service.settle_start()
+    except Exception:
+        logger.warning("Access state: not settled at the start, the next pass repeats it", exc_info=True)
 
     bot = Bot(
         settings.bot_token,

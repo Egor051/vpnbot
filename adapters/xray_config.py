@@ -1,12 +1,13 @@
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,11 +35,34 @@ logger = logging.getLogger(__name__)
 # Allows printable email-safe characters; leading '-' is forbidden to prevent
 # flag injection when email_label is passed as a positional CLI argument.
 _EMAIL_SAFE_RE = re.compile(r'^[a-zA-Z0-9@._+][a-zA-Z0-9@._+-]*$')
+# The last line of `xray api rmu` and `adu`, which exit with 0 whatever happened to each user.
+_USERS_DONE_RE = re.compile(r"^(?:Removed|Added) (\d+) user\(s\) in total", re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True)
 class XrayClientApplyResult:
     short_id_inserted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class XrayClient:
+    """A client :meth:`XrayConfigAdapter.change_clients` puts back. *short_id*: the shortId that has to
+    be on the inbound with it; empty: none of the bot's."""
+
+    uuid_value: str
+    email_label: str
+    flow: str = ""
+    short_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class XrayClientsChange:
+    """What one :meth:`XrayConfigAdapter.change_clients` did, by UUID. *refused*: not added, because
+    another client has the label (or it is not a label at all)."""
+
+    removed: frozenset[str] = frozenset()
+    added: frozenset[str] = frozenset()
+    refused: frozenset[str] = frozenset()
 
 
 class _XrayApiApplyError(XrayApplyError):
@@ -303,6 +327,71 @@ class XrayConfigAdapter:
             finally:
                 self._cleanup_temp(temp_path)
 
+    async def change_clients(self, *, remove: Collection[str], add: Sequence[XrayClient]) -> XrayClientsChange:
+        """Take the clients with the UUIDs *remove* out and put *add* in, in one write of the config.
+
+        Every write is an ``xray run -test`` and a backup, so a whole subscription, or all of a
+        person's keys, is one call and not one per key. It can be repeated: a client that is gone or
+        already there (the same UUID) is left alone, and with nothing to change nothing is written.
+        A shortId is only ever put back: the key that is taken out here is the one to return with it.
+        In ``api`` mode the running inbound changes its users and is not rebuilt (``_api_change_users``).
+        """
+        lock_dir = self.helper_staging_dir if self._using_helper() else None
+        async with ConfigFileLock(self.config_path, lock_dir=lock_dir):
+            if not self._using_helper():
+                await self._ensure_current_config_valid()
+            snapshot = await self._snapshot_config()
+            temp_path: Path | None = None
+            try:
+                config = await asyncio.to_thread(self._read_config, self.config_path)
+                await self._assert_config_unchanged(snapshot)
+                inbound = self._target_inbound(config)
+                clients = self._clients(inbound)
+                going = frozenset(remove) - {""}  # "" is what an entry without a UUID reads as
+                gone = [client for client in clients if self._client_uuid(client) in going]
+                removed = frozenset(self._client_uuid(client) for client in gone)
+                if removed:
+                    clients = [client for client in clients if self._client_uuid(client) not in removed]
+                    inbound["settings"]["clients"] = clients
+                present = {self._client_uuid(client) for client in clients}
+                labels = {str(client.get("email")) for client in clients if isinstance(client, dict)}
+                added: set[str] = set()
+                refused: set[str] = set()
+                short_id_inserted = False
+                for new in add:
+                    if new.uuid_value not in present:
+                        if new.email_label in labels or _EMAIL_SAFE_RE.match(new.email_label) is None:
+                            refused.add(new.uuid_value)
+                            continue
+                        client: dict[str, Any] = {"id": new.uuid_value, "email": new.email_label}
+                        if new.flow:
+                            client["flow"] = new.flow
+                        clients.append(client)
+                        present.add(new.uuid_value)
+                        labels.add(new.email_label)
+                        added.add(new.uuid_value)
+                    if self.require_reality and new.short_id and self._add_short_id(inbound, new.short_id):
+                        short_id_inserted = True
+                change = XrayClientsChange(removed, frozenset(added), frozenset(refused))
+                if not removed and not added and not short_id_inserted:
+                    return change
+
+                backup_path = await self._backup_before_change(snapshot)
+                temp_path = await self._write_temp_config(config, self.config_path)
+                if not self._using_helper() and self.apply_mode == "api" and not self._egress_changed:
+                    # As in add_client: a shortId insert may fall back to the restart path.
+                    if short_id_inserted:
+                        await self._install_short_id_change_api(config, temp_path, snapshot, backup_path, action="change")
+                    else:
+                        new_clients = [client for client in clients if self._client_uuid(client) in added]
+                        await self._install_candidate_api(
+                            temp_path, snapshot, backup_path, action="change", users=(gone, new_clients))
+                else:
+                    await self._install_with_egress(temp_path, snapshot, backup_path)
+                return change
+            finally:
+                self._cleanup_temp(temp_path)
+
     async def rename_clients(self, renames: dict[str, str], *, prefer_restart: bool = False) -> int:
         """Rename clients (matched by UUID) to new email labels and apply once.
 
@@ -522,6 +611,12 @@ class XrayConfigAdapter:
         if not isinstance(clients, list):
             raise XrayConfigError("Xray inbound settings.clients должен быть списком")
         return clients
+
+    @staticmethod
+    def _client_uuid(client: Any) -> str:
+        """The UUID of an entry of the inbound; empty when it has none."""
+        value = client.get("id") if isinstance(client, dict) else None
+        return value if isinstance(value, str) else ""
 
     def _find_client_in_list(
         self,
@@ -806,6 +901,7 @@ class XrayConfigAdapter:
         backup_path: Path | None,
         *,
         action: str,
+        users: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] | None = None,
     ) -> None:
         """Apply a client add/remove or a shortId change in ``api`` mode by rebuilding
         the inbound.
@@ -817,6 +913,9 @@ class XrayConfigAdapter:
         restart path). Renames still take the reload/restart path (see the call
         sites). A failed rebuild restores the backup and rebuilds again from it;
         ``action`` ("add", "remove", "short-id") only labels the error.
+
+        *users*: the clients that go and those that come, when nothing else changes. The
+        inbound then stays, and is rebuilt only if the core did not take every one of them.
         """
         if backup_path is None:
             raise XrayApplyError("Xray backup is not available for API apply")
@@ -824,7 +923,8 @@ class XrayConfigAdapter:
         await self._assert_config_unchanged(snapshot)
         await self._replace_main_config(temp_path, self.config_path)
         try:
-            await self._api_reload_inbound()
+            if users is None or not await self._api_change_users(*users):
+                await self._api_reload_inbound()
         except Exception as exc:
             await asyncio.to_thread(self.backup.restore, backup_path, self.config_path, mode_from=self.config_path)
             # After rmi+adi failure the inbound may be absent from runtime; adi with the
@@ -927,20 +1027,56 @@ class XrayConfigAdapter:
                 self.backup_keep,
             )
 
-    async def _api_reload_inbound(self) -> None:
-        """Sync the running xray inbound with the current on-disk config via rmi + adi."""
-        assert self.shell is not None
-        config = await asyncio.to_thread(self._read_config, self.config_path)
-        inbound = self._target_inbound(config)
-        inbound_payload = {"inbounds": [inbound]}
+    async def _api_change_users(self, gone: Sequence[dict[str, Any]], new: Sequence[dict[str, Any]]) -> bool:
+        """Take *gone* out of the running inbound and put *new* in, without rebuilding it (``rmu`` + ``adu``).
 
+        A rebuild is rough on open connections. An app with an XHTTP key keeps its connection to the
+        inbound that was replaced: in it a paused key works on, and a key that returned is refused
+        until the app opens another one. And from Xray 26.12.22 on a rebuild ends the connections
+        of everybody on the inbound.
+
+        False: the core did not confirm every one of them, so the inbound has to be rebuilt.
+        """
+        labels = [client.get("email") for client in gone]
+        if not all(isinstance(label, str) and _EMAIL_SAFE_RE.match(label) for label in labels):
+            return False  # the API knows a user by the label alone
+        if labels and not await self._api_users("rmu", len(labels), f"-tag={self.inbound_tag}", *map(str, labels)):
+            return False
+        if not new:
+            return True
+        inbound = self._target_inbound(await asyncio.to_thread(self._read_config, self.config_path))
+        with self._inbound_file({**inbound, "settings": {**inbound["settings"], "clients": list(new)}}) as path:
+            return await self._api_users("adu", len(new), str(path))
+
+    async def _api_users(self, command: str, expected: int, *args: str) -> bool:
+        """Run ``xray api`` *command* and tell whether it did its work with all of the *expected* users."""
+        assert self.shell is not None
+        result = await self.shell.run(
+            ["xray", "api", command, f"--server={self.stats_server}", *args],
+            timeout=10,
+            max_output_chars=STATS_MAX_OUTPUT_CHARS,  # a line per user, the count after them
+        )
+        done = _USERS_DONE_RE.search(result.stdout)
+        if result.ok and done is not None and int(done.group(1)) == expected:
+            return True
+        logger.warning(
+            "xray api %s did not take all %d user(s) of %r, rebuilding the inbound: %s",
+            command, expected, self.inbound_tag, redact((result.stderr or result.stdout)[-500:]),
+        )
+        return False
+
+    @contextlib.contextmanager
+    def _inbound_file(self, inbound: dict[str, Any]) -> Iterator[Path]:
+        """A temporary file with this one inbound, for ``xray api``.
+
+        Written next to the (private) config rather than /tmp: the payload carries the
+        server REALITY privateKey and all client UUIDs. NamedTemporaryFile (mkstemp)
+        creates it 0600 (no copy-then-chmod world-readable window) without touching
+        the process-wide umask.
+        """
         tmp_path: Path | None = None
         try:
-            # Write next to the (private) config rather than /tmp: the payload carries the
-            # server REALITY privateKey and all client UUIDs. NamedTemporaryFile (mkstemp)
-            # creates it 0600 (no copy-then-chmod world-readable window) without touching
-            # the process-wide umask.
-            content = json.dumps(inbound_payload, ensure_ascii=False)
+            content = json.dumps({"inbounds": [inbound]}, ensure_ascii=False)
             with tempfile.NamedTemporaryFile(
                 "w",
                 encoding="utf-8",
@@ -949,11 +1085,20 @@ class XrayConfigAdapter:
                 suffix=".json",
                 delete=False,
             ) as f:
+                tmp_path = Path(f.name)
                 f.write(content)
                 f.flush()
                 os.fsync(f.fileno())
-                tmp_path = Path(f.name)
+            yield tmp_path
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
 
+    async def _api_reload_inbound(self) -> None:
+        """Sync the running xray inbound with the current on-disk config via rmi + adi."""
+        assert self.shell is not None
+        config = await asyncio.to_thread(self._read_config, self.config_path)
+        with self._inbound_file(self._target_inbound(config)) as tmp_path:
             rmi_result = await self.shell.run(
                 ["xray", "api", "rmi", f"--server={self.stats_server}", self.inbound_tag],
                 timeout=10,
@@ -972,9 +1117,6 @@ class XrayConfigAdapter:
             )
             if not adi_result.ok:
                 raise XrayApplyError(f"xray api adi failed: {redact(adi_result.stderr or adi_result.stdout)}")
-        finally:
-            if tmp_path is not None:
-                tmp_path.unlink(missing_ok=True)
 
     def _cleanup_temp(self, temp_path: Path | None) -> None:
         cleanup_staging_path(temp_path)

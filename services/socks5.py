@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import secrets
+from collections.abc import Collection
 
 from adapters.clock import ClockProvider
 from adapters.dante_users import DanteUserAdapter
@@ -10,6 +11,7 @@ from config.settings import Settings
 from models.dto import ProxyAccess, TelegramUserProfile
 from models.enums import AuditEntityType, ProxyAccessStatus, ProxyAccessType, UserRole
 from repositories.proxy_accesses import ProxyAccessRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.backend_health import CREATE_NOT_UNDONE, BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 SOCKS5_ACCESS_MAY_EXIST_STATUSES = {
     ProxyAccessStatus.ACTIVE,
+    ProxyAccessStatus.SUSPENDED,
     ProxyAccessStatus.PENDING_APPLY,
     ProxyAccessStatus.APPLY_FAILED,
     ProxyAccessStatus.PENDING_REVOKE,
@@ -32,6 +35,7 @@ SOCKS5_ACCESS_MAY_EXIST_STATUSES = {
 # an owner holds at most one SOCKS5 access in them.
 SOCKS5_LIVE_STATUSES = {
     ProxyAccessStatus.ACTIVE,
+    ProxyAccessStatus.SUSPENDED,
     ProxyAccessStatus.PENDING_APPLY,
     ProxyAccessStatus.PENDING_REVOKE,
 }
@@ -71,6 +75,8 @@ class Socks5Service:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     async def issue_socks5_proxy(self, actor_user_id: int, profile: TelegramUserProfile) -> ProxyAccess:
         """Issue or return a SOCKS5 proxy access, provisioning the backend user."""
@@ -82,6 +88,7 @@ class Socks5Service:
             if existing is not None:
                 await self._mark_shown(existing, actor_user_id)
                 return await self._get_access(existing.id)
+            await self._require_none_suspended(profile.telegram_user_id)
             # _lock serialises Dante adapter calls against concurrent revoke/delete.
             # Lock order: user_lock (per-user dedup) → _lock (Dante serialisation).
             async with self._lock:
@@ -154,6 +161,7 @@ class Socks5Service:
         await self.users.require_approved_or_admin(actor_user_id)
         access = await self._active_access(actor_user_id)
         if access is None:
+            await self._require_none_suspended(actor_user_id)
             raise NotFound("SOCKS5-доступ не найден", key="err_socks5_access_not_found")
         await self._mark_shown(access, actor_user_id)
         return self.endpoints.current(await self._get_access(access.id))
@@ -228,6 +236,55 @@ class Socks5Service:
                 details={"owner_user_id": access.owner_user_id, "login": login, "reason": reason},
             )
             return await self._get_access(access.id)
+
+    async def close_suspended(self, access_ids: Collection[int]) -> dict[int, Exception]:
+        """Lock the Linux users of the suspended accesses of *access_ids* and note which are closed. What
+        did not go through, by access id (services/access_state.py)."""
+        self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+            failed: dict[int, Exception] = {}
+            for access in await self._suspended(access_ids):
+                login = str(access.payload.get("login") or "")
+                try:
+                    if login:
+                        await self.adapter.lock_user(login)
+                except DanteUserNotFoundError:
+                    pass  # nobody to log in as
+                except Exception as exc:
+                    failed[access.id] = exc
+                    continue
+                await self.accesses.confirm_suspended([access.id], self.clock.now())
+            return failed
+
+    async def reopen(self, access_ids: Collection[int]) -> dict[int, Exception]:
+        """Give the suspended accesses of *access_ids* their stored password again, which takes the lock
+        off, and only then make them active. A Linux user that is gone is created anew under the same
+        name. What did not go through, by access id."""
+        self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(ProxyAccessType.SOCKS5)
+            failed: dict[int, Exception] = {}
+            for access in await self._suspended(access_ids):
+                login, password = str(access.payload.get("login") or ""), str(access.payload.get("password") or "")
+                try:
+                    try:
+                        await self.adapter.set_password(login, password)
+                    except DanteUserNotFoundError:
+                        await self.adapter.create_user(login, password)
+                except Exception as exc:
+                    failed[access.id] = InvalidOperation(self._redact_value(str(exc), password))
+                    continue
+                await self.accesses.mark_resumed([access.id], self.clock.now())
+            return failed
+
+    async def _suspended(self, access_ids: Collection[int]) -> list[ProxyAccess]:
+        """Those of *access_ids* that are suspended, read anew under the lock."""
+        found = [await self.accesses.get_by_id(access_id) for access_id in sorted(access_ids)]
+        return [access for access in found if access is not None
+                and access.access_type is ProxyAccessType.SOCKS5 and access.status is ProxyAccessStatus.SUSPENDED]
 
     async def delete_socks5_proxy(self, actor_user_id: int, access_id: int, reason: str | None = None) -> ProxyAccess:
         """Delete a SOCKS5 proxy access and remove its backend user."""
@@ -478,6 +535,15 @@ class Socks5Service:
             raise AccessDenied("Нельзя создавать прокси для другого пользователя", key="err_create_proxy_for_other")
         if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
             raise AccessDenied("Владелец прокси не имеет доступа", key="err_proxy_owner_no_access")
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
+
+    async def _require_none_suspended(self, owner_user_id: int) -> None:
+        """A suspended access comes back by itself, as it was: there is nothing to issue next to it."""
+        suspended = await self.accesses.find_user_access_by_type_statuses(
+            owner_user_id, ProxyAccessType.SOCKS5, {ProxyAccessStatus.SUSPENDED})
+        if suspended is not None:
+            raise InvalidOperation("SOCKS5-доступ приостановлен", key="err_socks5_suspended")
 
     async def _active_access(self, owner_user_id: int) -> ProxyAccess | None:
         return await self.accesses.find_user_access_by_type_statuses(
@@ -525,17 +591,22 @@ class Socks5Service:
         }
 
     async def rotate_password(self, access_id: int) -> ProxyAccess:
-        """A new password for an ACTIVE SOCKS5 access («🚨 Компрометация», docs/compromise.md):
-        the Linux user's password first (stdin, never an argv), then the stored link. A failure of
-        the first leaves the access as it was; of the second, the next rotation repeats both."""
+        """A new password for an active or a suspended SOCKS5 access («🚨 Компрометация»,
+        docs/compromise.md): the Linux user's password first (stdin, never an argv), then the stored
+        link. A failure of the first leaves the access as it was; of the second, the next rotation
+        repeats both. A suspended access gets the stored one only: a password set on its Linux user
+        would unlock it, and it is given back with the stored one."""
         async with self._lock:
             access = await self._get_access(access_id)
-            if access.status != ProxyAccessStatus.ACTIVE or access.access_type != ProxyAccessType.SOCKS5:
+            if access.access_type != ProxyAccessType.SOCKS5 or access.status not in {
+                ProxyAccessStatus.ACTIVE, ProxyAccessStatus.SUSPENDED,
+            }:
                 raise InvalidOperation("SOCKS5-доступ не активен", key="err_socks5_not_active")
             login = str(access.payload.get("login") or "")
             password = self._generate_password()
             try:
-                await self.adapter.set_password(login, password)
+                if access.status is ProxyAccessStatus.ACTIVE:
+                    await self.adapter.set_password(login, password)
             except Exception as exc:
                 raise InvalidOperation(
                     f"SOCKS5 {login}: {self._redact_value(str(exc), password)}",

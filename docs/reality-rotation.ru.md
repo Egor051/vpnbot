@@ -16,6 +16,9 @@
 | shortIds | `config.json`, `realitySettings.shortIds` — **список** | **есть**: новый shortId добавляется рядом со старым; старый уходит по «🏁 Завершить переходный период» |
 | shortId ключа | `vpn_keys.payload.short_id` каждого ключа — записывается при выдаче, **в том числе** при `XRAY_MANAGE_SHORT_IDS=false` | ссылки и подписки берут его оттуда, поэтому одна смена `XRAY_SHORT_ID` ничего бы для них не изменила: бот переводит ключи со старым общим shortId на новый |
 
+Ключ на паузе ([access-limits.ru.md](access-limits.ru.md)) переводится вместе с остальными: он вернётся с тем
+shortId, который хранит.
+
 Ключи со своим shortId (`XRAY_MANAGE_SHORT_IDS=true`, `short_id_managed`) его сохраняют: ротируется
 только общий shortId. У `vless-xhttp-reality` своего REALITY нет (он едет на REALITY `vless-in`), поэтому
 HTTP-ключи следуют за `vless-in`.

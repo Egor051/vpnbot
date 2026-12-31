@@ -34,6 +34,8 @@ class VpnKeyType(StrEnum):
 class VpnKeyStatus(StrEnum):
     PENDING_APPLY = "pending_apply"
     ACTIVE = "active"
+    # Closed for a while and to come back as the same key (docs/access-limits.md).
+    SUSPENDED = "suspended"
     APPLY_FAILED = "apply_failed"
     PENDING_REVOKE = "pending_revoke"
     REVOKED = "revoked"
@@ -43,6 +45,18 @@ class VpnKeyStatus(StrEnum):
     FAILED = "failed"
 
 
+class SuspendReason(StrEnum):
+    """Why an access is ``suspended``, in the order services/access_state.verdict asks."""
+
+    USER_PAUSED = "user_paused"
+    BUNDLE_PAUSED = "bundle_paused"
+    KEY_PAUSED = "key_paused"
+
+
+# A key that works, or may work again as it is: its suspension ends (docs/access-limits.md).
+ISSUED_KEY_STATUSES = frozenset({VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED})
+
+
 class KeyBundleStatus(StrEnum):
     """Lifecycle status of an all-in-one subscription bundle.
 
@@ -50,7 +64,8 @@ class KeyBundleStatus(StrEnum):
     its child keys speak the same status language), restricted to the states a
     bundle can occupy. A bundle has no backend of its own to apply, so the
     apply-side states (``pending_apply`` / ``apply_failed`` / ``failed``) are
-    intentionally absent.
+    intentionally absent. A paused bundle is ``active`` as well: its pause is
+    ``paused_at``, and only its keys are ``suspended``.
     """
 
     ACTIVE = "active"
@@ -83,6 +98,8 @@ class ProxyAccessType(StrEnum):
 class ProxyAccessStatus(StrEnum):
     PENDING_APPLY = "pending_apply"
     ACTIVE = "active"
+    # As in VpnKeyStatus; only SOCKS5 has it (an MTProto secret cannot be closed for one person).
+    SUSPENDED = "suspended"
     APPLY_FAILED = "apply_failed"
     PENDING_REVOKE = "pending_revoke"
     REVOKED = "revoked"

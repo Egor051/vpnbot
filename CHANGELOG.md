@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **The pause of an access, the core** (docs/access-limits.md). A person, a subscription or a single key can be stopped,
+  until a time or until it is lifted, and comes back as the same access: the link, the UUID, the password and the
+  AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
+  every minute. **There are no buttons yet, and the update pauses nobody.**
 - **The bot gives every relay its own time of the scheduled reboot by itself** (docs/relay.md#scheduled-reboot). Relays
   paired before the slots existed all rebooted at 01:30 UTC, together. A time you set by hand is never changed; two
   relays set to one time by hand are told once, with the button that separates them.
@@ -16,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- «🚨 Компрометация» and the REALITY rotation change the secrets of the paused keys too, a block and the closing of a
+  server take them along. The dashboard, the card of a relay and «Прокси» name the paused ones when there are any.
 - **The subscription's port opens within seconds of its start, not after ~20** (docs/subscription.md#start-to-bind-delay).
   The process no longer loads the Telegram library it never used: a tenth of the CPU time, and 117 MB of memory less.
 - The alert about dead upstreams says that it is most likely main itself: the spare servers lead to it too. When only the

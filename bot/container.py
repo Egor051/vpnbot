@@ -5,6 +5,7 @@ from adapters.hysteria_auth_health import Hysteria2AuthHealthProbe
 from config.settings import Settings
 from db.database import Database
 from services.access_approval import AccessApprovalService
+from services.access_state import AccessStateService
 from services.announcements import AnnouncementService
 from services.audit import AuditService
 from services.awg import AwgService
@@ -273,6 +274,9 @@ class Services:
     # «🖥 Серверы» (services/servers.py, docs/servers.md): what is handed out through the main
     # server and each relay. None in test doubles.
     servers: ServerService | None = None
+    # The pause of a person, a subscription or a key (services/access_state.py,
+    # docs/access-limits.md). None in test doubles.
+    access_state: AccessStateService | None = None
     # Long operations the bot watches across a dropped connection and its own restart
     # (services/tracked_ops.py): the relay's update / rollback today. None in test doubles.
     tracked_ops: TrackedOps | None = None

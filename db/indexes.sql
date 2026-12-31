@@ -41,8 +41,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_keys_email_label ON vpn_keys(email_lab
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_keys_public_key ON vpn_keys(public_key) WHERE public_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_vpn_keys_short_id ON vpn_keys(json_extract(payload_json, '$.short_id')) WHERE key_type = 'xray' AND json_valid(payload_json) AND json_extract(payload_json, '$.short_id') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_vpn_keys_owner_type_status ON vpn_keys(owner_user_id, key_type, status);
--- UNIQUE partial, created by migrations v5/v6 after the AWG client_ip repair.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_keys_client_ip_reserved ON vpn_keys(client_ip) WHERE client_ip IS NOT NULL AND key_type = 'awg' AND status IN ('pending_apply','active','apply_failed','pending_revoke','pending_delete','delete_failed');
+-- UNIQUE partial, created by migrations v5/v6 after the AWG client_ip repair; since v57 a suspended key
+-- keeps its address too (_migrate_v57 drops the older index, this line creates today's).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vpn_keys_client_ip_reserved ON vpn_keys(client_ip) WHERE client_ip IS NOT NULL AND key_type = 'awg' AND status IN ('pending_apply','active','suspended','apply_failed','pending_revoke','pending_delete','delete_failed');
 -- Depends on vpn_keys.expires_at, added by migration v13.
 CREATE INDEX IF NOT EXISTS idx_vpn_keys_expires_at ON vpn_keys(expires_at) WHERE expires_at IS NOT NULL AND status = 'active';
 -- Depends on vpn_keys.bundle_id, added by migration v32.
@@ -67,7 +68,8 @@ CREATE INDEX IF NOT EXISTS idx_proxy_accesses_status_type ON proxy_accesses(stat
 CREATE INDEX IF NOT EXISTS idx_proxy_accesses_login ON proxy_accesses(json_extract(payload_json, '$.login')) WHERE access_type = 'socks5';
 -- Depends on proxy_accesses.secret_fingerprint, added by the v9 table rebuild.
 CREATE INDEX IF NOT EXISTS idx_proxy_accesses_mtproto_fingerprint ON proxy_accesses(secret_fingerprint) WHERE access_type = 'mtproto' AND secret_fingerprint IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_proxy_accesses_one_live_per_user_type ON proxy_accesses(owner_user_id, access_type) WHERE status IN ('pending_apply','active','pending_revoke');
+-- Since v57 a suspended access is still the one of its owner (dropped and created anew like the index above).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_proxy_accesses_one_live_per_user_type ON proxy_accesses(owner_user_id, access_type) WHERE status IN ('pending_apply','active','suspended','pending_revoke');
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id, created_at);
@@ -80,6 +82,8 @@ CREATE INDEX IF NOT EXISTS idx_deleted_key_traffic_archive_owner ON deleted_key_
 -- never touch the table. (The primary key also leads with hour_utc, but reading
 -- the byte columns through it would need a lookup per row.)
 CREATE INDEX IF NOT EXISTS idx_traffic_hourly_hour ON traffic_hourly(hour_utc, downloaded_bytes, uploaded_bytes);
+-- Depends on traffic_hourly.owner_user_id, added by migration v57: the traffic of one person.
+CREATE INDEX IF NOT EXISTS idx_traffic_hourly_owner ON traffic_hourly(owner_user_id, hour_utc);
 
 CREATE INDEX IF NOT EXISTS idx_announcement_batches_status ON announcement_batches(status, updated_at);
 -- Depends on announcement_batches.scheduled_at, added by the v16 table rebuild.
