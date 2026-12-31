@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -273,8 +274,8 @@ class World:
         self.users.attach_proxy_access_management(self.accesses, {ProxyAccessType.SOCKS5: self.socks5.revoke_socks5_proxy_system})
         self.access = AccessStateService(
             rows=AccessStateRepository(db), limits=self.limits, vpn_keys=self.vpn_keys, accesses=self.accesses,
-            bundles=self.bundles_repo, users=self.users, audit=self.audit, clock=clock, user_locks=self.locks,
-            backends={"hysteria2": self.hysteria, "socks5": self.socks5, "awg": self.awg, "xray": self.xray},
+            bundles=self.bundles_repo, user_locks=self.locks, backends={
+                "hysteria2": self.hysteria, "socks5": self.socks5, "awg": self.awg, "xray": self.xray}, **common,
         )
         for issuer in (self.xray, self.awg, self.hysteria, self.socks5, self.bundles):
             issuer.access = self.access
@@ -282,9 +283,7 @@ class World:
         transfers: Any = self.transfers
         self.polls = TrafficStatsService(stats=self.traffic, vpn_keys=self.vpn_keys, users_repo=self.users_repo, users=self.users,
                                          awg=transfers, xray=stats, hysteria=core)
-        bot: Any = self.bot
-        self.expiry = KeyExpiryService(vpn_keys=self.vpn_keys, users=self.users_repo, xray=self.xray, awg=self.awg,
-                                       hysteria=self.hysteria, audit=self.audit, clock=clock, bot=bot)
+        self.expiry = self.expiry_job(keep_days=30)
 
     @classmethod
     async def open(cls, tmp_path: Path, **settings: object) -> World:
@@ -300,6 +299,13 @@ class World:
     def _next(self) -> int:
         self._made += 1
         return self._made
+
+    def expiry_job(self, *, keep_days: int, **options: Any) -> KeyExpiryService:
+        bot: Any = self.bot
+        clock: Any = self.clock
+        return KeyExpiryService(vpn_keys=self.vpn_keys, users=self.users_repo, xray=self.xray, awg=self.awg,
+                                hysteria=self.hysteria, audit=self.audit, clock=clock, bot=bot, access_state=self.access,
+                                keep_days=keep_days, **options)
 
     @staticmethod
     def profile(user_id: int) -> TelegramUserProfile:
@@ -405,3 +411,7 @@ class World:
             "SELECT actor_user_id, details_json FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT 1", (action,))
         assert row is not None, action
         return {**json.loads(str(row["details_json"])), "actor": row["actor_user_id"]}
+
+    def change(self, **settings: Any) -> None:
+        """Other parameters for the access service."""
+        self.access.settings = replace(self.access.settings, **settings)

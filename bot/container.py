@@ -271,7 +271,7 @@ class Services:
     # «🖥 Серверы» (services/servers.py, docs/servers.md): what is handed out through the main
     # server and each relay. None in test doubles.
     servers: ServerService | None = None
-    # The pause of a person, a subscription or a key (services/access_state.py,
+    # The pause, the traffic quota and the term of a person's access (services/access_state.py,
     # docs/access-limits.md). None in test doubles.
     access_state: AccessStateService | None = None
     # Long operations the bot watches across a dropped connection and its own restart

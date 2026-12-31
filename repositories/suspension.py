@@ -20,6 +20,8 @@ SUSPENDED = "suspended"
 # An access that works or may work again as it is: whatever would break its return has to count it
 # (models.enums.ISSUED_KEY_STATUSES is the same in Python).
 ISSUED = "status IN ('active', 'suspended')"
+# The same without the keys whose term has ended: what its owner uses, now or after the pause.
+IN_USE = "(status = 'active' OR (status = 'suspended' AND suspend_reason IS NOT 'expired'))"
 
 
 class SuspensionStore:

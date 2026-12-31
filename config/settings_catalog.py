@@ -35,6 +35,7 @@ OFF = "off"
 FOREVER = "forever"
 UNLIMITED = "unlimited"
 NO_PAUSE = "no_pause"
+AT_ONCE = "at_once"
 ANY = "any"
 NONE_KEPT = "all"
 
@@ -95,6 +96,7 @@ CATALOG: tuple[Parameter, ...] = (
     Parameter("KEY_EXPIRY_NOTIFY_DAYS", "expiry", DAYS, (), 1, 3650, DAY, presets=("", "1", "3,1", "7,3,1", "14,7,3,1")),
     Parameter("KEY_EXPIRY_CHECK_INTERVAL", "expiry", INT, 1800, 0, _DAY, SECONDS, OFF,
               presets=(600, 1800, _HOUR, 6 * _HOUR)),
+    Parameter("KEY_EXPIRED_KEEP_DAYS", "expiry", INT, 30, 0, 3650, DAY, AT_ONCE, presets=(0, 7, 14, 30, 90)),
     Parameter("KEY_MAX_TRIAL_DAYS", "expiry", INT, 365, 1, 3650, DAY, presets=(7, 30, 90, 180, 365)),
     # -- intervals -------------------------------------------------------------
     Parameter("XRAY_STATS_INTERVAL", "intervals", INT, 60, 0, _HOUR, SECONDS, OFF, presets=(0, 30, 60, 300, 900)),

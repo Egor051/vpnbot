@@ -32,6 +32,7 @@ from models.enums import (
     KeyBundleStatus,
     ProxyAccessStatus,
     ProxyAccessType,
+    SuspendReason,
     UserRole,
     VpnKeyStatus,
     VpnKeyType,
@@ -99,6 +100,13 @@ def status_text(status: VpnKeyStatus) -> str:
     }.get(status, status.value)
 
 
+def key_status_text(key: VpnKey) -> str:
+    """The status of *key*; a key whose term has ended says that, not «suspended»."""
+    if key.status is VpnKeyStatus.SUSPENDED and key.suspend_reason == SuspendReason.EXPIRED:
+        return t("key_status_expired")
+    return status_text(key.status)
+
+
 def key_type_label(key: VpnKey) -> str:
     """What a key is called (services/key_titles.py), with the relay marker; "AmneziaWG" for AWG.
 
@@ -142,7 +150,7 @@ def key_config_card(title: str, key: VpnKey, link: str, *, label: str | None, no
     """
     label_line = f"\n{t('field_label')}: {h(label)}" if label else ""
     note_line = f"\n{t('field_note')}: {h(note)}" if note else ""
-    return f"<b>{title}</b>\n{t('field_status')}: {status_text(key.status)}{label_line}{note_line}\n\n{code(link)}"
+    return f"<b>{title}</b>\n{t('field_status')}: {key_status_text(key)}{label_line}{note_line}\n\n{code(link)}"
 
 
 def key_note_for_viewer(key: VpnKey, viewer_user_id: int) -> str | None:
@@ -236,7 +244,7 @@ def key_list_card(key: VpnKey, *, viewer_user_id: int) -> str:
         # Status rides the heading behind a dot, exactly as the entry's button
         # below spells it — the card and the button then read as one line each
         # instead of the card spending a whole row on a word the button repeats.
-        f"<b>{key_title(key)} · {h(status_text(key.status))}</b>",
+        f"<b>{key_title(key)} · {h(key_status_text(key))}</b>",
         f"{t('field_label')}: {code(label)}",
         f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
     ]
@@ -358,7 +366,7 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
     label = key_display_label(key, viewer_user_id=viewer_user_id)
     lines = [
         f"<b>{key_title(key)}</b>",
-        f"{t('field_status')}: {h(status_text(key.status))}",
+        f"{t('field_status')}: {h(key_status_text(key))}",
         f"{t('field_label')}: {code(label)}",
         f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
         f"{t('field_updated')}: {h(when(key.updated_at, DATETIME_S))}",

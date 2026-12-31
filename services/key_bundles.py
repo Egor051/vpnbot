@@ -32,6 +32,7 @@ from models.enums import (
     AuditEntityType,
     KeyBundleKind,
     KeyBundleStatus,
+    SuspendReason,
     UserRole,
     VpnKeyStatus,
     VpnKeyType,
@@ -558,8 +559,9 @@ def _suspended_result(bundle: KeyBundle, children: Iterable[VpnKey]) -> Reconcil
     suspended = [key for key in children if key.status is VpnKeyStatus.SUSPENDED]
     if not suspended:
         return None
+    over = all(key.suspend_reason == SuspendReason.EXPIRED for key in suspended)
     return _skipped_result(
-        bundle, ReconcileSkipReason.SUSPENDED,
+        bundle, ReconcileSkipReason.EXPIRED if over else ReconcileSkipReason.SUSPENDED,
         tuple(f"{child_audit_name(key)}#{key.id}: {key.suspend_reason}" for key in suspended),
     )
 

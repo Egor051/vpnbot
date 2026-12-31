@@ -1,6 +1,7 @@
 
 import asyncio
 import logging
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
@@ -11,6 +12,7 @@ from models.dto import User, VpnKey
 from models.enums import VpnKeyType
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
+from services.access_state import AccessStateService
 from services.audit import AuditService
 from services.notices import with_ok
 from services.retention import DataRetentionService
@@ -44,8 +46,14 @@ class KeyExpiryService:
         notify_days: tuple[int, ...] = (),
         backend_health: object | None = None,
         retention: DataRetentionService | None = None,
+        access_state: AccessStateService | None = None,
+        keep_days: int = 0,
     ) -> None:
         self.vpn_keys = vpn_keys
+        # An expired key is suspended first and revoked *keep_days* (KEY_EXPIRED_KEEP_DAYS) after its
+        # term: until then a longer term brings it back as it was. 0: revoked at once.
+        self.access_state = access_state
+        self.keep_days = keep_days if access_state is not None else 0
         # Old broadcast deliveries and relay pairings (audit Z01-024): no loop of
         # their own, this job runs them once a day (key_expiry_loop).
         self.retention = retention
@@ -59,8 +67,31 @@ class KeyExpiryService:
         self.notify_days = notify_days
         self._backend_health = backend_health
 
+    async def suspend_expired_keys(self) -> int:
+        """Close the active keys whose term has passed (services/access_state.py) and tell their owners,
+        each once. A backend that is down does not keep a key open here: the key is closed in the
+        database, and the backend is told when it is back."""
+        if self.access_state is None or self.keep_days <= 0:
+            return 0
+        now = self.clock.now()
+        count = 0
+        after: tuple[str, int] | None = None
+        while True:
+            batch, after = await self.vpn_keys.list_expired_active_page(now, _EXPIRY_BATCH, after=after)
+            if batch:
+                count += (await self.access_state.settle_many({key.owner_user_id for key in batch})).stopped
+            if after is None:
+                break
+        while untold := await self.vpn_keys.list_expired_untold(now, _EXPIRY_BATCH):
+            for key in untold:
+                # Marked first: at most one message a key, whatever becomes of it.
+                await self.vpn_keys.mark_expiry_notified(key.id, 0)
+                await self._notify_owner_expired(key, "key_expired_suspended")
+        return count
+
     async def revoke_expired_keys(self) -> int:
-        """Revoke all active or suspended keys whose expiry has passed and notify their owners.
+        """Revoke every active or suspended key whose expiry passed ``keep_days`` ago and
+        notify the owners who have not been told that the key is closed.
 
         A key whose revoke fails keeps its status and its place at the head of the
         expiry order, so a single fixed-size batch would let a degraded backend's
@@ -70,27 +101,45 @@ class KeyExpiryService:
         past each failure stopped at the repository's 500-row cap).
         """
         now = self.clock.now()
+        due = _add_days(now, -self.keep_days) if self.keep_days > 0 else now
         count = 0
         failed = 0
         after: tuple[str, int] | None = None
         while True:
-            batch, after = await self.vpn_keys.list_expired_active_page(now, _EXPIRY_BATCH, after=after, suspended=True)
+            batch, after = await self.vpn_keys.list_expired_active_page(due, _EXPIRY_BATCH, after=after, suspended=True)
             for key in batch:
-                # A degraded backend fails every key alike: one traceback per run,
-                # one line for each later key (hundreds of tracebacks every run
-                # cost seconds of CPU on a 1-vCPU host).
-                if await self._revoke_expired_key(key, with_traceback=failed == 0):
-                    count += 1
-                else:
+                async with self._owner_lock(key):
+                    if not await self._still_over(key, due):
+                        continue
+                    # A degraded backend fails every key alike: one traceback per run,
+                    # one line for each later key (hundreds of tracebacks every run
+                    # cost seconds of CPU on a 1-vCPU host).
+                    revoked = await self._revoke_expired_key(key, with_traceback=failed == 0)
+                if not revoked:
                     failed += 1
+                    continue
+                count += 1
+                if self.access_state is None or not await self.vpn_keys.told_of_expiry(key.id):
+                    await self._notify_owner_expired(key, "key_expired_revoked")
             if after is None:
                 break
         if failed > 1:
             logger.warning("Истёкшие ключи: не удалось отозвать %d за этот проход (повтор в следующем)", failed)
         return count
 
+    def _owner_lock(self, key: VpnKey) -> AbstractAsyncContextManager[None]:
+        """The lock a longer term is set under (services/access_state.py)."""
+        return nullcontext() if self.access_state is None else self.access_state.user_locks.lock(key.owner_user_id)
+
+    async def _still_over(self, key: VpnKey, due: str) -> bool:
+        """A page is read long before its last key is revoked: an admin may have made the term longer."""
+        if self.access_state is None:
+            return True
+        fresh = await self.vpn_keys.get_by_id(key.id)
+        return fresh is not None and fresh.expires_at is not None and fresh.expires_at <= due
+
     async def _revoke_expired_key(self, key: VpnKey, *, with_traceback: bool = True) -> bool:
-        """Revoke one expired key and notify its owner; False when the revoke failed."""
+        """Revoke one expired key; False when that failed."""
         try:
             if key.key_type == VpnKeyType.XRAY:
                 await self.xray.revoke_xray_key_system(key.id)  # type: ignore[attr-defined]
@@ -114,7 +163,6 @@ class KeyExpiryService:
                 if record is not None:
                     record()
             return False
-        await self._notify_owner_expired(key)
         return True
 
     async def notify_expiring_keys(self) -> int:
@@ -194,7 +242,7 @@ class KeyExpiryService:
         # Let send errors propagate so mark_expiry_notified is not called on failure.
         await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
 
-    async def _notify_owner_expired(self, key: VpnKey) -> None:
+    async def _notify_owner_expired(self, key: VpnKey, text: str) -> None:
         if self.bot is None:
             return
         type_label = key.key_type.value.upper()
@@ -202,7 +250,7 @@ class KeyExpiryService:
             owner = await self.users.get_by_id(key.owner_user_id)
             locale = owner.language if owner is not None else None
             with i18n.use_locale(locale):
-                message, markup = i18n.t("key_expired_revoked", type=type_label, id=key.id), with_ok()
+                message, markup = i18n.t(text, type=type_label, id=key.id), with_ok()
             await self.bot.send_message(key.owner_user_id, message, reply_markup=markup)
         except Exception:  # noqa: S110
             pass
@@ -227,12 +275,15 @@ def _days_noun(days: int) -> str:
 
 
 async def key_expiry_loop(service: KeyExpiryService, interval: int) -> None:
-    """Run expiry notifications and revocations repeatedly at the given interval."""
+    """Run the reminders, the closing of the expired keys and their revocation at the given interval."""
     while True:
         try:
             notify_count = await service.notify_expiring_keys()
             if notify_count:
                 logger.info("Key expiry job: отправлено %d уведомлений об истечении", notify_count)
+            closed = await service.suspend_expired_keys()
+            if closed:
+                logger.info("Key expiry job: отключено %d истёкших ключей", closed)
             count = await service.revoke_expired_keys()
             if count:
                 logger.info("Key expiry job: отозвано %d истёкших ключей", count)

@@ -8,15 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **The pause of an access, the core** (docs/access-limits.md). A person, a subscription or a single key can be stopped,
-  until a time or until it is lifted, and comes back as the same access: the link, the UUID, the password and the
-  AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
-  every minute. **There are no buttons yet, and the update pauses nobody.**
+- **The pause, the traffic quota and the term of an access, the core** (docs/access-limits.md). A person, a subscription
+  or a single key can be stopped, until a time or until it is lifted, and comes back as the same access: the link, the
+  UUID, the password and the AmneziaWG address stay. Nobody else's connection breaks. The quota counts Xray, Hysteria2 and
+  AmneziaWG together, per day, week, month, 30 days or for good; a deleted key does not take its traffic out of the count.
+  What a backend was not told while it was down is repeated every minute. **There are no buttons yet, and the update
+  pauses and limits nobody.**
+- `KEY_EXPIRED_KEEP_DAYS` (30): how long an expired key is kept before it is revoked. In «⚙️ Параметры» → «⏳ Сроки ключей».
 
 ### Changed
 
-- «🚨 Компрометация» and the REALITY rotation change the secrets of the paused keys too, a block and the closing of a
-  server take them along. The dashboard, the card of a relay and «Прокси» name the paused ones when there are any.
+- **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
+  would bring the same key back. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is
+  switched off.
+- «🚨 Компрометация» and the REALITY rotation change the secrets of the stopped keys too, a block and the closing of a
+  server take them along. The dashboard, the card of a relay and «Прокси» name them when there are any.
 - The alert about dead upstreams says that it is most likely main itself: the spare servers lead to it too. When only the
   subscription's port is closed, it says that the VPN port answers.
 

@@ -7,7 +7,7 @@ from db.database import Database
 from models.dto import TARGETABLE_ROLES, RecipientFilter, TelegramUserProfile, User
 from models.enums import ProxyAccessType, UserRole, VpnKeyType, parse_user_role
 from repositories._helpers import _clamp_limit, _clamp_offset
-from repositories.suspension import ISSUED
+from repositories.suspension import IN_USE
 from services.errors import NotFound
 
 
@@ -70,7 +70,7 @@ def _build_segment_where(recipient_filter: RecipientFilter) -> tuple[str, list[o
             if protocol == VpnKeyType.XRAY.value:
                 sub = (
                     "EXISTS (SELECT 1 FROM vpn_keys k WHERE k.owner_user_id = u.telegram_user_id "
-                    f"AND k.key_type = 'xray' AND {ISSUED}"
+                    f"AND k.key_type = 'xray' AND {IN_USE}"
                 )
                 if recipient_filter.transports:
                     transport_placeholders = ", ".join("?" for _ in recipient_filter.transports)
@@ -81,22 +81,22 @@ def _build_segment_where(recipient_filter: RecipientFilter) -> tuple[str, list[o
             elif protocol == VpnKeyType.AWG.value:
                 protocol_clauses.append(
                     "EXISTS (SELECT 1 FROM vpn_keys k WHERE k.owner_user_id = u.telegram_user_id "
-                    f"AND k.key_type = 'awg' AND {ISSUED})"
+                    f"AND k.key_type = 'awg' AND {IN_USE})"
                 )
             elif protocol == VpnKeyType.HYSTERIA2.value:
                 protocol_clauses.append(
                     "EXISTS (SELECT 1 FROM vpn_keys k WHERE k.owner_user_id = u.telegram_user_id "
-                    f"AND k.key_type = 'hysteria2' AND {ISSUED})"
+                    f"AND k.key_type = 'hysteria2' AND {IN_USE})"
                 )
             elif protocol == ProxyAccessType.SOCKS5.value:
                 protocol_clauses.append(
                     "EXISTS (SELECT 1 FROM proxy_accesses p WHERE p.owner_user_id = u.telegram_user_id "
-                    f"AND p.access_type = 'socks5' AND {ISSUED})"
+                    f"AND p.access_type = 'socks5' AND {IN_USE})"
                 )
             elif protocol == ProxyAccessType.MTPROTO.value:
                 protocol_clauses.append(
                     "EXISTS (SELECT 1 FROM proxy_accesses p WHERE p.owner_user_id = u.telegram_user_id "
-                    f"AND p.access_type = 'mtproto' AND {ISSUED})"
+                    f"AND p.access_type = 'mtproto' AND {IN_USE})"
                 )
         if protocol_clauses:
             clauses.append("(" + " OR ".join(protocol_clauses) + ")")

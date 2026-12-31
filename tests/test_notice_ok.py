@@ -455,8 +455,9 @@ async def _expiring(bot: Any, get_user: Any) -> None:
     key: Any = SimpleNamespace(id=5, owner_user_id=UID, key_type=VpnKeyType.XRAY)
     service: Any = SimpleNamespace(bot=bot, users=SimpleNamespace(get_by_id=get_user))
     await KeyExpiryService._notify_owner_expiring_soon(service, key, 3, await get_user(UID))
-    await KeyExpiryService._notify_owner_expired(service, key)
-    assert len(bot.messages) == 2
+    for text in ("key_expired_suspended", "key_expired_revoked"):
+        await KeyExpiryService._notify_owner_expired(service, key, text)
+    assert len(bot.messages) == 3
 
 
 async def _rejected_trial(bot: Any, get_user: Any) -> None:

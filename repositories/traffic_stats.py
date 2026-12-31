@@ -28,9 +28,9 @@ def hour_utc_from_iso(timestamp: str) -> int:
 class HourlyTrafficDelta:
     """The bytes one successful poll added to a key's lifetime totals.
 
-    Recorded into ``traffic_hourly`` by :meth:`TrafficStatsRepository.upsert_success`
-    together with the totals themselves, so the hourly history and the totals
-    cannot disagree.
+    Recorded into ``traffic_hourly`` and the owner's quota by
+    :meth:`TrafficStatsRepository.upsert_success` together with the totals
+    themselves, so none of the three can disagree.
     """
 
     protocol: str
@@ -101,10 +101,11 @@ class TrafficStatsRepository:
 
         ``hourly`` is the delta this poll adds to the totals. When it moves any
         bytes it is added to the key's ``traffic_hourly`` bucket for the hour of
-        ``now`` — by the same call, so inside the caller's transaction the bucket
-        and the totals commit or roll back together. ``None`` writes the totals
-        only (seeding a key's lifetime figures has no hour to put them in).
-        The bucket names the key's owner: it outlives the key.
+        ``now``, and to what the key's owner has used of their quota
+        (``user_limits``) — by the same call, so inside the caller's transaction the
+        bucket, the quota and the totals commit or roll back together. ``None``
+        writes the totals only (seeding a key's lifetime figures has no hour to put
+        them in).
         """
         downloaded = max(downloaded_bytes, 0)
         uploaded = max(uploaded_bytes, 0)
@@ -133,6 +134,7 @@ class TrafficStatsRepository:
             (key_id, downloaded, uploaded, raw_down, raw_up, now, now, source),
         )
         if hourly is not None and (hourly.downloaded_bytes > 0 or hourly.uploaded_bytes > 0):
+            down, up = max(hourly.downloaded_bytes, 0), max(hourly.uploaded_bytes, 0)
             await self.db.conn.execute(
                 """
                 INSERT INTO traffic_hourly (hour_utc, key_id, protocol, downloaded_bytes, uploaded_bytes, owner_user_id)
@@ -142,14 +144,15 @@ class TrafficStatsRepository:
                   uploaded_bytes = uploaded_bytes + excluded.uploaded_bytes,
                   owner_user_id = COALESCE(owner_user_id, excluded.owner_user_id)
                 """,
-                (
-                    hour_utc_from_iso(now),
-                    key_id,
-                    hourly.protocol,
-                    max(hourly.downloaded_bytes, 0),
-                    max(hourly.uploaded_bytes, 0),
-                    key_id,
-                ),
+                (hour_utc_from_iso(now), key_id, hourly.protocol, down, up, key_id),
+            )
+            await self.db.conn.execute(
+                """
+                UPDATE user_limits
+                SET used_down_bytes = used_down_bytes + ?, used_up_bytes = used_up_bytes + ?
+                WHERE quota_bytes IS NOT NULL AND user_id = (SELECT owner_user_id FROM vpn_keys WHERE id = ?)
+                """,
+                (down, up, key_id),
             )
         await self.db.commit()
         return TrafficStats(

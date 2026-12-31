@@ -12,7 +12,7 @@
 | Группа | Что в ней |
 |---|---|
 | 🚨 Аномалии | `ANOMALY_*`: как часто искать, за какое время, сколько сетей подозрительно, пауза между сообщениями, отзыв без вопроса |
-| ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_MAX_TRIAL_DAYS` |
+| ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_EXPIRED_KEEP_DAYS`, `KEY_MAX_TRIAL_DAYS` |
 | ⏱ Интервалы | статистика Xray, Hysteria2 и AWG, проверки Hysteria2, relay, хоста и адреса, отложенные объявления, бэкап в чат |
 | 🌐 WARP | пороги монитора туннеля, лимиты и режим списков split |
 | 🔗 Подписка | интервал обновления, лимиты запросов |

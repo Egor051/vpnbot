@@ -47,6 +47,7 @@ STRINGS: dict[str, str] = {
     "key_status_pending_apply": "applying",
     "key_status_active": "active",
     "key_status_suspended": "suspended",
+    "key_status_expired": "expired",
     "key_status_apply_failed": "apply failed",
     "key_status_pending_revoke": "revoking",
     "key_status_revoked": "revoked",
@@ -342,6 +343,7 @@ STRINGS: dict[str, str] = {
     "faq_trouble_support": "If the problem persists, contact support.",
     "faq_key_statuses": (
         "<b>Active</b> — the key is working.\n"
+        "<b>Expired</b> — the key is switched off because its term has ended. The bot revokes it later.\n"
         "<b>Applying / Revoking / Deleting</b> — an operation is in progress, please wait.\n"
         "<b>Revoked</b> — the key is disabled on the server; stats and note are kept in the bot.\n"
         "<b>Deleted</b> — the key is fully removed along with its statistics.\n"
@@ -445,7 +447,7 @@ STRINGS: dict[str, str] = {
         "active keys and proxy accesses, total traffic.\n\n"
         "🌐 <b>Language</b> — the bot interface language (Russian or English), for you only.\n\n"
         "🔔 <b>Expiry notifications</b> — reminders that a key is about to expire; you can turn them "
-        "off. The message about an already-expired key being auto-revoked is sent regardless."
+        "off. The message that a key has expired is sent regardless."
     ),
     "faq_server_restart": (
         "Yes, this is expected. The server restarts {when}. "
@@ -1318,8 +1320,7 @@ STRINGS: dict[str, str] = {
         "🌐 <b>Language</b> — the bot's interface language. Switches all messages and "
         "buttons between Russian and English for you only.\n\n"
         "🔔 <b>Expiry notifications</b> — reminders that a key is about to expire. You can "
-        "turn them off if you don't need them. The notice about an already-expired key being "
-        "automatically revoked is always delivered."
+        "turn them off if you don't need them. The notice that a key has expired is always delivered."
     ),
     "cabinet_title": "<b>👤 Personal cabinet</b>",
     "field_registered": "Registered",
@@ -1334,6 +1335,7 @@ STRINGS: dict[str, str] = {
     "settings_notifications_off": "Expiry notifications disabled",
     "key_expiry_reminder": "Your {type} key #{id} expires in {days} {noun}.",
     "key_expired_revoked": "Your {type} key #{id} has expired — access was automatically revoked.",
+    "key_expired_suspended": "Your {type} key #{id} has expired and is switched off.",
     # ── keyboard buttons (admin) ──────────────────────────────────────────────
     "btn_approve": "Approve",
     "btn_reject": "Reject",
@@ -2287,11 +2289,23 @@ STRINGS: dict[str, str] = {
     "err_socks5_no_unique_login": "Could not create a unique SOCKS5 login. Try again.",
     "err_key_already_deleted": "VPN key #{key_id} is already deleted.",
     "err_key_already_revoked": "VPN key #{key_id} is already revoked or deleted.",
-    # The pause (services/access_state.py, docs/access-limits.md).
+    # The pause, the traffic limit and the term (services/access_state.py, docs/access-limits.md).
     "err_access_paused": "The access is suspended. A new key or proxy can be created once it is back.",
-    "err_access_key_not_standing": "The key is revoked, deleted or not created yet: it has no pause.",
-    "err_access_bundle_not_standing": "The subscription is revoked or deleted: it has no pause.",
+    "err_access_quota": "The traffic limit is used up. A new key or proxy can be created once the access is back.",
+    "err_access_key_not_standing": "The key is revoked, deleted or not created yet: it has neither a pause nor a term.",
+    "err_access_bundle_not_standing": "The subscription is revoked or deleted: it has neither a pause nor a term.",
     "err_pause_in_past": "The pause has to end in the future.",
+    "err_quota_amount": "A traffic limit is more than zero and at most 1,048,576 GB.",
+    "err_quota_none": "The user has no traffic limit.",
+    "err_quota_not_counted": (
+        "The traffic limit cannot be set: the traffic is not counted. Set more than zero in “⚙️ Parameters”: {parameters}."
+    ),
+    "err_quota_no_hysteria2_stats": (
+        "The traffic limit cannot be set: the Hysteria2 traffic is not counted, its statistics are not configured."
+    ),
+    "err_expiry_of_bundle_key": "The keys of a subscription share one term: it is changed for the whole subscription.",
+    "err_expiry_no_keys": "The subscription has no working keys: there is no term to change.",
+    "err_expiry_out_of_reach": "The term has to end in the future and at most {days} days from now.",
     "err_xray_restore_no_uuid": "The Xray key cannot be restored: the database has no UUID or label for it.",
     "err_xray_restore_no_short_id": (
         "The Xray key cannot be restored: neither the database nor the settings have a shortId."
@@ -5658,6 +5672,7 @@ STRINGS: dict[str, str] = {
     "param_zero_forever": "keep forever",
     "param_zero_unlimited": "no limit",
     "param_zero_no_pause": "no pause",
+    "param_zero_at_once": "at once",
     "param_zero_any": "any",
     "param_zero_all": "keep all",
     "param_unit_s": "{n} s",
@@ -5739,6 +5754,8 @@ STRINGS: dict[str, str] = {
     "param_key_expiry_notify_days_about": "How many days before a key ends the bot reminds its user. Several numbers are possible: one reminder for each.",
     "param_key_expiry_check_interval": "How often to check the terms",
     "param_key_expiry_check_interval_about": "Once in this time the bot switches off expired keys and sends the reminders. Off: keys whose term has ended keep working.",
+    "param_key_expired_keep_days": "How many days until an expired key is revoked",
+    "param_key_expired_keep_days_about": "An expired key stops working at the next check of the terms. The bot revokes it for good this many days after its term has ended.",
     "param_key_max_trial_days": "The longest term of a key",
     "param_key_max_trial_days_about": "A key with a term cannot be given for longer than this.",
     "param_xray_stats_interval": "Xray statistics",

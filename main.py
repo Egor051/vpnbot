@@ -151,7 +151,8 @@ async def main() -> None:
                     name="key-expiry-checker",
                 )
                 logger.info("Key expiry checker started (interval=%ds)", settings.key_expiry_check_interval)
-            # The end of a pause, a backend that was not told yet (docs/access-limits.md).
+            # The end of a pause, a new period of a quota, traffic that ran out, a backend that
+            # was not told yet (docs/access-limits.md).
             if services.access_state is not None:
                 access_state_task = asyncio.create_task(access_state_loop(services.access_state), name="access-state")
             if settings.anomaly_check_interval > 0:

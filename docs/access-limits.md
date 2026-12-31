@@ -1,28 +1,29 @@
-# Access limits: the pause
+# Access limits: the pause, the traffic quota, the term
 
 An access can be stopped for a while and given back **as the same access**: the same link, UUID, password and
-address. A revoke is still for good.
+address. That is what the pause, the traffic quota and the end of a term do. A revoke is still for good.
 
 🇷🇺 Русская версия: [access-limits.ru.md](access-limits.ru.md)
 
-This is the core. The bot has no buttons for the pause yet: they come with the next steps, together with a traffic
-quota and a term that can be extended. Until then nobody is paused.
+This is the core. The bot has no buttons for the pause, the quota and the term yet: they come with the next step,
+and until then nobody is paused or limited. One thing works from the update on: **a key whose term has ended is
+switched off first and revoked `KEY_EXPIRED_KEEP_DAYS` days later** ([The term](#the-term)).
 
 ## What stops an access
 
 | # | Reason | What it stops | How it ends |
 |---|---|---|---|
 | 1 | the person is paused | every key, every subscription, SOCKS5 | by hand or at the time that was set |
-| 2 | the subscription is paused | its keys | the same |
-| 3 | the key is paused | the key | the same |
+| 2 | the person is out of traffic | the same | a new period, another quota, a reset count |
+| 3 | the subscription is paused | its keys | by hand or at the time that was set |
+| 4 | the key is paused | the key | by hand or at the time that was set |
+| 5 | the term has ended | the key | a longer term |
 
 Several can hold at once: the first one in this order is shown, and the access returns when none is left. While a
-person is paused nothing new is issued to them either.
+person is paused or out of traffic nothing new is issued to them either.
 
 A stopped key has the status `suspended`. It is a status and not a mark next to `active` on purpose: whatever gives
 access looks for exactly `active`, so a new place cannot forget to ask.
-
-A pause does not stop the clock of the term: a key whose term ends meanwhile is revoked like a working one.
 
 MTProto has no pause: an access that is there goes on, a new one is refused. The endpoint of a paused subscription
 answers the same empty `404` as for a revoked one.
@@ -47,6 +48,41 @@ status. What did not reach a backend is repeated every minute, when a degraded b
 start of the bot. At the start every stopped access is closed once more: the database or a config may have come from a
 backup.
 
+## The traffic quota
+
+- It counts both directions of all of the person's keys together: Xray, Hysteria2 and AmneziaWG. SOCKS5 is not measured,
+  but it stops with the rest when the quota runs out.
+- The bytes are added in the same write as the hourly statistics. A deleted key leaves its traffic in the count, and so
+  does the last minute before a stop. AmneziaWG is the exception: its counter goes with the peer, so what moved between
+  the last poll and the stop is not counted.
+- It is checked once a minute, on the numbers of the last poll (`XRAY_STATS_INTERVAL`, `HYSTERIA2_STATS_INTERVAL`,
+  `AWG_STATS_INTERVAL`): a person can use a little more than the quota.
+- When one of these intervals is 0, or Hysteria2 is on without the secret of its Traffic Stats API, a quota cannot be set:
+  nobody would count it. The refusal names the parameter.
+- The most is 1 PiB.
+
+| Period | The count starts anew |
+|---|---|
+| `never` | never |
+| `day` | at midnight |
+| `week` | on Monday at midnight |
+| `month` | on the 1st at midnight |
+| `days30` | every 30 days from the date it was set, at midnight |
+
+Midnight is the one of the bot's time zone ([timezone.md](timezone.md)). Another amount for the same period keeps what is
+used so far; another period starts at zero.
+
+There is no automatic renewal: «no term and a monthly quota» is the same thing.
+
+## The term
+
+- The check runs every `KEY_EXPIRY_CHECK_INTERVAL` seconds. A key whose term has ended is switched off and its owner is
+  told once; `KEY_EXPIRED_KEEP_DAYS` days after the term (30) it is revoked for good, without a second message. `0` —
+  revoked at once, as before. `KEY_EXPIRY_CHECK_INTERVAL=0` closes nothing, as before.
+- A term is set for a single key, or for a whole subscription: one for all of its keys. «30 more days» count from the
+  later of now and the present term. The longest is `KEY_MAX_TRIAL_DAYS` from now.
+- A longer term brings the key back as it was, and the reminders start anew.
+
 ## What does not forget a stopped access
 
 - **REALITY** and **«🚨 Компрометация»** ([reality-rotation.md](reality-rotation.md), [compromise.md](compromise.md))
@@ -56,22 +92,22 @@ backup.
   this server only keeps them: «🔁 Доделать» moves it once it is back.
 - **A block, a revoke and a delete** take the stopped ones along.
 - **The counters**: the card of a relay shows the stopped keys next to the active ones, the dashboard and «Прокси» have a
-  line for them. Broadcasts by protocol and «import your key again» reach the owner of a stopped key too.
-- **The traffic statistics** go on reading the stopped keys: the last minute and a connection that outlives the stop are
-  counted. AmneziaWG is the exception: its counter goes with the peer, so what moved between the last poll and the stop
-  is lost.
+  line for them. Broadcasts by protocol and «import your key again» reach the owner of a paused key, but not of an
+  expired one.
 
 ## Who may and what is recorded
 
-A superadmin pauses and resumes anybody, a moderator everybody but the staff.
+A superadmin pauses and resumes anybody, a moderator everybody but the staff. The quota and the term are the
+superadmin's.
 
-`user_paused`, `user_resumed`, `key_bundle_paused`, `key_bundle_resumed`, `vpn_key_paused`, `vpn_key_resumed` — what was
-asked; `access_suspended`, `access_resumed`, `access_suspend_reason_changed` — what came of it, one record a person with
-the accesses and the reason.
+What was asked: `user_paused`, `user_resumed`, `key_bundle_paused`, `key_bundle_resumed`, `vpn_key_paused`,
+`vpn_key_resumed`, `user_quota_set`, `user_quota_cleared`, `user_usage_reset`, `vpn_key_expiry_changed`,
+`key_bundle_expiry_changed`. What came of it: `access_suspended`, `access_resumed`, `access_suspend_reason_changed`, one
+record a person with the accesses and the reason.
 
 ## In the database
 
 `vpn_keys` and `proxy_accesses`: `suspend_reason` and `suspended_at` — when the backend confirmed the stop; empty means
-that it has not yet. `paused_at` and `paused_until` are in `vpn_keys`, `key_bundles` and `user_limits`: a person without a
-row there has no limits. `traffic_hourly.owner_user_id` is whose traffic it was, also after the key is deleted.
-`services/access_state.py` is the only place that decides and applies.
+that it has not yet. `paused_at` and `paused_until` are in `vpn_keys`, `key_bundles` and `user_limits`, which also holds the
+quota: a person without a row has no limits. `traffic_hourly.owner_user_id` is whose traffic it was, also after the key is
+deleted. `services/access_state.py` is the only place that decides and applies.

@@ -735,6 +735,9 @@ class Settings:
     health_host: str = "127.0.0.1"
     key_expiry_check_interval: int = 1800
     key_expiry_notify_days: tuple[int, ...] = ()
+    # An expired key is suspended and revoked for good this many days after its term
+    # (docs/access-limits.md). 0: revoked at once.
+    key_expired_keep_days: int = 30
     key_max_trial_days: int = 365
     offsite_backup_encryption_key: str = field(default="", repr=False)
     # The ONE backup (docs/backup-restore.md): every OFFSITE_BACKUP_INTERVAL the setup wizard's
@@ -1300,6 +1303,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         health_host=_optional("HEALTH_HOST", "127.0.0.1") or "127.0.0.1",
         key_expiry_check_interval=_param_int("KEY_EXPIRY_CHECK_INTERVAL"),
         key_expiry_notify_days=_param_days("KEY_EXPIRY_NOTIFY_DAYS"),
+        key_expired_keep_days=_param_int("KEY_EXPIRED_KEEP_DAYS"),
         key_max_trial_days=_param_int("KEY_MAX_TRIAL_DAYS"),
         privilege_helpers_enabled=privilege_helpers_enabled,
         helper_staging_root=helper_staging_root,

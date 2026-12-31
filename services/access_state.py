@@ -22,13 +22,14 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from adapters.clock import ClockProvider
+from config.settings import Settings
 from models.dto import KeyBundle, UserLimits, VpnKey
-from models.enums import ISSUED_KEY_STATUSES, AuditEntityType, KeyBundleStatus, SuspendReason
-from repositories.access_state import AccessStateRepository
+from models.enums import ISSUED_KEY_STATUSES, AuditEntityType, KeyBundleStatus, QuotaPeriod, SuspendReason
+from repositories.access_state import AccessRow, AccessStateRepository
 from repositories.key_bundles import KeyBundleRepository
 from repositories.proxy_accesses import ProxyAccessRepository
 from repositories.suspension import SuspensionStore
@@ -36,6 +37,7 @@ from repositories.user_limits import UserLimitsRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.audit import AuditService
 from services.errors import InvalidOperation, NotFound
+from services.quota_period import first_start, next_start
 from services.user_locks import UserLockManager
 from services.users import UserService
 from utils.display_time import moment
@@ -46,6 +48,7 @@ logger = logging.getLogger(__name__)
 PASS_SECONDS = 60
 # People settled together: their locks are held at once, and each backend hears of all of them in one go.
 _PEOPLE_PER_BATCH = 100
+_MAX_QUOTA_BYTES = 1 << 50
 
 
 class Paused(Protocol):
@@ -56,6 +59,11 @@ class Paused(Protocol):
 
     @property
     def paused_until(self) -> str | None: ...
+
+
+class Termed(Paused, Protocol):
+    @property
+    def expires_at(self) -> str | None: ...
 
 
 class Backend(Protocol):
@@ -95,15 +103,19 @@ def _on_pause(of: Paused | None, now: datetime) -> bool:
     return until is None or until > now
 
 
-def verdict(key: Paused | None, bundle: Paused | None, limits: UserLimits | None, now: datetime) -> SuspendReason | None:
+def verdict(key: Termed | None, bundle: Paused | None, limits: UserLimits | None, now: datetime) -> SuspendReason | None:
     """Why *key* (None: any access of the person) has no access at *now*; None: it has. The first reason
     that holds, from the widest to the narrowest."""
     if _on_pause(limits, now):
         return SuspendReason.USER_PAUSED
+    if limits is not None and limits.quota_exhausted:
+        return SuspendReason.QUOTA
     if _on_pause(bundle, now):
         return SuspendReason.BUNDLE_PAUSED
     if _on_pause(key, now):
         return SuspendReason.KEY_PAUSED
+    if key is not None and (term := moment(key.expires_at)) is not None and term <= now:
+        return SuspendReason.EXPIRED
     return None
 
 
@@ -122,6 +134,7 @@ class AccessStateService:
         accesses: ProxyAccessRepository,
         bundles: KeyBundleRepository,
         users: UserService,
+        settings: Settings,
         audit: AuditService,
         clock: ClockProvider,
         user_locks: UserLockManager,
@@ -133,6 +146,7 @@ class AccessStateService:
         self.accesses = accesses
         self.bundles = bundles
         self.users = users
+        self.settings = settings
         self.audit = audit
         self.clock = clock
         self.user_locks = user_locks
@@ -148,7 +162,8 @@ class AccessStateService:
         return await self.settle_many((user_id,))
 
     async def settle_many(self, user_ids: Collection[int]) -> Settled:
-        """The same for several people at once, one write a backend for all of them."""
+        """The same for several people at once, one write a backend for all of them: at the start of a
+        month everybody whose traffic ran out returns in the same minute."""
         people, done = sorted(set(user_ids)), Settled()
         for start in range(0, len(people), _PEOPLE_PER_BATCH):
             batch = people[start:start + _PEOPLE_PER_BATCH]
@@ -167,13 +182,13 @@ class AccessStateService:
         return await self.settle_due()
 
     async def settle_due(self) -> Settled:
-        """Settle whoever is not in the state they should be in: a pause ended, a backend could not be
-        told. Reads short rows only when there is nobody."""
+        """Settle whoever is not in the state they should be in: a pause ended, a period began, the
+        traffic ran out, a backend could not be told. Reads short rows only when there is nobody."""
         now = self._now()
-        limits = {found.user_id: found for found in await self.limits.list_in_force()}
+        limits = {found.user_id: await self._current(found, now) for found in await self.limits.list_in_force()}
         due = set()
         for row in await self.rows.candidates():
-            reason = verdict(row, row.bundle, limits.get(row.owner_user_id), now)
+            reason = self._wanted(row, limits.get(row.owner_user_id), now)
             if (reason is not None) != row.suspended or (
                 row.suspended and (row.suspended_at is None or row.suspend_reason != reason)
             ):
@@ -189,10 +204,10 @@ class AccessStateService:
         opening: dict[str, set[int]] = defaultdict(set)
         owner: dict[tuple[str, int], int] = {}
         for user_id in user_ids:
-            limits = await self.limits.get(user_id)
+            limits = await self._limits_of(user_id, now)
             for row in await self.rows.of_user(user_id):
                 owner[row.kind, row.id] = user_id
-                reason = verdict(row, row.bundle, limits, now)
+                reason = self._wanted(row, limits, now)
                 if reason is None:
                     if row.suspended:
                         opening[row.kind].add(row.id)
@@ -251,6 +266,13 @@ class AccessStateService:
         self._failing.add(kind)
         return failed
 
+    def _wanted(self, row: AccessRow, limits: UserLimits | None, now: datetime) -> SuspendReason | None:
+        reason = verdict(row, row.bundle, limits, now)
+        off = self.settings.key_expiry_check_interval <= 0
+        if reason is SuspendReason.EXPIRED and off and row.suspend_reason != reason:
+            return None  # the check of the terms is switched off: it closes no more, what it closed stays closed
+        return reason
+
     def _store(self, kind: str) -> SuspensionStore:
         return self.accesses if kind == "socks5" else self.vpn_keys
 
@@ -260,12 +282,35 @@ class AccessStateService:
             raise RuntimeError("the clock gave no time")
         return now
 
+    # ── the period of a quota ─────────────────────────────────────────────────
+
+    async def _limits_of(self, user_id: int, now: datetime) -> UserLimits | None:
+        found = await self.limits.get(user_id)
+        return await self._current(found, now) if found is not None else None
+
+    async def _current(self, limits: UserLimits, now: datetime) -> UserLimits:
+        """*limits* with the count of the period *now* is in: it starts at zero when that is a new one."""
+        if limits.quota_bytes is None:
+            return limits
+        started = moment(limits.period_started_at)
+        start = (
+            next_start(limits.quota_period, started, now) if started is not None else first_start(limits.quota_period, now)
+        )
+        if start is None:
+            return limits
+        await self.limits.start_period(limits.user_id, _stored(start), seen=limits.period_started_at)
+        return await self.limits.get(limits.user_id) or limits
+
     # ── what the issuing services ask ─────────────────────────────────────────
 
     async def require_not_stopped(self, user_id: int) -> None:
-        """Nothing new is given to somebody who is paused: it would not work."""
-        if verdict(None, None, await self.limits.get(user_id), self._now()) is not None:
+        """Nothing new is given to somebody who is paused or out of traffic: it would not work."""
+        now = self._now()
+        reason = verdict(None, None, await self._limits_of(user_id, now), now)
+        if reason is SuspendReason.USER_PAUSED:
             raise InvalidOperation("the access of the person is paused", key="err_access_paused")
+        if reason is SuspendReason.QUOTA:
+            raise InvalidOperation("the person is out of traffic", key="err_access_quota")
 
     # ── the pause ─────────────────────────────────────────────────────────────
 
@@ -345,6 +390,118 @@ class AccessStateService:
         if before is not None and before.paused_at is not None and _on_pause(before, self._now()):
             return before.paused_at
         return self.clock.now()
+
+    # ── the quota ─────────────────────────────────────────────────────────────
+
+    async def set_quota(self, actor_user_id: int, user_id: int, quota_bytes: int, period: QuotaPeriod) -> Settled:
+        """*quota_bytes* of traffic, both directions together, in every *period*. Another amount for the
+        same period keeps what is counted so far; a quota that is new, or has another period, starts at
+        zero."""
+        await self.users.require_superadmin(actor_user_id)
+        await self.users.get_user(user_id)
+        period = QuotaPeriod(period)
+        if isinstance(quota_bytes, bool) or not isinstance(quota_bytes, int) or not 0 < quota_bytes <= _MAX_QUOTA_BYTES:
+            raise InvalidOperation("not an amount of traffic", key="err_quota_amount")
+        self._require_counted()
+        async with self.user_locks.lock(user_id):
+            before = await self.limits.get(user_id)
+            counting = before is not None and before.quota_bytes is not None and before.quota_period is period
+            await self.limits.set_quota(
+                user_id, quota_bytes=quota_bytes, period=period, period_started_at=_stored(first_start(period, self._now())),
+                restart=not counting, actor_user_id=actor_user_id, now=self.clock.now(),
+            )
+            await self._audit(actor_user_id, "user_quota_set", AuditEntityType.USER, user_id, {
+                "quota_bytes": quota_bytes, "period": period.value, "count_kept": counting,
+                "quota_bytes_before": before.quota_bytes if before is not None else None,
+            })
+            return await self._settle_locked((user_id,), actor_user_id)
+
+    async def clear_quota(self, actor_user_id: int, user_id: int) -> Settled:
+        """No quota any more."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self.user_locks.lock(user_id):
+            before = await self.limits.get(user_id)
+            if before is not None and before.quota_bytes is not None:
+                await self.limits.set_quota(user_id, quota_bytes=None, period=QuotaPeriod.NEVER, period_started_at=None,
+                                            restart=True, actor_user_id=actor_user_id, now=self.clock.now())
+                await self._audit(actor_user_id, "user_quota_cleared", AuditEntityType.USER, user_id, {
+                    "quota_bytes_before": before.quota_bytes, "used_bytes": before.used_bytes})
+            return await self._settle_locked((user_id,), actor_user_id)
+
+    async def reset_usage(self, actor_user_id: int, user_id: int) -> Settled:
+        """What is counted in this period is zero again; the period ends when it would have."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self.user_locks.lock(user_id):
+            before = await self._limits_of(user_id, self._now())
+            if before is None or before.quota_bytes is None:
+                raise InvalidOperation("the person has no quota", key="err_quota_none")
+            await self.limits.start_period(user_id, before.period_started_at)
+            await self._audit(actor_user_id, "user_usage_reset", AuditEntityType.USER, user_id,
+                              {"used_bytes": before.used_bytes})
+            return await self._settle_locked((user_id,), actor_user_id)
+
+    def _require_counted(self) -> None:
+        """A quota that nobody counts would never run out: the refusal names what is off."""
+        intervals = {
+            "XRAY_STATS_INTERVAL": self.settings.xray_stats_interval,
+            "HYSTERIA2_STATS_INTERVAL": self.settings.hysteria2_stats_interval,
+            "AWG_STATS_INTERVAL": self.settings.awg_stats_interval,
+        }
+        off = [name for name, seconds in intervals.items() if seconds <= 0]
+        if off:
+            raise InvalidOperation(f"{', '.join(off)} = 0: the traffic is not counted", key="err_quota_not_counted",
+                                   params={"parameters": ", ".join(off)})
+        if self.settings.hysteria2_enabled and not self.settings.is_hysteria2_stats_ready():
+            raise InvalidOperation("the traffic of Hysteria2 is not counted", key="err_quota_no_hysteria2_stats")
+
+    # ── the term ──────────────────────────────────────────────────────────────
+
+    async def set_key_expiry(self, actor_user_id: int, key_id: int, term: timedelta | datetime | None) -> Settled:
+        """The term of a single key: *term* more (counted from now when the old one has passed), up to a
+        moment, or None for no term. A key of a subscription has the term of the subscription."""
+        await self.users.require_superadmin(actor_user_id)
+        key = await self._standing_key(key_id)
+        if await self.vpn_keys.is_bundle_member(key_id):
+            raise InvalidOperation("a key of a subscription has its term", key="err_expiry_of_bundle_key")
+        async with self.user_locks.lock(key.owner_user_id):
+            key = await self._standing_key(key_id)
+            await self._set_expiry(actor_user_id, [key], term, "vpn_key_expiry_changed", AuditEntityType.VPN_KEY, key_id)
+            return await self._settle_locked((key.owner_user_id,), actor_user_id)
+
+    async def set_bundle_expiry(self, actor_user_id: int, bundle_id: int, term: timedelta | datetime | None) -> Settled:
+        """The same for a whole subscription: one term for all of its keys, counted from the longest."""
+        await self.users.require_superadmin(actor_user_id)
+        bundle = await self._standing_bundle(bundle_id)
+        async with self.user_locks.lock(bundle.user_id):
+            keys = [key for key in await self.bundles.list_keys_of_bundle(bundle_id) if key.status in ISSUED_KEY_STATUSES]
+            if not keys:
+                raise InvalidOperation("the subscription has no keys to extend", key="err_expiry_no_keys")
+            await self._set_expiry(actor_user_id, keys, term, "key_bundle_expiry_changed", AuditEntityType.KEY_BUNDLE, bundle_id)
+            return await self._settle_locked((bundle.user_id,), actor_user_id)
+
+    async def _set_expiry(
+        self, actor_user_id: int, keys: Sequence[VpnKey], term: timedelta | datetime | None, action: str,
+        entity: AuditEntityType, entity_id: int,
+    ) -> None:
+        before = sorted({key.expires_at for key in keys if key.expires_at is not None})
+        new = self._expiry(term, before)
+        await self.vpn_keys.set_expiry([key.id for key in keys], new, self.clock.now())
+        await self._audit(actor_user_id, action, entity, entity_id,
+                          {"owner_user_id": keys[0].owner_user_id, "from": before, "to": new, "keys": len(keys)})
+
+    def _expiry(self, term: timedelta | datetime | None, before: Collection[str]) -> str | None:
+        if term is None:
+            return None
+        now, longest = self._now(), self.settings.key_max_trial_days
+        try:
+            end = term if isinstance(term, datetime) else max([now, *filter(None, map(moment, before))]) + term
+            in_reach = now < end <= now + timedelta(days=longest)
+        except OverflowError:
+            in_reach = False
+        if not in_reach:
+            raise InvalidOperation(f"the term is not within {longest} days from now", key="err_expiry_out_of_reach",
+                                   params={"days": longest})
+        return _stored(end)
 
     # ── helpers ───────────────────────────────────────────────────────────────
 

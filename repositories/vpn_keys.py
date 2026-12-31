@@ -2,7 +2,7 @@
 import json
 import logging
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any, ClassVar
 
 from aiosqlite import Row
@@ -11,7 +11,7 @@ from config.validators import RELAY_NAME_PATTERN
 from db.database import Database
 from db.exceptions import ConcurrentModificationError
 from models.dto import OwnerTrafficTotals, VpnKey
-from models.enums import VpnKeyStatus, VpnKeyType
+from models.enums import SuspendReason, VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
 from repositories.suspension import SuspensionStore
 from repositories.traffic_scope import traffic_rows_query
@@ -742,6 +742,15 @@ class VpnKeyRepository(SuspensionStore):
         )
         await self.db.commit()
 
+    async def set_expiry(self, key_ids: Sequence[int], expires_at: str | None, now: str) -> None:
+        """One term for all of *key_ids* (None: without a term). The reminders count anew."""
+        async with self.db.transaction():
+            for key_id in key_ids:
+                await self.db.conn.execute(
+                    "UPDATE vpn_keys SET expires_at = ?, expiry_notified_days = NULL, updated_at = ? WHERE id = ?",
+                    (expires_at, now, key_id),
+                )
+
     async def update_key_status(self, key_id: int, status: VpnKeyStatus, now: str) -> None:
         """Update a VPN key's status unconditionally."""
         await self.set_status(key_id, status, now)
@@ -990,6 +999,30 @@ class VpnKeyRepository(SuspensionStore):
         keys = [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
         next_after = (str(rows[-1]["expires_at"]), int(rows[-1]["id"])) if page and len(rows) == page else None
         return keys, next_after
+
+    async def told_of_expiry(self, key_id: int) -> bool:
+        """Whether the owner was told that the term has ended: :meth:`mark_expiry_notified` of the day 0."""
+        row = await self.db.conn.execute_fetchone(
+            "SELECT (',' || expiry_notified_days || ',') LIKE '%,0,%' AS told FROM vpn_keys WHERE id = ?", (key_id,)
+        )
+        return row is not None and bool(row["told"])
+
+    async def list_expired_untold(self, now: str, limit: int = 100) -> list[VpnKey]:
+        """The keys closed because their term has passed whose owner has not been told: the reminder
+        of the day 0 (:meth:`mark_expiry_notified`) is not sent yet. One that has a longer term by now
+        and waits for its backend to return is not over."""
+        cursor = await self.db.conn.execute(
+            """
+            SELECT * FROM vpn_keys
+            WHERE status = ? AND suspend_reason = ? AND expires_at <= ?
+              AND (expiry_notified_days IS NULL OR (',' || expiry_notified_days || ',') NOT LIKE '%,0,%')
+            ORDER BY expires_at ASC, id ASC
+            LIMIT ?
+            """,
+            (VpnKeyStatus.SUSPENDED.value, SuspendReason.EXPIRED.value, now, _clamp_limit(limit)),
+        )
+        rows = await cursor.fetchall()
+        return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
     async def list_active_trial_by_owner(self, owner_user_id: int) -> list[VpnKey]:
         """Return an owner's active keys that came from approved trial requests, newest first."""

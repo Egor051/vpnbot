@@ -14,7 +14,7 @@ from access_world import ADMIN, ANN, BOB, MB, MOD, NOW, World
 from conftest import make_relay, relay_snapshot
 from test_rotation_bot import ask, run_of
 
-from bot.formatters import dashboard_text, key_detail_text, proxy_admin_combined_text
+from bot.formatters import dashboard_text, key_detail_text, key_status_text, proxy_admin_combined_text
 from bot.keyboards.keys import key_actions_keyboard, keys_list_keyboard
 from i18n import t, use_locale
 from models.dto import ProxyAdminStats, ProxyLifecycleStats, RecipientFilter
@@ -192,6 +192,14 @@ async def test_a_key_returns_with_the_short_id_it_got_on_the_pause(shared: World
     assert await shared.subscription(bundle) and set(shared.short_ids()) == {NEW_SID}, "the old one is not brought back"
 
 
+async def test_an_expired_key_is_not_somebody_s_to_import_anew(shared: World) -> None:
+    key = await shared.xray_key(expires_at=(world_day := "2026-12-31T00:00:00+00:00"))
+    shared.clock.shift(days=2)
+    await shared.expiry.suspend_expired_keys()
+    assert (await shared.key(key.id)).expires_at == world_day
+    assert await _reality(shared).notice_keys({"with_relays": True}) == []
+
+
 async def test_a_leaked_secret_does_not_come_back(shared: World) -> None:
     hy2, proxy, xray = await shared.hy2_key(), await shared.proxy(), await shared.xray_key()
     bundle = await shared.bundle()
@@ -247,6 +255,14 @@ async def test_one_paused_key_is_reason_enough(world: World) -> None:
     await world.access.pause_key(ADMIN, child.id)
     result = await world.bundles.reconcile_composition(bundle.id, actor_user_id=ADMIN)
     assert result.skip_reason is ReconcileSkipReason.SUSPENDED and await world.subscription(bundle), "the other key is served"
+
+
+async def test_an_expired_subscription_says_so(world: World) -> None:
+    bundle = await world.bundle(expires_at="2026-12-31T00:00:00+00:00")
+    world.clock.shift(days=2)
+    await world.expiry.suspend_expired_keys()
+    result = await world.bundles.reconcile_composition(bundle.id, actor_user_id=ADMIN)
+    assert result.skip_reason is ReconcileSkipReason.EXPIRED
 
 
 async def test_closing_a_server_takes_the_suspended_keys_along(world: World) -> None:
@@ -405,20 +421,38 @@ async def test_the_traffic_of_a_stopped_key_is_still_read(world: World) -> None:
     assert [(row["owner_user_id"], row["moved"]) for row in rows] == [(ANN, 4 * MB)]
 
 
+async def test_whose_term_has_ended_uses_nothing(world: World) -> None:
+    """Such a key counts among the keys of its server until it is revoked; its owner is not written to."""
+    await _relay(world, "de")
+    await world.xray_key(relay="de", expires_at="2026-12-31T00:00:00+00:00")
+    world.clock.shift(days=2)
+    await world.expiry.suspend_expired_keys()
+    relays = RelayRepository(world.db)
+    assert (await relays.server_usage())["de"].singles == 1
+    assert [key.expired for key in await relays.single_keys("de")] == [True]
+    assert await relays.server_owners("de", bundled=False) == set() and (await relays.usage("de")).imported_keys == 0
+    assert await world.users_repo.count_segment_recipients(RecipientFilter(protocols=frozenset({"xray"}))) == 0
+
+
 # ── the screens there are ─────────────────────────────────────────────────────
 
 def _buttons(markup: Any) -> list[tuple[str, str]]:
     return [(button.text, button.callback_data or "") for row in markup.inline_keyboard for button in row]
 
 
-@pytest.mark.parametrize(("locale", "paused"), [("ru", "приостановлен"), ("en", "suspended")])
-async def test_what_the_screens_call_it(world: World, locale: str, paused: str) -> None:
+@pytest.mark.parametrize(("locale", "paused", "expired"), [("ru", "приостановлен", "срок истёк"), ("en", "suspended", "expired")])
+async def test_what_the_screens_call_it(world: World, locale: str, paused: str, expired: str) -> None:
     key = await world.xray_key()
+    ending = await world.hy2_key(expires_at="2026-12-31T00:00:00+00:00")
     await world.access.pause_key(ADMIN, key.id)
-    stored = await world.key(key.id)
+    world.clock.shift(days=2)
+    await world.expiry.suspend_expired_keys()
+    stored, over = await world.key(key.id), await world.key(ending.id)
     with use_locale(locale):
+        assert (key_status_text(stored), key_status_text(over)) == (paused, expired)
         assert paused in key_detail_text(stored, viewer_user_id=ADMIN)
-        assert _buttons(keys_list_keyboard([stored], page=0, has_next=False))[0][0].endswith(paused)
+        listed = [text for text, _data in _buttons(keys_list_keyboard([stored, over], page=0, has_next=False))]
+        assert listed[0].endswith(paused) and listed[1].endswith(expired)
         data = [data for _text, data in _buttons(key_actions_keyboard(stored))]
     # Its link does not work now, so it is not offered; revoking and deleting are.
     assert f"key:revoke:{key.id}" in data and f"key:delete:{key.id}" in data
