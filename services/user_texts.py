@@ -18,13 +18,15 @@ is put together without it (:func:`paragraphs`).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from i18n import resolve_locale, t
 from repositories.user_texts import StoredText, UserTextRepository
 from services.protocol_availability import Protocol
-from services.template_text import LANGUAGES, fill, fill_html
+from services.template_text import LANGUAGES, fill, fill_html, plain
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +165,13 @@ class UserTexts:
                 return text
         return None
 
+    def with_text(self, slot_id: str, language: str, text: str) -> UserTexts:
+        """The same texts with one more: how it would be seen, also in a slot that is hidden now."""
+        return UserTexts({**self.texts, (slot_id, language): text}, self.hidden - {slot_id})
+
 
 _shown = UserTexts()
+_draft: ContextVar[UserTexts | None] = ContextVar("user_texts_draft", default=None)
 
 
 def show(texts: UserTexts) -> None:
@@ -174,10 +181,29 @@ def show(texts: UserTexts) -> None:
 
 
 def shown() -> UserTexts:
-    return _shown
+    """What the users read; inside :func:`drafted`, what the admin is about to save."""
+    return _draft.get() or _shown
 
 
-def readable(rows: list[StoredText], hidden: frozenset[str]) -> UserTexts:
+@contextmanager
+def drafted(texts: UserTexts) -> Iterator[None]:
+    """The screens of this very task are drawn with *texts*: the preview of a save and its checks."""
+    token = _draft.set(texts)
+    try:
+        yield
+    finally:
+        _draft.reset(token)
+
+
+def damaged(slot: Slot, text: str) -> bool:
+    """A stored text no check would have let in. What is seen of it is measured apart from its marks: a
+    longer one might not be sent at all."""
+    if not text.strip() or len(text) > slot.max_len + RAW_EXTRA or any(ord(ch) < 32 and ch != "\n" for ch in text):
+        return True
+    return len(plain(text) if slot.kind == HTML else text) > slot.max_len
+
+
+def readable(rows: Sequence[StoredText], hidden: frozenset[str]) -> UserTexts:
     """The snapshot of what is stored. A row that cannot be shown — a slot of another version, an empty
     text, one no check would have let in — is named in the log, and its placeholder is shown."""
     texts: dict[tuple[str, str], str] = {}
@@ -187,8 +213,7 @@ def readable(rows: list[StoredText], hidden: frozenset[str]) -> UserTexts:
             logger.warning("user_texts: no text is called %r (%s), it is not shown", row.slot, row.language)
         elif row.text is None:
             continue
-        elif not row.text.strip() or len(row.text) > slot.max_len + RAW_EXTRA or any(
-                ord(ch) < 32 and ch != "\n" for ch in row.text):
+        elif damaged(slot, row.text):
             logger.warning("user_texts: the text of %s (%s) is damaged, its placeholder is shown", row.slot, row.language)
         else:
             texts[row.slot, row.language] = row.text
@@ -199,7 +224,7 @@ def readable(rows: list[StoredText], hidden: frozenset[str]) -> UserTexts:
 
 
 def is_hidden(slot_id: str) -> bool:
-    return slot_id in _shown.hidden
+    return slot_id in shown().hidden
 
 
 def user_text(slot_id: str, **params: object) -> str:
@@ -209,7 +234,7 @@ def user_text(slot_id: str, **params: object) -> str:
     slot = SLOTS[slot_id]
     if is_hidden(slot_id):
         return ""
-    own = _shown.own(slot_id, resolve_locale())
+    own = shown().own(slot_id, resolve_locale())
     if own is None:
         return "" if slot.automatic else t(slot_id, **params)
     values = {name: str(value) for name, value in params.items()}

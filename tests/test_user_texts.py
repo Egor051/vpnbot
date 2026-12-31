@@ -24,6 +24,7 @@ from services.user_texts import (
     ALERT,
     GROUPS,
     HTML,
+    MESSAGE_MAX,
     RAW_EXTRA,
     SLOTS,
     UserTexts,
@@ -213,6 +214,15 @@ def test_a_damaged_row_is_logged_and_its_placeholder_shown(caplog: pytest.LogCap
     for name in ("usage_rules", "menu_footer", "menu_greeting", "no_such_slot"):
         assert name in caplog.text
     assert "trial_offer" not in caplog.text and "a\x00b" not in caplog.text
+
+
+def test_the_room_for_the_marks_is_not_for_the_words() -> None:
+    """A text that is too long for its slot is damaged; its marks and the address of a link do not count."""
+    link = f"[{'x' * 300}](https://e.com/{'y' * 400})" + "x" * (MESSAGE_MAX - 300)
+    assert len(link) > MESSAGE_MAX
+    rows = [_row("trial_offer", "x" * (MESSAGE_MAX + 1)), _row("trial_offer", link, "en"),
+            _row("blocked_callback", "x" * 201), _row("blocked_callback", "x" * 200, "en")]
+    assert readable(rows, frozenset()).texts.keys() == {("trial_offer", "en"), ("blocked_callback", "en")}
 
 
 async def test_a_damaged_table_does_not_stop_the_bot(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

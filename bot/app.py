@@ -40,7 +40,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -52,7 +52,7 @@ from bot.relay_setup_notifier import TelegramSetupScreen
 from bot.fleet_views import notice_keyboard as release_notice_keyboard, notice_text as release_notice_text
 from bot.messages import cap_telegram_html, send_html_or_plain
 from bot.progress import current_timer
-from bot import site_views
+from bot import site_views, user_text_screens
 from bot.rotation_views import core_new_version_keyboard, core_new_version_text
 from bot.packages_notice_views import notice_keyboard as packages_notice_keyboard
 from bot.packages_notice_views import notice_text as packages_notice_text
@@ -194,6 +194,7 @@ from services.mtproto import MtProtoService
 from services.traffic_stats import TrafficStatsService
 from services.trial_access import TrialAccessService
 from services.user_texts import UserTextService
+from services.user_texts_admin import UserTextAdmin
 from services.user_locks import UserLockManager
 from services.users import UserService
 from services.vpn_keys import VpnKeyQueryService
@@ -825,6 +826,9 @@ async def _build_app(
     )
     key_template_service.copy_hidden = relays_repo.copy_hidden
     key_template_service.servers_changed = relay_service.reload
+    # «✏️ Тексты бота» (docs/user-texts.md): the only writer of the owner's texts.
+    user_text_admin = UserTextAdmin(
+        repo=UserTextRepository(db), texts=user_text_service, users=user_service, audit=audit_service, clock=clock)
     # What is handed out through each server (docs/servers.md): the only writer of the policies.
     server_service = ServerService(
         relays=relay_service, bundles=key_bundle_service, templates=key_templates_repo, users=user_service,
@@ -1589,6 +1593,7 @@ async def _build_app(
         display_zone=display_zone_service,
         key_templates=key_template_service,
         key_types=key_type_service,
+        user_texts=user_text_admin,
         routing=routing_service,
         geo=geo_service,
         miniapp=miniapp_service,
@@ -1598,6 +1603,12 @@ async def _build_app(
 
     # «Выберите вид подписки» must fit one message: the service refuses a save that breaks it.
     key_template_service.choice_length = partial(longest_screen, services)
+
+    async def longest_user_text(slot_id: str) -> int:
+        return user_text_screens.longest_screen(slot_id, await user_text_screens.current_place(services))
+
+    # So must every screen with a text of the owner's.
+    user_text_admin.longest = longest_user_text
     await key_type_service.refresh()
     await key_template_service.refresh()
     await _startup_reconcile_keys(services)
@@ -1834,6 +1845,7 @@ async def _build_app(
     dp.include_router(admin_template_text.router)
     dp.include_router(admin_key_types.router)
     dp.include_router(admin_key_type_sources.router)
+    dp.include_router(admin_user_texts.router)
     dp.include_router(routing_rules.router)
     dp.include_router(keys.router)
     dp.include_router(key_bundles.router)

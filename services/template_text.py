@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from html import escape
+from html import escape, unescape
 from typing import Protocol
 
 from i18n import resolve_locale, t, use_locale
@@ -187,6 +187,18 @@ def from_message(text: str, entities: Sequence[Entity] | None) -> str:
     return "".join(out)
 
 
+def from_html(text: str) -> str:
+    """The marks of a text of the catalogues, whose HTML is ``<b>``, ``<i>`` and escapes: what an
+    admin gets to copy and change. :func:`fill_html` makes the same HTML of it."""
+    out: list[str] = []
+    for i, piece in enumerate(re.split(r"</?([bi])>", text)):
+        if i % 2:
+            out.append("**" if piece == "b" else "__")
+        else:  # what would be read as a mark, also together with the one that follows, stays a character
+            out.append(re.sub(r"\\(?=[\\*_\[\]()])|\*(?=\*|$)|_(?=_|$)|\[(?=[^\]]*\]\()", r"\\\g<0>", unescape(piece)))
+    return "".join(out)
+
+
 # ── the check of a save ──────────────────────────────────────────────────────
 
 
@@ -196,14 +208,15 @@ def normalize_description(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \xa0]+\n", "\n", text))
 
 
-def clean_text(text: str, *, limit: int, raw_limit: int, known: Collection[str], errors: str) -> str:
+def clean_text(text: str, *, limit: int, raw_limit: int, known: Collection[str], errors: str, marks: bool = True) -> str:
     """*text* as it is stored; :class:`TemplateError` when it cannot be: a control character, more than
     *limit* characters without the marks (*raw_limit* with them), a placeholder that is not one of
-    *known*. *errors*: the common beginning of the three i18n keys."""
+    *known*. *errors*: the common beginning of the three i18n keys. *marks* False: a plain text, whose
+    ``**`` are two characters."""
     text = normalize_description(text)
     if any(ord(ch) < 32 and ch != "\n" for ch in text):
         raise TemplateError("a control character", key=f"{errors}_control")
-    seen = plain(text)
+    seen = plain(text) if marks else text
     if len(seen) > limit or len(text) > raw_limit:
         raise TemplateError("too long", key=errors, params={"max": limit, "got": len(seen)})
     for token in _PLACEHOLDER_RE.findall(seen):
