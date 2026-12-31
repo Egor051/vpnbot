@@ -12,8 +12,8 @@ NOT NOW, looked at again on a later pass:
 * another change is running, a drill, or the DNS names are at the spare server
   (:meth:`services.failover_start.FailoverStart.busy`);
 * a reboot of main or of a relay, by the slots of today or by the new ones, is less than
-  :data:`QUIET_BEFORE` away: a relay must not be moved from a slot it has just run to one that is
-  still to come;
+  :data:`QUIET_BEFORE` away, or some of the day's are over and others are not: a relay must not be
+  moved from a slot it has just run to one that is still to come;
 * a relay did not take its slot less than :data:`RETRY_SECONDS` ago.
 
 One message tells what became of the slots. A relay that did not answer is named in it and gets its
@@ -161,8 +161,9 @@ class RelayRebootSlots:
 
     def _slot_is_near(self, plan: SlotPlan) -> bool:
         now = self._now()
-        offsets = {0, *plan.offsets.values(), *plan.moves.values()}
-        return min(next_slot(offset, now) for offset in offsets) - now < QUIET_BEFORE
+        ahead = [next_slot(offset, now) for offset in {0, *plan.offsets.values(), *plan.moves.values()}]
+        # Every slot of a day is on one date (UTC): two dates, and the reboots of today are under way.
+        return min(ahead) - now < QUIET_BEFORE or min(ahead).date() != max(ahead).date()
 
     async def _tell_clash(self, plan: SlotPlan) -> None:
         """Once per set of relays and times."""

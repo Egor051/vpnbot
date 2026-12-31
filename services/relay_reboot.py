@@ -117,7 +117,8 @@ def plan_slots(relays: Iterable[Relay], last: int | None, own: Mapping[int, int]
     *own*: {relay id: the slot the bot gave it last}. A slot of ``.env`` that is not this one is
     the admin's: it stays, and the others go around it. A slot of the bot's own stays too while
     nobody else has it. The rest get their places of :func:`reboot_slots`, or the earliest one
-    nobody has; the spare server (*last*) goes after all the others. A relay without the facts
+    nobody has; the spare server (*last*) goes after all the others, unless one of them has the last
+    slot there is. A relay without the facts
     (an agent before 11, no status yet, garbage in ``.env``) keeps its place and is not touched."""
     relays = sorted(relays, key=lambda r: (r.id == last, r.id))
     runs: dict[int, RebootStatus] = {}
@@ -156,10 +157,15 @@ def plan_slots(relays: Iterable[Relay], last: int | None, own: Mapping[int, int]
             free = [place for place in sorted(places.values()) if place not in slots.values() and place not in kept]
             slots[relay_id] = free[0] if free else places[relay_id]
     if last is not None and last in free_hand:
-        latest = max(slots.values(), default=0)
-        now = offsets[last] if runs[last].source == "env" else None
-        slots[last] = now if now is not None and now > latest else min(
-            max(places[last], latest + reboot_step(len(relays))), REBOOT_OFFSET_MAX)
+        taken = set(slots.values())
+        latest, step = max(taken, default=0), reboot_step(len(relays))
+        now = offsets[last] if runs[last].source == "env" and offsets[last] not in taken else None
+        if latest >= REBOOT_OFFSET_MAX:
+            # Nothing comes after a slot set by hand at the very end: the latest one nobody has.
+            before = range(REBOOT_OFFSET_MAX - step, 0, -step)
+            slots[last] = now if now is not None else next((slot for slot in before if slot not in taken), places[last])
+        else:
+            slots[last] = now if now is not None and now > latest else min(max(places[last], latest + step), REBOOT_OFFSET_MAX)
     moves = {i: slots[i] for i in free_hand if runs[i].source == "default" or slots[i] != offsets[i]}
     return SlotPlan(dict(sorted(moves.items(), key=lambda item: (item[1], item[0]))), clashes, offsets)
 

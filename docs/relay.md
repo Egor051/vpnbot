@@ -1490,6 +1490,7 @@ offset**, so main and the relays never go down together: 01:00 UTC +
     relays set to one time by hand are told once, with the button «⚙️ Авто для всех relay».
   - Not while a relay is being updated, another operation or a drill runs, the DNS names are at the spare server,
     or a reboot — of main or of any relay, by the old slots or the new ones — is less than an hour away.
+    On a reboot day it waits for the last of them: no relay reboots twice.
   - A relay that did not answer gets its slot later, tried again every 30 minutes at most. One message tells the
     result; the audit has `relay_reboot_offset_set` without a user, with `auto`.
 - **In the admin panel.** The card shows the slot, where it comes from and the next run as

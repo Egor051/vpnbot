@@ -59,6 +59,10 @@ def test_a_slot_of_the_admin_stays_and_the_others_go_around_it() -> None:
     # By hand after every place: the spare server goes after it.
     assert plan_slots([*_default(1, 2), _relay(3, 200)], 1, {}).moves == {2: 30, 1: 230}
     assert plan_slots([*_default(1, 2), _relay(3, 350)], 1, {}).moves == {2: 30, 1: 360}, "360 at most"
+    # By hand at the very end: nothing comes after it, so the latest slot nobody has, and it stays.
+    assert plan_slots([*_default(1, 2), _relay(3, 360)], 1, {}).moves == {2: 30, 1: 330}
+    assert plan_slots([_relay(1, 360), _relay(2, 330), _relay(3, 360)], 1, {1: 360}).moves == {1: 300}
+    assert plan_slots([_relay(1, 330), _relay(2, 30), _relay(3, 360)], 1, {1: 330, 2: 30}).moves == {}
     # The spare server's own, by hand, is not the last one: still not touched.
     assert plan_slots([_relay(1, 10), *_default(2)], 1, {}).moves == {2: 30}
 
@@ -90,9 +94,10 @@ def test_a_relay_without_the_facts_keeps_its_place() -> None:
 
 
 def test_no_two_ever_share_a_slot() -> None:
-    """Every mix of three relays on six slots, by hand, the bot's or default: afterwards nobody the
-    bot may move shares a slot, the second look does nothing, and the spare server is the last one."""
-    kinds = [(30, "default", False), *((slot, "env", own) for slot in (30, 60, 90, 120) for own in (True, False))]
+    """Every mix of three relays on seven slots, by hand, the bot's or default: afterwards nobody the
+    bot may move shares a slot, the second look does nothing, and the spare server is the last one
+    unless another has the last slot there is."""
+    kinds = [(30, "default", False), *((slot, "env", own) for slot in (30, 60, 90, 120, 330, 360) for own in (True, False))]
     for first in kinds:
         for second in kinds:
             for third in kinds:
@@ -105,7 +110,7 @@ def test_no_two_ever_share_a_slot() -> None:
                     assert not hand & plan.moves.keys(), facts
                     for i in facts.keys() - hand:
                         assert all(after[i] != after[other] for other in facts if other != i), (facts, last, after)
-                    if plan.moves and last in plan.moves:
+                    if last in plan.moves and all(after[i] < 360 for i in facts if i != last):
                         assert after[last] == max(after.values()), (facts, last, after)
                     again = plan_slots([_relay(i, slot) for i, slot in after.items()], last, {**own, **plan.moves})
                     assert again.moves == {}, (facts, last, after)
@@ -277,6 +282,24 @@ async def test_not_within_an_hour_of_a_reboot(bot: Slots, day: int, clock: str, 
     hour, minute = map(int, clock.split(":"))
     bot.now = datetime(2026, 12, day, hour, minute, tzinfo=UTC)
     assert await bot.look() == (["30", "60", "90"] if given else [])
+
+
+@pytest.mark.parametrize(("clock", "given"), [("00:01", False), ("01:31", False), ("03:00", False), ("04:21", False), ("04:51", True)],
+                         ids=["before", "its-slot-is-over", "far-from-all", "new-slot-soon", "all-done"])
+async def test_no_relay_reboots_twice_on_one_day(bot: Slots, monkeypatch: pytest.MonkeyPatch, clock: str, given: bool) -> None:
+    """he2, the spare server, has run its 01:30; ru3 runs at 04:20 by hand, so he2 is to go to 04:50. Hours lie
+    between the slots, but not before the last of them is over."""
+    for name, minutes in (("ru2", 60), ("ru3", 200)):
+        await _by_hand(bot, name, minutes)
+    spare = next(r.id for r in await bot.world.relay_repo.list_all() if r.name == "he2")
+
+    async def last() -> int:
+        return spare
+
+    monkeypatch.setattr(bot.world.service, "_last_to_reboot", last)
+    hour, minute = map(int, clock.split(":"))
+    bot.now = datetime(2026, 12, 20, hour, minute, tzinfo=UTC)
+    assert await bot.look() == (["230"] if given else [])
 
 
 async def test_two_slots_of_the_admin_on_one_time_are_told_once(bot: Slots) -> None:
