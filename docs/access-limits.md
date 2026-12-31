@@ -38,8 +38,9 @@ answers the same empty `404` as for a revoked one.
 
 **Xray** changes the clients alone (`xray api rmu` and `adu`), the inbound is not rebuilt. Nobody else's connection
 breaks, and an app that did not close its own during the pause goes on in it after the return. When the core did not
-confirm every one of them, the inbound is rebuilt. With `XRAY_APPLY_MODE=restart` or `reload` the core restarts, as when a
-key is issued.
+confirm every one of them, the inbound is rebuilt
+([what that breaks](deployment.md#open-connections-when-a-key-changes)). With `XRAY_APPLY_MODE=restart` or `reload` the
+core restarts, as when a key is issued.
 
 **The order of the writes** makes an interrupted change safe. A stop is written to the database first, then the
 backend is told, then the time of its answer is stored. A return goes the other way: first the backend, then the

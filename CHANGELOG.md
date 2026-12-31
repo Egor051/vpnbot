@@ -29,6 +29,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Issuing or revoking a key no longer breaks everybody's connections on Xray v26.12.22**
+  (docs/deployment.md#open-connections-when-a-key-changes). The bot rebuilt the inbound for every key, and this version
+  ends the open connections on a rebuilt one: a call or a download broke for everyone. Now the running inbound takes the
+  key in or lets it go, as with a pause. It is still rebuilt for a key with its own shortId
+  (`XRAY_MANAGE_SHORT_IDS=true`, off by default) and when Xray did not confirm the change.
+- A revoked XHTTP key opens nothing new in an app that is running. Up to Xray v26.11.9 the app could go on in the
+  connection it had to the replaced inbound.
 - **No «neither main nor any spare server answers» after a scheduled reboot of the main server**
   (docs/failover.md#in-the-bot). The bot used to send the report the relay had written while main was down. Now
   it tells the trouble only when it lasts for 2 minutes and in two different reports; meanwhile it asks the

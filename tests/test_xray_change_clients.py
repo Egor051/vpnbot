@@ -36,13 +36,16 @@ def _client(number: int, **values: str) -> XrayClient:
 
 class _Host:
     """systemctl and the shell of the adapter: every apply passes unless told otherwise. *users*: the
-    labels each running inbound lets in, which only the API of the core changes here."""
+    labels each running inbound lets in, which only the API of the core changes here. *online*: the labels
+    with an open connection; it ends as Xray 26.12.22 ends it, with its user, its inbound or the core."""
 
     def __init__(self, config: Path | None = None) -> None:
         self.tests = 0
         self.applies: list[str] = []
         self.adi_fails = 0
+        self.refused: set[str] = set()  # commands of the API that exit with 1
         self.users: dict[str, set[str]] = {}
+        self.online: set[str] = set()
         if config is not None:
             self._start(config)
 
@@ -61,6 +64,7 @@ class _Host:
 
     async def restart(self, service_name: str) -> ShellResult:
         self.applies.append("restart")
+        self.online.clear()
         return ShellResult(("systemctl",), 0, "", "")
 
     async def is_active(self, service_name: str) -> ShellResult:
@@ -72,20 +76,29 @@ class _Host:
         if command == "adi" and self.adi_fails:
             self.adi_fails -= 1
             return ShellResult(tuple(args), 1, "", "adi refused")
+        if command in self.refused:
+            return ShellResult(tuple(args), 1, "", f"{command} refused")
+        if command in {"adi", "adu"}:  # the file carries the private key of REALITY
+            assert Path(args[-1]).stat().st_mode & 0o777 == 0o600
         said = ""
         if command == "rmi":
-            self.users.pop(args[-1], None)
+            self.online -= self.users.pop(args[-1], set())
+            if args[-1] == TCP_TAG:  # XHTTP comes in through it too
+                self.online.clear()
         elif command == "adi":
             self._start(Path(args[-1]))
         elif command == "rmu":
             tag, labels = args[4].removeprefix("-tag="), args[5:]
             done = self.users.get(tag, set()).intersection(labels)
-            self.users[tag] -= done
+            self.users.get(tag, set()).difference_update(done)
+            self.online -= done
             said = f"Removed {len(done)} user(s) in total.\n"
         elif command == "adu":
             inbound = json.loads(Path(args[-1]).read_text(encoding="utf-8"))["inbounds"][0]
-            done = {client["email"] for client in inbound["settings"]["clients"]} - self.users[inbound["tag"]]
-            self.users[inbound["tag"]] |= done
+            known, done = self.users.get(inbound["tag"]), set()
+            if known is not None and "decryption" in inbound["settings"]:  # the core builds the whole inbound first
+                done = {client["email"] for client in inbound["settings"]["clients"]} - known
+                known |= done
             said = f"processing inbound: {inbound['tag']}\nAdded {len(done)} user(s) in total.\n"
         # As the core does: 0 even if it knew none of them.
         return ShellResult(tuple(args), 0, said, "")
@@ -93,9 +106,10 @@ class _Host:
 
 def _write_config(path: Path, *clients: dict[str, Any]) -> None:
     path.write_text(json.dumps({"inbounds": [
-        {"tag": TCP_TAG, "protocol": "vless", "settings": {"clients": list(clients)},
+        {"tag": TCP_TAG, "protocol": "vless", "settings": {"clients": list(clients), "decryption": "none"},
          "streamSettings": {"security": "reality", "realitySettings": {"shortIds": [SHORT_ID]}}},
-        {"tag": XHTTP_TAG, "protocol": "vless", "settings": {"clients": []}, "streamSettings": {"security": "none"}},
+        {"tag": XHTTP_TAG, "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
+         "streamSettings": {"security": "none"}},
     ]}), encoding="utf-8")
 
 

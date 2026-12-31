@@ -208,7 +208,7 @@ is **[`.env.example`](.env.example)**.
 The supplied systemd unit (`deploy/vpn-bot.service`) expects the project in `/opt/vpn-service`.
 Two deployment models are supported:
 
-- **Root deployment (current default — `XRAY_APPLY_MODE=api`, `User=root`).** Adds/removes Xray keys without restarting Xray, so no connections drop. No sudo helpers needed.
+- **Root deployment (current default — `XRAY_APPLY_MODE=api`, `User=root`).** Adds/removes keys in the running Xray, so nobody else's connection breaks ([exceptions](docs/deployment.md#open-connections-when-a-key-changes)). No sudo helpers needed.
 - **Non-root deployment (privilege-helper mode, `User=vpn-bot`).** Hardened: every privileged backend change goes through fixed sudo helpers. Use `XRAY_APPLY_MODE=restart`/`reload` here.
 
 > ⚠️ **`XRAY_APPLY_MODE=api` requires root and is incompatible with `PRIVILEGE_HELPERS_ENABLED=true`.**
