@@ -328,6 +328,8 @@ jobs:
     # home of a test CA, adopted), VLESS REALITY + Hysteria2 installed by the bot with the
     # real nginx / xray / hysteria from the helper's release cache, UFW, the self-check —
     # green. The network is closed for root while the setup runs (tests/e2e/run_setup_e2e.sh).
+    # Then real clients go through the keys the bot issues: xray, hysteria, and a subscription in
+    # mihomo and sing-box (tests/e2e/check_apps.py, docs/subscription.md).
     name: First setup end-to-end (ubuntu-24.04, systemd, mock Bot API + Cloudflare)
     runs-on: ubuntu-24.04
     needs: [already-tested]
@@ -386,9 +388,10 @@ jobs:
       - name: Diagnostics on failure
         if: failure()
         run: |
-          sudo systemctl status vpn-bot.service xray.service nginx.service hysteria-server.service vpnbot-hy2-auth.service --no-pager || true
+          sudo systemctl status vpn-bot.service xray.service nginx.service hysteria-server.service vpnbot-hy2-auth.service vpn-bot-subscription.service --no-pager || true
           sudo journalctl -u vpn-bot.service -n 300 --no-pager || true
           sudo tail -n 300 /opt/vpn-service/logs/bot.log || true
+          sudo journalctl -u vpn-bot-subscription.service -n 100 --no-pager || true
           # The units an install puts in, also after its rollback: their own words, and who holds which port.
           sudo journalctl -u xray.service -u hysteria-server.service -u nginx.service -n 200 --no-pager || true
           sudo ss -Hltunp || true
