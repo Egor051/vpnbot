@@ -148,6 +148,9 @@ class BackendRecovery:
         self._clock = clock
         self._now = now
         self._interfaces = interfaces
+        # Called once a backend has passed: what it was not told while it was down
+        # (AccessStateService.settle_due).
+        self.after_ok: Callable[[], Awaitable[object]] | None = None
         # One check at a time: the background's and a pressed «🔁 Проверить сейчас».
         self._lock = asyncio.Lock()
         self._incidents: dict[BackendType, Incident] | None = None
@@ -241,6 +244,11 @@ class BackendRecovery:
         if self._health.mark_of(backend) is not None:
             return "failed"
         logger.info("Backend recovery: %s reconciled: %s", target.module, dict(summary))
+        if self.after_ok is not None:
+            try:
+                await self.after_ok()
+            except Exception:
+                logger.warning("Backend recovery: what waited for %s is not done", target.module, exc_info=True)
         return "ok"
 
     async def _raise_unit(self, backend: BackendType, target: RecoveryTarget) -> int:

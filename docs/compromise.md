@@ -9,8 +9,8 @@ broadcast afterwards tells every affected user what to import again.
 
 | Category | What rotates | Where the secret lives | Who must re-import |
 |---|---|---|---|
-| Hysteria2 passwords | a new secret per ACTIVE Hysteria2 key; the live sessions are kicked (Traffic Stats API) | `vpn_keys.payload.secret` — `hy2_auth` reads the live database: the old one stops at the next handshake | the owners of standalone Hysteria2 keys (direct and relay); a subscription's children follow on its next refresh |
-| SOCKS5 passwords | a new password per ACTIVE SOCKS5 access | the Linux user's password (`vpn-bot-socks5-user set-password`, stdin — never an argv) and `proxy_accesses.payload` (the link) | every SOCKS5 user |
+| Hysteria2 passwords | a new secret per ACTIVE or suspended Hysteria2 key ([it returns](access-limits.md) with the new one); the live sessions are kicked (Traffic Stats API) | `vpn_keys.payload.secret` — `hy2_auth` reads the live database: the old one stops at the next handshake | the owners of standalone Hysteria2 keys (direct and relay); a subscription's children follow on its next refresh |
+| SOCKS5 passwords | a new password per ACTIVE or suspended SOCKS5 access | the Linux user's password (`vpn-bot-socks5-user set-password`, stdin — never an argv) and `proxy_accesses.payload` (the link) | every SOCKS5 user |
 | subscription tokens | a new token per ACTIVE subscription | `key_bundles.token` | every subscription owner: the old sub-URL dies |
 | REALITY | a new X25519 key AND a new shared shortId — **without a grace** (a leaked shortId must stop at once) | `config.json` / `.env` / the keys' stored shortId ([reality-rotation.md](reality-rotation.md)) | the owners of standalone VLESS keys (direct and relay) |
 | TOTP key and claim | the TOTP key file re-encrypted; a leftover claim file removed | `/etc/vpn-bot/totp.key` (Fernet), `totp_credentials.secret_enc`; `/etc/vpn-bot/claim.json` | nobody: the superadmins' codes stay |

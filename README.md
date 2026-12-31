@@ -419,7 +419,7 @@ SQLite is the local storage backend; the default path is `/opt/vpn-service/data/
 `init_db.py` applies schema bootstrap/migrations, and the bot also bootstraps the database on
 startup. Current tables:
 
-- users and access: `users`, `access_requests`, `claimed_superadmins`, `totp_credentials`,
+- users and access: `users`, `user_limits`, `access_requests`, `claimed_superadmins`, `totp_credentials`,
   `totp_backup_codes`;
 - keys and proxies: `vpn_keys`, `key_types`, `key_bundles`, `bundle_templates`, `routing_profiles`, `trial_key_requests`, `proxy_entries`,
   `proxy_accesses`;
@@ -445,6 +445,7 @@ startup. Current tables:
 | [docs/protocol-uninstall.md](docs/protocol-uninstall.md) | Switching a protocol off in the bot versus removing it from the server. |
 | [docs/subscription.md](docs/subscription.md) | The all-in-one subscription endpoint (`python -m subscription_server`, `GET /sub/{token}`): a bundle's keys as one base64 subscription. |
 | [docs/servers.md](docs/servers.md) | «🖥 Серверы»: what is handed out through main and through each relay — in subscriptions, hidden in which templates, single keys for whom, which protocols; the switches delete nothing; closing a server with its keys revoked (a plan naming who loses access, TOTP, a background run that survives a restart), one notice with a replacement, opening again. |
+| [docs/access-limits.md](docs/access-limits.md) | The pause of a person, a subscription or a key: what stops an access and brings the same one back, what each backend does, what does not forget a stopped access. |
 | [docs/key-templates.md](docs/key-templates.md) | Subscription and key templates («🧩 Шаблоны»): «Базовая» / «Расширенная» and an admin's own ones, each editable (members × routes, the order, name templates with placeholders, {rand} stored per key, the description on the choice screen in two languages), the factory look, delete with a move, the single key types and who may issue them, who sees a template, «применить к существующим» and the move (a plan, then each subscription atomically, TOTP `key_templates_apply`). |
 | [docs/key-types.md](docs/key-types.md) | Own key types: a factory key type with settings of the client's side in the link (fingerprint, spiderX, the XHTTP mode, padding, POST, `xmux`), what each setting may be and what the server takes, where a change is seen, `{type}`, `own:<code>`, deleting. |
 | [docs/routing.md](docs/routing.md) | «🧭 Маршрутизация»: the routing rules a subscription carries for Happ, INCY and v2rayTun — which sites go direct, through the VPN or nowhere; profiles by buttons, as text or from a `happ://routing/…` link; the default one, a template's own one, a person's switch; off after the deploy, how «off» reaches the apps. |

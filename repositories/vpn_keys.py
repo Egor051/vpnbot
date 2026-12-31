@@ -2,7 +2,8 @@
 import json
 import logging
 import secrets
-from typing import Any
+from collections.abc import Collection
+from typing import Any, ClassVar
 
 from aiosqlite import Row
 
@@ -12,6 +13,7 @@ from db.exceptions import ConcurrentModificationError
 from models.dto import OwnerTrafficTotals, VpnKey
 from models.enums import VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
+from repositories.suspension import SuspensionStore
 from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
 from services.key_types import OwnTypeGone
@@ -42,6 +44,8 @@ BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle
 _BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
 # Whether there is a key type of the admin's own with the code ? (a deleted one keeps its row).
 _OWN_TYPE_THERE = "EXISTS (SELECT 1 FROM key_types WHERE code = ? AND deleted_at IS NULL)"
+# Ids bound to one statement (an older SQLite takes 999 parameters at most).
+_IDS_PER_QUERY = 500
 
 
 def _json_loads(value: str) -> dict[str, object]:
@@ -79,6 +83,10 @@ def _row_to_vpn_key(row: Row | None) -> VpnKey | None:
         relay=str(row["relay"]) if "relay" in keys and row["relay"] else None,
         name_rand=str(row["name_rand"]) if "name_rand" in keys and row["name_rand"] else "",
         own_type=str(row["own_type"]) if "own_type" in keys and row["own_type"] else None,
+        suspend_reason=row["suspend_reason"] if "suspend_reason" in keys else None,
+        suspended_at=row["suspended_at"] if "suspended_at" in keys else None,
+        paused_at=row["paused_at"] if "paused_at" in keys else None,
+        paused_until=row["paused_until"] if "paused_until" in keys else None,
     )
 
 
@@ -110,7 +118,8 @@ async def reserve_key_number(db: Database) -> int:
     bundle already shows. That is a stronger guarantee than picking ``MAX(id) + 1``,
     which the very next key insert would happily collide with.
 
-    This is the ONLY place in the codebase that writes to ``sqlite_sequence``.
+    The only other writer of ``sqlite_sequence`` is a table rebuild
+    (``Database._rebuild_table``), which carries this counter over as it is.
     Bumping the counter upwards is the one safe edit to make there — SQLite derives
     the next rowid from it, so a larger value only skips numbers, it cannot corrupt
     existing rows. The counter row does not exist until the table has been inserted
@@ -139,7 +148,9 @@ async def reserve_key_number(db: Database) -> int:
     return int(row["seq"])
 
 
-class VpnKeyRepository:
+class VpnKeyRepository(SuspensionStore):
+    _suspension_table: ClassVar[str] = "vpn_keys"
+
     def __init__(self, db: Database) -> None:
         self.db = db
 
@@ -619,8 +630,23 @@ class VpnKeyRepository:
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
-    async def list_active_hysteria2(self) -> list[VpnKey]:
+    async def list_suspended(self, key_type: VpnKeyType, key_ids: Collection[int]) -> list[VpnKey]:
+        """The suspended ones of *key_ids*, read anew: what a backend closes or takes back under its lock."""
+        keys: list[VpnKey] = []
+        ids = sorted(key_ids)
+        for start in range(0, len(ids), _IDS_PER_QUERY):
+            page = ids[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT * FROM vpn_keys WHERE key_type = ? AND status = ? AND id IN ({','.join('?' for _ in page)}) "
+                "ORDER BY id",
+                (key_type.value, VpnKeyStatus.SUSPENDED.value, *page),
+            )
+            keys += [key for row in await cursor.fetchall() if (key := _row_to_vpn_key(row)) is not None]
+        return keys
+
+    async def list_active_hysteria2(self, *, suspended: bool = False) -> list[VpnKey]:
         """Return all active Hysteria2 keys (label + secret live in payload_json).
+        *suspended*: the suspended ones too.
 
         A bot-side query helper (currently used by tests and available to
         lifecycle/diagnostic code). It is deliberately NOT on the auth hot path:
@@ -628,9 +654,10 @@ class VpnKeyRepository:
         connection and its own parameterised SELECT, and never imports this
         repository (no bot/aiogram dependencies).
         """
+        other = VpnKeyStatus.SUSPENDED if suspended else VpnKeyStatus.ACTIVE
         cursor = await self.db.conn.execute(
-            "SELECT * FROM vpn_keys WHERE key_type = ? AND status = ? ORDER BY id ASC",
-            (VpnKeyType.HYSTERIA2.value, VpnKeyStatus.ACTIVE.value),
+            "SELECT * FROM vpn_keys WHERE key_type = ? AND status IN (?, ?) ORDER BY id ASC",
+            (VpnKeyType.HYSTERIA2.value, VpnKeyStatus.ACTIVE.value, other.value),
         )
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
@@ -705,6 +732,15 @@ class VpnKeyRepository:
                 (status.value, now, key_id),
             )
             await self.db.commit()
+
+    async def set_pause(self, key_id: int, *, paused_at: str | None, paused_until: str | None, now: str) -> None:
+        """Pause this very key until *paused_until* (None: until it is lifted), or lift the pause
+        (*paused_at* None). The status follows in services/access_state.py."""
+        await self.db.conn.execute(
+            "UPDATE vpn_keys SET paused_at = ?, paused_until = ?, updated_at = ? WHERE id = ?",
+            (paused_at, paused_until, now, key_id),
+        )
+        await self.db.commit()
 
     async def update_key_status(self, key_id: int, status: VpnKeyStatus, now: str) -> None:
         """Update a VPN key's status unconditionally."""
@@ -805,6 +841,7 @@ class VpnKeyRepository:
         reserved_statuses = (
             VpnKeyStatus.PENDING_APPLY,
             VpnKeyStatus.ACTIVE,
+            VpnKeyStatus.SUSPENDED,
             VpnKeyStatus.APPLY_FAILED,
             VpnKeyStatus.PENDING_REVOKE,
             VpnKeyStatus.PENDING_DELETE,
@@ -920,9 +957,10 @@ class VpnKeyRepository:
         return keys
 
     async def list_expired_active_page(
-        self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None
+        self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None, suspended: bool = False
     ) -> tuple[list[VpnKey], tuple[str, int] | None]:
         """One page of the expired active keys, in (expires_at, id) order, after *after*.
+        *suspended*: the suspended ones too.
 
         Keyset pagination: the next page starts after the last row of this one, so a
         key whose revoke failed (it stays ACTIVE, at the head of the order) is not read
@@ -931,7 +969,8 @@ class VpnKeyRepository:
         walk early — or None when this page was the last.
         """
         page = _clamp_limit(limit)
-        # `where` is one of two fixed strings; every value is a bound parameter.
+        # `where` and `other` are fixed strings; every value is a bound parameter.
+        other = VpnKeyStatus.SUSPENDED if suspended else VpnKeyStatus.ACTIVE
         params: tuple[str | int, ...] = ()
         if after is None:
             where = ""
@@ -941,11 +980,11 @@ class VpnKeyRepository:
         cursor = await self.db.conn.execute(
             f"""
             SELECT * FROM vpn_keys
-            WHERE status = ? AND expires_at IS NOT NULL AND expires_at <= ? {where}
+            WHERE status IN (?, ?) AND expires_at IS NOT NULL AND expires_at <= ? {where}
             ORDER BY expires_at ASC, id ASC
             LIMIT ?
             """,
-            (VpnKeyStatus.ACTIVE.value, now, *params, page),
+            (VpnKeyStatus.ACTIVE.value, other.value, now, *params, page),
         )
         rows = list(await cursor.fetchall())
         keys = [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
@@ -976,6 +1015,7 @@ class VpnKeyRepository:
         """
         statuses = (
             VpnKeyStatus.ACTIVE,
+            VpnKeyStatus.SUSPENDED,
             VpnKeyStatus.PENDING_APPLY,
             VpnKeyStatus.APPLY_FAILED,
             VpnKeyStatus.PENDING_REVOKE,

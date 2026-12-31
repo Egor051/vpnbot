@@ -54,7 +54,7 @@ from bot.miniapp import put_away_open
 from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
-from models.enums import VpnKeyStatus, VpnKeyType
+from models.enums import ISSUED_KEY_STATUSES, VpnKeyType
 from services.document_text import DocumentError
 from services.errors import InvalidOperation, NotFound
 from services.key_bundles import member_of
@@ -319,7 +319,7 @@ async def test_key_revoke(callback: CallbackQuery, services: Services, rate_limi
         key = await services.vpn_keys.get_for_actor(actor, int(code_of(callback.data, "kt:tr:")))
         if key.owner_user_id != actor or key.own_type is None or await services.vpn_keys.in_subscription(key.id):
             raise NotFound("not a test key", key="tpl_nothing_pending")
-        if key.status is VpnKeyStatus.ACTIVE:
+        if key.status in ISSUED_KEY_STATUSES:
             rate_limiter.check(actor, "key_revoke", 10)
             await safe_callback_answer(callback)
             async with working(callback.message, t("key_run_title"), t("key_step_revoke")):

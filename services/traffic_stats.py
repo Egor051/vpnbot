@@ -21,6 +21,16 @@ from services.service_text import say
 from services.users import UserService
 
 logger = logging.getLogger(__name__)
+# The keys whose peer, client or session may still exist: they can move traffic. A suspended key is
+# among them: the last minute before the stop and a connection that outlives it are used traffic too.
+_MAY_MOVE_TRAFFIC = {
+    VpnKeyStatus.ACTIVE,
+    VpnKeyStatus.SUSPENDED,
+    VpnKeyStatus.PENDING_REVOKE,
+    VpnKeyStatus.APPLY_FAILED,
+    VpnKeyStatus.PENDING_DELETE,
+    VpnKeyStatus.DELETE_FAILED,
+}
 PUBLIC_BACKEND_STATS_ERROR = "Не удалось получить данные от backend"
 _AWG_NO_KEY = "У AWG-ключа нет public key для сопоставления статистики"
 _AWG_NOT_RUNNING = "AWG peer не найден в выводе transfer"
@@ -152,19 +162,11 @@ class TrafficStatsService:
 
     async def refresh_all_awg(self) -> None:
         """Refresh traffic stats for all AWG keys whose peer may still exist."""
-        # Include all statuses where the peer may still exist in the AWG runtime.
-        statuses = {
-            VpnKeyStatus.ACTIVE,
-            VpnKeyStatus.PENDING_REVOKE,
-            VpnKeyStatus.APPLY_FAILED,
-            VpnKeyStatus.PENDING_DELETE,
-            VpnKeyStatus.DELETE_FAILED,
-        }
         after_id: int | None = None
         while True:
             batch = await self.vpn_keys.list_by_type_statuses(
                 key_type=VpnKeyType.AWG,
-                statuses=statuses,
+                statuses=_MAY_MOVE_TRAFFIC,
                 limit=200,
                 after_id=after_id,
             )
@@ -182,20 +184,12 @@ class TrafficStatsService:
         per page. The query is non-destructive (no ``-reset``), so manual per-key
         views poll it live too; this loop only keeps the cache warm between them.
         """
-        # Include all statuses where the client may still exist in the Xray runtime.
-        statuses = {
-            VpnKeyStatus.ACTIVE,
-            VpnKeyStatus.PENDING_REVOKE,
-            VpnKeyStatus.APPLY_FAILED,
-            VpnKeyStatus.PENDING_DELETE,
-            VpnKeyStatus.DELETE_FAILED,
-        }
         keys: list[VpnKey] = []
         after_id: int | None = None
         while True:
             batch = await self.vpn_keys.list_by_type_statuses(
                 key_type=VpnKeyType.XRAY,
-                statuses=statuses,
+                statuses=_MAY_MOVE_TRAFFIC,
                 limit=200,
                 after_id=after_id,
             )
@@ -217,19 +211,12 @@ class TrafficStatsService:
         """
         if self.hysteria is None:
             return
-        statuses = {
-            VpnKeyStatus.ACTIVE,
-            VpnKeyStatus.PENDING_REVOKE,
-            VpnKeyStatus.APPLY_FAILED,
-            VpnKeyStatus.PENDING_DELETE,
-            VpnKeyStatus.DELETE_FAILED,
-        }
         keys: list[VpnKey] = []
         after_id: int | None = None
         while True:
             batch = await self.vpn_keys.list_by_type_statuses(
                 key_type=VpnKeyType.HYSTERIA2,
-                statuses=statuses,
+                statuses=_MAY_MOVE_TRAFFIC,
                 limit=200,
                 after_id=after_id,
             )
@@ -315,6 +302,8 @@ class TrafficStatsService:
                 source="awg/wg transfer",
             )
         raw = transfers.get(key.public_key)
+        if raw is None and key.status is VpnKeyStatus.SUSPENDED:
+            return await self.stats.touch_attempt(key_id=key.id, now=now, source="awg/wg transfer")
         if raw is None:
             # wg/awg show transfer lists ALL configured peers, even idle ones (0 0).
             # A missing peer means the peer is absent from the runtime (drift or

@@ -88,6 +88,7 @@ def status_text(status: VpnKeyStatus) -> str:
     return {
         VpnKeyStatus.PENDING_APPLY: t("key_status_pending_apply"),
         VpnKeyStatus.ACTIVE: t("key_status_active"),
+        VpnKeyStatus.SUSPENDED: t("key_status_suspended"),
         VpnKeyStatus.APPLY_FAILED: t("key_status_apply_failed"),
         VpnKeyStatus.PENDING_REVOKE: t("key_status_pending_revoke"),
         VpnKeyStatus.REVOKED: t("key_status_revoked"),
@@ -951,6 +952,9 @@ def proxy_admin_combined_text(
     socks5_pending = sum(v for s, v in socks5_counts.items() if s in pending_statuses)
     socks5_failed = sum(v for s, v in socks5_counts.items() if s in failed_statuses)
     socks5_deleted = socks5_counts.get(ProxyAccessStatus.DELETED, 0)
+    socks5_suspended = socks5_counts.get(ProxyAccessStatus.SUSPENDED, 0)
+    if socks5_suspended:
+        lines.append(t("proxy_admin_suspended", n=h(socks5_suspended)))
     if socks5_pending:
         lines.append(t("proxy_admin_pending", n=h(socks5_pending)))
     if socks5_deleted:
@@ -1361,6 +1365,7 @@ def dashboard_text(snap: DashboardSnapshot) -> str:
             hy2=h(k.hysteria2_active),
             total=h(k.total),
         ),
+        *([t("dashboard_keys_suspended", count=h(k.suspended))] if k.suspended else []),
         t("dashboard_keys_expiring", d7=h(k.expiring_7d), d30=h(k.expiring_30d)),
         t("dashboard_keys_stuck", stuck=stuck, avg=h(f"{k.avg_per_user:.1f}")),
         "",

@@ -243,6 +243,26 @@ async def test_a_failed_start_is_reconciled_again_and_told_once_each_way(lab: La
     assert lab.runs == ["xray"] and len(lab.notifier.said) == 2 and lab.systemd.calls == []
 
 
+async def test_what_a_backend_was_not_told_is_done_once_it_is_back(lab: Lab) -> None:
+    """The people stopped or returned while it was down (services/access_state.py, settle_due)."""
+    marks: list[object] = []
+
+    async def settle() -> None:
+        marks.append(lab.health.mark_of(XRAY))
+        raise RuntimeError("the database is locked")
+
+    lab.service.after_ok = settle
+    lab.answers[XRAY] = {"checked": 1, "recovered": 0, "failed": 1}
+    lab.fail()
+    await lab.after(0)
+    await lab.after(60)
+    assert lab.runs == ["xray"] and marks == []
+    lab.answers[XRAY] = {"checked": 1, "recovered": 1, "failed": 0}
+    await lab.after(3600)
+    assert marks == [None], "after the mark is gone: a marked backend takes no change"
+    assert lab.health.mark_of(XRAY) is None and lab.notifier.kinds == ["failed", "recovered"], "its failure is not the backend's"
+
+
 async def test_the_pauses_are_1_2_5_10_then_30_minutes_and_nothing_is_repeated(lab: Lab) -> None:
     lab.answers[XRAY] = {"checked": 1, "failed": 1}
     lab.fail()

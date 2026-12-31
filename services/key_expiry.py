@@ -60,9 +60,9 @@ class KeyExpiryService:
         self._backend_health = backend_health
 
     async def revoke_expired_keys(self) -> int:
-        """Revoke all active keys whose expiry has passed and notify their owners.
+        """Revoke all active or suspended keys whose expiry has passed and notify their owners.
 
-        A key whose revoke fails stays ACTIVE and keeps its place at the head of the
+        A key whose revoke fails keeps its status and its place at the head of the
         expiry order, so a single fixed-size batch would let a degraded backend's
         keys starve every later one. The walk is keyset-paginated: each page starts
         after the last row of the one before, so every expired key is tried once per
@@ -74,7 +74,7 @@ class KeyExpiryService:
         failed = 0
         after: tuple[str, int] | None = None
         while True:
-            batch, after = await self.vpn_keys.list_expired_active_page(now, _EXPIRY_BATCH, after=after)
+            batch, after = await self.vpn_keys.list_expired_active_page(now, _EXPIRY_BATCH, after=after, suspended=True)
             for key in batch:
                 # A degraded backend fails every key alike: one traceback per run,
                 # one line for each later key (hundreds of tracebacks every run

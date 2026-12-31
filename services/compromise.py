@@ -10,10 +10,10 @@ the TOTP key file, a leftover claim file) and asks the bot for the rest (service
   plan    the preview: per category what rotates and who must re-import
   totp    every TOTP secret re-encrypted with the FIRST key of the key file (the helper has just
           written the new key above the old one — services/totp.py reads every line)
-  apply   hy2      a new password per ACTIVE Hysteria2 key (hy2_auth reads the live DB; the live
-                   sessions are kicked) — services/hysteria.py
-          socks5   a new password per ACTIVE SOCKS5 access (the Linux user's, then the stored
-                   link) — services/socks5.py
+  apply   hy2      a new password per Hysteria2 key, active or suspended (hy2_auth reads the live
+                   DB; the live sessions are kicked) — services/hysteria.py
+          socks5   a new password per SOCKS5 access, active or suspended (the Linux user's, then
+                   the stored link) — services/socks5.py
           subs     a new token per ACTIVE subscription: every old sub-URL dies
           reality  the keys that store the old shared shortId get the new one
                    (services/reality_rotation.py — kept, never undone here)
@@ -184,12 +184,17 @@ class CompromiseService:
                 out.append(bundle)
         return out
 
-    async def _active_socks5(self) -> list[Any]:
+    async def _hy2_keys(self) -> list[int]:
+        """The active keys and the suspended ones: those return with the password they store."""
+        return [key.id for key in await self.vpn_keys.list_active_hysteria2(suspended=True)]
+
+    async def _socks5_accesses(self) -> list[Any]:
+        """The active accesses and the suspended ones, for the same reason."""
         out: list[Any] = []
         after = 0
         while True:
-            page = await self.accesses.list_by_type_statuses(ProxyAccessType.SOCKS5, {ProxyAccessStatus.ACTIVE}, limit=500,
-                                                             after_id=after)
+            page = await self.accesses.list_by_type_statuses(
+                ProxyAccessType.SOCKS5, {ProxyAccessStatus.ACTIVE, ProxyAccessStatus.SUSPENDED}, limit=500, after_id=after)
             out += page
             if len(page) < 500:
                 return out
@@ -201,7 +206,7 @@ class CompromiseService:
         cats = tuple(c for c in CATEGORIES if c in categories)
         p = Preview(categories=cats)
         if "hy2" in cats:
-            p.hy2_keys = len(await self.vpn_keys.list_active_hysteria2())
+            p.hy2_keys = len(await self._hy2_keys())
             for owner, key_id, _t in await self.failover.standalone_keys(["hysteria2"], with_relays=True):
                 p.add(owner, "hy2", key_id)
         if "reality" in cats:
@@ -213,7 +218,7 @@ class CompromiseService:
             for bundle in bundles:
                 p.add(int(bundle.user_id), "subs", int(bundle.id))
         if "socks5" in cats:
-            accesses = await self._active_socks5()
+            accesses = await self._socks5_accesses()
             p.socks5 = len(accesses)
             for access in accesses:
                 p.add(int(access.owner_user_id), "socks5", int(access.id))
@@ -239,11 +244,11 @@ class CompromiseService:
         p = await self.preview(None, categories_of(run))
         lines, breaks = [], []
         if "hy2" in p.categories:
-            lines.append(f"Hysteria2: {p.hy2_keys} active key(s) get a new password; live sessions are kicked")
+            lines.append(f"Hysteria2: {p.hy2_keys} key(s) get a new password; live sessions are kicked")
             breaks.append(f"Hysteria2 links imported by hand: {p.count('hy2')} key(s) — re-import "
                           "(subscriptions follow on their next refresh)")
         if "socks5" in p.categories:
-            lines.append(f"SOCKS5: {p.socks5} active access(es) get a new password (the Linux user's and the link)")
+            lines.append(f"SOCKS5: {p.socks5} access(es) get a new password (the Linux user's and the link)")
             breaks.append(f"SOCKS5: {p.socks5} link(s) — the old password stops at once")
         if "subs" in p.categories:
             lines.append(f"subscriptions: {p.subs} active one(s) get a new token")
@@ -285,7 +290,7 @@ class CompromiseService:
             else:
                 counts["reality"] = await self.reality.move_short_id(run.id, old_sid, new_sid)
         if "hy2" in cats:
-            counts["hy2"] = await self._each("hy2", [k.id for k in await self.vpn_keys.list_active_hysteria2()],
+            counts["hy2"] = await self._each("hy2", await self._hy2_keys(),
                                              self.hysteria.rotate_secret if self.hysteria else None, failures)
         if "subs" in cats:
             done = 0
@@ -297,7 +302,7 @@ class CompromiseService:
                     failures.append(f"subscription #{bundle.id}: {type(exc).__name__}")
             counts["subs"] = done
         if "socks5" in cats:
-            counts["socks5"] = await self._each("socks5", [a.id for a in await self._active_socks5()],
+            counts["socks5"] = await self._each("socks5", [a.id for a in await self._socks5_accesses()],
                                                 self.socks5.rotate_password if self.socks5 else None, failures)
         await record()
         await self._audit(run.started_by, "compromise_rotated", run.id, {"counts": counts, "failures": len(failures)})

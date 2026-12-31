@@ -104,6 +104,7 @@ class TrafficStatsRepository:
         ``now`` — by the same call, so inside the caller's transaction the bucket
         and the totals commit or roll back together. ``None`` writes the totals
         only (seeding a key's lifetime figures has no hour to put them in).
+        The bucket names the key's owner: it outlives the key.
         """
         downloaded = max(downloaded_bytes, 0)
         uploaded = max(uploaded_bytes, 0)
@@ -134,11 +135,12 @@ class TrafficStatsRepository:
         if hourly is not None and (hourly.downloaded_bytes > 0 or hourly.uploaded_bytes > 0):
             await self.db.conn.execute(
                 """
-                INSERT INTO traffic_hourly (hour_utc, key_id, protocol, downloaded_bytes, uploaded_bytes)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO traffic_hourly (hour_utc, key_id, protocol, downloaded_bytes, uploaded_bytes, owner_user_id)
+                VALUES (?, ?, ?, ?, ?, (SELECT owner_user_id FROM vpn_keys WHERE id = ?))
                 ON CONFLICT(hour_utc, key_id, protocol) DO UPDATE SET
                   downloaded_bytes = downloaded_bytes + excluded.downloaded_bytes,
-                  uploaded_bytes = uploaded_bytes + excluded.uploaded_bytes
+                  uploaded_bytes = uploaded_bytes + excluded.uploaded_bytes,
+                  owner_user_id = COALESCE(owner_user_id, excluded.owner_user_id)
                 """,
                 (
                     hour_utc_from_iso(now),
@@ -146,6 +148,7 @@ class TrafficStatsRepository:
                     hourly.protocol,
                     max(hourly.downloaded_bytes, 0),
                     max(hourly.uploaded_bytes, 0),
+                    key_id,
                 ),
             )
         await self.db.commit()

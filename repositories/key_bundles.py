@@ -45,6 +45,8 @@ def _row_to_key_bundle(row: Row | None) -> KeyBundle | None:
         template_id=int(row["template_id"]) if "template_id" in row.keys() and row["template_id"] is not None else None,
         routing_none=bool(row["routing_none"]) if "routing_none" in row.keys() else False,
         routing_stopped_at=int(row["routing_stopped_at"] or 0) if "routing_stopped_at" in row.keys() else 0,
+        paused_at=row["paused_at"] if "paused_at" in row.keys() else None,
+        paused_until=row["paused_until"] if "paused_until" in row.keys() else None,
     )
 
 
@@ -193,6 +195,15 @@ class KeyBundleRepository:
         await self.db.conn.execute(
             "UPDATE key_bundles SET routing_none = ?, routing_stopped_at = ?, updated_at = ? WHERE id = ?",
             (int(none), stopped_at, now, bundle_id),
+        )
+        await self.db.commit()
+
+    async def set_pause(self, bundle_id: int, *, paused_at: str | None, paused_until: str | None, now: str) -> None:
+        """Pause the subscription until *paused_until* (None: until it is lifted), or lift the pause
+        (*paused_at* None). It stays active; its keys follow in services/access_state.py."""
+        await self.db.conn.execute(
+            "UPDATE key_bundles SET paused_at = ?, paused_until = ?, updated_at = ? WHERE id = ?",
+            (paused_at, paused_until, now, bundle_id),
         )
         await self.db.commit()
 

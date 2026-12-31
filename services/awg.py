@@ -8,6 +8,7 @@ import logging
 import re
 import struct
 import zlib
+from collections.abc import Collection
 from pathlib import Path
 
 from adapters.awg_config import AwgConfigAdapter
@@ -20,6 +21,7 @@ from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from bot.formatters import key_config_card, key_note_for_viewer
 from repositories.vpn_keys import VpnKeyRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.backend_health import (
     AWG_PEER_WITHOUT_KEY,
@@ -61,6 +63,7 @@ def parse_awg_mtu(value: object) -> int | None:
 
 AWG_ACCESS_MAY_EXIST_STATUSES = {
     VpnKeyStatus.ACTIVE,
+    VpnKeyStatus.SUSPENDED,
     VpnKeyStatus.PENDING_APPLY,
     VpnKeyStatus.APPLY_FAILED,
     VpnKeyStatus.PENDING_REVOKE,
@@ -114,6 +117,8 @@ class AwgService:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
         """Create a new AWG key for the owner."""
@@ -312,7 +317,9 @@ class AwgService:
             except InvalidOperation:
                 if owed:
                     late = await self._get_key(key_id)
-                    if late.key_type == VpnKeyType.AWG and late.status in {VpnKeyStatus.ACTIVE, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED}:
+                    if late.key_type == VpnKeyType.AWG and late.status in {
+                        VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED,
+                    }:
                         await self.vpn_keys.set_status(key_id, VpnKeyStatus.PENDING_REVOKE, self.clock.now())
                 raise
             key = await self._get_key(key_id)
@@ -340,6 +347,53 @@ class AwgService:
                 details={"owner_user_id": key.owner_user_id, "expires_at": key.expires_at, "client_ip": key.client_ip},
             )
             return await self._get_key(key_id)
+
+    async def close_suspended(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """Remove the peers of the suspended keys of *key_ids* and note which are closed. What did not go
+        through, by key id (services/access_state.py). The address stays taken: the key returns to it."""
+        self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+            failed: dict[int, Exception] = {}
+            for key in await self.vpn_keys.list_suspended(VpnKeyType.AWG, key_ids):
+                try:
+                    await self._remove_awg_access(key)
+                except Exception as exc:
+                    failed[key.id] = exc
+                    continue
+                await self.vpn_keys.confirm_suspended([key.id], self.clock.now())
+            return failed
+
+    async def reopen(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """Put the peers of the suspended keys of *key_ids* back — the same public key, preshared key and
+        address — and only then make them active. What did not go through, by key id."""
+        self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(VpnKeyType.AWG)
+            failed: dict[int, Exception] = {}
+            for key in await self.vpn_keys.list_suspended(VpnKeyType.AWG, key_ids):
+                try:
+                    public_key, client_ip, preshared_key = self._awg_restore_values(key, require_private=False)
+                    if not public_key or not client_ip:
+                        raise InvalidOperation(
+                            "AWG key cannot be restored: missing public key or client IP in DB",
+                            key="err_awg_restore_no_data",
+                        )
+                    await self.adapter.add_peer(
+                        key_id=key.id,
+                        owner_user_id=key.owner_user_id,
+                        public_key=public_key,
+                        preshared_key=preshared_key,
+                        client_ip=client_ip,
+                        label=key.email_label,
+                    )
+                except Exception as exc:
+                    failed[key.id] = exc
+                    continue
+                await self.vpn_keys.mark_resumed([key.id], self.clock.now())
+            return failed
 
     async def delete_key(self, actor_user_id: int, key_id: int) -> None:
         """Delete an AWG key by id."""
@@ -553,6 +607,8 @@ class AwgService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
 
     async def _ensure_server_issues(self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool) -> None:
         """The policy of the server (docs/servers.md), read under the lock the key is written under."""

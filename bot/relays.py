@@ -226,6 +226,7 @@ def relay_card_text(
     relay: Relay,
     *,
     active_keys: int | None,
+    suspended_keys: int = 0,
     probe: ProbeResult | None,
     reason: ReasonFn | None = None,
     pending_attach: RelayPairing | None = None,
@@ -246,7 +247,8 @@ def relay_card_text(
         f"{t('relay_field_location')}: {location_text(relay)}",
     ]
     if active_keys is not None:
-        lines.append(f"{t('relay_field_keys')}: {active_keys}")
+        suspended = t("relay_keys_suspended", count=suspended_keys) if suspended_keys else ""
+        lines.append(f"{t('relay_field_keys')}: {active_keys}{suspended}")
     lines.append(f"{t('relay_field_health')}: {relay_health_text(probe, reason)}")
     lines.append(f"{t('relay_field_note')}: {h(relay.note or t('none'))}")
     if acting:

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **The pause of an access, the core** (docs/access-limits.md). A person, a subscription or a single key can be stopped,
+  until a time or until it is lifted, and comes back as the same access: the link, the UUID, the password and the
+  AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
+  every minute. **There are no buttons yet, and the update pauses nobody.**
+
+### Changed
+
+- «🚨 Компрометация» and the REALITY rotation change the secrets of the paused keys too, a block and the closing of a
+  server take them along. The dashboard, the card of a relay and «Прокси» name the paused ones when there are any.
+
 ## [3.11.2](https://github.com/Egor051/vpnbot/releases/tag/v3.11.2) — 2026-12-30
 
 ### Changed

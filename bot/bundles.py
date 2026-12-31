@@ -40,7 +40,7 @@ from bot.protocol_texts import bundle_awg_notice
 from config.settings import Settings
 from i18n import t
 from models.dto import KeyBundle, KeyTrafficStatsView, OwnerTrafficTotals, VpnKey
-from models.enums import KeyBundleKind, UserRole, VpnKeyStatus, VpnKeyType
+from models.enums import ISSUED_KEY_STATUSES, KeyBundleKind, UserRole, VpnKeyType
 from services.errors import InvalidOperation
 from services.key_bundles import (
     BundleMember,
@@ -196,7 +196,7 @@ def bundle_fp_updated_text(keys: list[VpnKey], changed: int) -> str:
     """How many keys of a subscription took the fingerprint chosen for it, and how many keep the one
     of their type. *changed*: how many the choice was written to, those of a type as well — it
     counts for them once the type sets none."""
-    kept = sum(key.status is VpnKeyStatus.ACTIVE and type_fingerprint(key) is not None for key in keys)
+    kept = sum(key.status in ISSUED_KEY_STATUSES and type_fingerprint(key) is not None for key in keys)
     text = t("bundle_fp_updated", count=max(0, changed - kept))
     return f"{text}\n{t('bundle_fp_kept', count=kept)}" if kept else text
 

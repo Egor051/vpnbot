@@ -12,6 +12,7 @@ from config.settings import Settings
 from models.dto import ProxyAccess, TelegramUserProfile
 from models.enums import AuditEntityType, ProxyAccessStatus, ProxyAccessType, UserRole
 from repositories.proxy_accesses import ProxyAccessRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.backend_health import (
     CREATE_NOT_UNDONE,
@@ -80,6 +81,8 @@ class MtProtoService:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._apply_lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     async def issue_mtproto_proxy(self, actor_user_id: int, profile: TelegramUserProfile) -> ProxyAccess:
         """Issue or return an MTProto proxy access for the user in the configured mode."""
@@ -252,6 +255,7 @@ class MtProtoService:
                 active = self._with_current_payload(existing)
                 await self._mark_shown(active, actor_user_id)
                 return self._with_current_payload(await self._get_access(existing.id))
+            await self._require_not_stopped(profile.telegram_user_id)
 
             payload = self._payload(secret=self.settings.mtproto_secret, mode="static")
             public_payload = self._public_payload(mode="static")
@@ -285,6 +289,7 @@ class MtProtoService:
                 active = self._with_current_payload(existing)
                 await self._mark_shown(active, actor_user_id)
                 return self._with_current_payload(await self._get_access(existing.id))
+            await self._require_not_stopped(profile.telegram_user_id)
             async with self._apply_lock:
                 # Re-check under the apply lock: the backend may have been marked
                 # degraded while we waited, after the pre-lock check in
@@ -471,6 +476,12 @@ class MtProtoService:
             raise AccessDenied("Нельзя создавать прокси для другого пользователя", key="err_create_proxy_for_other")
         if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
             raise AccessDenied("Владелец прокси не имеет доступа", key="err_proxy_owner_no_access")
+
+    async def _require_not_stopped(self, owner_user_id: int) -> None:
+        """An MTProto access has no pause (one secret for all, or a restart of the proxy for each change):
+        the one a stopped person has goes on working. They just get no new one."""
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
 
     async def _active_access(self, owner_user_id: int) -> ProxyAccess | None:
         return await self.accesses.find_user_access_by_type_statuses(

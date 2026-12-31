@@ -294,7 +294,7 @@ CODES: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "run_state": ("services/wizard.py", "Первичная настройка: чем закончился запуск мастера",
                   ("succeeded", "rolled_back", "failed", "cancelled")),
     "proxy_status": ("models/enums.py", "Прокси: статус доступа",
-        ("pending_apply", "active", "apply_failed", "pending_revoke", "revoked", "revoke_failed", "inactive", "pending_delete", "delete_failed", "deleted")),
+        ("pending_apply", "active", "suspended", "apply_failed", "pending_revoke", "revoked", "revoke_failed", "inactive", "pending_delete", "delete_failed", "deleted")),
     "request_status": ("models/enums.py", "Заявка на доступ: статус",
         ("pending", "approved", "rejected")),
     "batch_status": ("services/announcements.py", "Рассылка: статус",

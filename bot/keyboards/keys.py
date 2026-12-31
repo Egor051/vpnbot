@@ -7,7 +7,7 @@ from bot.formatters import key_type_label, status_text, xhttp_profile_label
 from bot.keyboards.key_bundles import bundle_list_row
 from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
-from models.enums import VpnKeyStatus, VpnKeyType
+from models.enums import ISSUED_KEY_STATUSES, VpnKeyStatus, VpnKeyType
 from services.key_titles import PROTOCOL_TITLES, type_fingerprint
 from services.key_types import FINGERPRINTS, OwnType
 from services.protocol_availability import Protocol
@@ -167,8 +167,8 @@ def key_actions_keyboard(
     ONE order for every manageable entity — config · note · fingerprint · revoke ·
     delete — shared verbatim with :func:`bot.keyboards.key_bundles.bundle_actions_keyboard`,
     so muscle memory carries from a key to a subscription and back. Rows that do not
-    apply (a revoked key has no config, a non-Xray key has no fingerprint) drop out
-    without the survivors moving relative to each other.
+    apply (a revoked or a suspended key has no config, a non-Xray key has no fingerprint)
+    drop out without the survivors moving relative to each other.
 
     There is no «Статистика» row: traffic is printed on the screen itself, so a
     button that only re-rendered the same numbers under a different heading was one
@@ -185,7 +185,7 @@ def key_actions_keyboard(
         rows.append([InlineKeyboardButton(text=t("btn_change_fp"), callback_data=f"key:fp:{key.id}")])
     if key.status == VpnKeyStatus.ACTIVE and routing and owner_user_id is None:
         rows.append([InlineKeyboardButton(text=t("btn_rt_key"), callback_data=f"key:rules:{key.id}")])
-    if key.status == VpnKeyStatus.ACTIVE:
+    if key.status in ISSUED_KEY_STATUSES:
         revoke_data = f"key:revoke:{key.id}" if owner_user_id is None else f"key:revoke:{key.id}:{owner_user_id}:{page}"
         rows.append([InlineKeyboardButton(text=t("btn_revoke"), callback_data=revoke_data)])
     if key.status != VpnKeyStatus.DELETED:
