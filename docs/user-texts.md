@@ -7,8 +7,8 @@ the notifications, the FAQ — is kept in the database as texts of their own, in
 
 **An update keeps your texts by itself, there is nothing to press.** It writes everything the bot said before it to the
 database, and the users see the same screens. Only a new installation shows the neutral placeholders. A placeholder is
-also where a text begins that the bot did not say before: in a working bot that is one message, «the term is over, the key
-is switched off».
+also where a text begins that the bot did not say before: in a working bot those are the messages about the end of a term,
+the traffic, a pause, the return of an access and a new term ([access-limits.md](access-limits.md#what-the-person-sees)).
 
 ## Changing a text
 
@@ -56,7 +56,7 @@ hidden, there would be nothing to send.
 | 🏠 Main menu | the greeting, the usage rules, the warning about the reboot, the end of the menu |
 | 🔑 Keys and subscriptions | the rule about devices, the hint about a note, the choice of the connection, the descriptions of the three XHTTP profiles, the hints under the keys of Xray, AWG and Hysteria2 and under a subscription, the warning about the link, what the circles mean, the routing rules |
 | 🚪 Access and requests | the answers to /start, a request and its decision, the trial key, the block |
-| 🔔 Notifications | a key's term ends soon; it is over and the key is switched off, or revoked at once; the four texts about maintenance |
+| 🔔 Notifications | a key's term ends soon; it is over and the key is switched off, or revoked at once; the traffic is running out; it has run out; the access is paused; the access is back; the term has changed; the four texts about maintenance |
 | ❓ FAQ | the apps, the advice on Hysteria2, the answer and the question about devices, logs and notes, the support contact and the response time; the whole answer to any question |
 
 The rest — buttons, statuses, errors, the questions of the steps, the cards of keys and everything the admins see — is
@@ -78,8 +78,8 @@ its protocol. A question can be hidden too.
 button are plain text, up to 200 and up to 64 characters.
 
 The bot replaces the words in braces by itself: `{name}`, `{when}`, `{hours}`, `{minutes}`, `{type}`, `{id}`, `{days}`,
-`{noun}`, `{banner}`, `{protocols}`. Every text has a list of its own. A value that was put in is not read again: a name
-like `{rules}` or `**x**` stays a name.
+`{noun}`, `{banner}`, `{protocols}`, `{quota}`, `{reason}`, `{what}`, `{terms}`. Every text has a list of its own. A
+value that was put in is not read again: a name like `{rules}` or `**x**` stays a name.
 
 ## How it is stored
 

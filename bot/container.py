@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from adapters.hysteria_auth_health import Hysteria2AuthHealthProbe
+from bot.access_notifier import AccessNotifier
 from config.settings import Settings
 from db.database import Database
 from services.access_approval import AccessApprovalService
@@ -280,6 +281,8 @@ class Services:
     # The pause, the traffic quota and the term of a person's access (services/access_state.py,
     # docs/access-limits.md). None in test doubles.
     access_state: AccessStateService | None = None
+    # Tells the people about it (bot/access_notifier.py). None in test doubles.
+    access_notifier: AccessNotifier | None = None
     # Long operations the bot watches across a dropped connection and its own restart
     # (services/tracked_ops.py): the relay's update / rollback today. None in test doubles.
     tracked_ops: TrackedOps | None = None

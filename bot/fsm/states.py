@@ -274,6 +274,15 @@ class KeyTemplateStates(StatesGroup):
     single_name = State()
 
 
+class AccessStates(StatesGroup):
+    """A date or an amount typed for «⏸ Пауза», «⏳ Срок» and «📊 Лимит трафика» of an admin (of what is in the
+    FSM data)."""
+
+    pause = State()
+    term = State()
+    quota = State()
+
+
 class UserTextStates(StatesGroup):
     """«✏️ Тексты бота»: the typed text (which one and in which language is in the FSM data)."""
 

@@ -238,7 +238,9 @@ class _BundleViews:
         self._keys = keys if keys is not None else []
         self.calls: list[tuple[str, object]] = []
 
-    async def list_for_actor(self, actor_user_id: int, *, limit: int = 20, offset: int = 0) -> list[KeyBundle]:
+    async def list_for_actor(
+        self, actor_user_id: int, *, owner_user_id: int | None = None, limit: int = 20, offset: int = 0
+    ) -> list[KeyBundle]:
         self.calls.append(("list", limit))
         # Newest first, like the repository's ``ORDER BY created_at DESC, id DESC``:
         # ``load_list_page`` reads a bounded window off the top of each source, so a
@@ -246,7 +248,7 @@ class _BundleViews:
         ordered = sorted(self._bundles, key=lambda b: (b.created_at, b.id), reverse=True)
         return ordered[offset : offset + limit]
 
-    async def count_for_actor(self, actor_user_id: int) -> int:
+    async def count_for_actor(self, actor_user_id: int, *, owner_user_id: int | None = None) -> int:
         self.calls.append(("count", actor_user_id))
         return len(self._bundles)
 

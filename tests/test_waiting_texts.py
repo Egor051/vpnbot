@@ -51,6 +51,8 @@ EXCEPTIONS = {
     "backend_check_busy": "another run has a message of its own",
     "tpl_route_choose": "a button: the servers are ticked on the screen it opens",
     "param_group_expiry": "the icon of a group of settings",
+    "btn_acc_term": "a button: the icon of a term, as of its settings",
+    "acc_term_title": "a title: the icon of a term, as of its settings",
     # Under the list of steps itself.
     "relay_update_detached_checking": "the footer of the relay update's own progress",
     # Not about time: an example, a cut value, a quotation.

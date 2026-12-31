@@ -373,6 +373,33 @@ async def test_the_keys_of_a_subscription_get_one_term(world: World) -> None:
     assert refused.value.key == "err_expiry_no_keys"
 
 
+async def test_the_term_of_a_person_is_changed_for_all_or_for_nothing(world: World) -> None:
+    near, far = await world.hy2_key(expires_at=FUTURE), await world.hy2_key()
+    await world.access.set_key_expiry(ADMIN, far.id, timedelta(days=350))
+    bundle = await world.bundle()
+    before = {key.id: key.expires_at for key in await world.vpn_keys.list_by_owner(ANN, limit=100)}
+    with pytest.raises(InvalidOperation) as refused:
+        await world.access.set_user_expiry(ADMIN, ANN, timedelta(days=30))
+    assert refused.value.key == "err_expiry_out_of_reach"
+    assert {key.id: key.expires_at for key in await world.vpn_keys.list_by_owner(ANN, limit=100)} == before
+    with pytest.raises(AccessDenied):
+        await world.access.set_user_expiry(MOD, ANN, None)
+    with pytest.raises(InvalidOperation) as refused:
+        await world.access.set_user_expiry(ADMIN, BOB, None)
+    assert refused.value.key == "err_expiry_nothing"
+    # What nobody can extend any more is no part of it.
+    await world.hysteria.revoke_hysteria2_key_system(far.id, actor_user_id=ADMIN)
+    await world.access.set_user_expiry(ADMIN, ANN, timedelta(days=30))
+    after = {key.id: key.expires_at for key in await world.vpn_keys.list_by_owner(ANN, limit=100)}
+    assert after == {**before, near.id: (datetime.fromisoformat(FUTURE) + timedelta(days=30)).isoformat()}
+    assert (await world.details("user_expiry_changed"))["to"].keys() == {f"key {near.id}"} and bundle.id
+    # Nothing has a term: the days are for everything.
+    await world.access.set_user_expiry(ADMIN, ANN, None)
+    await world.access.set_user_expiry(ADMIN, ANN, timedelta(days=30))
+    left = [key for key in await world.vpn_keys.list_by_owner(ANN, limit=100) if key.status is VpnKeyStatus.ACTIVE]
+    assert len(left) == 3 and {key.expires_at for key in left} == {(AT + timedelta(days=30)).isoformat()}
+
+
 @pytest.mark.parametrize("term", [timedelta(0), timedelta(days=-3), AT, timedelta(days=366), timedelta(days=10**8),
                                   datetime(9999, 1, 1, tzinfo=UTC)],
                          ids=["none", "back", "now", "too_long", "beyond_every_calendar", "far_date"])

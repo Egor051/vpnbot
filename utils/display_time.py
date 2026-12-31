@@ -166,6 +166,14 @@ def clock_range(minute: int, length: int, now: datetime | None = None, *, utc: b
     return f"{text} ({_hhmm(minute)}–{_hhmm(minute + length)} UTC)" if utc and not text.endswith(" UTC") else text
 
 
+def parse_day(text: str) -> datetime | None:
+    """«DD.MM.YYYY» typed by a person: the start of that day in the display zone. None: not that."""
+    try:
+        return datetime.strptime(text.strip(), DATE).replace(tzinfo=_zone.tz)
+    except (ValueError, OverflowError):
+        return None
+
+
 def parse_local(text: str) -> datetime | None:
     """«DD.MM.YYYY HH:MM» typed by a person, in the display zone → UTC. None: not that, or a time
     the clocks skip there (an hour that comes twice is its first one)."""

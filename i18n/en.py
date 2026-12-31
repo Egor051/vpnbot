@@ -38,6 +38,57 @@ STRINGS: dict[str, str] = {
     "quota_used": "{used} of {quota} GB",
     "quota_reset": "{quota}, resets on {day}",
     "quota_line": "Traffic limit: {quota}",
+    "term_until": "until {day}",
+    "term_ended": "ended on {day}",
+    "term_none": "no end",
+    "term_first": "different ones, the first {term}",
+    # ── «⏸ Pause», «⏳ Term», «📊 Traffic limit» of an admin (bot/access_views.py) ──
+    "btn_acc_pause": "⏸ Pause",
+    "btn_acc_pause_change": "⏸ Change the pause",
+    "btn_acc_resume": "▶️ Resume",
+    "btn_acc_term": "⏳ Term",
+    "btn_acc_quota": "📊 Traffic limit",
+    "btn_acc_subscription": "To the subscription",
+    "btn_acc_until_resumed": "Until resumed",
+    "btn_acc_date": "📅 Until a date",
+    "btn_acc_no_term": "No end",
+    "btn_acc_amount": "{amount} GB",
+    "btn_acc_own_amount": "✏️ Another limit",
+    "btn_acc_no_quota": "No limit",
+    "btn_acc_zero": "Reset the usage",
+    "acc_period_month": "per month",
+    "acc_period_week": "per week",
+    "acc_period_day": "per day",
+    "acc_period_days30": "per 30 days",
+    "acc_period_never": "without a reset",
+    "acc_open": "▶️ Access is open",
+    "acc_card_term": "Term: {term}",
+    "acc_now": "Now: {state}",
+    "acc_told": "The user gets a message.",
+    "acc_step": "Changing it on the servers",
+    "acc_waiting": "One of the servers has not taken the change yet. The bot repeats it within a minute.",
+    "acc_pause_title": "<b>⏸ Pause</b>",
+    "acc_pause_about_u": "All keys and proxies of the user stop. After the pause the same ones work again, no new links are needed.",
+    "acc_pause_about_b": "All keys of the subscription stop. After the pause the same subscription works again, no new link is needed.",
+    "acc_pause_about_k": "Only this key stops. After the pause the same one works again, no new link is needed.",
+    "acc_pause_prompt": "📅 Send the date the access is back, for example <code>{example}</code>. It is back at the start of that day ({zone}).",
+    "acc_term_title": "<b>⏳ Term</b>",
+    "acc_term_about_u": "The days are added to the term of each key and each subscription, or counted from today when it has ended. Those without an end stay without one. A date and «No end» are for all of them at once.",
+    "acc_term_about_b": "All keys of the subscription have one term. The days are added to the current one, or counted from today when it has ended.",
+    "acc_term_about_k": "The days are added to the current term, or counted from today when it has ended.",
+    "acc_term_about_new": "The days are counted from today.",
+    "acc_term_prompt": "📅 Send the last day of the access, for example <code>{example}</code>. The access ends at the end of that day ({zone}).",
+    "acc_quota_title": "<b>📊 Traffic limit</b>",
+    "acc_no_quota": "no limit",
+    "acc_quota_about": "The traffic of VLESS, Hysteria2 and AmneziaWG is counted, both directions. SOCKS5 is not measured, but it stops too when the limit is used up.",
+    "acc_quota_how": "Choose the period first, then the amount. The limit changes when you choose the amount; with another period the usage starts at zero.",
+    "acc_quota_prompt": "✏️ Send the limit in gigabytes {period}, for example <code>250</code> or <code>1.5</code>.",
+    "acc_done_pause": "Paused.",
+    "acc_done_resume": "The pause is lifted.",
+    "acc_done_term": "The term is changed.",
+    "acc_done_quota": "Traffic limit: {amount} GB {period}.",
+    "acc_done_no_quota": "The traffic limit is removed.",
+    "acc_done_zero": "The usage is reset.",
     # ── slash command menu descriptions (Telegram set_my_commands) ────────────
     "cmd_desc_start": "Start and register",
     "cmd_desc_menu": "Main menu",
@@ -161,16 +212,16 @@ STRINGS: dict[str, str] = {
     # ── block / unblock ───────────────────────────────────────────────────────
     "block_confirm_title": "<b>Confirm user block</b>",
     "block_keys_to_check": "Keys to check/revoke: {count}",
-    "block_action_warning": "This action blocks bot access and revokes the VPN keys and proxies. If something cannot be revoked at once, «🔁 Revoke the rest» appears under the result.",
+    "block_action_warning": "This action blocks bot access and revokes the VPN keys and proxies: after an unblock new ones are needed. To stop the access for a while, use «⏸ Pause» on the user's card. If something cannot be revoked at once, «🔁 Revoke the rest» appears under the result.",
     "unblock_confirm_title": "<b>Confirm user unblock</b>",
     "unblock_manual_check": "<b>The access was not revoked completely</b>",
     "unblock_manual_check_desc": "There may be previously active or problematic VPN keys.",
     "unblock_warning_last_error": "Last block error: {at}",
-    "unblock_no_auto_fix": "Unblocking will restore bot access, but will not fix Xray/AWG on the server automatically.",
+    "unblock_no_auto_fix": "Unblocking will restore bot access. It does not bring the revoked keys back: new ones have to be created in their place.",
     "unblock_reason_revoke_errors": "the previous block ended with revoke errors: {count}",
     "unblock_reason_live_access": "keys/accesses in states where access may remain: {count}",
     "unblock_reason_static_mtproto": "static MTProto is deactivated, but the shared secret works until MTPROTO_SECRET is rotated: {count}",
-    "unblock_confirm_success": "After confirmation, the user will regain access to the bot.",
+    "unblock_confirm_success": "After confirmation, the user will regain access to the bot. The keys revoked by the block do not come back: new ones have to be created in their place.",
     "unblock_success": "User unblocked. Unfinished dialogs were reset, flows will restart.",
     "unblock_vpn_check_warning": "The block did not revoke everything: some of the user's keys kept working and still do. «User's keys» lists them; revoke the ones not needed there.",
     # ── audit log ─────────────────────────────────────────────────────────────
@@ -354,7 +405,10 @@ STRINGS: dict[str, str] = {
     "faq_trouble_support": "If the problem persists, contact support.",
     "faq_key_statuses": (
         "<b>Active</b> — the key is working.\n"
-        "<b>Expired</b> — the key is switched off because its term has ended. The bot revokes it later.\n"
+        "<b>⏸</b> — the key is switched off for a while. The reason stands next to it, with the day it is back when that is known. "
+        "The same key comes back, a new one is not needed.\n"
+        "<b>⏸ Expired</b> — the key is switched off because its term has ended. The administrator can still extend it, "
+        "the bot revokes it later.\n"
         "<b>Applying / Revoking / Deleting</b> — an operation is in progress, please wait.\n"
         "<b>Revoked</b> — the key is disabled on the server; stats and note are kept in the bot.\n"
         "<b>Deleted</b> — the key is fully removed along with its statistics.\n"
@@ -363,12 +417,14 @@ STRINGS: dict[str, str] = {
     "faq_revoke_delete": (
         "<b>Revoke</b> — irreversibly disables the key on the server. "
         "Stats and note are kept in the bot; the key remains visible in the list with the \"Revoked\" status.\n\n"
-        "<b>Delete</b> — irreversibly removes the key along with its stats and note from the bot."
+        "<b>Delete</b> — irreversibly removes the key along with its stats and note from the bot.\n\n"
+        "To switch a key off only for a while, ask the administrator to pause it: the same key works again afterwards."
     ),
     "faq_expired": (
-        "Create a new key via \"Create key\". "
-        "The validity period is chosen at creation time: 7 days, 30 days, custom, or permanent. "
-        "Extending an existing key is not possible."
+        "Ask the administrator to extend the key or the subscription: the same link works again, nothing has to be changed in the app. "
+        "It can be done in advance and while the key says \"expired\". A revoked key cannot be extended any more.\n\n"
+        "Create a new one in its place via \"Create key\". "
+        "The validity period is chosen at creation time: 7 days, 30 days, custom, or permanent."
     ),
     "faq_device": "The rule about devices has not been set yet. Ask the administrator.",
     "faq_stats": (
@@ -1327,6 +1383,12 @@ STRINGS: dict[str, str] = {
     "key_expiry_reminder": "Your {type} key #{id} expires in {days} {noun}.",
     "key_expired_revoked": "Your {type} key #{id} has expired — access was automatically revoked.",
     "key_expired_suspended": "Your {type} key #{id} has expired and is switched off.",
+    "quota_warning": "📊 You are running out of traffic: {quota}.",
+    "quota_ended": "⏸ You are out of traffic: {quota}. The keys and proxies have stopped.",
+    "access_paused": "⏸ {reason}: {what}. The keys stay the same, there is no need to delete them from the app.",
+    "access_resumed": "▶️ Your access works again: {what}. If the servers are not back in the app, update the subscription.",
+    "access_term_changed": "📅 The term has changed:\n{terms}",
+    "access_more": "and {count} more",
     # ── keyboard buttons (admin) ──────────────────────────────────────────────
     "btn_approve": "Approve",
     "btn_reject": "Reject",
@@ -2297,6 +2359,10 @@ STRINGS: dict[str, str] = {
     "err_expiry_of_bundle_key": "The keys of a subscription share one term: it is changed for the whole subscription.",
     "err_expiry_no_keys": "The subscription has no working keys: there is no term to change.",
     "err_expiry_out_of_reach": "The term has to end in the future and at most {days} days from now.",
+    "err_expiry_nothing": "The user has no working keys: there is no term to change.",
+    "err_expiry_changed": "The term has changed already, this press has added nothing.",
+    "err_acc_date": "A date is needed, for example {example}.",
+    "err_acc_amount": "A number of gigabytes is needed, for example 250 or 1.5: at most one digit after the point.",
     "err_xray_restore_no_uuid": "The Xray key cannot be restored: the database has no UUID or label for it.",
     "err_xray_restore_no_short_id": (
         "The Xray key cannot be restored: neither the database nor the settings have a shortId."
@@ -6004,6 +6070,11 @@ STRINGS: dict[str, str] = {
     "utx_where_expiry": "The message to a key's owner some days before its term ends.",
     "utx_where_expired_off": "The message to a key's owner when the term is over and the key is switched off.",
     "utx_where_expired": "The message to a key's owner when the term is over and the key is revoked at once.",
+    "utx_where_quota_warning": "The message to a user who has used 80 % of the traffic limit.",
+    "utx_where_quota_ended": "The message to a user who has used up the traffic limit.",
+    "utx_where_paused": "The message to a user whose access, subscription or key you or a moderator have paused.",
+    "utx_where_resumed": "The message to a user whose access is back: the pause was lifted or ended, a new period of the limit began, or the limit was raised.",
+    "utx_where_term_changed": "The message to a user when you have changed the term of a key, a subscription or the whole access.",
     "utx_where_banner": "The answer to any message during maintenance, unless you typed a text of your own when you switched it on.",
     "utx_where_banner_button": "The pop-up on a button during maintenance, unless you typed a text of your own when you switched it on.",
     "utx_where_maintenance_on": "The broadcast to everybody when you switch maintenance on.",
@@ -6129,6 +6200,11 @@ STRINGS: dict[str, str] = {
     "utx_slot_key_expiry_reminder": "A key's term ends soon",
     "utx_slot_key_expired_suspended": "Term over, key switched off",
     "utx_slot_key_expired_revoked": "Term over, key revoked",
+    "utx_slot_quota_warning": "Running out of traffic",
+    "utx_slot_quota_ended": "Out of traffic",
+    "utx_slot_access_paused": "Access paused",
+    "utx_slot_access_resumed": "Access is back",
+    "utx_slot_access_term_changed": "Term changed",
     "utx_slot_maintenance_default_banner": "Maintenance: answer to a message",
     "utx_slot_maintenance_default_alert": "Maintenance: pop-up on a button",
     "utx_slot_maintenance_broadcast_on": "Maintenance started: broadcast",

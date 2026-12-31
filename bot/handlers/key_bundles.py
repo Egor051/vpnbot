@@ -31,6 +31,7 @@ from bot.bundles import (
     subscription_url,
     subscription_backup_host,
 )
+from bot.access_views import subscription_buttons
 from bot.availability import current_availability
 from bot.container import Services
 from bot.fsm.states import EditFpStates, EditNoteStates
@@ -38,12 +39,13 @@ from bot.handlers.common import (
     InvalidCallbackData,
     access_for_screen,
     answer_callback_error,
+    is_superadmin,
     owner_traffic_for_screen,
     parse_int_callback,
     stats_views_for_screen,
 )
 from bot.keyboards.common import cancel_keyboard
-from bot.keyboards.key_bundles import bundle_actions_keyboard, bundle_confirm_keyboard
+from bot.keyboards.key_bundles import bundle_actions_keyboard, bundle_confirm_keyboard, bundle_of_user_keyboard
 from bot.keyboards.keys import after_key_deleted_keyboard, fp_choice_keyboard
 from bot.messages import (
     CONFIG_DOC_KIND_BUNDLE,
@@ -58,7 +60,7 @@ from bot.private_chat import ensure_private_callback
 from bot.progress import working
 from bot.rate_limit import RateLimiter
 from i18n import t
-from models.enums import VpnKeyType
+from models.enums import AuditEntityType, VpnKeyType
 from services.errors import InvalidOperation
 
 router = Router()
@@ -79,29 +81,38 @@ async def open_bundle(callback: CallbackQuery, services: Services, rate_limiter:
         return
     try:
         require_subscription_ui(services)
-        bundle_id = _bundle_id(callback.data)
+        bundle_id, page = _open_context(callback.data)
         await safe_callback_answer(callback)
-        await show_bundle_card(callback, services, rate_limiter, bundle_id)
+        await show_bundle_card(callback, services, rate_limiter, bundle_id, page)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 
 
-async def show_bundle_card(callback: CallbackQuery, services: Services, rate_limiter: RateLimiter, bundle_id: int) -> None:
+async def show_bundle_card(
+    callback: CallbackQuery, services: Services, rate_limiter: RateLimiter, bundle_id: int, page: int | None = None
+) -> None:
     """The card, for whoever may see it; also after a change of its routing (bot/handlers/routing_rules.py)."""
-    text, markup = await bundle_card_view(services, rate_limiter, callback.from_user.id, bundle_id, screen=callback.message)
+    text, markup = await bundle_card_view(services, rate_limiter, callback.from_user.id, bundle_id, screen=callback.message, page=page)
     await safe_edit_message_text(callback.message, text, reply_markup=markup)
 
 
 async def bundle_card_view(
     services: Services, rate_limiter: RateLimiter, actor: int, bundle_id: int, *,
-    screen: Message | InaccessibleMessage | None = None,
+    screen: Message | InaccessibleMessage | None = None, page: int | None = None,
 ) -> tuple[str, InlineKeyboardMarkup]:
     """THE card of a subscription, whichever step leads to it; refused to whoever may not see it.
-    *screen*: the message that says that the traffic is being read, when that takes long."""
+    *screen*: the message that says that the traffic is being read, when that takes long. *page*: of the
+    superadmin's list of the owner's keys it was opened from."""
     bundle = await services.key_bundle_views.get_for_actor(actor, bundle_id)
+    if bundle.user_id != actor:
+        # Before the render, as of a key (bot/handlers/keys.py).
+        await services.audit.write(actor_user_id=actor, action="stats_viewed", entity_type=AuditEntityType.KEY_BUNDLE,
+                                   entity_id=bundle.id, details={"target_user_id": bundle.user_id})
     keys = await services.key_bundle_views.list_keys_for_actor(actor, bundle_id)
     views = await stats_views_for_screen(services, rate_limiter, actor, keys, message=screen)
     routing = await person_routing(services, bundle)
+    access = await access_for_screen(services, bundle.user_id)
+    pause_and_term = subscription_buttons(bundle, access, page) if await is_superadmin(services, actor) else []
     text = bundle_detail_text(
         bundle,
         keys,
@@ -112,11 +123,13 @@ async def bundle_card_view(
         relays=services.relays.snapshot,
         template_name=await bundle_template_name(services, bundle),
         routing=routing,
-        access=await access_for_screen(services, bundle.user_id),
+        access=access,
     )
+    if page is not None:
+        return text, bundle_of_user_keyboard(bundle, page, pause_and_term)
     return text, bundle_actions_keyboard(
         bundle, has_vless=bundle_has_vless(keys),
-        personal=await personal_template_offered(services, actor), routing=routing)
+        personal=await personal_template_offered(services, actor), routing=routing, access=pause_and_term)
 
 
 @router.callback_query(F.data.startswith("bundle:show:"))
@@ -321,6 +334,17 @@ async def edit_bundle_note_prompt(callback: CallbackQuery, state: FSMContext, se
         )
     except Exception as exc:
         await answer_callback_error(callback, exc)
+
+
+def _open_context(data: str) -> tuple[int, int | None]:
+    """Parse ``bundle:open:<id>``, or with ``:<owner>:<page>`` of the superadmin's list."""
+    parts = data.split(":")
+    if len(parts) != 5:
+        return _bundle_id(data), None
+    owner_id, page = parse_int_callback(parts[3]), parse_int_callback(parts[4])
+    if owner_id is None or page is None or page < 0:
+        raise InvalidCallbackData(t("invalid_callback_btn"))
+    return _bundle_id(":".join(parts[:3])), page
 
 
 def _bundle_id(data: str) -> int:

@@ -90,7 +90,11 @@ def _services(key: VpnKey) -> SimpleNamespace:
     async def get_for_actor(actor_user_id: int, key_id: int) -> VpnKey:
         return key
 
-    return SimpleNamespace(vpn_keys=SimpleNamespace(get_for_actor=get_for_actor))
+    async def write(**_kwargs: object) -> None:
+        """The record that an admin has seen the traffic of somebody's key."""
+
+    return SimpleNamespace(vpn_keys=SimpleNamespace(get_for_actor=get_for_actor), audit=SimpleNamespace(write=write),
+                           settings=SimpleNamespace(subscription_enabled=False))
 
 
 def _buttons(markup: object) -> list[tuple[str, str | None]]:

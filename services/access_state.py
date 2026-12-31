@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import zlib
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Protocol
 
 from adapters.clock import ClockProvider
@@ -50,6 +52,10 @@ PASS_SECONDS = 60
 # People settled together: their locks are held at once, and each backend hears of all of them in one go.
 _PEOPLE_PER_BATCH = 100
 _MAX_QUOTA_BYTES = 1 << 50
+# The person hears of this much of the quota, once a period: the largest one that is reached.
+_WARN_PERCENT = 80
+# Two ends of a pause that are closer than this are the same one.
+_SAME_PAUSE = timedelta(minutes=1)
 
 
 class Paused(Protocol):
@@ -63,6 +69,16 @@ class Paused(Protocol):
 
 
 class Termed(Paused, Protocol):
+    @property
+    def expires_at(self) -> str | None: ...
+
+
+class TermHolder(Protocol):
+    """A key that is given another term: the key itself, or its row of repositories/access_state.py."""
+
+    @property
+    def id(self) -> int: ...
+
     @property
     def expires_at(self) -> str | None: ...
 
@@ -85,6 +101,32 @@ class AccessGate(Protocol):
     async def count_leaving(self, key: VpnKey) -> None: ...
 
 
+class AccessNews(StrEnum):
+    """What a person is told of their access (bot/access_notifier.py); the value is the text of it, a slot
+    of services/user_texts.py."""
+
+    QUOTA_WARNING = "quota_warning"
+    QUOTA_ENDED = "quota_ended"
+    PAUSED = "access_paused"
+    RESUMED = "access_resumed"
+    TERM_CHANGED = "access_term_changed"
+
+
+@dataclass(frozen=True, slots=True)
+class AccessEvent:
+    """Something the person hears about. *accesses*: which ones, by kind and id (AccessRow). *reason*: of a
+    pause, which one. What is said of them is read when it is said."""
+
+    user_id: int
+    news: AccessNews
+    accesses: frozenset[tuple[str, int]] = frozenset()
+    reason: SuspendReason | None = None
+
+
+def tell_nobody(event: AccessEvent) -> None:
+    """Until the bot is there (bot/access_notifier.py), and in tests."""
+
+
 @dataclass(frozen=True, slots=True)
 class Settled:
     """What one settle did. *waiting*: the backend has not been told of so many yet, the next pass
@@ -98,7 +140,8 @@ class Settled:
         return Settled(self.stopped + other.stopped, self.returned + other.returned, self.waiting + other.waiting)
 
 
-def _on_pause(of: Paused | None, now: datetime) -> bool:
+def on_pause(of: Paused | None, now: datetime) -> bool:
+    """Whether the pause set on *of* itself holds at *now*."""
     if of is None or of.paused_at is None:
         return False
     # An end that cannot be read is no end: the pause lasts until it is lifted.
@@ -109,17 +152,40 @@ def _on_pause(of: Paused | None, now: datetime) -> bool:
 def verdict(key: Termed | None, bundle: Paused | None, limits: UserLimits | None, now: datetime) -> SuspendReason | None:
     """Why *key* (None: any access of the person) has no access at *now*; None: it has. The first reason
     that holds, from the widest to the narrowest."""
-    if _on_pause(limits, now):
+    if on_pause(limits, now):
         return SuspendReason.USER_PAUSED
     if limits is not None and limits.quota_exhausted:
         return SuspendReason.QUOTA
-    if _on_pause(bundle, now):
+    if on_pause(bundle, now):
         return SuspendReason.BUNDLE_PAUSED
-    if _on_pause(key, now):
+    if on_pause(key, now):
         return SuspendReason.KEY_PAUSED
     if key is not None and (term := moment(key.expires_at)) is not None and term <= now:
         return SuspendReason.EXPIRED
     return None
+
+
+def _used_percent(limits: UserLimits) -> int:
+    """100 or 80 when so much of the quota is used, otherwise 0."""
+    if limits.quota_bytes is None:
+        return 0
+    if limits.quota_exhausted:
+        return 100
+    return _WARN_PERCENT if limits.used_bytes * 100 >= limits.quota_bytes * _WARN_PERCENT else 0
+
+
+def terms_stamp(keys: Iterable[TermHolder]) -> str:
+    """Which terms a button is drawn for: «+30 days» that is pressed twice is one extension."""
+    return f"{zlib.crc32(repr(sorted((key.id, key.expires_at or '') for key in keys)).encode()):08x}"
+
+
+def _require_seen(seen: str | None, keys: Iterable[TermHolder]) -> None:
+    if seen is not None and seen != terms_stamp(keys):
+        raise InvalidOperation("the terms are not the ones the button was drawn for", key="err_expiry_changed")
+
+
+def _terms_of(keys: Iterable[TermHolder]) -> list[str]:
+    return sorted({key.expires_at for key in keys if key.expires_at is not None})
 
 
 def _stored(at: datetime) -> str:
@@ -160,6 +226,8 @@ class AccessStateService:
         # KeyBundleService.still, which is built after this service: no key is on its way into a
         # subscription until the block ends. Taken before the lock of a person, as everywhere.
         self.hold_bundles: Callable[[], AbstractAsyncContextManager[None]] = nullcontext
+        # AccessNotifier.put: it only takes the event down, nobody waits for Telegram.
+        self.tell: Callable[[AccessEvent], None] = tell_nobody
         # The backends that did not go through last time: a fault is one warning, not one a minute.
         self._failing: set[str] = set()
 
@@ -191,7 +259,8 @@ class AccessStateService:
 
     async def settle_due(self) -> Settled:
         """Settle whoever is not in the state they should be in: a pause ended, a period began, the
-        traffic ran out, a backend could not be told. Reads short rows only when there is nobody."""
+        traffic ran out, a backend could not be told. Reads short rows only when there is nobody. Then
+        whoever has used most of their quota, or all of it, is told so."""
         now = self._now()
         limits = await self._in_force(now)
         due = set()
@@ -201,7 +270,21 @@ class AccessStateService:
                 row.suspended and (row.suspended_at is None or row.suspend_reason != reason)
             ):
                 due.add(row.owner_user_id)
-        return await self.settle_many(due) if due else Settled()
+        done = await self.settle_many(due) if due else Settled()
+        await self._warn_of_quotas(limits.values(), now)
+        return done
+
+    async def _warn_of_quotas(self, everyone: Iterable[UserLimits], now: datetime) -> None:
+        """80 % and 100 %, each once a period; somebody who is past both at once hears of the 100. Nobody
+        while they are paused: nothing of theirs works, and there is nothing to be sparing with."""
+        for limits in everyone:
+            percent = _used_percent(limits)
+            if percent <= limits.warned_percent or on_pause(limits, now):
+                continue
+            # Marked first: at most one message, whatever becomes of it.
+            if await self.limits.mark_warned(limits.user_id, percent, period_started_at=limits.period_started_at):
+                news = AccessNews.QUOTA_ENDED if percent == 100 else AccessNews.QUOTA_WARNING
+                self.tell(AccessEvent(limits.user_id, news))
 
     async def _settle_locked(self, user_ids: Sequence[int], actor_user_id: int | None = None) -> Settled:
         """The caller holds the locks of *user_ids*."""
@@ -211,6 +294,7 @@ class AccessStateService:
         closing: dict[str, set[int]] = defaultdict(set)
         opening: dict[str, set[int]] = defaultdict(set)
         owner: dict[tuple[str, int], int] = {}
+        held_by: dict[tuple[str, int], str | None] = {}
         for user_id in user_ids:
             limits = await self._limits_of(user_id, now)
             for row in await self.rows.of_user(user_id):
@@ -219,6 +303,7 @@ class AccessStateService:
                 if reason is None:
                     if row.suspended:
                         opening[row.kind].add(row.id)
+                        held_by[row.kind, row.id] = row.suspend_reason
                     continue
                 if not row.suspended:
                     stopped[row.kind][row.id] = reason.value
@@ -249,6 +334,7 @@ class AccessStateService:
                 waiting += len(failed)
                 returned[kind] = dict.fromkeys(sorted(opening[kind] - failed.keys()), "active")
         await self._audit_people("access_resumed", returned, owner, actor_user_id)
+        self._tell_returned(actor_user_id, returned, owner, held_by)
         return Settled(sum(map(len, stopped.values())), sum(map(len, returned.values())), waiting)
 
     async def _tell(
@@ -280,6 +366,25 @@ class AccessStateService:
         if reason is SuspendReason.EXPIRED and off and row.suspend_reason != reason:
             return None  # the check of the terms is switched off: it closes no more, what it closed stays closed
         return reason
+
+    def _tell_returned(
+        self, actor_user_id: int | None, returned: Mapping[str, Mapping[int, str]], owner: Mapping[tuple[str, int], int],
+        held_by: Mapping[tuple[str, int], str | None],
+    ) -> None:
+        """Of a longer term the person hears by itself (:meth:`_settle_term`)."""
+        back: dict[tuple[int, SuspendReason], set[tuple[str, int]]] = defaultdict(set)
+        for kind, states in returned.items():
+            for access in ((kind, access_id) for access_id in states):
+                if held_by[access] != SuspendReason.EXPIRED:
+                    single = held_by[access] == SuspendReason.KEY_PAUSED
+                    back[owner[access], SuspendReason.KEY_PAUSED if single else SuspendReason.USER_PAUSED].add(access)
+        for (user_id, reason), accesses in back.items():
+            self._tell_person(actor_user_id, AccessEvent(user_id, AccessNews.RESUMED, frozenset(accesses), reason))
+
+    def _tell_person(self, actor_user_id: int | None, event: AccessEvent) -> None:
+        """Nobody is told what they have just done themselves."""
+        if actor_user_id != event.user_id:
+            self.tell(event)
 
     def _store(self, kind: str) -> SuspensionStore:
         return self.accesses if kind == "socks5" else self.vpn_keys
@@ -344,15 +449,18 @@ class AccessStateService:
 
     # ── the pause ─────────────────────────────────────────────────────────────
 
-    async def pause_user(self, actor_user_id: int, user_id: int, until: datetime | None = None) -> Settled:
-        """Stop every access of the person until *until* (None: until :meth:`resume_user`)."""
+    async def pause_user(self, actor_user_id: int, user_id: int, until: timedelta | datetime | None = None) -> Settled:
+        """Stop every access of the person for so long, or until a moment (None: until :meth:`resume_user`)."""
         await self.users.require_may_pause(actor_user_id, user_id)
         end = self._pause_end(until)
         async with self.user_locks.lock(user_id):
-            await self.limits.set_pause(user_id, paused_at=self._paused_since(await self.limits.get(user_id)),
-                                        paused_until=end, actor_user_id=actor_user_id, now=self.clock.now())
+            before = await self.limits.get(user_id)
+            await self.limits.set_pause(user_id, paused_at=self._paused_since(before), paused_until=end,
+                                        actor_user_id=actor_user_id, now=self.clock.now())
             await self._audit(actor_user_id, "user_paused", AuditEntityType.USER, user_id, {"until": end})
-            return await self._settle_locked((user_id,), actor_user_id)
+            done = await self._settle_locked((user_id,), actor_user_id)
+            await self._tell_paused(actor_user_id, user_id, SuspendReason.USER_PAUSED, before, end, lambda row: True)
+            return done
 
     async def resume_user(self, actor_user_id: int, user_id: int) -> Settled:
         """Lift the pause of the person. What another reason holds stays stopped."""
@@ -365,7 +473,7 @@ class AccessStateService:
                 await self._audit(actor_user_id, "user_resumed", AuditEntityType.USER, user_id, {})
             return await self._settle_locked((user_id,), actor_user_id)
 
-    async def pause_bundle(self, actor_user_id: int, bundle_id: int, until: datetime | None = None) -> Settled:
+    async def pause_bundle(self, actor_user_id: int, bundle_id: int, until: timedelta | datetime | None = None) -> Settled:
         """Stop the subscription *bundle_id*: all of its keys, until *until*."""
         bundle = await self._standing_bundle(bundle_id)
         await self.users.require_may_pause(actor_user_id, bundle.user_id)
@@ -376,7 +484,10 @@ class AccessStateService:
                                          now=self.clock.now())
             await self._audit(actor_user_id, "key_bundle_paused", AuditEntityType.KEY_BUNDLE, bundle_id,
                               {"owner_user_id": bundle.user_id, "until": end})
-            return await self._settle_locked((bundle.user_id,), actor_user_id)
+            done = await self._settle_locked((bundle.user_id,), actor_user_id)
+            await self._tell_paused(actor_user_id, bundle.user_id, SuspendReason.BUNDLE_PAUSED, bundle, end,
+                                    lambda row: row.bundle_id == bundle_id)
+            return done
 
     async def resume_bundle(self, actor_user_id: int, bundle_id: int) -> Settled:
         bundle = await self._standing_bundle(bundle_id)
@@ -388,7 +499,7 @@ class AccessStateService:
                                   {"owner_user_id": bundle.user_id})
             return await self._settle_locked((bundle.user_id,), actor_user_id)
 
-    async def pause_key(self, actor_user_id: int, key_id: int, until: datetime | None = None) -> Settled:
+    async def pause_key(self, actor_user_id: int, key_id: int, until: timedelta | datetime | None = None) -> Settled:
         """Stop the one key *key_id* until *until*."""
         key = await self._standing_key(key_id)
         await self.users.require_may_pause(actor_user_id, key.owner_user_id)
@@ -398,7 +509,10 @@ class AccessStateService:
             await self.vpn_keys.set_pause(key_id, paused_at=self._paused_since(key), paused_until=end, now=self.clock.now())
             await self._audit(actor_user_id, "vpn_key_paused", AuditEntityType.VPN_KEY, key_id,
                               {"owner_user_id": key.owner_user_id, "until": end})
-            return await self._settle_locked((key.owner_user_id,), actor_user_id)
+            done = await self._settle_locked((key.owner_user_id,), actor_user_id)
+            await self._tell_paused(actor_user_id, key.owner_user_id, SuspendReason.KEY_PAUSED, key, end,
+                                    lambda row: row.kind != "socks5" and row.id == key_id)
+            return done
 
     async def resume_key(self, actor_user_id: int, key_id: int) -> Settled:
         key = await self._standing_key(key_id)
@@ -410,16 +524,34 @@ class AccessStateService:
                                   {"owner_user_id": key.owner_user_id})
             return await self._settle_locked((key.owner_user_id,), actor_user_id)
 
-    def _pause_end(self, until: datetime | None) -> str | None:
-        if until is not None and until <= self._now():
+    def _pause_end(self, until: timedelta | datetime | None) -> str | None:
+        if until is None:
+            return None
+        now = self._now()
+        end = now + until if isinstance(until, timedelta) else until
+        if end <= now:
             raise InvalidOperation("the end of the pause has passed", key="err_pause_in_past")
-        return _stored(until) if until is not None else None
+        return _stored(end)
 
     def _paused_since(self, before: Paused | None) -> str:
         """A pause that is given another end is the same pause."""
-        if before is not None and before.paused_at is not None and _on_pause(before, self._now()):
+        if before is not None and before.paused_at is not None and on_pause(before, self._now()):
             return before.paused_at
         return self.clock.now()
+
+    async def _tell_paused(
+        self, actor_user_id: int, user_id: int, reason: SuspendReason, before: Paused | None, end: str | None,
+        concerns: Callable[[AccessRow], bool],
+    ) -> None:
+        """The person hears of the pause of what *concerns* names, unless it was the same one *before*: a
+        button that is pressed twice."""
+        if before is not None and before.paused_at is not None and on_pause(before, self._now()):
+            then, now = moment(before.paused_until), moment(end)
+            if then == now or (then is not None and now is not None and abs(now - then) < _SAME_PAUSE):
+                return
+        accesses = frozenset((row.kind, row.id) for row in await self.rows.of_user(user_id) if concerns(row))
+        if accesses:
+            self._tell_person(actor_user_id, AccessEvent(user_id, AccessNews.PAUSED, accesses, reason))
 
     # ── the quota ─────────────────────────────────────────────────────────────
 
@@ -486,19 +618,24 @@ class AccessStateService:
 
     # ── the term ──────────────────────────────────────────────────────────────
 
-    async def set_key_expiry(self, actor_user_id: int, key_id: int, term: timedelta | datetime | None) -> Settled:
+    async def set_key_expiry(
+        self, actor_user_id: int, key_id: int, term: timedelta | datetime | None, *, seen: str | None = None
+    ) -> Settled:
         """The term of a single key: *term* more (counted from now when the old one has passed), up to a
-        moment, or None for no term. A key of a subscription has the term of the subscription."""
+        moment, or None for no term. A key of a subscription has the term of the subscription. *seen*
+        (:func:`terms_stamp`): only while the terms are still the ones the button was drawn for."""
         await self.users.require_superadmin(actor_user_id)
         key = await self._standing_key(key_id)
         if await self.vpn_keys.is_bundle_member(key_id):
             raise InvalidOperation("a key of a subscription has its term", key="err_expiry_of_bundle_key")
         async with self.user_locks.lock(key.owner_user_id):
             key = await self._standing_key(key_id)
-            await self._set_expiry(actor_user_id, [key], term, "vpn_key_expiry_changed", AuditEntityType.VPN_KEY, key_id)
-            return await self._settle_locked((key.owner_user_id,), actor_user_id)
+            await self._set_expiry(actor_user_id, [key], term, "vpn_key_expiry_changed", AuditEntityType.VPN_KEY, key_id, seen)
+            return await self._settle_term(actor_user_id, key.owner_user_id, {key_id})
 
-    async def set_bundle_expiry(self, actor_user_id: int, bundle_id: int, term: timedelta | datetime | None) -> Settled:
+    async def set_bundle_expiry(
+        self, actor_user_id: int, bundle_id: int, term: timedelta | datetime | None, *, seen: str | None = None
+    ) -> Settled:
         """The same for a whole subscription: one term for all of its keys, counted from the longest. A
         key on its way into the subscription would come with the old one: it is waited for."""
         await self.users.require_superadmin(actor_user_id)
@@ -507,18 +644,55 @@ class AccessStateService:
             keys = [key for key in await self.bundles.list_keys_of_bundle(bundle_id) if key.status in ISSUED_KEY_STATUSES]
             if not keys:
                 raise InvalidOperation("the subscription has no keys to extend", key="err_expiry_no_keys")
-            await self._set_expiry(actor_user_id, keys, term, "key_bundle_expiry_changed", AuditEntityType.KEY_BUNDLE, bundle_id)
-            return await self._settle_locked((bundle.user_id,), actor_user_id)
+            await self._set_expiry(actor_user_id, keys, term, "key_bundle_expiry_changed", AuditEntityType.KEY_BUNDLE,
+                                   bundle_id, seen)
+            return await self._settle_term(actor_user_id, bundle.user_id, {key.id for key in keys})
+
+    async def set_user_expiry(
+        self, actor_user_id: int, user_id: int, term: timedelta | datetime | None, *, seen: str | None = None
+    ) -> Settled:
+        """The same for everything the person has, each single key and each subscription from the term of its
+        own; for all of it or, when one of them would go out of reach, for nothing. *term* more is for what
+        has a term: what has none goes on without one, unless nothing has."""
+        await self.users.require_superadmin(actor_user_id)
+        await self.users.get_user(user_id)
+        async with self.hold_bundles(), self.user_locks.lock(user_id):
+            groups: dict[str, list[AccessRow]] = defaultdict(list)
+            keys = [row for row in await self.rows.of_user(user_id) if row.kind != "socks5"]
+            for row in keys:
+                groups[f"key {row.id}" if row.bundle_id is None else f"subscription {row.bundle_id}"].append(row)
+            if not groups:
+                raise InvalidOperation("the person has no keys to extend", key="err_expiry_nothing")
+            _require_seen(seen, keys)
+            if isinstance(term, timedelta):
+                termed = {name: rows for name, rows in groups.items() if any(row.expires_at is not None for row in rows)}
+                groups = termed or groups
+            before = {name: _terms_of(rows) for name, rows in groups.items()}
+            after = {name: self._expiry(term, terms) for name, terms in before.items()}
+            async with self.limits.db.transaction():
+                for name, rows in groups.items():
+                    await self.vpn_keys.set_expiry([row.id for row in rows], after[name], self.clock.now())
+            await self._audit(actor_user_id, "user_expiry_changed", AuditEntityType.USER, user_id, {"from": before, "to": after})
+            return await self._settle_term(actor_user_id, user_id, {row.id for rows in groups.values() for row in rows})
 
     async def _set_expiry(
         self, actor_user_id: int, keys: Sequence[VpnKey], term: timedelta | datetime | None, action: str,
-        entity: AuditEntityType, entity_id: int,
+        entity: AuditEntityType, entity_id: int, seen: str | None,
     ) -> None:
-        before = sorted({key.expires_at for key in keys if key.expires_at is not None})
+        _require_seen(seen, keys)
+        before = _terms_of(keys)
         new = self._expiry(term, before)
         await self.vpn_keys.set_expiry([key.id for key in keys], new, self.clock.now())
         await self._audit(actor_user_id, action, entity, entity_id,
                           {"owner_user_id": keys[0].owner_user_id, "from": before, "to": new, "keys": len(keys)})
+
+    async def _settle_term(self, actor_user_id: int, user_id: int, key_ids: Collection[int]) -> Settled:
+        """What has another term now is back when only that has held it, and the person hears of it."""
+        done = await self._settle_locked((user_id,), actor_user_id)
+        accesses = frozenset((row.kind, row.id) for row in await self.rows.of_user(user_id)
+                             if row.kind != "socks5" and row.id in key_ids)
+        self._tell_person(actor_user_id, AccessEvent(user_id, AccessNews.TERM_CHANGED, accesses))
+        return done
 
     def _expiry(self, term: timedelta | datetime | None, before: Collection[str]) -> str | None:
         if term is None:

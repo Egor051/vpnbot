@@ -1,5 +1,5 @@
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from datetime import datetime
@@ -1161,7 +1161,10 @@ def user_card_text(
     *,
     viewer_user_id: int | None = None,
     traffic: OwnerTrafficTotals | None = None,
+    access: "PersonAccess | None" = None,
+    access_lines: Sequence[str] = (),
 ) -> str:
+    """*access_lines*: bot/access_views.person_lines; *access*: of the user, for their keys that are stopped."""
     username = f"@{user.username}" if user.username else t("not_specified")
     lines = [
         t("user_card_title"),
@@ -1172,6 +1175,8 @@ def user_card_text(
     ]
     if user.note:
         lines.append(f"{t('field_note')}: {h(user.note)}")
+    if access_lines:
+        lines.extend(["", *access_lines])
     if traffic is not None:
         # Over ALL of the owner's keys, deleted ones included — the per-key list below is
         # paginated and its figures do not add up to this on purpose.
@@ -1189,9 +1194,12 @@ def user_card_text(
                 key_traffic = ""
                 if stats is not None:
                     key_traffic = f" · {traffic_figures_inline(traffic_figures(stats))}"
+                # What stops everything stands above, once.
+                state = access.key_state(key.id) if access is not None and access.stop is None else None
                 lines.append(
                     f"{h(key_type_label(key))} · "
                     f"{code(key_display_label(key, viewer_user_id=viewer_user_id))}{key_traffic}"
+                    + (f"\n{h(state)}" if state else "")
                 )
     return "\n".join(lines)
 

@@ -286,7 +286,7 @@ guard before any service is reached; a superadmin sees one screen, «🔗 All-in
 | Where | What |
 |---|---|
 | **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **template** (each described, in the user's language), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
-| **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. |
+| **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. A superadmin's «Ключи пользователя» lists a person's subscriptions the same way, for [the pause and the term](access-limits.md#the-buttons). |
 | **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. A stopped subscription has the reason and the day it is back in place of the status; a stopped key of one that works is named under «Состав». |
 | **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
 

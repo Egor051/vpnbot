@@ -16,12 +16,12 @@ from aiogram.types import CallbackQuery, Chat, Message, Update, User
 from test_input_prompt import Phone
 from test_key_type_screens import Session, _Limiter
 
-from bot.handlers import admin, callbacks, key_bundles, keys, proxy, settings
+from bot.handlers import admin, admin_access, callbacks, key_bundles, keys, proxy, settings
 from services.key_bundle_views import KeyBundleViewService
 from services.proxy import ProxyService
 from services.vpn_keys import VpnKeyQueryService
 
-ROUTERS = (admin, keys, key_bundles, proxy, settings, callbacks)
+ROUTERS = (admin, admin_access, keys, key_bundles, proxy, settings, callbacks)
 
 
 class Desk(Phone):

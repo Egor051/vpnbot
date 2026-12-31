@@ -6,7 +6,7 @@ from html import escape, unescape
 from i18n import t
 from utils.display_time import TIME, moment, zone, zone_label
 
-_GB = 1024**3
+GB = 1024**3
 
 
 def h(value: object) -> str:
@@ -44,9 +44,9 @@ def format_traffic(value: int | None) -> str:
     """The traffic of an account, as the client apps print it: from 1 GB on always GB with one
     decimal, never TB, so the bot and the app show the same number. Below 1 GB (and for None)
     as :func:`format_bytes`."""
-    if value is None or value < _GB:
+    if value is None or value < GB:
         return format_bytes(value)
-    return f"{value / _GB:.1f} GB"
+    return f"{value / GB:.1f} GB"
 
 
 def format_expiry_date(value: str | None) -> str:
@@ -72,10 +72,15 @@ def format_day(at: datetime, now: datetime, *, time: bool = True) -> str:
     return t("fmt_day_time", day=day, time=local.strftime(TIME), zone=zone_label(at))
 
 
+def sentence(text: str) -> str:
+    """*text* with a capital letter: it stands alone."""
+    return text[:1].upper() + text[1:]
+
+
 def format_gb(value: int) -> str:
     """*value* bytes as a number of GB with one decimal at most. Rounded down: 100 of 100 is said only
     when nothing is left."""
-    whole, tenth = divmod(value * 10 // _GB, 10)
+    whole, tenth = divmod(value * 10 // GB, 10)
     return f"{whole}{t('fmt_decimal_mark')}{tenth}" if tenth else str(whole)
 
 

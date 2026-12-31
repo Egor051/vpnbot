@@ -8,9 +8,11 @@ sample here: an ordinary one for the preview, the longest there can be for the c
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+from bot.access_notifier import NAMES
 from bot.availability import FULL_AVAILABILITY, Availability, current_availability
 from bot.bundle_choice import members_now, message_length
 from bot.bundles import bundle_config_text, bundle_member_label, subscription_backup_host, subscription_host
@@ -26,10 +28,12 @@ from bot.formatters import (
 )
 from bot.protocol_texts import automatic_faq_answer, faq_answer, faq_topic_applies
 from i18n import resolve_locale, t, use_locale
-from models.dto import KeyBundle
-from models.enums import KeyBundleKind, KeyBundleStatus
+from models.dto import KeyBundle, UserLimits
+from models.enums import KeyBundleKind, KeyBundleStatus, QuotaPeriod, SuspendReason
+from services.access_view import Stop, quota_text, stop_text, term_text
 from services.key_expiry import days_noun_for
 from services.key_templates import FACTORY_MEMBERS, BundleTemplate
+from services.key_types import TYPE_NAME_MAX
 from services.maintenance import MAX_BANNER_LENGTH
 from services.notes import MAX_NOTE_LENGTH
 from services.protocol_availability import VPN_PROTOCOLS, Protocol
@@ -38,7 +42,7 @@ from services.relay_reboot import server_restart_when
 from services.routing_admin import PersonRouting
 from services.template_text import LANGUAGES
 from services.user_texts import FAQ_PREFIX, HTML, SLOTS, faq_slot, paragraphs, user_text
-from utils.formatting import code, h
+from utils.formatting import GB, code, h, sentence
 
 if TYPE_CHECKING:
     from aiogram.types import User as TgUser
@@ -77,10 +81,14 @@ class Sample:
     note: str = ""
     # The banner an admin types when maintenance is switched on; "" — the slot's own.
     banner: str = ""
+    # What a notice of an access names: keys of a type of the admin's own, as many as fit one message.
+    key_title: str = "VLESS TCP"
+    names: int = 1
 
 
 # h() makes five characters of «&»: nothing a person can type is longer.
-LONGEST = Sample("&" * 64, "x" * 1500, "HYSTERIA2", 10**9, 3650, 9999, 59, "&" * MAX_NOTE_LENGTH, "x" * MAX_BANNER_LENGTH)
+LONGEST = Sample("&" * 64, "x" * 1500, "HYSTERIA2", 10**9, 3650, 9999, 59, "&" * MAX_NOTE_LENGTH, "x" * MAX_BANNER_LENGTH,
+                 "&" * TYPE_NAME_MAX, NAMES)
 
 
 async def current_place(services: Services) -> Place:
@@ -138,9 +146,22 @@ def _params(slot_id: str, sample: Sample) -> dict[str, object]:
     """The values of the slot's placeholders where the text is a message of its own."""
     values: dict[str, object] = {
         "type": sample.key_type, "id": sample.number, "days": sample.days, "noun": days_noun_for(resolve_locale(), sample.days),
+        **_access_params(sample),
         "hours": sample.hours, "minutes": sample.minutes, "banner": sample.banner or user_text("maintenance_default_banner"), "when": server_restart_when(),
     }
     return {name: values[name] for name in SLOTS[slot_id].params}
+
+
+def _access_params(sample: Sample) -> dict[str, object]:
+    """Of the notices of bot/access_notifier.py: a key, or as many as one notice names."""
+    now = datetime.fromisoformat(_WHEN)
+    back = now + timedelta(days=sample.days)
+    names = [f"{h(sample.key_title)} #{sample.number}"] * sample.names
+    limits = UserLimits(1, quota_bytes=100 * GB, quota_period=QuotaPeriod.MONTH, period_started_at=_WHEN, used_down_bytes=82 * GB)
+    return {
+        "quota": quota_text(limits, now), "reason": sentence(stop_text(Stop(SuspendReason.USER_PAUSED, back), now)),
+        "what": ", ".join(names), "terms": "\n".join(f"• {name}: {term_text((back.isoformat(),), now)}" for name in names),
+    }
 
 
 def _bundle(sample: Sample) -> KeyBundle:

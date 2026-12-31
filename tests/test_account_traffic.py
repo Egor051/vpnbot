@@ -83,7 +83,7 @@ class _Account:
         self.traffic = _Traffic(harness)
         self.added = 0
         self.services: Any = SimpleNamespace(
-            settings=harness.settings, users=users, modules=_Modules(), relays=relay_services(),
+            settings=harness.settings, users=users, modules=_Modules(), relays=relay_services(), audit=_Audit(),
             vpn_keys=VpnKeyQueryService(vpn_keys=harness.vpn_keys, users=users),
             key_bundle_views=KeyBundleViewService(bundles=harness.bundles, users=users, settings=harness.settings, audit=_Audit()),  # type: ignore[arg-type]
             key_bundles=SimpleNamespace(change_fingerprint=self._fingerprint),

@@ -76,12 +76,27 @@ class UserLimitsRepository:
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                   quota_bytes = excluded.quota_bytes, quota_period = excluded.quota_period,
-                  updated_at = excluded.updated_at, updated_by = excluded.updated_by, warned_percent = 0
+                  updated_at = excluded.updated_at, updated_by = excluded.updated_by,
+                  warned_percent = CASE WHEN quota_bytes IS excluded.quota_bytes THEN warned_percent ELSE 0 END
                 """,
                 (user_id, quota_bytes, QuotaPeriod(period).value, period_started_at, now, actor_user_id),
             )
             if restart:
                 await self.start_period(user_id, period_started_at)
+
+    async def mark_warned(self, user_id: int, percent: int, *, period_started_at: str | None) -> bool:
+        """The person is being told that *percent* of the quota is used. False: they have been told in this
+        period, or it is not so any more: another period, another quota, a count set back to zero."""
+        cursor = await self.db.conn.execute(
+            """
+            UPDATE user_limits SET warned_percent = ?
+            WHERE user_id = ? AND period_started_at IS ? AND warned_percent < ?
+              AND quota_bytes IS NOT NULL AND (used_down_bytes + used_up_bytes) * 100 >= quota_bytes * ?
+            """,
+            (percent, user_id, period_started_at, percent, percent),
+        )
+        await self.db.commit()
+        return cursor.rowcount == 1
 
     async def start_period(self, user_id: int, started_at: str | None, *, seen: str | None = None) -> bool:
         """The count at zero from *started_at* on. *seen*: only while the period is still the one that

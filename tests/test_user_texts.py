@@ -55,9 +55,10 @@ def owner(hidden: tuple[str, ...] = (), **texts: str) -> None:
 
 def test_the_slots_are_the_ones_the_owner_was_promised() -> None:
     counts = {group: len([slot for slot in WRITTEN if slot.group == group]) for group in GROUPS}
-    assert counts == {"menu": 4, "keys": 13, "access": 15, "notify": 7, "faq": 9}
+    assert counts == {"menu": 4, "keys": 13, "access": 15, "notify": 12, "faq": 9}
     # What the bot says since a later version: nobody has read another text there before.
-    assert {slot.id for slot in WRITTEN} - LEGACY_USER_TEXTS.keys() == {"key_expired_suspended"}
+    assert {slot.id for slot in WRITTEN} - LEGACY_USER_TEXTS.keys() == {
+        "key_expired_suspended", "quota_warning", "quota_ended", "access_paused", "access_resumed", "access_term_changed"}
     assert {slot.group for slot in SLOTS.values()} == set(GROUPS)
     # Every topic of the FAQ has one answer to change, `device` its own piece.
     assert {faq_slot(topic) for topic, _ in FAQ_TOPICS} == {slot.id for slot in SLOTS.values() if slot.automatic} | {"faq_device"}
