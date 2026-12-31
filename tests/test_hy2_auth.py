@@ -139,6 +139,27 @@ async def test_store_matches_only_active_secret(tmp_path: Path) -> None:
         await db.close()
 
 
+@pytest.mark.parametrize("stored, answered", [
+    ("hy2_x.1a2b3c", "hy2_x.1a2b3c"), ("", ACTIVE_LABEL), (None, ACTIVE_LABEL), (7, ACTIVE_LABEL),
+])
+async def test_a_key_with_another_secret_has_another_id(tmp_path: Path, stored: object, answered: str) -> None:
+    """HysteriaService.rotate_secret stores it: the core tells the sessions of the old secret from the new ones.
+    The bot cuts whoever has another id than this, so both read it alike."""
+    db = await _seed_db(tmp_path)
+    store = ReadOnlyKeyStore(tmp_path / "vpn.db")
+    await store.connect()
+    try:
+        repo = VpnKeyRepository(db)
+        [key] = await repo.list_active_hysteria2()
+        await repo.update_payload(key.id, {**key.payload, "secret": "c" * 48, "auth_id": stored}, {}, "now")
+        assert await store.match(ACTIVE_SECRET) is None
+        assert await store.match("c" * 48) == answered
+        assert await repo.hysteria2_auth_ids({ACTIVE_LABEL, REVOKED_LABEL}) == {answered}
+    finally:
+        await store.close()
+        await db.close()
+
+
 async def test_store_connection_is_read_only(tmp_path: Path) -> None:
     db = await _seed_db(tmp_path)
     store = ReadOnlyKeyStore(db.path)

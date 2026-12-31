@@ -66,9 +66,9 @@ is, with a `WARNING` in the log.
 
 The link of a subscription does not change and a subscription is never left empty: when all its keys
 were on this server, it first gets those of its template on the other servers. When there are none,
-it keeps the old keys and goes on being served, and the report names it. A paused subscription
-([access-limits.md](access-limits.md)) gets nothing meanwhile: with keys on this server only it keeps
-them, and «🔁 Доделать» moves it once it is back.
+it keeps the old keys and goes on being served, and the report names it. A subscription that is stopped
+for now ([access-limits.md](access-limits.md)) gets nothing meanwhile: with keys on this server only it
+keeps them, and «🔁 Доделать» moves it once it is back.
 
 **«📨 Предложить замену»** after a closing sends the owners of the revoked single keys one message
 with a button that creates a new key. The admin sees the text and the number of people first (TOTP

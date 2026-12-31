@@ -154,8 +154,11 @@ async def new_desk(tmp_path: Path) -> AsyncIterator[Desk]:
 @pytest.mark.parametrize("language", LANGUAGES)
 async def test_from_the_menu_to_a_new_text_and_back(desk: Desk, language: str) -> None:
     before = desk.seen(language)
+    # Every text the users read before the update is the owner's. The one message the bot has said since is not yet.
+    await desk.tap("utx:g:stub:0")
+    assert [data for data in desk.buttons if data.startswith("utx:s:")] == ["utx:s:key_expired_suspended"]
     await desk.tap("utx:menu")
-    assert t("utx_menu_none_left") in desk.shown and "utx:g:stub:0" not in desk.buttons
+    assert t("utx_menu_left", count=1) in desk.shown
     await desk.tap(desk.button("utx:g:menu"))
     await desk.tap(desk.button("utx:s:usage_rules"))
     assert "МАКС" in desk.shown and "MAX" in desk.shown and t("utx_where_menu") in desk.shown
@@ -181,6 +184,15 @@ async def test_from_the_menu_to_a_new_text_and_back(desk: Desk, language: str) -
     assert desk.seen(language) == before
     await desk.tap(desk.button(f"utx:u:usage_rules:{language}"))
     assert "Новые" in desk.seen(language)
+
+
+async def test_with_every_text_written_no_placeholder_is_offered(desk: Desk) -> None:
+    await desk.edit("key_expired_suspended", "ru", "Ключ {type} #{id} отключён, продлить — @support")
+    await desk.tap(desk.button("utx:w:"))
+    with use_locale("ru"):
+        assert user_text("key_expired_suspended", type="AWG", id=5) == "Ключ AWG #5 отключён, продлить — @support"
+    await desk.tap("utx:menu")
+    assert t("utx_menu_none_left") in desk.shown and "utx:g:stub:0" not in desk.buttons
 
 
 async def test_a_change_is_cancelled(desk: Desk) -> None:
@@ -500,8 +512,8 @@ async def test_what_is_sent_to_be_copied_can_be_sent_back_as_it_is(desk: Desk) -
                     answers = [automatic_faq_answer(slot.id.removeprefix(FAQ_PREFIX), available) for available in availabilities]
                     texts = [from_html(answer) for answer in answers if answer]
                 else:
-                    texts = [LEGACY_USER_TEXTS[slot.id][language], from_html(t(slot.id)) if slot.kind == HTML else t(slot.id)]
-            for text in dict.fromkeys(texts):
+                    texts = [LEGACY_USER_TEXTS.get(slot.id, {}).get(language), from_html(t(slot.id)) if slot.kind == HTML else t(slot.id)]
+            for text in dict.fromkeys(text for text in texts if text is not None):
                 assert await desk.svc.check(slot, language, text) == text
 
 

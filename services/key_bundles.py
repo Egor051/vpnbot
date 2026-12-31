@@ -32,6 +32,7 @@ from models.enums import (
     AuditEntityType,
     KeyBundleKind,
     KeyBundleStatus,
+    SuspendReason,
     UserRole,
     VpnKeyStatus,
     VpnKeyType,
@@ -558,8 +559,9 @@ def _suspended_result(bundle: KeyBundle, children: Iterable[VpnKey]) -> Reconcil
     suspended = [key for key in children if key.status is VpnKeyStatus.SUSPENDED]
     if not suspended:
         return None
+    over = all(key.suspend_reason == SuspendReason.EXPIRED for key in suspended)
     return _skipped_result(
-        bundle, ReconcileSkipReason.SUSPENDED,
+        bundle, ReconcileSkipReason.EXPIRED if over else ReconcileSkipReason.SUSPENDED,
         tuple(f"{child_audit_name(key)}#{key.id}: {key.suspend_reason}" for key in suspended),
     )
 
@@ -650,7 +652,7 @@ class KeyBundleService:
         self.backend_health = backend_health or BackendHealth()
         # Serialises whole-bundle operations. Always the OUTERMOST lock: the child
         # services take their own per-user and per-backend locks underneath, and
-        # nothing else ever takes this one, so no cycle is possible.
+        # whoever else needs it (:meth:`still`) takes it first, so no cycle is possible.
         self._lock = asyncio.Lock()
         # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
         self.access: AccessGate | None = None

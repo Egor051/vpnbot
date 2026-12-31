@@ -77,7 +77,7 @@ class ReadOnlyKeyStore:
         # (st_dev, st_ino) of the file backing the open connection, so a file swap
         # (restore/atomic rename) can be detected and the connection reopened.
         self._file_id: tuple[int, int] | None = None
-        # SHA-256(secret) -> (label, secret) of the last read, valid while the
+        # SHA-256(secret) -> (auth id, secret) of the last read, valid while the
         # connection it was read on reports the same data_version.
         self._index: dict[bytes, tuple[str, bytes]] = {}
         self._index_conn: aiosqlite.Connection | None = None
@@ -215,7 +215,11 @@ class ReadOnlyKeyStore:
         return conn, int(row[0])
 
     async def fetch_active_secrets(self) -> list[tuple[str, str]]:
-        """Return ``(label, secret)`` for every active Hysteria2 key, read live.
+        """Return ``(auth id, secret)`` for every active Hysteria2 key, read live.
+
+        The auth id is the label of the key until the key is given another secret. With
+        it the bot stores another id (``auth_id``), so that the core can tell the
+        sessions of the old secret, which are to end, from the new ones.
 
         Raises :class:`KeyStoreUnavailable` if the underlying DB read fails.
         """
@@ -233,15 +237,15 @@ class ReadOnlyKeyStore:
             if not isinstance(data, dict):
                 logger.debug("hy2_auth: skipping active key %r — payload_json is not an object", label)
                 continue
-            secret = data.get("secret")
+            secret, auth_id = data.get("secret"), data.get("auth_id")
             if isinstance(label, str) and label and isinstance(secret, str) and secret:
-                result.append((label, secret))
+                result.append((auth_id if isinstance(auth_id, str) and auth_id else label, secret))
             else:
                 logger.debug("hy2_auth: skipping active key %r — missing/invalid label or secret", label)
         return result
 
     async def _secret_index(self) -> dict[bytes, tuple[str, bytes]]:
-        """SHA-256(secret) -> (label, secret) of every active key, as of now.
+        """SHA-256(secret) -> (auth id, secret) of every active key, as of now.
 
         Rebuilt from a live read whenever the connection changed or another
         connection committed since the last build (``PRAGMA data_version``).
@@ -250,16 +254,16 @@ class ReadOnlyKeyStore:
         if conn is self._index_conn and version == self._index_version:
             return self._index
         index: dict[bytes, tuple[str, bytes]] = {}
-        for label, secret in await self.fetch_active_secrets():
+        for auth_id, secret in await self.fetch_active_secrets():
             secret_bytes = secret.encode("utf-8")
             # setdefault: two active keys with one secret keep the first, as the
             # scan in row order did.
-            index.setdefault(hashlib.sha256(secret_bytes).digest(), (label, secret_bytes))
+            index.setdefault(hashlib.sha256(secret_bytes).digest(), (auth_id, secret_bytes))
         self._index, self._index_conn, self._index_version = index, conn, version
         return index
 
     async def match(self, incoming_auth: str) -> str | None:
-        """Return the stats label of the active key whose secret matches, else None.
+        """Return the auth id of the active key whose secret matches, else None.
 
         The candidate is found by the SHA-256 of the presented token (a dict
         lookup: its timing depends on that hash, which says nothing usable about

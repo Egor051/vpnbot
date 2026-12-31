@@ -280,6 +280,7 @@ SETTINGS: dict[str, Setting] = {
     "ANOMALY_AUTO_REVOKE": Setting("bool"),
     "KEY_EXPIRY_NOTIFY_DAYS": Setting("days", 1, 3650),
     "KEY_EXPIRY_CHECK_INTERVAL": Setting("int", 0, 86400),
+    "KEY_EXPIRED_KEEP_DAYS": Setting("int", 0, 3650),
     "KEY_MAX_TRIAL_DAYS": Setting("int", 1, 3650),
     "XRAY_STATS_INTERVAL": Setting("int", 0, 3600),
     "HYSTERIA2_STATS_INTERVAL": Setting("int", 0, 3600),

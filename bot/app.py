@@ -283,7 +283,7 @@ async def _hysteria_stats_loop(
             except Exception:
                 logger.warning("Hysteria2 background stats collection failed", exc_info=True)
         await _prune_traffic_history(traffic_stats)
-        await asyncio.sleep(interval)
+        await traffic_stats.until_next_hysteria_poll(interval)
 
 
 async def _hysteria_health_loop(
@@ -766,6 +766,7 @@ async def _build_app(
         accesses=proxy_accesses_repo,
         bundles=key_bundles_repo,
         users=user_service,
+        settings=settings,
         audit=audit_service,
         clock=clock,
         user_locks=user_locks,
@@ -776,6 +777,7 @@ async def _build_app(
             VpnKeyType.AWG.value: awg_service,
             VpnKeyType.XRAY.value: xray_service,
         },
+        traffic=traffic_stats_service,
     )
     key_expiry_service = KeyExpiryService(
         vpn_keys=vpn_keys_repo,
@@ -787,6 +789,8 @@ async def _build_app(
         clock=clock,
         notify_days=settings.key_expiry_notify_days,
         retention=DataRetentionService(announcements=announcement_repo, relays=relays_repo, clock=clock),
+        access_state=access_state_service,
+        keep_days=settings.key_expired_keep_days,
     )
     # All-in-one subscription bundles. Built on top of the per-protocol services
     # (it never re-implements their create/revoke/delete paths) and inert until
@@ -808,9 +812,11 @@ async def _build_app(
         templates=key_templates_repo,
         types=key_type_catalog,
     )
-    # Nothing new for a person who is paused.
+    # Nothing new for a person who is paused or out of traffic.
     for issuer in (xray_service, awg_service, hysteria_service, socks5_service, mtproto_service, key_bundle_service):
         issuer.access = access_state_service
+    access_state_service.hold_bundles = key_bundle_service.still
+    traffic_stats_service.begin_periods = access_state_service.begin_periods
     # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
     single_names = SingleNames(key_type_catalog)
     xray_service.single_names = single_names
@@ -1613,7 +1619,7 @@ async def _build_app(
     await key_template_service.refresh()
     await _startup_reconcile_keys(services)
     try:
-        # What ended while the bot was down, and what an earlier run could not finish.
+        # What ended or ran out while the bot was down, and what an earlier run could not finish.
         await access_state_service.settle_start()
     except Exception:
         logger.warning("Access state: not settled at the start, the next pass repeats it", exc_info=True)

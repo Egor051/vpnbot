@@ -58,6 +58,7 @@ async def main() -> None:
     from services.anomaly_detection import anomaly_detection_loop
     from services.backend_recovery import backend_recovery_loop
     from services.host_check import host_check_loop
+    from services.hysteria_sessions import hysteria_sessions_loop
     from services.ssh_port import ssh_port_loop
     from services.ufw import ufw_deadman_loop
     from services.wizard import wizard_loop
@@ -80,6 +81,7 @@ async def main() -> None:
         xray_stats_task: asyncio.Task[None] | None = None
         hysteria_stats_task: asyncio.Task[None] | None = None
         hysteria_health_task: asyncio.Task[None] | None = None
+        hysteria_sessions_task: asyncio.Task[None] | None = None
         expiry_task: asyncio.Task[None] | None = None
         access_state_task: asyncio.Task[None] | None = None
         anomaly_task: asyncio.Task[None] | None = None
@@ -145,13 +147,19 @@ async def main() -> None:
                 logger.info(
                     "Hysteria2 health probe started (interval=%ds)", settings.hysteria2_health_interval
                 )
+            # The sessions that outlive a revoked or deleted key, or its old secret (docs/hysteria.md).
+            if services.hysteria.sessions is not None:
+                hysteria_sessions_task = asyncio.create_task(
+                    hysteria_sessions_loop(services.hysteria.sessions, uninstalled), name="hysteria-sessions"
+                )
             if settings.key_expiry_check_interval > 0:
                 expiry_task = asyncio.create_task(
                     key_expiry_loop(services.key_expiry, settings.key_expiry_check_interval),
                     name="key-expiry-checker",
                 )
                 logger.info("Key expiry checker started (interval=%ds)", settings.key_expiry_check_interval)
-            # The end of a pause, a backend that was not told yet (docs/access-limits.md).
+            # The end of a pause, a new period of a quota, traffic that ran out, a backend that
+            # was not told yet (docs/access-limits.md).
             if services.access_state is not None:
                 access_state_task = asyncio.create_task(access_state_loop(services.access_state), name="access-state")
             if settings.anomaly_check_interval > 0:
@@ -363,6 +371,9 @@ async def main() -> None:
             if hysteria_health_task is not None:
                 hysteria_health_task.cancel()
                 await asyncio.gather(hysteria_health_task, return_exceptions=True)
+            if hysteria_sessions_task is not None:
+                hysteria_sessions_task.cancel()
+                await asyncio.gather(hysteria_sessions_task, return_exceptions=True)
             if expiry_task is not None:
                 expiry_task.cancel()
                 await asyncio.gather(expiry_task, return_exceptions=True)

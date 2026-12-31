@@ -554,11 +554,11 @@ CREATE TABLE IF NOT EXISTS proxy_accesses (
   suspended_at TEXT
 );
 
--- The limits of a person (docs/access-limits.md). No row: no limits. So far only the pause is written:
--- the columns of the quota and of the device limit wait for the code. Mirrors _migrate_v57.
+-- The limits of a person (docs/access-limits.md). No row: no limits. Mirrors _migrate_v57.
 --   quota_bytes       — the traffic allowed in one period, both directions together; NULL: no quota.
---   quota_period      — when the count starts anew, in the bot's time zone.
---   period_started_at — the start of the period the count belongs to.
+--   quota_period      — when the count starts anew, in the bot's time zone (services/quota_period.py).
+--   period_started_at — the start of the period the count belongs to, as it was in the bot's time zone,
+--                       offset included: the next period goes by its date.
 --   used_*_bytes      — counted by the traffic pollers, in the transaction that writes traffic_hourly:
 --                       a deleted key takes nothing back.
 --   warned_percent    — the highest warning already sent in this period.

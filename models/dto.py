@@ -11,6 +11,7 @@ from models.enums import (
     ProxyAccessStatus,
     ProxyAccessType,
     ProxyStatus,
+    QuotaPeriod,
     UserRole,
     VpnKeyStatus,
     VpnKeyType,
@@ -511,10 +512,29 @@ class UserLimits:
     """The limits of one person (``user_limits``, docs/access-limits.md). No row: none of them."""
 
     user_id: int
+    # The traffic allowed in one period, both directions together; None: no quota.
+    quota_bytes: int | None = None
+    quota_period: QuotaPeriod = QuotaPeriod.NEVER
+    # In the bot's time zone, offset included (services/quota_period.py).
+    period_started_at: str | None = None
+    # Counted since period_started_at; a deleted key takes nothing back.
+    used_down_bytes: int = 0
+    used_up_bytes: int = 0
+    warned_percent: int = 0
     paused_at: str | None = None
     paused_until: str | None = None
+    # None: the common limit, 0: no limit.
+    device_limit: int | None = None
     updated_at: str = ""
     updated_by: int | None = None
+
+    @property
+    def used_bytes(self) -> int:
+        return self.used_down_bytes + self.used_up_bytes
+
+    @property
+    def quota_exhausted(self) -> bool:
+        return self.quota_bytes is not None and self.used_bytes >= self.quota_bytes
 
 
 @dataclass(frozen=True, slots=True)

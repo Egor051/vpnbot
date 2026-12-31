@@ -49,8 +49,20 @@ class SuspendReason(StrEnum):
     """Why an access is ``suspended``, in the order services/access_state.verdict asks."""
 
     USER_PAUSED = "user_paused"
+    QUOTA = "quota"
     BUNDLE_PAUSED = "bundle_paused"
     KEY_PAUSED = "key_paused"
+    EXPIRED = "expired"
+
+
+class QuotaPeriod(StrEnum):
+    """When the count of a traffic quota starts anew, in the bot's time zone (services/quota_period.py)."""
+
+    NEVER = "never"
+    DAY = "day"
+    WEEK = "week"
+    MONTH = "month"
+    DAYS30 = "days30"
 
 
 # A key that works, or may work again as it is: its suspension ends (docs/access-limits.md).

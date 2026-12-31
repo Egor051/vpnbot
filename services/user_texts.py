@@ -119,6 +119,7 @@ _SLOTS: tuple[Slot, ...] = (
     Slot("blocked_callback", "access", kind=ALERT, max_len=ALERT_MAX, where="utx_where_blocked_button"),
     # 🔔 notices
     Slot("key_expiry_reminder", "notify", params=("type", "id", "days", "noun"), max_len=1000, where="utx_where_expiry"),
+    Slot("key_expired_suspended", "notify", params=("type", "id"), max_len=1000, where="utx_where_expired_off"),
     Slot("key_expired_revoked", "notify", params=("type", "id"), max_len=1000, where="utx_where_expired"),
     Slot("maintenance_default_banner", "notify", max_len=3000, where="utx_where_banner"),
     Slot("maintenance_default_alert", "notify", kind=ALERT, max_len=ALERT_MAX, where="utx_where_banner_button"),

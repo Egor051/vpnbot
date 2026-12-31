@@ -333,7 +333,9 @@ trafficStats:
 Set `HYSTERIA2_STATS_SECRET` (and, if you changed the port,
 `HYSTERIA2_STATS_LISTEN`) in `.env`, then (re-)run
 `sudo bash deploy/hysteria/install-config.sh` to inject it. The bot only
-*reads* this API and POSTs `/kick` when a key is revoked/deleted/expired.
+*reads* this API and POSTs `/kick` until nobody is online with a key that was
+revoked, deleted or has expired
+([how](hysteria.md#an-open-session-after-a-revoke)).
 Leave `HYSTERIA2_STATS_SECRET` empty to keep this disabled — `install-config.sh`
 still installs the file (with a warning) — then hy2 keys simply show no
 traffic/online, and a revoke blocks only new handshakes (the live session

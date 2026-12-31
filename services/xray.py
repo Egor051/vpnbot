@@ -225,7 +225,8 @@ class XrayService:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._lock = asyncio.Lock()
-        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        # services/access_state.py: whether the person is stopped, asked before anything new is issued,
+        # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
 
     async def _ensure_module_enabled(self) -> None:
@@ -1047,6 +1048,8 @@ class XrayService:
                 transport,
             )
             return
+        if self.access is not None:
+            await self.access.count_leaving(key)
         await adapter.remove_client(
             uuid_value=key.uuid,
             email_label=key.email_label,

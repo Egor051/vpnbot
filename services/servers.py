@@ -273,7 +273,7 @@ class ServerService:
         cut_off: set[int] = set()
         if covers.closed_for_singles:
             singles = await self.repo.single_keys(server.name)
-            owners = {key.owner_user_id for key in singles}
+            owners = {key.owner_user_id for key in singles if not key.expired}
             people |= owners
             # A subscription is never left empty, so whoever has one keeps an access.
             cut_off = owners - {

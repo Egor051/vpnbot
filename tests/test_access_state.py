@@ -6,7 +6,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from models.enums import (
     KeyBundleKind,
     KeyBundleStatus,
     ProxyAccessStatus,
+    QuotaPeriod,
     SuspendReason,
     UserRole,
     VpnKeyStatus,
@@ -46,12 +48,13 @@ async def world(tmp_path: Path) -> AsyncIterator[World]:
 ON, OFF = Pause(PAST, None), Pause(None, None)
 
 
-def _row(paused: Pause = OFF) -> AccessRow:
-    return AccessRow("xray", 1, ANN, False, None, None, paused.paused_at, paused.paused_until, OFF)
+def _row(paused: Pause = OFF, expires_at: str | None = None) -> AccessRow:
+    return AccessRow("xray", 1, ANN, False, None, None, expires_at, paused.paused_at, paused.paused_until, OFF)
 
 
-def _limits(paused: Pause = OFF) -> UserLimits:
-    return UserLimits(user_id=ANN, paused_at=paused.paused_at, paused_until=paused.paused_until)
+def _limits(paused: Pause = OFF, quota: int | None = None, used: int = 0) -> UserLimits:
+    return UserLimits(user_id=ANN, quota_bytes=quota, quota_period=QuotaPeriod.NEVER, used_down_bytes=used,
+                      paused_at=paused.paused_at, paused_until=paused.paused_until)
 
 
 @pytest.mark.parametrize(("key", "bundle", "limits", "expected"), [
@@ -62,11 +65,18 @@ def _limits(paused: Pause = OFF) -> UserLimits:
     pytest.param(_row(), None, _limits(Pause(PAST, PAST)), None, id="person_pause_over"),
     pytest.param(_row(), None, _limits(Pause(PAST, NOW)), None, id="person_pause_ends_now"),
     pytest.param(_row(), None, _limits(Pause(PAST, "junk")), SuspendReason.USER_PAUSED, id="an_end_nobody_can_read"),
+    pytest.param(_row(), None, _limits(quota=10, used=9), None, id="under_the_quota"),
+    pytest.param(_row(), None, _limits(quota=10, used=10), SuspendReason.QUOTA, id="quota_used_up"),
+    pytest.param(_row(), None, _limits(quota=None, used=10**15), None, id="traffic_without_a_quota"),
     pytest.param(_row(), ON, _limits(), SuspendReason.BUNDLE_PAUSED, id="subscription"),
     pytest.param(_row(ON), None, None, SuspendReason.KEY_PAUSED, id="key"),
+    pytest.param(_row(expires_at=NOW), None, None, SuspendReason.EXPIRED, id="term_ends_now"),
+    pytest.param(_row(expires_at=FUTURE), None, None, None, id="term_ends_later"),
     # Several at once: the widest is the one that is said.
-    pytest.param(_row(ON), ON, _limits(ON), SuspendReason.USER_PAUSED, id="all"),
-    pytest.param(_row(ON), ON, None, SuspendReason.BUNDLE_PAUSED, id="subscription_and_key"),
+    pytest.param(_row(ON, PAST), ON, _limits(ON, 1, 1), SuspendReason.USER_PAUSED, id="all"),
+    pytest.param(_row(ON, PAST), ON, _limits(quota=1, used=1), SuspendReason.QUOTA, id="all_but_the_person"),
+    pytest.param(_row(ON, PAST), ON, None, SuspendReason.BUNDLE_PAUSED, id="subscription_key_term"),
+    pytest.param(_row(ON, PAST), None, None, SuspendReason.KEY_PAUSED, id="key_term"),
     # Any access of the person, without a key: what is asked before a new one is issued.
     pytest.param(None, None, _limits(ON), SuspendReason.USER_PAUSED, id="no_key_person"),
     pytest.param(None, None, None, None, id="no_key_nothing"),
@@ -315,16 +325,73 @@ async def test_a_degraded_backend_waits_for_its_recovery(world: World) -> None:
 
 # ── the term ──────────────────────────────────────────────────────────────────
 
-async def test_a_pause_does_not_stop_the_clock_of_the_term(world: World) -> None:
-    """A key whose term ends while it is paused is revoked by the same check as a working one."""
-    ends = (AT + timedelta(days=3)).isoformat()
-    paused, working = await world.xray_key(expires_at=ends), await world.awg_key(expires_at=ends)
-    await world.access.pause_key(ADMIN, paused.id)
-    assert await world.expiry.revoke_expired_keys() == 0
+async def test_a_longer_term_brings_an_expired_key_back(world: World) -> None:
+    ends = AT + timedelta(days=2)
+    key = await world.xray_key(expires_at=ends.isoformat())
+    link = await world.link(key)
     world.clock.shift(days=3)
-    assert await world.expiry.revoke_expired_keys() == 2 and len(world.bot.sent) == 2
-    assert {(await world.key(key.id)).status for key in (paused, working)} == {VpnKeyStatus.REVOKED}
-    assert await world.access.settle_due() == Settled() and world.clients() == []
+    assert await world.expiry.suspend_expired_keys() == 1 and not await world.works(key)
+    assert await world.vpn_keys.list_expired_untold(world.clock.now(), 10) == []
+
+    # From now, not from the term that has passed.
+    assert await world.access.set_key_expiry(ADMIN, key.id, timedelta(days=30)) == Settled(returned=1)
+    back = await world.key(key.id)
+    assert back.expires_at == (AT + timedelta(days=33)).isoformat()
+    assert await world.works(key) and await world.link(back) == link
+    # The owner is told of the new term like of the first one: the reminders and the end.
+    row = await world.db.conn.execute_fetchone("SELECT expiry_notified_days FROM vpn_keys WHERE id = ?", (key.id,))
+    assert row is not None and row[0] is None
+    # And from the term while it lasts.
+    await world.access.set_key_expiry(ADMIN, key.id, timedelta(days=7))
+    assert (await world.key(key.id)).expires_at == (AT + timedelta(days=40)).isoformat()
+    until = datetime(2027, 3, 1, tzinfo=UTC)
+    await world.access.set_key_expiry(ADMIN, key.id, until)
+    assert (await world.key(key.id)).expires_at == until.isoformat()
+    assert await world.details("vpn_key_expiry_changed") == {
+        "owner_user_id": ANN, "from": [(AT + timedelta(days=40)).isoformat()], "to": until.isoformat(), "keys": 1, "actor": ADMIN}
+    await world.access.set_key_expiry(ADMIN, key.id, None)
+    assert (await world.key(key.id)).expires_at is None
+
+
+async def test_the_keys_of_a_subscription_get_one_term(world: World) -> None:
+    bundle = await world.bundle(expires_at=FUTURE)
+    children = await world.bundles_repo.list_keys_of_bundle(bundle.id)
+    longest = AT + timedelta(days=5)
+    await world.vpn_keys.set_expiry([children[0].id], longest.isoformat(), NOW)
+    await world.access.set_bundle_expiry(ADMIN, bundle.id, timedelta(days=30))
+    assert {key.expires_at for key in await world.bundles_repo.list_keys_of_bundle(bundle.id)} == {
+        (longest + timedelta(days=30)).isoformat()}
+    with pytest.raises(InvalidOperation) as refused:
+        await world.access.set_key_expiry(ADMIN, children[0].id, timedelta(days=1))
+    assert refused.value.key == "err_expiry_of_bundle_key"
+    for key in children:
+        await world.vpn_keys.mark_revoked(key.id, ADMIN, NOW)
+    with pytest.raises(InvalidOperation) as refused:
+        await world.access.set_bundle_expiry(ADMIN, bundle.id, None)
+    assert refused.value.key == "err_expiry_no_keys"
+
+
+@pytest.mark.parametrize("term", [timedelta(0), timedelta(days=-3), AT, timedelta(days=366), timedelta(days=10**8),
+                                  datetime(9999, 1, 1, tzinfo=UTC)],
+                         ids=["none", "back", "now", "too_long", "beyond_every_calendar", "far_date"])
+async def test_a_term_is_in_reach(world: World, term: timedelta | datetime) -> None:
+    key = await world.hy2_key()
+    with pytest.raises(InvalidOperation) as refused:
+        await world.access.set_key_expiry(ADMIN, key.id, term)
+    assert (refused.value.key, refused.value.params) == ("err_expiry_out_of_reach", {"days": 365})
+
+
+async def test_without_the_check_of_the_terms_no_term_closes_a_key(world: World) -> None:
+    """KEY_EXPIRY_CHECK_INTERVAL = 0: as before, nothing expires; what was closed stays closed."""
+    first = await world.hy2_key(expires_at=FUTURE)
+    second = await world.hy2_key(expires_at=FUTURE)
+    world.clock.shift(hours=2)
+    await world.access.settle(ANN)
+    assert (await world.key(first.id)).suspend_reason == "expired"
+    await world.vpn_keys.mark_resumed([second.id], NOW)
+    world.change(key_expiry_check_interval=0)
+    assert await world.access.settle(ANN) == Settled()
+    assert not await world.works(first) and await world.works(second)
 
 
 # ── who may ───────────────────────────────────────────────────────────────────
@@ -342,8 +409,11 @@ async def test_a_moderator_pauses_people_and_nobody_of_the_staff(world: World) -
         with pytest.raises(AccessDenied) as refused:
             await world.access.pause_user(MOD, staff)
         assert refused.value.key == "err_moderator_pauses_staff"
-    # Nobody else is staff at all.
-    for call in (world.access.pause_user(ANN, BOB), world.access.pause_key(ANN, key.id), world.access.resume_user(BOB, BOB)):
+    # The quota and the term are the superadmin's; nobody else is staff at all.
+    for call in (world.access.set_quota(MOD, ANN, 1, QuotaPeriod.DAY), world.access.clear_quota(MOD, ANN),
+                 world.access.reset_usage(MOD, ANN), world.access.set_key_expiry(MOD, key.id, None),
+                 world.access.set_bundle_expiry(MOD, bundle.id, None), world.access.pause_user(ANN, BOB),
+                 world.access.pause_key(ANN, key.id), world.access.resume_user(BOB, BOB)):
         with pytest.raises(AccessDenied):
             await call
 
@@ -373,19 +443,22 @@ async def test_the_pause_is_written_down(world: World) -> None:
     assert await world.details("key_bundle_paused") == {"owner_user_id": ANN, "until": None, "actor": ADMIN}
 
 
-async def test_only_what_is_in_use_is_paused(world: World) -> None:
+async def test_only_what_is_in_use_is_paused_or_extended(world: World) -> None:
     key, bundle = await world.hy2_key(), await world.bundle()
     await world.hysteria.revoke(ADMIN, key.id)
     await world.bundles.revoke_bundle(ADMIN, bundle.id)
-    for call in (world.access.pause_key(ADMIN, key.id), world.access.resume_key(ADMIN, key.id)):
+    for call in (world.access.pause_key(ADMIN, key.id), world.access.resume_key(ADMIN, key.id),
+                 world.access.set_key_expiry(ADMIN, key.id, None)):
         with pytest.raises(InvalidOperation) as refused:
             await call
         assert refused.value.key == "err_access_key_not_standing"
-    for call in (world.access.pause_bundle(ADMIN, bundle.id), world.access.resume_bundle(ADMIN, bundle.id)):
+    for call in (world.access.pause_bundle(ADMIN, bundle.id), world.access.resume_bundle(ADMIN, bundle.id),
+                 world.access.set_bundle_expiry(ADMIN, bundle.id, None)):
         with pytest.raises(InvalidOperation) as refused:
             await call
         assert refused.value.key == "err_access_bundle_not_standing"
-    for call in (world.access.pause_key(ADMIN, 999), world.access.pause_bundle(ADMIN, 999), world.access.pause_user(ADMIN, 999)):
+    for call in (world.access.pause_key(ADMIN, 999), world.access.pause_bundle(ADMIN, 999), world.access.pause_user(ADMIN, 999),
+                 world.access.set_quota(ADMIN, 999, 1, QuotaPeriod.DAY)):
         with pytest.raises(NotFound):
             await call
 
@@ -453,3 +526,5 @@ async def test_the_clock_must_give_a_time(world: World) -> None:
 
 def test_the_statuses_an_issued_key_has() -> None:
     assert ISSUED_KEY_STATUSES == {VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED}
+    limits = _limits(quota=5, used=3)
+    assert replace(limits, used_up_bytes=2).quota_exhausted and limits.used_bytes == 3

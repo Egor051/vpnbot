@@ -19,7 +19,8 @@ reboots, the text about the main server's restarts. **UTC+3 by default**, shown 
 **A change moves nothing.** The database, the relays and systemd's timers keep UTC. A key ends at the
 same moment, a scheduled announcement goes out at the same moment, the upgrade window opens at the
 same moment: only the picture changes. So in a zone with summer time the window stands an hour later
-on the clock in summer.
+on the clock in summer. The one exception is the period of a traffic quota
+([access-limits.md](access-limits.md#the-traffic-quota)): it begins at midnight in this zone.
 
 A typed time (an announcement's) is read in the zone. An hour the clocks skip in spring is refused; of
 one that comes twice in autumn the first is taken.

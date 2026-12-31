@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Collection
 
 from adapters.clock import ClockProvider
-from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable
+from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable, label_of, new_auth_id
 from adapters.id_generator import IdGenerator
 from bot.formatters import (
     hysteria2_key_link,
@@ -22,6 +22,7 @@ from repositories.vpn_keys import VpnKeyRepository
 from services.access_state import AccessGate
 from services.audit import AuditService
 from services.errors import AccessDenied, InvalidOperation, NotFound
+from services.hysteria_sessions import HysteriaSessions
 from services.key_naming import SingleNames
 from services.key_types import KeyTypeCatalog, require_type_for_issue
 from services.notes import normalize_note
@@ -83,15 +84,18 @@ class HysteriaService:
         self.ids = ids
         self.audit = audit
         self.modules = modules
-        # Traffic Stats API client; when configured, revoke/delete/expiry/block
-        # kick any live session so the flip to REVOKED takes effect immediately
-        # instead of surviving until the client reconnects. None => no kick.
+        # Traffic Stats API client. None: it is not configured, and a live session survives
+        # its key until the client reconnects.
         self.stats = stats
+        # Ends the live sessions of a key that was revoked, deleted or given another secret,
+        # in the background (main.py runs its loop).
+        self.sessions = HysteriaSessions(stats=stats, vpn_keys=vpn_keys) if stats is not None else None
         self.user_locks: UserLockManager = (
             user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         )
         self._lock = asyncio.Lock()
-        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        # services/access_state.py: whether the person is stopped, asked before anything new is issued,
+        # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
@@ -216,11 +220,11 @@ class HysteriaService:
         """Revoke a Hysteria2 key by id, enforcing ownership (IDOR-safe).
 
         Semantics: flipping the row to REVOKED blocks every NEW handshake
-        immediately (the endpoint matches only ACTIVE rows on its live read). An
-        already-established session is then terminated by a best-effort ``/kick``
-        against the Traffic Stats API when it is configured; without that API the
-        live session survives until the client reconnects (the original
-        no-data-plane behaviour).
+        immediately (the endpoint matches only ACTIVE rows on its live read). The
+        already-established sessions, every one of them, are ended in the background
+        through the Traffic Stats API when it is configured
+        (services/hysteria_sessions.py); without that API a live session survives
+        until the client reconnects (the original no-data-plane behaviour).
         """
         async with self._lock:
             key = await self._get_key_for_manage(actor_user_id, key_id)
@@ -229,7 +233,8 @@ class HysteriaService:
             if key.status not in HYSTERIA2_REVOCABLE_STATUSES:
                 raise InvalidOperation("Отозвать можно только активный Hysteria2-ключ", key="err_revoke_active_hy2_only")
             await self.vpn_keys.mark_revoked(key_id, actor_user_id, self.clock.now())
-            await self._kick_best_effort(key.email_label)
+            self._end_sessions()
+            await self._count_leaving(key)
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
                 action="hysteria2_key_revoked",
@@ -261,7 +266,8 @@ class HysteriaService:
                 raise InvalidOperation("Отозвать можно только активный Hysteria2-ключ", key="err_revoke_active_hy2_only")
             revoked_by = actor_user_id if actor_user_id is not None else key.created_by
             await self.vpn_keys.mark_revoked(key_id, revoked_by, self.clock.now())
-            await self._kick_best_effort(key.email_label)
+            self._end_sessions()
+            await self._count_leaving(key)
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
                 action=action,
@@ -278,20 +284,23 @@ class HysteriaService:
 
         A kick ends one session of the key, at its next traffic, and one that nobody takes waits: it
         would cut the first connection after the return. So only a key that is online is kicked, and it
-        counts as closed once it is not: the next pass looks again."""
-        async with self._lock:
-            keys = await self.vpn_keys.list_suspended(VpnKeyType.HYSTERIA2, key_ids)
-            live: set[str] = set()
-            if self.stats is not None and keys:
-                try:
-                    online = await self.stats.query_online()
-                    live = {key.email_label for key in keys if key.email_label and online.get(key.email_label)}
-                    await self.stats.kick(sorted(live))
-                except HysteriaStatsUnavailable as exc:
-                    return {key.id: exc for key in keys}
-            await self.vpn_keys.confirm_suspended(
-                [key.id for key in keys if key.email_label not in live], self.clock.now())
-            return {}
+        counts as closed once it is not: the next pass looks again.
+
+        Without the lock of the service, or a revoke would wait for the API. A key that is revoked meanwhile
+        is not confirmed: only a suspended one is."""
+        keys = await self.vpn_keys.list_suspended(VpnKeyType.HYSTERIA2, key_ids)
+        live: list[str] = []
+        if self.stats is not None and keys:
+            labels = {key.email_label for key in keys}
+            try:
+                online = await self.stats.query_online_ids()
+                live = sorted(auth_id for auth_id, count in online.items() if count and label_of(auth_id) in labels)
+                await self.stats.kick(live)
+            except HysteriaStatsUnavailable as exc:
+                return {key.id: exc for key in keys}
+        still = {label_of(auth_id) for auth_id in live}
+        await self.vpn_keys.confirm_suspended([key.id for key in keys if key.email_label not in still], self.clock.now())
+        return {}
 
     async def reopen(self, key_ids: Collection[int]) -> dict[int, Exception]:
         """Make the suspended keys of *key_ids* active again: hy2_auth reads the live database."""
@@ -310,8 +319,9 @@ class HysteriaService:
         async with self._lock:
             key = await self._get_key_for_manage(actor_user_id, key_id)
             previous_status = key.status
+            await self._count_leaving(key)
             await self.vpn_keys.hard_delete_with_stats(key_id, self.clock.now())
-            await self._kick_best_effort(key.email_label)
+            self._end_sessions()
             await self._write_audit_best_effort(
                 actor_user_id=actor_user_id,
                 action="hysteria2_key_hard_deleted",
@@ -406,33 +416,33 @@ class HysteriaService:
     async def rotate_secret(self, key_id: int) -> VpnKey:
         """A new password for an active or a suspended Hysteria2 key («🚨 Компрометация»,
         docs/compromise.md): a pure DB write — hy2_auth reads the live database, so the old password
-        stops at the next handshake, and a suspended key returns with the new one —, then a kick of
-        the live sessions that authenticated with it."""
+        stops at the next handshake, and a suspended key returns with the new one. The label stays; the
+        auth id changes with the password, so the sessions that came in with the old one have no key any
+        more and are ended, in the background."""
         async with self._lock:
             key = await self._get_key(key_id)
             if key.key_type != VpnKeyType.HYSTERIA2 or key.status not in {VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED}:
                 raise InvalidOperation("Hysteria2-ключ не активен", key="err_hy2_not_active")
             payload = {**key.payload, "secret": secrets.token_hex(24)}
+            if key.email_label:
+                payload["auth_id"] = new_auth_id(key.email_label)
             await self.vpn_keys.update_payload(key.id, payload, dict(key.public_payload), self.clock.now())
-        await self._kick_best_effort(key.email_label)
+            self._end_sessions()
         await self._write_audit_best_effort(
             actor_user_id=None, action="hysteria2_secret_rotated", entity_id=key.id,
             details={"owner_user_id": key.owner_user_id, "label": key.email_label},
         )
         return await self._get_key(key.id)
 
-    async def _kick_best_effort(self, label: str | None) -> None:
-        """Terminate any live session for *label* via the Traffic Stats API.
+    async def _count_leaving(self, key: VpnKey) -> None:
+        if self.access is not None:
+            await self.access.count_leaving(key)
 
-        No-op when the API is not configured. Never raises: the DB flip already
-        blocks new handshakes, so a kick failure must not fail the revoke/delete.
-        """
-        if self.stats is None or not label:
-            return
-        try:
-            await self.stats.kick([label])
-        except Exception:
-            logger.warning("Hysteria2 kick failed for label=%s (revoke still applied)", label, exc_info=True)
+    def _end_sessions(self) -> None:
+        """The database has let a key or its secret go: the live sessions end in the background. Nothing
+        here waits for the Traffic Stats API or fails with it."""
+        if self.sessions is not None:
+            self.sessions.changed()
 
     async def _generate_unique_label(self) -> str:
         for _ in range(5):

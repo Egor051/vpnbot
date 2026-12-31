@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **The traffic quota and the term of an access, the core** (docs/access-limits.md), next to the pause of 3.12.0. The
+  quota counts Xray, Hysteria2 and AmneziaWG together, per day, week, month, 30 days or for good; a deleted key does not
+  take its traffic out of the count. When it runs out, all of the person's keys and proxies stop, and the same ones come
+  back with the next period or a higher quota. The term of a key or of a whole subscription can be made longer, also after
+  it has ended. **There are no buttons yet, and the update limits nobody.**
+- `KEY_EXPIRED_KEEP_DAYS` (30): how long an expired key is kept before it is revoked. In «⚙️ Параметры» → «⏳ Сроки ключей».
+
+### Changed
+
+- **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
+  would bring the same key back, and «🚨 Компрометация», the REALITY rotation, a block and the closing of a server treat it
+  like a paused one. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is switched
+  off. That is a new text: «✏️ Тексты бота» has it among the placeholders until you write your own.
+
+### Fixed
+
+- **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
+  With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
+  session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a
+  deletion, a block, an auto-revoke and the end of a term. After «🚨 Компрометация» it ends the sessions of the old
+  password and leaves those of the new one alone. A revoke no longer waits for the Traffic Stats API; when that is down,
+  the sessions end once it is back. The first start after the update also ends what earlier revokes had left open; what an
+  earlier «🚨 Компрометация» left open ends with `sudo systemctl restart hysteria-server`. Without
+  `HYSTERIA2_STATS_SECRET` nothing changes.
+- **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
+  `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
+
 ## [3.12.0](https://github.com/Egor051/vpnbot/releases/tag/v3.12.0) — 2026-12-31
 
 ### Added

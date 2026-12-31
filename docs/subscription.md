@@ -161,8 +161,9 @@ Rules for each bundle:
   alone, so a repeat run is a no-op.
 - A bundle is **skipped untouched** when anything is unusual: two active children in one member
   slot, children with different expiry dates, a member child that is not active (e.g. revoked on
-  its own), a paused child ([access-limits.md](access-limits.md)), no active child at all (expired),
-  or a degraded backend the change would touch. Only `active` bundles are processed.
+  its own), a child that is stopped for now ([access-limits.md](access-limits.md): a pause, the traffic
+  quota, the term), no active child at all, or a degraded backend the change would touch. Only
+  `active` bundles are processed.
 - Every VLESS key created or deleted is one Xray config apply (with `XRAY_APPLY_MODE=restart`,
   one Xray restart), exactly like creating or deleting a standalone key.
 - **Stopping the bot mid-run** (restart, deploy) lets the run finish the bundle it is on and
@@ -205,8 +206,9 @@ bucket only.
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 | `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
 
-`total=` is deliberately **never** emitted: this deployment has no traffic quota, so any value
-there would be invented, and clients read a fabricated quota as a hard limit.
+`total=` is deliberately **never** emitted: the endpoint does not read the traffic quota
+([access-limits.md](access-limits.md)) yet, so any value there would be invented, and clients read a
+fabricated quota as a hard limit.
 
 ### Logging
 

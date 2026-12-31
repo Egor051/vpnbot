@@ -2,7 +2,7 @@
 import json
 import logging
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any, ClassVar
 
 from aiosqlite import Row
@@ -11,9 +11,9 @@ from config.validators import RELAY_NAME_PATTERN
 from db.database import Database
 from db.exceptions import ConcurrentModificationError
 from models.dto import OwnerTrafficTotals, VpnKey
-from models.enums import VpnKeyStatus, VpnKeyType
+from models.enums import SuspendReason, VpnKeyStatus, VpnKeyType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
-from repositories.suspension import SuspensionStore
+from repositories.suspension import ISSUED, SuspensionStore
 from repositories.traffic_scope import traffic_rows_query
 from services.errors import InvalidTransition
 from services.key_types import OwnTypeGone
@@ -44,7 +44,7 @@ BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle
 _BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
 # Whether there is a key type of the admin's own with the code ? (a deleted one keeps its row).
 _OWN_TYPE_THERE = "EXISTS (SELECT 1 FROM key_types WHERE code = ? AND deleted_at IS NULL)"
-# Ids bound to one statement (an older SQLite takes 999 parameters at most).
+# Ids or labels bound to one statement (an older SQLite takes 999 parameters at most).
 _IDS_PER_QUERY = 500
 
 
@@ -644,6 +644,17 @@ class VpnKeyRepository(SuspensionStore):
             keys += [key for row in await cursor.fetchall() if (key := _row_to_vpn_key(row)) is not None]
         return keys
 
+    async def missing_ids(self, key_ids: Collection[int]) -> set[int]:
+        """Those of *key_ids* that have no row any more: the keys that were deleted."""
+        missing = set(key_ids)
+        ids = sorted(missing)
+        for start in range(0, len(ids), _IDS_PER_QUERY):
+            page = ids[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT id FROM vpn_keys WHERE id IN ({','.join('?' for _ in page)})", tuple(page))
+            missing -= {int(row["id"]) for row in await cursor.fetchall()}
+        return missing
+
     async def list_active_hysteria2(self, *, suspended: bool = False) -> list[VpnKey]:
         """Return all active Hysteria2 keys (label + secret live in payload_json).
         *suspended*: the suspended ones too.
@@ -661,6 +672,23 @@ class VpnKeyRepository(SuspensionStore):
         )
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
+
+    async def hysteria2_auth_ids(self, labels: Collection[str]) -> set[str]:
+        """The auth ids of the Hysteria2 keys with these *labels* that give access or may give it again (a
+        suspended one). As hy2_auth/store.py reads them: whoever is online with another id is cut."""
+        there: set[str] = set()
+        asked = sorted(labels)
+        for start in range(0, len(asked), _IDS_PER_QUERY):
+            page = asked[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT email_label, payload_json FROM vpn_keys WHERE key_type = ? AND {ISSUED} "
+                f"AND email_label IN ({','.join('?' for _ in page)})",
+                (VpnKeyType.HYSTERIA2.value, *page),
+            )
+            for row in await cursor.fetchall():
+                auth_id = _json_loads(row["payload_json"]).get("auth_id")
+                there.add(auth_id if isinstance(auth_id, str) and auth_id else str(row["email_label"]))
+        return there
 
     async def mark_active(
         self,
@@ -741,6 +769,15 @@ class VpnKeyRepository(SuspensionStore):
             (paused_at, paused_until, now, key_id),
         )
         await self.db.commit()
+
+    async def set_expiry(self, key_ids: Sequence[int], expires_at: str | None, now: str) -> None:
+        """One term for all of *key_ids* (None: without a term). The reminders count anew."""
+        async with self.db.transaction():
+            for key_id in key_ids:
+                await self.db.conn.execute(
+                    "UPDATE vpn_keys SET expires_at = ?, expiry_notified_days = NULL, updated_at = ? WHERE id = ?",
+                    (expires_at, now, key_id),
+                )
 
     async def update_key_status(self, key_id: int, status: VpnKeyStatus, now: str) -> None:
         """Update a VPN key's status unconditionally."""
@@ -934,12 +971,16 @@ class VpnKeyRepository(SuspensionStore):
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
-    async def mark_expiry_notified(self, key_id: int, threshold_days: int) -> None:
-        """Record that a key's expiry was notified at the given threshold in days."""
+    async def mark_expiry_notified(self, key_id: int, threshold_days: int, *, term: str | None = None) -> bool:
+        """Record that a key's expiry was notified at the given threshold in days. *term*: the
+        ``expires_at`` the message is about. False, and nothing recorded: the key has another one by
+        now, whose reminders count anew (:meth:`set_expiry`)."""
         async with self.db.transaction():
             row = await self.db.conn.execute_fetchone(
-                "SELECT expiry_notified_days FROM vpn_keys WHERE id = ?", (key_id,)
+                "SELECT expires_at, expiry_notified_days FROM vpn_keys WHERE id = ?", (key_id,)
             )
+            if term is not None and (row is None or row["expires_at"] != term):
+                return False
             current_raw = str(row["expiry_notified_days"]) if row and row["expiry_notified_days"] else ""
             existing = {int(d) for d in current_raw.split(",") if d.strip().isdigit()}
             existing.add(threshold_days)
@@ -948,6 +989,7 @@ class VpnKeyRepository(SuspensionStore):
                 "UPDATE vpn_keys SET expiry_notified_days = ? WHERE id = ?",
                 (new_value, key_id),
             )
+        return True
 
     async def list_expired_active(
         self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None
@@ -990,6 +1032,30 @@ class VpnKeyRepository(SuspensionStore):
         keys = [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
         next_after = (str(rows[-1]["expires_at"]), int(rows[-1]["id"])) if page and len(rows) == page else None
         return keys, next_after
+
+    async def told_of_expiry(self, key_id: int) -> bool:
+        """Whether the owner was told that the term has ended: :meth:`mark_expiry_notified` of the day 0."""
+        row = await self.db.conn.execute_fetchone(
+            "SELECT (',' || expiry_notified_days || ',') LIKE '%,0,%' AS told FROM vpn_keys WHERE id = ?", (key_id,)
+        )
+        return row is not None and bool(row["told"])
+
+    async def list_expired_untold(self, now: str, limit: int = 100) -> list[VpnKey]:
+        """The keys closed because their term has passed whose owner has not been told: the reminder
+        of the day 0 (:meth:`mark_expiry_notified`) is not sent yet. One that has a longer term by now
+        and waits for its backend to return is not over."""
+        cursor = await self.db.conn.execute(
+            """
+            SELECT * FROM vpn_keys
+            WHERE status = ? AND suspend_reason = ? AND expires_at <= ?
+              AND (expiry_notified_days IS NULL OR (',' || expiry_notified_days || ',') NOT LIKE '%,0,%')
+            ORDER BY expires_at ASC, id ASC
+            LIMIT ?
+            """,
+            (VpnKeyStatus.SUSPENDED.value, SuspendReason.EXPIRED.value, now, _clamp_limit(limit)),
+        )
+        rows = await cursor.fetchall()
+        return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
     async def list_active_trial_by_owner(self, owner_user_id: int) -> list[VpnKey]:
         """Return an owner's active keys that came from approved trial requests, newest first."""

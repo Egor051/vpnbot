@@ -3,7 +3,11 @@
 :func:`render` goes through the real handlers, middlewares and services. Its result on the last version
 whose texts were in the catalogues (schema 57) is ``tests/fixtures/user_texts/screens_v57.json``:
 tests/test_schema_v58.py holds an updated bot against it. The FAQ and the screens of every
-other set of protocols are kept as one hash each (:func:`matrix`)."""
+other set of protocols are kept as one hash each (:func:`matrix`).
+
+What the bot puts together by itself may say something new in a later version: then the fixture gets the new
+answer, and with the strings of the version before nothing else may differ. So far: ``faq:key_statuses`` and
+``faq:settings`` (an expired key is switched off first, and revoked later)."""
 
 from __future__ import annotations
 
@@ -218,7 +222,7 @@ async def _notices(texts: dict[str, str], locale: str) -> None:
     for days in (1, 3, 7):
         await expiry._notify_owner_expiring_soon(_key(11, VpnKeyType.AWG), days, owner)  # type: ignore[arg-type]
         texts[f"expiry:{days}"] = bot.sent[-1][1]
-    await expiry._notify_owner_expired(_key(11, VpnKeyType.XRAY))
+    await expiry._notify_owner_expired(_key(11, VpnKeyType.XRAY), "key_expired_revoked")
     texts["expiry:over"] = bot.sent[-1][1]
 
 

@@ -1,6 +1,7 @@
 
 import json
 import logging
+import secrets
 from typing import Any
 
 import aiohttp
@@ -21,6 +22,17 @@ class HysteriaStatsUnavailable(RuntimeError):
     """
 
 
+def new_auth_id(label: str) -> str:
+    """The auth id of the key *label* from now on: with another secret it gets another one, so the core tells the
+    sessions of the old secret from the new ones (docs/hysteria.md)."""
+    return f"{label}.{secrets.token_hex(3)}"
+
+
+def label_of(auth_id: str) -> str:
+    """The label of the key: a label has no dot."""
+    return auth_id.partition(".")[0]
+
+
 class HysteriaStatsAdapter:
     """Client for the Hysteria2 (apernet v2) Traffic Stats API.
 
@@ -32,9 +44,11 @@ class HysteriaStatsAdapter:
     * ``POST /kick``    -> body ``["<id>", ...]``
 
     ``<id>`` is the auth id returned by ``hy2_auth`` — i.e. our key
-    ``email_label`` (``hy2_<hex>``). Reads are non-destructive (no ``?clear=1``),
-    so per-key views and the background loop can both sample live without
-    zeroing counters, exactly like ``xray api statsquery`` without ``-reset``.
+    ``email_label`` (``hy2_<hex>``), and :func:`new_auth_id` once the key was given
+    another secret. The counters of all ids of a key are one sum, by its label. Reads
+    are non-destructive (no ``?clear=1``), so per-key views and the background loop can
+    both sample live without zeroing counters, exactly like ``xray api statsquery``
+    without ``-reset``.
 
     The adapter is only constructed when the operator has configured the API
     (see ``Settings.is_hysteria2_stats_ready``); otherwise the whole hy2
@@ -98,10 +112,12 @@ class HysteriaStatsAdapter:
         if not isinstance(data, dict):
             return {}
         result: dict[str, tuple[int, int]] = {}
-        for label, entry in data.items():
-            if not isinstance(label, str) or not isinstance(entry, dict):
+        for auth_id, entry in data.items():
+            if not isinstance(auth_id, str) or not isinstance(entry, dict):
                 continue
-            result[label] = (_coerce_int(entry.get("tx")), _coerce_int(entry.get("rx")))
+            label = label_of(auth_id)
+            up, down = result.get(label, (0, 0))
+            result[label] = (up + _coerce_int(entry.get("tx")), down + _coerce_int(entry.get("rx")))
         return result
 
     async def query_online(self) -> dict[str, int]:
@@ -110,19 +126,27 @@ class HysteriaStatsAdapter:
         Unlike Xray/AWG (where "online" is inferred from counter growth between
         polls) this is a direct instantaneous count, so no baseline is needed.
         """
+        result: dict[str, int] = {}
+        for auth_id, count in (await self.query_online_ids()).items():
+            label = label_of(auth_id)
+            result[label] = result.get(label, 0) + count
+        return result
+
+    async def query_online_ids(self) -> dict[str, int]:
+        """The same by auth id, as :meth:`kick` wants them."""
         data = await self._get_json("/online")
         if not isinstance(data, dict):
             return {}
-        return {label: _coerce_int(count) for label, count in data.items() if isinstance(label, str)}
+        return {auth_id: _coerce_int(count) for auth_id, count in data.items() if isinstance(auth_id, str)}
 
-    async def kick(self, labels: list[str]) -> None:
-        """Terminate live sessions for the given labels via ``POST /kick``.
+    async def kick(self, auth_ids: list[str]) -> None:
+        """End one session of each auth id via ``POST /kick``, at its next traffic.
 
         Best-effort by contract of the caller (revoke/delete/expiry): the DB flip
         already blocks new handshakes, so a kick failure must not fail the whole
         operation. Raises :class:`HysteriaStatsUnavailable` for the caller to log.
         """
-        clean = [label for label in labels if isinstance(label, str) and label]
+        clean = [auth_id for auth_id in auth_ids if isinstance(auth_id, str) and auth_id]
         if not clean:
             return
         url = f"{self._base_url}/kick"

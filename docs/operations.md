@@ -1071,7 +1071,7 @@ On a staging user before production use:
 3. Create one AWG key, verify DB, `awg0.conf`, and `awg show` agree.
 4. Revoke and delete the AWG key, verify peer removal from config and runtime.
 5. (Hysteria2, when `HYSTERIA2_ENABLED`) Create one Hysteria2 key, verify it is active in DB (`key_type='hysteria2'`) and that a fresh client handshake authenticates — the accepted handshake is logged in `journalctl -u vpnbot-hy2-auth`.
-6. Revoke the Hysteria2 key and confirm the next handshake is rejected with **no data-plane restart** (the `hy2_auth` endpoint reads the live DB). With the Traffic Stats API enabled (`HYSTERIA2_STATS_SECRET`), confirm the already-live session is also torn down by the best-effort `/kick`.
+6. Revoke the Hysteria2 key and confirm the next handshake is rejected with **no data-plane restart** (the `hy2_auth` endpoint reads the live DB). With the Traffic Stats API enabled (`HYSTERIA2_STATS_SECRET`), have two devices online with this key before the revoke and use both: confirm that **each** of them is cut within seconds ([how](hysteria.md#an-open-session-after-a-revoke)).
 7. Open "Прокси" as an approved test user, issue SOCKS5 after confirmation, and verify the message contains Host, Port, Login, Password, and URL.
 8. Issue MTProto after confirmation and verify the plain Telegram link appears before the `dd` link.
 9. In `MTPROTO_MODE=managed`, issue MTProto for test user A and record only the non-secret fingerprint/count from admin status.

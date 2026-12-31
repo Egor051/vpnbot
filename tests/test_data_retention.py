@@ -178,6 +178,10 @@ def test_the_key_expiry_job_runs_the_retention(monkeypatch: pytest.MonkeyPatch) 
             calls.append("notify")
             return 0
 
+        async def suspend_expired_keys(self) -> int:
+            calls.append("suspend")
+            return 0
+
         async def revoke_expired_keys(self) -> int:
             calls.append("revoke")
             return 0
@@ -188,7 +192,7 @@ def test_the_key_expiry_job_runs_the_retention(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("services.key_expiry.asyncio.sleep", stop)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(key_expiry_loop(_Expiry(), 60))  # type: ignore[arg-type]
-    assert calls == ["notify", "revoke", "retention"]
+    assert calls == ["notify", "suspend", "revoke", "retention"]
 
 
 def test_the_app_wires_the_retention() -> None:

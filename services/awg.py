@@ -117,7 +117,8 @@ class AwgService:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._lock = asyncio.Lock()
-        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        # services/access_state.py: whether the person is stopped, asked before anything new is issued,
+        # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
@@ -656,6 +657,8 @@ class AwgService:
                 "и восстановить его из managed block не удалось.",
                 key="err_awg_delete_unsafe",
             )
+        if self.access is not None:
+            await self.access.count_leaving(key)
         await self.adapter.remove_peer(key_id=key.id, public_key=public_key)
 
     async def _compensate_failed_create_after_apply(

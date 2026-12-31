@@ -27,7 +27,7 @@ from repositories.relays import (
     FALLBACK_MODE_META_KEY,
     RELAY_FAILOVER_META_KEY,
 )
-from repositories.suspension import ISSUED
+from repositories.suspension import IN_USE
 from repositories.vpn_keys import BUNDLE_OWNED
 
 _COLUMNS = "id, name, applied, applied_ipv4, applied_at, last_error, created_at, created_by"
@@ -203,7 +203,7 @@ class FailoverRepository:
         params: list[object] = [*_DIRECT_LINK_TYPES]
         query = (
             f"SELECT COUNT(*) AS keys, COUNT(DISTINCT owner_user_id) AS people FROM vpn_keys "
-            f"WHERE {ISSUED} AND relay IS NULL AND NOT {BUNDLE_OWNED} AND key_type IN ({placeholders})"
+            f"WHERE {IN_USE} AND relay IS NULL AND NOT {BUNDLE_OWNED} AND key_type IN ({placeholders})"
         )
         if issued_before:
             query += " AND created_at < ?"
@@ -214,11 +214,12 @@ class FailoverRepository:
     async def standalone_keys(
         self, key_types: Sequence[str], *, issued_before: str | None = None, with_relays: bool = False
     ) -> list[tuple[int, int, str]]:
-        """(owner, key id, key type) of every standalone key of *key_types*, active or suspended: no
+        """(owner, key id, key type) of every standalone key of *key_types* in use: no
         relay (its link carries the main server's host) and no bundle owning it (a
         subscription child is re-rendered on every refresh — it follows by itself). The
         keys whose owners «🌐 Смена IP» asks to re-import (services/ip_change.py), ordered
-        by owner. A suspended key is among them: once it is back, its old link would not work.
+        by owner. A paused key is among them — once back, its old link would not work —, one
+        whose term has ended is not.
 
         "No bundle owning it" is the key list's own question (repositories/vpn_keys.py
         ``BUNDLE_OWNED``, an anti-join), not a NULL bundle_id: a child whose apply died
@@ -237,7 +238,7 @@ class FailoverRepository:
         placeholders = ", ".join("?" for _ in wanted)
         params: list[object] = [*wanted]
         query = (
-            f"SELECT owner_user_id, id, key_type FROM vpn_keys WHERE {ISSUED} "
+            f"SELECT owner_user_id, id, key_type FROM vpn_keys WHERE {IN_USE} "
             + ("" if with_relays else "AND relay IS NULL ")
             + "AND NOT EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle_id) "
             f"AND key_type IN ({placeholders})"

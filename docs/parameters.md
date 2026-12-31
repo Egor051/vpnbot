@@ -12,7 +12,7 @@ no copy of them, only the draft and the list of the last changes.
 | Group | What is in it |
 |---|---|
 | 🚨 Аномалии | `ANOMALY_*`: how often to look, over what time, how many networks are suspicious, the pause between messages, revoking without a question |
-| ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_MAX_TRIAL_DAYS` |
+| ⏳ Сроки ключей | `KEY_EXPIRY_NOTIFY_DAYS`, `KEY_EXPIRY_CHECK_INTERVAL`, `KEY_EXPIRED_KEEP_DAYS`, `KEY_MAX_TRIAL_DAYS` |
 | ⏱ Интервалы | the statistics of Xray, Hysteria2 and AWG, the checks of Hysteria2, the relays, the host and its address, scheduled announcements, the backup into the chat |
 | 🌐 WARP | the thresholds of the tunnel's monitor, the limits and the mode of the split lists |
 | 🔗 Подписка | the update interval, the request limits |

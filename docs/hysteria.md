@@ -48,14 +48,32 @@ Three moving parts, only one of which is the bot:
 3. **Traffic Stats API** (optional) — a loopback HTTP server exposed by `hysteria-server` itself
    (`trafficStats: {listen, secret}` in `config.yaml`). The bot only **reads** it (`GET /traffic`,
    `GET /online`) and POSTs `/kick`. It powers per-key traffic, the online-clients counter,
-   anomaly detection by concurrent connections, and **immediate session termination on
-   revoke/delete/expiry/block/[pause](access-limits.md#what-each-backend-does)**. Gated on `HYSTERIA2_STATS_SECRET`: unset, the whole surface stays
+   anomaly detection by concurrent connections, and **the end of every open session on
+   revoke/delete/expiry/block/[pause](access-limits.md#what-each-backend-does)**
+   ([how](#an-open-session-after-a-revoke)). Gated on `HYSTERIA2_STATS_SECRET`: unset, the whole surface stays
    inert — hy2 keys show no traffic/online and a revoke blocks only new handshakes (the live
    session survives until reconnect).
 
 The bot itself never binds any of these ports; it only reads the stats/health APIs (via
 `adapters/hysteria_stats.py` / `adapters/hysteria_auth_health.py`) and writes `vpn_keys` rows
 (`key_type='hysteria2'`, per-key secret in `payload_json`, stats label `hy2_<rnd>`).
+
+### An open session after a revoke
+
+`hy2_auth` is asked at the handshake only, so a session that is open outlives its key. The bot ends it through the
+Traffic Stats API. One `POST /kick` ends one session, at its next traffic; two that wait are one, and one that nobody
+takes waits in the core for the next connection with that `id`. So the bot compares `GET /online` with the database and
+kicks only who is online without a key: a second after the change, every second while sessions are ending, then once a
+minute until none is left. Of the devices in use one goes every second, an idle one at its first traffic.
+
+It is the same for a key that was revoked or deleted, whose owner was blocked or whose term is over, and for one with
+another secret ([«🚨 Компрометация»](compromise.md)). That one keeps its label and its name, but its sessions get a new
+`id`, the label with a suffix (`hy2_ab12c.9f2c1e`). By it the core tells them from the old ones, so nobody who comes in
+with the new link is cut.
+
+A revoke never waits for this. While the API does not answer, the log says once
+`the sessions of the keys that are gone cannot be ended`, and they are ended when it does. A restart of the bot loses
+nothing.
 
 ### Auth-unit name: one name, installed by the deploy
 

@@ -3,7 +3,7 @@ from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.formatters import key_type_label, status_text, xhttp_profile_label
+from bot.formatters import key_status_text, key_type_label, xhttp_profile_label
 from bot.keyboards.key_bundles import bundle_list_row
 from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
@@ -132,7 +132,7 @@ def keys_list_keyboard(
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"{key_type_label(item)} #{item.id} · {status_text(item.status)}",
+                    text=f"{key_type_label(item)} #{item.id} · {key_status_text(item)}",
                     callback_data=open_data,
                 )
             ]

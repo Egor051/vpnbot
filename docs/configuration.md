@@ -265,12 +265,14 @@ trafficStats:
   secret: s3cret           # must equal HYSTERIA2_STATS_SECRET
 ```
 
-The bot only *reads* it (`GET /traffic`, `GET /online`) and POSTs `/kick` when a
-key is revoked/deleted/expired. Without `HYSTERIA2_STATS_SECRET` set, hy2 keys
-show no traffic and no online count, and a revoke blocks only new handshakes
-(the live session survives until the client reconnects) — the pre-Stats-API
-behaviour. The `id` reported by the API is the key's stats label (`hy2_<rnd>`),
-the same id `hy2_auth` returns.
+The bot only *reads* it (`GET /traffic`, `GET /online`) and POSTs `/kick` for
+whoever is online with a key that was revoked, deleted or has expired, until no
+session is left ([how](hysteria.md#an-open-session-after-a-revoke)). Without
+`HYSTERIA2_STATS_SECRET` set, hy2 keys show no traffic and no online count, and a
+revoke blocks only new handshakes (the live session survives until the client
+reconnects) — the pre-Stats-API behaviour. The `id` reported by the API is the
+key's stats label (`hy2_<rnd>`), with a suffix once the secret of the key was
+changed: the same id `hy2_auth` returns.
 
 ### `HYSTERIA2_INSECURE` — off by default (valid cert)
 
@@ -292,6 +294,7 @@ authenticate without a valid per-key secret.
 |---|---|---|---|---|
 | `KEY_EXPIRY_CHECK_INTERVAL` | No | `1800` | How often (seconds) to check for expiring/expired keys (0–86400). The same job runs the daily retention: deliveries of broadcasts finished over 90 days ago and relay pairings in a final state over 30 days old are deleted (`services/retention.py`); `0` stops it too. | `1800` |
 | `KEY_EXPIRY_NOTIFY_DAYS` | No | _(empty)_ | Comma-separated list of days before expiry to send user notifications (each 1–3650). | `7,3,1` |
+| `KEY_EXPIRED_KEEP_DAYS` | No | `30` | An expired key stops working at the next check and stays suspended; it is revoked for good this many days after its term (0–3650, `0` — at once). See [Access limits](access-limits.md). | `30` |
 | `KEY_MAX_TRIAL_DAYS` | No | `365` | Maximum duration (days) for trial VPN keys (1–3650). | `30` |
 
 > **Trial access flow.** An approved user without an active key can request a short-lived *trial* key; a superadmin or moderator approves/rejects it from the admin panel, and the granted key is capped at `KEY_MAX_TRIAL_DAYS`. Per-user trial eligibility is tracked (`users.trial_quota_reset_at`) so trials cannot be farmed; the requests live in the `trial_key_requests` table.
