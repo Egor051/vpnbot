@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Collection
 
 from adapters.clock import ClockProvider
-from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable
+from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable, label_of, new_auth_id
 from adapters.id_generator import IdGenerator
 from bot.formatters import (
     hysteria2_key_link,
@@ -89,9 +89,7 @@ class HysteriaService:
         self.stats = stats
         # Ends the live sessions of a key that was revoked, deleted or given another secret,
         # in the background (main.py runs its loop).
-        self.sessions = (
-            HysteriaSessions(stats=stats, vpn_keys=vpn_keys, store=vpn_keys.db) if stats is not None else None
-        )
+        self.sessions = HysteriaSessions(stats=stats, vpn_keys=vpn_keys) if stats is not None else None
         self.user_locks: UserLockManager = (
             user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         )
@@ -291,15 +289,17 @@ class HysteriaService:
         Without the lock of the service, or a revoke would wait for the API. A key that is revoked meanwhile
         is not confirmed: only a suspended one is."""
         keys = await self.vpn_keys.list_suspended(VpnKeyType.HYSTERIA2, key_ids)
-        live: set[str] = set()
+        live: list[str] = []
         if self.stats is not None and keys:
+            labels = {key.email_label for key in keys}
             try:
-                online = await self.stats.query_online()
-                live = {key.email_label for key in keys if key.email_label and online.get(key.email_label)}
-                await self.stats.kick(sorted(live))
+                online = await self.stats.query_online_ids()
+                live = sorted(auth_id for auth_id, count in online.items() if count and label_of(auth_id) in labels)
+                await self.stats.kick(live)
             except HysteriaStatsUnavailable as exc:
                 return {key.id: exc for key in keys}
-        await self.vpn_keys.confirm_suspended([key.id for key in keys if key.email_label not in live], self.clock.now())
+        still = {label_of(auth_id) for auth_id in live}
+        await self.vpn_keys.confirm_suspended([key.id for key in keys if key.email_label not in still], self.clock.now())
         return {}
 
     async def reopen(self, key_ids: Collection[int]) -> dict[int, Exception]:
@@ -416,16 +416,18 @@ class HysteriaService:
     async def rotate_secret(self, key_id: int) -> VpnKey:
         """A new password for an active or a suspended Hysteria2 key («🚨 Компрометация»,
         docs/compromise.md): a pure DB write — hy2_auth reads the live database, so the old password
-        stops at the next handshake, and a suspended key returns with the new one. The sessions that are
-        open now authenticated with the old one: as many are ended, in the background."""
+        stops at the next handshake, and a suspended key returns with the new one. The label stays; the
+        auth id changes with the password, so the sessions that came in with the old one have no key any
+        more and are ended, in the background."""
         async with self._lock:
             key = await self._get_key(key_id)
             if key.key_type != VpnKeyType.HYSTERIA2 or key.status not in {VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED}:
                 raise InvalidOperation("Hysteria2-ключ не активен", key="err_hy2_not_active")
             payload = {**key.payload, "secret": secrets.token_hex(24)}
+            if key.email_label:
+                payload["auth_id"] = new_auth_id(key.email_label)
             await self.vpn_keys.update_payload(key.id, payload, dict(key.public_payload), self.clock.now())
-        if self.sessions is not None and key.email_label:
-            await self.sessions.secret_replaced(key.email_label)
+            self._end_sessions()
         await self._write_audit_best_effort(
             actor_user_id=None, action="hysteria2_secret_rotated", entity_id=key.id,
             details={"owner_user_id": key.owner_user_id, "label": key.email_label},
@@ -437,10 +439,10 @@ class HysteriaService:
             await self.access.count_leaving(key)
 
     def _end_sessions(self) -> None:
-        """A key is gone from the database: its live sessions end in the background. Nothing here waits
-        for the Traffic Stats API or fails with it."""
+        """The database has let a key or its secret go: the live sessions end in the background. Nothing
+        here waits for the Traffic Stats API or fails with it."""
         if self.sessions is not None:
-            self.sessions.key_gone()
+            self.sessions.changed()
 
     async def _generate_unique_label(self) -> str:
         for _ in range(5):

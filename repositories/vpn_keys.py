@@ -44,7 +44,7 @@ BUNDLE_OWNED = "EXISTS (SELECT 1 FROM key_bundles b WHERE b.id = vpn_keys.bundle
 _BUNDLED_FILTER = f" AND NOT {BUNDLE_OWNED}"
 # Whether there is a key type of the admin's own with the code ? (a deleted one keeps its row).
 _OWN_TYPE_THERE = "EXISTS (SELECT 1 FROM key_types WHERE code = ? AND deleted_at IS NULL)"
-# Ids bound to one statement (an older SQLite takes 999 parameters at most).
+# Ids or labels bound to one statement (an older SQLite takes 999 parameters at most).
 _IDS_PER_QUERY = 500
 
 
@@ -662,12 +662,22 @@ class VpnKeyRepository(SuspensionStore):
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
-    async def hysteria2_labels(self) -> set[str]:
-        """The labels of the Hysteria2 keys that give access or may give it again (a suspended one). Whoever
-        is online with another label has no key any more (services/hysteria_sessions.py)."""
-        cursor = await self.db.conn.execute(
-            f"SELECT email_label FROM vpn_keys WHERE key_type = ? AND {ISSUED}", (VpnKeyType.HYSTERIA2.value,))
-        return {str(row["email_label"]) for row in await cursor.fetchall()}
+    async def hysteria2_auth_ids(self, labels: Collection[str]) -> set[str]:
+        """The auth ids of the Hysteria2 keys with these *labels* that give access or may give it again (a
+        suspended one). As hy2_auth/store.py reads them: whoever is online with another id is cut."""
+        there: set[str] = set()
+        asked = sorted(labels)
+        for start in range(0, len(asked), _IDS_PER_QUERY):
+            page = asked[start:start + _IDS_PER_QUERY]
+            cursor = await self.db.conn.execute(
+                f"SELECT email_label, payload_json FROM vpn_keys WHERE key_type = ? AND {ISSUED} "
+                f"AND email_label IN ({','.join('?' for _ in page)})",
+                (VpnKeyType.HYSTERIA2.value, *page),
+            )
+            for row in await cursor.fetchall():
+                auth_id = _json_loads(row["payload_json"]).get("auth_id")
+                there.add(auth_id if isinstance(auth_id, str) and auth_id else str(row["email_label"]))
+        return there
 
     async def mark_active(
         self,

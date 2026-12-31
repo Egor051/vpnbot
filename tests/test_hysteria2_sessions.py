@@ -1,11 +1,11 @@
-"""The open sessions of Hysteria2 that outlive their key (services/hysteria_sessions.py). The core is
-access_world.HysteriaCore: one kick ends one session, at its next traffic."""
+"""The open sessions of Hysteria2 that outlive their key or its secret (services/hysteria_sessions.py). The core
+is access_world.HysteriaCore: one kick ends one session, at its next traffic."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,8 +16,9 @@ from access_world import ADMIN, ANN, BOB, MB, HysteriaCore, World
 from adapters.id_generator import IdGenerator
 from models.dto import VpnKey
 from models.enums import QuotaPeriod
+from repositories import vpn_keys
 from services import hysteria_sessions
-from services.hysteria_sessions import META_REPLACED, HysteriaSessions, hysteria_sessions_loop
+from services.hysteria_sessions import HysteriaSessions, hysteria_sessions_loop
 
 
 @pytest.fixture
@@ -30,11 +31,6 @@ async def world(tmp_path: Path) -> AsyncIterator[World]:
 def _sessions(world: World) -> HysteriaSessions:
     assert world.hysteria.sessions is not None
     return world.hysteria.sessions
-
-
-def _after_a_restart(world: World) -> HysteriaSessions:
-    """The sessions as the bot sees them after it was started anew: the core has run on."""
-    return HysteriaSessions(stats=world.core, vpn_keys=world.vpn_keys, store=world.db)  # type: ignore[arg-type]
 
 
 async def _online(world: World, sessions: int, owner: int = ANN) -> tuple[VpnKey, str]:
@@ -69,8 +65,12 @@ async def _term_ends(world: World, key: VpnKey) -> None:
     await world.expiry_job(keep_days=0).revoke_expired_keys()
 
 
+async def _another_secret(world: World, key: VpnKey) -> None:
+    await world.hysteria.rotate_secret(key.id)
+
+
 TakeAway = Callable[[World, VpnKey], Awaitable[None]]
-GOES = [_revoke, _delete, _block, _too_many_devices, _term_ends]
+GOES = [_revoke, _delete, _block, _too_many_devices, _term_ends, _another_secret]
 
 
 @pytest.mark.parametrize("devices", [1, 2, 3])
@@ -109,14 +109,16 @@ async def test_a_key_nobody_uses_is_not_kicked(world: World) -> None:
 
 
 async def test_a_count_that_cannot_be_read_is_nobody(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    key, label = await _online(world, 0)
-    await _revoke(world, key)
+    (revoked, first), (paused, second) = await _online(world, 0), await _online(world, 0, BOB)
 
-    async def query_online() -> dict[str, int]:
-        return {label: 0}  # what the adapter makes of it
+    async def query_online_ids() -> dict[str, int]:
+        return {first: 0, second: 0}  # what the adapter makes of it
 
-    monkeypatch.setattr(world.core, "query_online", query_online)
-    assert not await _sessions(world).look() and not world.core.kicks
+    monkeypatch.setattr(world.core, "query_online_ids", query_online_ids)
+    await _revoke(world, revoked)
+    assert not await _sessions(world).look()
+    await world.access.pause_user(ADMIN, BOB)
+    assert (await world.key(paused.id)).suspended_at and not world.core.kicks
 
 
 async def test_a_session_that_moves_nothing_is_looked_at_once_a_minute(world: World) -> None:
@@ -130,14 +132,16 @@ async def test_a_session_that_moves_nothing_is_looked_at_once_a_minute(world: Wo
 
 
 async def test_a_restart_of_the_bot_loses_no_session(world: World) -> None:
-    (deleted, first), (revoked, second), (_, standing) = [await _online(world, 2, owner) for owner in (ANN, ANN, BOB)]
-    await _delete(world, deleted)
-    await _revoke(world, revoked)
-    restarted = _after_a_restart(world)
-    for _ in range(2):
+    """A run of «Компрометация» that changes REALITY too restarts it a few seconds after the change of the secrets."""
+    keys, labels = zip(*[await _online(world, 2, owner) for owner in (ANN, ANN, ANN, BOB)], strict=True)
+    for goes, key in zip((_delete, _revoke, _another_secret), keys, strict=False):
+        await goes(world, key)
+    restarted = HysteriaSessions(stats=world.core, vpn_keys=world.vpn_keys)
+    for left in (1, 0):
         assert await restarted.look()
-        assert world.core.move(first) is world.core.move(second) is False
-    assert not await restarted.look() and world.core.sessions == {first: 0, second: 0, standing: 2}
+        assert [world.core.move(label, down=1) for label in labels] == [False, False, False, True]
+        assert list(world.core.sessions.values()) == [left] * 3 + [2]
+    assert not await restarted.look()
 
 
 async def test_only_what_came_in_with_a_key_of_the_bot_is_ended(world: World) -> None:
@@ -149,6 +153,30 @@ async def test_only_what_came_in_with_a_key_of_the_bot_is_ended(world: World) ->
     await _sessions(world).look()
     assert world.core.kicked == [["hy2_unknown"]] and world.core.sessions[label] == 1
     assert IdGenerator().hysteria2_label().startswith(hysteria_sessions._LABEL_PREFIX)
+
+
+async def test_the_database_is_asked_for_those_who_are_online(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In pages, and not for every key there is: a look a minute, on a small server."""
+    monkeypatch.setattr(vpn_keys, "_IDS_PER_QUERY", 2)
+    there = {(await _online(world, 1))[1] for _ in range(3)}
+    await _online(world, 0)
+    foreign = {f"hy2_unknown{n}": 1 for n in range(4)}
+    world.core.sessions |= foreign
+    asked: list[Sequence[object]] = []
+    execute = world.db.conn.execute
+
+    def spy(sql: str, parameters: Sequence[object] = ()) -> Any:
+        if "email_label IN" in sql:
+            asked.append(parameters)
+        return execute(sql, parameters)
+
+    monkeypatch.setattr(world.db.conn, "execute", spy)
+    await _sessions(world).look()
+    assert world.core.kicked == [sorted(foreign)]
+    assert [label for _, *labels in asked for label in labels] == sorted(there | foreign.keys()) and len(asked) == 4
+    asked.clear()
+    world.core.sessions.clear()
+    assert not await _sessions(world).look() and not asked
 
 
 # ── an API that does not answer ───────────────────────────────────────────────
@@ -186,7 +214,7 @@ async def test_nobody_waits_for_an_answer(world: World, monkeypatch: pytest.Monk
             await asyncio.Event().wait()
         return ask
 
-    for call in ("query_all", "query_online", "kick"):
+    for call in ("query_all", "query_online_ids", "kick"):
         monkeypatch.setattr(world.core, call, silent(call))
     waiting = [asyncio.create_task(coro) for coro in (
         world.access.pause_user(ADMIN, BOB), _sessions(world).look(), world.polls.refresh_all_hysteria())]
@@ -205,190 +233,75 @@ async def test_nobody_waits_for_an_answer(world: World, monkeypatch: pytest.Monk
 
 # ── a key with another secret ─────────────────────────────────────────────────
 
-@pytest.mark.parametrize("devices", [1, 2, 3])
-async def test_another_secret_ends_the_sessions_that_were_online(world: World, devices: int) -> None:
-    key, label = await _online(world, devices)
-    await world.hysteria.rotate_secret(key.id)
-    for left in range(devices - 1, -1, -1):
-        assert await _sessions(world).look()
-        assert world.core.move(label) is False
-        assert left == 0 or world.core.move(label, down=1), "the others go on until the next kick"
-    # The owner has got the new link: its sessions have the same label.
-    world.core.sessions[label] += 2
-    for _ in range(3):
-        assert world.core.move(label, down=1)
-        assert not await _sessions(world).look()
-    assert world.core.sessions[label] == 2 and world.core.kicked == [[label]] * devices
+async def _with_another_secret(world: World, key: VpnKey) -> str:
+    """The auth id of whoever comes in from now on."""
+    auth_id = await world.auth_id(await world.hysteria.rotate_secret(key.id))
+    assert auth_id is not None
+    return auth_id
 
 
-async def test_an_old_session_that_moves_nothing_is_waited_for(world: World) -> None:
-    """So many kicks that nobody has taken are one: what counts is the sessions that ended."""
+async def test_only_the_sessions_of_the_old_secret_end(world: World) -> None:
+    """The key has the same label, and one of them keeps quiet: its kick waits for it, whatever the owner does
+    who is back with the new link."""
     key, label = await _online(world, 2)
-    await world.hysteria.rotate_secret(key.id)
-    assert [await _sessions(world).look() for _ in range(5)] == [True] + [False] * 4
-    assert world.core.move(label) is False
-    world.core.sessions[label] += 1  # the owner is back with the new link, and one old session is there
-    assert world.core.move(label, down=1)
-    assert [await _sessions(world).look() for _ in range(3)] == [True, False, False]
-    assert world.core.move(label) is False and world.core.move(label, down=1)
-    assert not await _sessions(world).look() and not world.core.kicks and world.core.sessions[label] == 1
-
-
-async def test_an_old_session_that_leaves_by_itself_needs_no_kick(world: World) -> None:
-    key, label = await _online(world, 3)
-    await world.hysteria.rotate_secret(key.id)
-    await _sessions(world).look()
-    assert world.core.move(label) is False
-    world.core.sessions[label] = 0
-    assert not await _sessions(world).look()
-    world.core.sessions[label] = 3
-    assert not await _sessions(world).look() and world.core.kicked == [[label]]
-
-
-async def test_the_sessions_are_counted_when_the_api_answers(world: World) -> None:
-    (key, label), (idle, unused) = await _online(world, 2), await _online(world, 0)
-    world.core.down = True
-    await world.hysteria.rotate_secret(key.id)
-    await world.hysteria.rotate_secret(idle.id)
-    assert not await _sessions(world).try_look()
-    world.core.down = False
-    assert await _sessions(world).try_look()
-    world.core.sessions[unused] = 1
-    assert world.core.move(label) is False and world.core.move(label, down=1)
-    assert await _sessions(world).try_look() and world.core.move(label) is False
-    assert not await _sessions(world).try_look() and world.core.move(unused, down=1)
-    assert world.core.kicked == [[label]] * 2
-
-
-async def test_a_restart_of_the_bot_keeps_the_count(world: World) -> None:
-    """A run of «Компрометация» that changes REALITY too restarts the bot a few seconds after the change."""
-    (key, label), (late, other) = await _online(world, 3), await _online(world, 1)
-    await world.hysteria.rotate_secret(key.id)
-    await _sessions(world).look()
-    await world.hysteria.rotate_secret(late.id)  # nobody has looked at this one before the restart
-    assert world.core.move(label) is False
-    assert await _after_a_restart(world).look()
-    assert world.core.move(label) is world.core.move(other) is False
-    assert await _after_a_restart(world).look() and world.core.move(label) is False
-    world.core.sessions |= {label: 2, other: 2}  # with the new link
-    for _ in range(2):
-        assert world.core.move(label, down=1) and world.core.move(other, down=1)
-        assert not await _after_a_restart(world).look()
-    assert world.core.kicked == [[label], sorted([label, other]), [label]] and not await world.db.get_meta(META_REPLACED)
-
-
-async def test_a_secret_that_is_replaced_while_the_count_is_read(world: World) -> None:
-    """The first look of a bot that has just started, and an admin at the same moment."""
-    reads, slow = 0, asyncio.Event()
-
-    async def get_meta(key: str) -> str | None:
-        nonlocal reads
-        reads += 1
-        stored = await world.db.get_meta(key)
-        if reads == 1:
-            await slow.wait()
-        return stored
-
-    sessions = world.hysteria.sessions = _after_a_restart(world)
-    sessions.store = SimpleNamespace(get_meta=get_meta, set_meta=world.db.set_meta)
-    key, label = await _online(world, 1)
-    first = asyncio.create_task(sessions.look())
-    while not reads:
-        await asyncio.sleep(0)
-    await world.hysteria.rotate_secret(key.id)
-    slow.set()
-    assert await first and world.core.kicked == [[label]] and reads == 2
-
-
-@pytest.mark.parametrize("stored", ["{", "[]", '{"hy2_a": 1}', '{"hy2_a": [1, 2, 3, 4]}'])
-async def test_a_damaged_count_is_forgotten(world: World, stored: str) -> None:
-    await world.db.set_meta(META_REPLACED, stored)
-    key, label = await _online(world, 1)
-    await _revoke(world, key)
-    assert await _sessions(world).look() and world.core.kicked == [[label]]
-    assert not await world.db.get_meta(META_REPLACED)
-
-
-async def test_a_restarted_core_has_no_old_session_left(world: World) -> None:
-    key, label = await _online(world, 2)
-    world.core.move(label, down=MB)
-    await world.hysteria.rotate_secret(key.id)
-    await _sessions(world).look()
-    world.core.kicks.clear()
-    world.core.sessions, world.core.counters = {label: 2}, {label: (0, 1)}
+    new = await _with_another_secret(world, key)
+    world.core.sessions[new] = 2
+    for left in (1, 0):
+        for _ in range(3):
+            await _sessions(world).look()
+            assert world.core.move(new, down=MB)
+        assert world.core.move(label) is False and world.core.sessions == {label: left, new: 2}
     assert not await _sessions(world).look() and not world.core.kicks
+    assert {auth_id for kick in world.core.kicked for auth_id in kick} == {label}
 
 
-async def test_a_key_that_goes_after_its_secret_loses_every_session(world: World) -> None:
-    key, label = await _online(world, 1)
-    await world.hysteria.rotate_secret(key.id)
+async def test_every_secret_has_sessions_of_its_own(world: World) -> None:
+    key, first = await _online(world, 1)
+    auth_ids = [first]
+    for _ in range(2):
+        auth_ids.append(await _with_another_secret(world, key))
+        world.core.sessions[auth_ids[-1]] = 1
     await _sessions(world).look()
-    assert world.core.move(label) is False
-    world.core.sessions[label] = 2
+    assert len(set(auth_ids)) == 3 and world.core.kicked == [sorted(auth_ids[:2])]
+    assert [world.core.move(auth_id) for auth_id in auth_ids] == [False, False, True]
     await _revoke(world, key)
-    for _ in range(2):
-        assert await _sessions(world).look() and world.core.move(label) is False
-    assert not await _sessions(world).look() and not world.core.kicks and not _sessions(world)._replaced
+    await _sessions(world).look()
+    assert world.core.kicked[1:] == [auth_ids[2:]] and world.core.move(auth_ids[2]) is False
 
 
-async def test_a_secret_that_is_replaced_twice_is_counted_anew(world: World) -> None:
+async def test_a_pause_closes_the_sessions_of_both_secrets(world: World) -> None:
     key, label = await _online(world, 1)
-    await world.hysteria.rotate_secret(key.id)
-    await _sessions(world).look()
-    world.core.sessions[label] = 3
-    await world.hysteria.rotate_secret(key.id)
-    for _ in range(3):
-        assert await _sessions(world).look()
-        assert world.core.move(label) is False
-        world.core.move(label, down=1)
-    assert not await _sessions(world).look() and world.core.sessions[label] == 0
+    new = await _with_another_secret(world, key)
+    world.core.sessions[new] = 1
+    await world.access.pause_user(ADMIN, ANN)
+    assert world.core.kicked == [sorted([label, new])]
+    for auth_id in (label, new):
+        assert world.core.move(auth_id) is False and (await world.key(key.id)).suspended_at is None
+        await world.access.settle_due()
+    assert (await world.key(key.id)).suspended_at, "closed once nobody is online"
 
 
-async def test_a_secret_that_is_replaced_during_a_look_is_counted_anew(
-    world: World, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_the_traffic_of_both_secrets_is_one_count(world: World) -> None:
     key, label = await _online(world, 1)
-    await world.hysteria.rotate_secret(key.id)
-    await _sessions(world).look()
-    assert world.core.move(label) is False, "nobody is left with the first secret"
-    asked, answers, query_online = asyncio.Event(), asyncio.Event(), world.core.query_online
-
-    async def slow() -> dict[str, int]:
-        online = await query_online()
-        asked.set()
-        await answers.wait()
-        return online
-
-    monkeypatch.setattr(world.core, "query_online", slow)
-    under_way = asyncio.create_task(_sessions(world).look())
-    await asked.wait()
-    world.core.sessions[label] = 2  # with the second one, which is replaced now
-    await world.hysteria.rotate_secret(key.id)
-    answers.set()
-    assert not await under_way
+    world.core.move(label, down=3 * MB)
+    await world.poll()
+    new = await _with_another_secret(world, key)
+    world.core.move(label, down=MB)
+    world.core.move(new, down=2 * MB)
     for _ in range(2):
-        assert await _sessions(world).look() and world.core.move(label) is False
-    assert not await _sessions(world).look() and world.core.sessions[label] == 0
+        await world.poll()
+        stats = await world.traffic.get_by_key_id(key.id)
+        assert stats is not None and stats.downloaded_bytes == 6 * MB
+    assert await world.core.query_online() == {label: 1}
 
 
-async def test_the_list_of_replaced_secrets_has_its_bounds(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    now = 0.0
-    monkeypatch.setattr(hysteria_sessions, "time", lambda: now)
-    monkeypatch.setattr(hysteria_sessions, "_REPLACED_KEYS", 2)
-    labels = []
-    for _ in range(3):
-        key, label = await _online(world, 1)
-        labels.append(label)
-        await world.hysteria.rotate_secret(key.id)
-    await world.hysteria.rotate_secret(key.id)
-    assert list(_sessions(world)._replaced) == labels[1:], "the latest ones"
-    now = 24 * 3600 - 1
-    await _sessions(world).look()
-    assert world.core.kicked == [labels[1:]] and list(_sessions(world)._replaced) == labels[1:]
-    now += 1
-    await _sessions(world).look()
-    assert len(world.core.kicked) == 1 and not _sessions(world)._replaced, "a day is enough"
-    assert not await world.db.get_meta(META_REPLACED)
+async def test_the_key_keeps_its_name(world: World) -> None:
+    key, label = await _online(world, 0)
+    link = await world.link(key)
+    changed = await world.hysteria.rotate_secret(key.id)
+    old, new = str(key.payload["secret"]), str(changed.payload["secret"])
+    assert changed.email_label == label and old != new
+    assert await world.link(changed) == link.replace(old, new)
 
 
 # ── the loop ──────────────────────────────────────────────────────────────────
@@ -397,7 +310,7 @@ class _Script(HysteriaSessions):
     """Answers the looks of the loop by *script*; an exception is raised."""
 
     def __init__(self, *script: bool | Exception) -> None:
-        super().__init__(stats=HysteriaCore(), vpn_keys=SimpleNamespace(), store=SimpleNamespace())  # type: ignore[arg-type]
+        super().__init__(stats=HysteriaCore(), vpn_keys=SimpleNamespace())  # type: ignore[arg-type]
         self.script = list(script)
         self.looked = asyncio.Event()
 
@@ -415,11 +328,7 @@ async def _until(looked: asyncio.Event) -> None:
         await looked.wait()
 
 
-async def _another_secret(world: World, key: VpnKey) -> None:
-    await world.hysteria.rotate_secret(key.id)
-
-
-@pytest.mark.parametrize("goes", [*GOES, _another_secret], ids=lambda goes: goes.__name__.strip("_"))
+@pytest.mark.parametrize("goes", GOES, ids=lambda goes: goes.__name__.strip("_"))
 async def test_the_loop_looks_when_a_key_goes_and_not_before(
     world: World, monkeypatch: pytest.MonkeyPatch, goes: TakeAway,
 ) -> None:
@@ -463,6 +372,37 @@ async def test_the_loop_looks_again_while_sessions_end_and_outlives_a_failure(ca
         for one in (task, second):
             one.cancel()
         await asyncio.gather(task, second, return_exceptions=True)
+
+
+async def test_the_loop_pauses_before_it_looks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A handshake that was let in just before a change is online by then, and counted with the others."""
+    steps: list[object] = []
+    sessions, sleep = _Script(False, True, False), asyncio.sleep
+    look, wait_for_change = sessions.look, sessions.wait_for_change
+
+    async def looks() -> bool:
+        steps.append("look")
+        return await look()
+
+    async def waits(seconds: float) -> None:
+        steps.append("wait")
+        await wait_for_change(seconds)
+
+    async def pauses(seconds: float) -> None:
+        steps.append(seconds)
+        await sleep(0)
+
+    monkeypatch.setattr(sessions, "look", looks)
+    monkeypatch.setattr(sessions, "wait_for_change", waits)
+    monkeypatch.setattr(asyncio, "sleep", pauses)
+    sessions.changed()
+    task = asyncio.create_task(hysteria_sessions_loop(sessions))
+    try:
+        await _until(sessions.looked)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert steps[:6] == ["look", "wait", 1, "look", 1, "look"]
 
 
 async def test_the_loop_leaves_a_removed_protocol_alone(world: World) -> None:

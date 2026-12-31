@@ -21,7 +21,7 @@ from test_key_bundle_service import _settings
 from adapters.awg_config import AwgConfigAdapter
 from adapters.backup import BackupAdapter
 from adapters.errors import DanteUserNotFoundError
-from adapters.hysteria_stats import HysteriaStatsUnavailable
+from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable, label_of
 from adapters.ip_allocator import IpAllocator
 from db.database import Database
 from hy2_auth.store import ReadOnlyKeyStore
@@ -98,10 +98,12 @@ class AwgShell(drift._AwgShell):
         return await super().run(args, **options)
 
 
-class HysteriaCore:
-    """trafficStats of the core (extras/trafficlogger/http.go)."""
+class HysteriaCore(HysteriaStatsAdapter):
+    """trafficStats of the core (extras/trafficlogger/http.go), which knows auth ids alone, read by the real
+    adapter. A key has its label for one until it is given another secret."""
 
     def __init__(self) -> None:
+        super().__init__(listen="127.0.0.1:9999", secret="secret")
         self.sessions: dict[str, int] = {}
         self.counters: dict[str, tuple[int, int]] = {}
         self.kicks: set[str] = set()
@@ -112,28 +114,26 @@ class HysteriaCore:
         if self.down:
             raise HysteriaStatsUnavailable("connection refused")
 
-    async def query_all(self) -> dict[str, tuple[int, int]]:
+    async def _get_json(self, path: str) -> Any:
         self._answers()
-        return dict(self.counters)
+        if path == "/online":
+            return {auth_id: count for auth_id, count in self.sessions.items() if count > 0}
+        return {auth_id: {"tx": up, "rx": down} for auth_id, (up, down) in self.counters.items()}
 
-    async def query_online(self) -> dict[str, int]:
+    async def kick(self, auth_ids: list[str]) -> None:
         self._answers()
-        return {label: count for label, count in self.sessions.items() if count > 0}
+        if auth_ids:
+            self.kicked.append(auth_ids)
+        self.kicks.update(auth_ids)
 
-    async def kick(self, labels: list[str]) -> None:
-        self._answers()
-        if labels:
-            self.kicked.append(labels)
-        self.kicks.update(labels)
-
-    def move(self, label: str, *, up: int = 0, down: int = 0) -> bool:
-        """Traffic of one session of *label*. False: the core has closed that session."""
-        if label in self.kicks:
-            self.kicks.discard(label)
-            self.sessions[label] = max(0, self.sessions.get(label, 0) - 1)
+    def move(self, auth_id: str, *, up: int = 0, down: int = 0) -> bool:
+        """Traffic of one session of *auth_id*. False: the core has closed that session."""
+        if auth_id in self.kicks:
+            self.kicks.discard(auth_id)
+            self.sessions[auth_id] = max(0, self.sessions.get(auth_id, 0) - 1)
             return False
-        was = self.counters.get(label, (0, 0))
-        self.counters[label] = (was[0] + up, was[1] + down)
+        was = self.counters.get(auth_id, (0, 0))
+        self.counters[auth_id] = (was[0] + up, was[1] + down)
         return True
 
 
@@ -369,10 +369,15 @@ class World:
             return key.uuid in {client["id"] for client in self.clients()}
         if key.key_type is VpnKeyType.AWG:
             return key.public_key in self.shell.runtime
+        auth_id = await self.auth_id(key)
+        return auth_id is not None and label_of(auth_id) == key.email_label
+
+    async def auth_id(self, key: VpnKey) -> str | None:
+        """What hy2_auth calls the sessions of this Hysteria2 key; None: it lets nobody in with its secret."""
         store = ReadOnlyKeyStore(self.db.path)
         await store.connect()
         try:
-            return await store.match(str(key.payload["secret"])) == key.email_label
+            return await store.match(str(key.payload["secret"]))
         finally:
             await store.close()
 

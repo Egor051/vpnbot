@@ -117,7 +117,7 @@ class _FakeStats:
         self.kicked: list[list[str]] = []
         self._fail = fail
 
-    async def query_online(self) -> dict[str, int]:
+    async def query_online_ids(self) -> dict[str, int]:
         return dict(self.online)
 
     async def kick(self, labels: list[str]) -> None:

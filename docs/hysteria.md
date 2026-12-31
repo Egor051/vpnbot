@@ -62,17 +62,14 @@ The bot itself never binds any of these ports; it only reads the stats/health AP
 
 `hy2_auth` is asked at the handshake only, so a session that is open outlives its key. The bot ends it through the
 Traffic Stats API. One `POST /kick` ends one session, at its next traffic; two that wait are one, and one that nobody
-takes waits in the core and cuts the next connection of the key. So the bot kicks only who is online, and repeats it:
+takes waits in the core for the next connection with that `id`. So the bot compares `GET /online` with the database and
+kicks only who is online without a key: a second after the change, every second while sessions are ending, then once a
+minute until none is left. Of the devices in use one goes every second, an idle one at its first traffic.
 
-- **The key is gone** — revoked, deleted, its owner blocked, auto-revoked, its term over. The bot compares `GET /online`
-  with the database and kicks every `hy2_…` label that has no key any more: at once, every 2 seconds while sessions are
-  ending, then once a minute until none is left. So of the devices in use one goes every 2 seconds, an idle one at its
-  first traffic.
-- **The key has another secret** ([«🚨 Компрометация»](compromise.md)) and goes on with the same label. The bot ends as many
-  sessions as were online at the change. The core cannot tell an old session from a new one: when an old device is idle and
-  the owner is back with the new link, the kick may hit the new session (its app reconnects by itself), and the old one
-  lives until it reconnects. A day after the change the bot gives up. `sudo systemctl restart hysteria-server` ends every
-  session at once, everybody's.
+It is the same for a key that was revoked or deleted, whose owner was blocked or whose term is over, and for one with
+another secret ([«🚨 Компрометация»](compromise.md)). That one keeps its label and its name, but its sessions get a new
+`id`, the label with a suffix (`hy2_ab12c.9f2c1e`). By it the core tells them from the old ones, so nobody who comes in
+with the new link is cut.
 
 A revoke never waits for this. While the API does not answer, the log says once
 `the sessions of the keys that are gone cannot be ended`, and they are ended when it does. A restart of the bot loses
