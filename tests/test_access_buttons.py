@@ -390,7 +390,7 @@ async def test_what_goes_while_a_date_is_typed(desk: Desk) -> None:
     key = await desk.world.xray_key()
     await desk.tap(f"acc:pd:k:{key.id}:0")
     await desk.world.xray.revoke_xray_key(ADMIN, key.id)
-    assert await desk.type("15.01.2027") == t("err_access_key_not_standing") and desk.buttons == OK
+    assert await desk.type("15.01.2027") == t("err_access_key_not_standing") and desk.buttons == ["menu:main"]
     assert await desk.state.get_state() is None
 
 

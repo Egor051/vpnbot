@@ -33,6 +33,10 @@ from services.auto_refresh import RefreshBackoff
 from services.errors import AccessDenied, NotFound
 
 
+# The key list has keys only: the feature «All-in-One» is off.
+_NO_SUBSCRIPTIONS = SimpleNamespace(subscription_enabled=False)
+
+
 def _modules_enabled() -> SimpleNamespace:
     """Mock modules service where all protocols are enabled."""
     async def _is_enabled(name: str) -> bool:
@@ -790,8 +794,8 @@ def test_admin_delete_returns_same_page_when_still_valid(monkeypatch) -> None:
         async def count_for_actor(
             self, actor_user_id: int, owner_user_id: int | None = None, *, exclude_bundled: bool = False
         ) -> int:
-            # The admin view of a user's keys shows every key, bundle children
-            # included — there is no bundle screen on the admin side.
+            # The admin view of a user's keys shows every key, the ones of a
+            # subscription next to it.
             assert exclude_bundled is False
             return 11
 
@@ -825,7 +829,7 @@ def test_admin_delete_returns_same_page_when_still_valid(monkeypatch) -> None:
         callback = _Callback("confirm:delete:10:200:2")
         await confirm_key_action(
             callback,
-            SimpleNamespace(vpn_keys=VpnKeys(), xray=xray, awg=SimpleNamespace()),
+            SimpleNamespace(vpn_keys=VpnKeys(), xray=xray, awg=SimpleNamespace(), settings=_NO_SUBSCRIPTIONS),
             RateLimiter(),
         )  # type: ignore[arg-type]
 
@@ -996,7 +1000,7 @@ def test_admin_delete_last_key_returns_previous_valid_page(monkeypatch) -> None:
         callback = _Callback("confirm:delete:10:200:2")
         await confirm_key_action(
             callback,
-            SimpleNamespace(vpn_keys=VpnKeys(), xray=Xray(), awg=SimpleNamespace()),
+            SimpleNamespace(vpn_keys=VpnKeys(), xray=Xray(), awg=SimpleNamespace(), settings=_NO_SUBSCRIPTIONS),
             RateLimiter(),
         )  # type: ignore[arg-type]
 
