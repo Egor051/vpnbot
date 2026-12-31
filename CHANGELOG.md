@@ -13,9 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
   every minute. **There are no buttons yet, and the update pauses nobody.**
 - **What the bot says to the users is the owner's own text** (docs/user-texts.md): the rules, the greeting, the support
-  contact, the answers to requests, the notifications and the FAQ are kept in the database, in Russian and English
-  apart, and are in every backup. **An update keeps your texts by itself, there is nothing to press**: the users see the
-  same screens. A new installation starts with neutral placeholders.
+  contact, the answers to requests, the notifications and the FAQ are changed in «📢 Рассылки → ✏️ Тексты бота», in
+  Russian and English apart. Before a save the bot shows the whole screen as a user will see it; the previous text comes
+  back with one button. The texts are in the database, so in every backup. **An update keeps your texts by itself,
+  there is nothing to press**: the users see the same screens. A new installation starts with neutral placeholders.
 - **The bot gives every relay its own time of the scheduled reboot by itself** (docs/relay.md#scheduled-reboot). Relays
   paired before the slots existed all rebooted at 01:30 UTC, together. A time you set by hand is never changed; two
   relays set to one time by hand are told once, with the button that separates them.

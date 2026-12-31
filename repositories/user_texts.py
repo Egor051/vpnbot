@@ -6,6 +6,7 @@ What a slot is and how a text is shown: services/user_texts.py; this is storage 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from db.database import Database
@@ -75,3 +76,19 @@ class UserTextRepository:
         """The slots that are not shown."""
         cursor = await self.db.conn.execute(_HIDDEN, (_ROWS_MAX,))
         return frozenset(str(row["slot"]) for row in await cursor.fetchall())
+
+    async def write(self, rows: Sequence[StoredText]) -> None:
+        """Put *rows* in the place of what is there, all of them or none."""
+        async with self.db.transaction():
+            for row in rows:
+                await self.db.conn.execute(
+                    "INSERT INTO user_texts (slot, language, text, previous, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT (slot, language) DO UPDATE SET text = excluded.text, previous = excluded.previous, "
+                    "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+                    (row.slot, row.language, row.text, row.previous, row.updated_at, row.updated_by))
+
+    async def set_hidden(self, slot: str, hidden: bool) -> None:
+        await self.db.conn.execute(
+            "INSERT INTO user_text_flags (slot, hidden) VALUES (?, ?) ON CONFLICT (slot) DO UPDATE SET hidden = excluded.hidden",
+            (slot, int(hidden)))
+        await self.db.commit()

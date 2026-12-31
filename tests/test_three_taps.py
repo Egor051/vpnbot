@@ -11,7 +11,7 @@ from dataclasses import replace
 
 import pytest
 from aiogram.types import InlineKeyboardMarkup
-from test_admin_panel_structure import BACK_TEXT_KEYS, STALE_CATCH_ALLS, _buttons, _params, _relay, _resolve, _wrun
+from test_admin_panel_structure import BACK_TEXT_KEYS, STALE_CATCH_ALLS, _buttons, _params, _relay, _resolve, _texts, _wrun
 from test_drift_ui import UNIT, _status, _stopped
 
 from bot import fleet_views, nav, param_views, rescue_views
@@ -19,6 +19,9 @@ from bot.handlers.relay_watch import watch_screen
 from bot.keyboards import admin as kb
 from bot.keyboards.admin_bundles import admin_bundles_panel_keyboard, subscription_off_confirm_keyboard, subscription_off_keyboard
 from bot.keyboards.admin_modules import modules_panel_keyboard
+from bot.keyboards.admin_user_texts import group_keyboard as texts_group_keyboard
+from bot.keyboards.admin_user_texts import listed
+from bot.keyboards.admin_user_texts import menu_keyboard as texts_menu_keyboard
 from bot.keyboards.admin_relays import add_name_keyboard, relay_card_keyboard, relays_list_keyboard
 from bot.relay_access_views import relay_access_keyboard
 from bot.wizard_views import final_keyboard, menu_keyboard, plan_keyboard
@@ -30,6 +33,7 @@ from services.main_watch import WatchView
 from services.relay_access import AccessReport
 from services.relays import RelayOverview
 from services.rescue import RescueStatus
+from services.user_texts import GROUPS as TEXT_GROUPS
 from services.wizard import parse_status
 
 Factory = Callable[[], InlineKeyboardMarkup]
@@ -105,6 +109,9 @@ def run_plan() -> InlineKeyboardMarkup:
     return plan_keyboard(_wrun())
 
 
+def texts() -> InlineKeyboardMarkup:
+    return texts_menu_keyboard(_texts())
+
 
 # (the screen, the taps — a screen and its button, the screen's own keyboard)
 ROUTES: list[tuple[str, list[Hop], Factory]] = [
@@ -113,6 +120,9 @@ ROUTES: list[tuple[str, list[Hop], Factory]] = [
     ("parameter", [(panel, "prm:menu"), (params, f"prm:g:{GROUPS[0]}"), (params_group, f"prm:p:{CARD.name}")], params_card),
     ("parameters_draft", [(panel, "prm:menu"), (params, "prm:draft")], lambda: param_views.draft_keyboard(_params(drafted=True))),
     ("parameters_history", [(panel, "prm:menu"), (params, "prm:hist")], lambda: param_views.history_screen(_params())[1]),
+    ("texts", [(panel, "admin:grp:comms"), (group("comms"), "utx:menu")], texts),
+    *[(f"texts_{name}", [(panel, "admin:grp:comms"), (group("comms"), "utx:menu"), (texts, f"utx:g:{name}:0")],
+       lambda name=name: texts_group_keyboard(listed(_texts(), name), name, 0)) for name in (*TEXT_GROUPS, "stub")],
     ("rescue_bot", [(panel, "admin:grp:ops"), (group("ops"), "rsc:menu")], lambda: rescue_views.rescue_keyboard(RescueStatus())),
     ("rescue_token", [(panel, "admin:grp:ops"), (group("ops"), "rsc:menu"),
                       (lambda: rescue_views.rescue_keyboard(RescueStatus()), "rsc:set")], rescue_views.prompt_keyboard),

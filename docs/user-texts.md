@@ -8,6 +8,34 @@ the notifications, the FAQ — is kept in the database as texts of their own, in
 **An update keeps your texts by itself, there is nothing to press.** It writes everything the bot said before it to the
 database, and the users see the same screens. Only a new installation shows the neutral placeholders.
 
+## Changing a text
+
+«Admin panel → 📢 Broadcasts → ✏️ Bot texts». Only a superadmin sees the section.
+
+At the top it says how many texts are still placeholders, with a button that opens just those. Below are the five
+groups. In a list ✏️ is your text, 📄 a placeholder, 🙈 a hidden one, ⚙️ an automatic answer.
+
+The card of a text says where it is seen and how it looks now in both languages:
+
+- **🇷🇺 / 🇬🇧 Change** — the bot sends the current text to be copied, the list of substitutions and the limit. Send the new
+  one: the bot shows the whole screen as a user will see it, and only then offers to save;
+- **👁 As a user sees it** — the same screen without a change;
+- **🙈 Hide / 👁 Show** — where the screen still makes sense without the text;
+- **↩️ Previous text** — brings back the text there was before the last change. A second press undoes the first. When you
+  changed the languages one by one, there are two buttons;
+- **📄 Back to the placeholder** — asks first, your text stays as the previous one. For the answer to a question it is
+  called «↩️ Back to the automatic one».
+
+A new text is seen at once, nothing has to be restarted.
+
+The bot does not save a text that would break its screen: one that is too long, has an unknown substitution, lacks a
+required one, or with which the whole screen does not fit one message with the longest values. When another admin has
+changed the text meanwhile, the bot says so and writes nothing.
+
+Every change is in «📜 Action logs»: which text, in which language and what was done, without the text itself.
+
+The text about maintenance you type when you switch it on comes before the standard one of this section.
+
 ## What is shown
 
 For every text, in this order:

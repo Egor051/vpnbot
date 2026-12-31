@@ -189,7 +189,7 @@ class KeyExpiryService:
         type_label = key.key_type.value.upper()
         locale = owner.language if owner is not None else None
         with i18n.use_locale(locale):
-            noun = _days_noun_for(i18n.resolve_locale(), days)
+            noun = days_noun_for(i18n.resolve_locale(), days)
             message = user_text("key_expiry_reminder", type=type_label, id=key.id, days=days, noun=noun)
             markup = with_ok()
         # Let send errors propagate so mark_expiry_notified is not called on failure.
@@ -209,7 +209,7 @@ class KeyExpiryService:
             pass
 
 
-def _days_noun_for(locale: str, days: int) -> str:
+def days_noun_for(locale: str, days: int) -> str:
     """Return the day-noun matching the given locale and count."""
     if locale == "en":
         return "day" if days == 1 else "days"

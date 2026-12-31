@@ -2,7 +2,7 @@
 
 :func:`render` goes through the real handlers, middlewares and services. Its result on the last version
 whose texts were in the catalogues (schema 57) is ``tests/fixtures/user_texts/screens_v57.json``:
-tests/test_user_texts_migration.py holds an updated bot against it. The FAQ and the screens of every
+tests/test_schema_v58.py holds an updated bot against it. The FAQ and the screens of every
 other set of protocols are kept as one hash each (:func:`matrix`)."""
 
 from __future__ import annotations

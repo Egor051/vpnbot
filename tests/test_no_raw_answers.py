@@ -219,7 +219,7 @@ _FOR_THE_LOG = re.compile(r"(^|\.)(logger|logging)\.|(Error|Mismatch|Operation|N
 RUSSIAN_IN_CODE = {
     "bot/param_input.py": "what an admin types: the units and «off»",
     "services/dns.py": "what an admin types as a TTL",
-    "services/key_expiry.py": "the Russian plural forms: _days_noun_for picks the language",
+    "services/key_expiry.py": "the Russian plural forms: days_noun_for picks the language",
     "services/traffic_stats.py": "the reasons as the database holds them: reason_said translates",
 }
 
