@@ -8,7 +8,8 @@
 
 One setting decides the zone of every time a person sees in the bot: the screens, the notices, the
 terms of keys, the reports, the send time of an announcement, the upgrade window, the scheduled
-reboots, the text about the main server's restarts. **UTC+3 by default**, shown as «МСК» / «MSK».
+reboots, the text about the main server's restarts. It is also the zone of the day a
+[stopped subscription](subscription.md#a-stopped-subscription) names. **UTC+3 by default**, shown as «МСК» / «MSK».
 
 - **A button** — an offset from UTC to UTC+12.
 - **«✏️ Другой пояс»** — any offset from -12 to +14 (`+5:30`, `-3`), or a name of the IANA database

@@ -5,9 +5,12 @@ address. That is what the pause, the traffic quota and the end of a term do. A r
 
 🇷🇺 Русская версия: [access-limits.ru.md](access-limits.ru.md)
 
-This is the core. The bot has no buttons for the pause, the quota and the term yet: they come with the next step,
-and until then nobody is paused or limited. One thing works from the update on: **a key whose term has ended is
-switched off first and revoked `KEY_EXPIRED_KEEP_DAYS` days later** ([The term](#the-term)).
+The person sees the reason and the day it is back, in the bot and in the app itself
+([What the person sees](#what-the-person-sees)).
+
+The bot has no buttons for the pause, the quota and the term yet: they come with the next step, and until then nobody
+is paused or limited. One thing works from the update on: **a key whose term has ended is switched off first and
+revoked `KEY_EXPIRED_KEEP_DAYS` days later** ([The term](#the-term)).
 
 ## What stops an access
 
@@ -25,8 +28,22 @@ person is paused or out of traffic nothing new is issued to them either.
 A stopped key has the status `suspended`. It is a status and not a mark next to `active` on purpose: whatever gives
 access looks for exactly `active`, so a new place cannot forget to ask.
 
-MTProto has no pause: an access that is there goes on, a new one is refused. The endpoint of a paused subscription
-answers the same empty `404` as for a revoked one.
+MTProto has no pause: an access that is there goes on, a new one is refused.
+
+## What the person sees
+
+- **In place of the status**, in «🔑 Мои ключи» and on the card of a key and of a subscription, the reason and the day it
+  is back: «⏸ закончился трафик, вернётся 1 января». It is the day the access is back by itself: with a pause until
+  5 January on top of the quota, that is 5 January. No day: it does not come back by itself.
+- **The quota**: «Лимит трафика: 12,3 из 100 ГБ, сброс 1 января» above the list of keys and in the personal cabinet. The
+  use is rounded down: «100 из 100» means that nothing is left.
+- **The app** that refreshes the subscription gets one entry instead of servers that do not work, and its name is the
+  reason ([subscription.md](subscription.md#a-stopped-subscription)). When only some of the keys are stopped, the app
+  gets the others, and the card names the stopped ones under «Состав».
+- **«Прокси»** shows the reason in place of the login and the password, and offers no second SOCKS5.
+
+The admin reads the same words on the cards of that person's keys. The language is the reader's, in a subscription its
+owner's.
 
 ## What each backend does
 
@@ -70,6 +87,8 @@ backup.
 - When one of these intervals is 0, or Hysteria2 is on without the secret of its Traffic Stats API, a quota cannot be set:
   nobody would count it. The refusal names the parameter.
 - The most is 1 PiB.
+- The app shows the use of the period and the quota by itself: the subscription gives them
+  ([`Subscription-Userinfo`](subscription.md#response-headers)).
 
 | Period | The count starts anew |
 |---|---|

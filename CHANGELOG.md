@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   take its traffic out of the count. When it runs out, all of the person's keys and proxies stop, and the same ones come
   back with the next period or a higher quota. The term of a key or of a whole subscription can be made longer, also after
   it has ended. **There are no buttons yet, and the update limits nobody.**
+- **The bot and the app itself say why an access is stopped and when it is back** (docs/access-limits.md#what-the-person-sees).
+  A subscription whose keys are all stopped gives the app one entry instead of servers that do not work, «⏸ Закончился
+  трафик, вернётся 1 января», and the app asks every hour until the servers are back. A revoked, a deleted and an unknown
+  one answer the same empty `404` as before. The bot shows the reason in place of the status, on the subscription, the key
+  and SOCKS5, and the traffic limit with what is used of it above the list of keys and in the personal cabinet. With a
+  limit the app shows the use of the period and the limit (`total=`); without one it gets what it got before.
 - `KEY_EXPIRED_KEEP_DAYS` (30): how long an expired key is kept before it is revoked. In «⚙️ Параметры» → «⏳ Сроки ключей».
 
 ### Changed
@@ -34,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `HYSTERIA2_STATS_SECRET` nothing changes.
 - **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
   `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
+- «Отмена» in a step about a key or a subscription, and a changed fingerprint, show the same card as its button: it had no
+  line and no button of the routing rules.
 
 ## [3.12.0](https://github.com/Egor051/vpnbot/releases/tag/v3.12.0) — 2026-12-31
 
