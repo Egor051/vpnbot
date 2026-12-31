@@ -20,6 +20,9 @@ The app is known by the start of its `User-Agent`.
 | v2rayTun (`v2raytun/…`) | `<base64 of an object of its own format>`, only when switched on (see [below](#v2raytun)) | no header |
 | any other | no header | no header |
 
+A [config of Mihomo and sing-box](subscription.md#the-formats) has no rules: everything but the home network goes
+through the VPN there.
+
 The value is ASCII and never longer than 2048 bytes; a profile that would be longer cannot be saved.
 Whatever is wrong with a profile, the person's keys are served: without the header, with a `WARNING`
 in the journal of `vpn-bot-subscription`.

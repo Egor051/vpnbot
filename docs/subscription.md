@@ -1,9 +1,9 @@
 # All-in-one subscription endpoint
 
 A **separate process** (`python -m subscription_server`, unit
-`deploy/vpn-bot-subscription.service`) that serves `GET /sub/{token}` — the base64 subscription
-body for an all-in-one bundle: every child key of that bundle rendered as its ordinary client
-link. It is **disabled by default** (`SUBSCRIPTION_ENABLED=false`, in which case every request
+`deploy/vpn-bot-subscription.service`) that serves `GET /sub/{token}` — the subscription of an
+all-in-one bundle: every child key of that bundle, as ordinary client links in base64 or
+[in the format of the app](#the-formats) that asks. It is **disabled by default** (`SUBSCRIPTION_ENABLED=false`, in which case every request
 is answered with `404` and users see nothing about bundles); a superadmin
 [switches it on from the bot](#switching-it-on-and-off-from-the-bot). Its only other route,
 [`POST /relay/ssh-probe`](#relay-ssh-probe-post-relayssh-probe), answers the relays of the
@@ -21,10 +21,10 @@ Canonical references live where every other feature's do:
 2. The endpoint reads `vpn.db` **read-only, live, through the ordinary repositories** — no
    cache. A revoke, a token rotation or a delete therefore takes effect on the very next fetch,
    with no restart, and the endpoint keeps serving while `vpn-bot.service` is down.
-3. Every ACTIVE child of an ACTIVE bundle is rendered with the **same code path the single-key
-   config view uses** (`XrayService._build_vless_link` for VLESS TCP/HTTP,
-   `bot.formatters.format_hysteria2_link` for Hysteria2), joined by newlines and base64-encoded.
-   Nothing else can ride the subscription: AWG and the SOCKS5/MTProto proxies are excluded from
+3. Every ACTIVE child of an ACTIVE bundle is described by the **same code the single-key
+   config view uses** (`services/client_nodes.py`: where to connect, as whom and how). The answer
+   is written from those descriptions: the links joined by newlines and base64-encoded, or
+   [another format](#the-formats). Nothing else can ride the subscription: AWG and the SOCKS5/MTProto proxies are excluded from
    the bundle composition, so a row of any other type fails the render rather than being skipped.
 4. The links are ordered and named by the bundle's **kind** — see
    [Two kinds of all-in-one](#two-kinds-of-all-in-one) below. The order comes from
@@ -170,9 +170,57 @@ Rules for each bundle:
   stops it before the database closes (up to 60 s). The run is stored, and the restarted bot
   continues it in the same message.
 
+### The formats
+
+Every app has the same address. The endpoint chooses the format by the beginning of the `User-Agent`, whatever its case:
+
+| `User-Agent` | What the app gets |
+|---|---|
+| `flclash`, `mihomo`, `koala-clash`, `prizrak-box`, `flowvy`, `clash-verge`, `clash-nyanpasu`, `clashx meta`, `clash-meta`, `clash.meta`, `clashmeta` | a config of Mihomo (YAML) |
+| `stash` | the same without the XHTTP keys |
+| `sfa`, `sfw`, `sfl`, `sfi`, `sfm`, `sft`, `sing-box`, `singbox` — the official apps of sing-box | a profile of sing-box (JSON), for version 1.12 and newer |
+| any other, Happ, INCY and v2RayTun among them | the links in base64, as before |
+
+Panels count Karing among the sing-box apps too, but here it stays on base64: in the format of sing-box it would lose the
+XHTTP keys.
+
+The address can name the format as well: `/sub/<token>/mihomo`, `/sub/<token>/singbox`, `/sub/<token>/base64`. That is
+for an app that calls itself something else. The device limit, the reason instead of the servers and the empty `404` are
+the same there.
+
+**What is in a config of Mihomo and sing-box:**
+
+- The same keys, with the same names and in the same order. A name that repeats gets a number: such an app refuses a
+  config with two equal names.
+- The group «VPN», which the person chooses a server in, and the group «Авто» ("Auto" in English), which measures the
+  servers every 5 minutes and takes the fastest one that answered. «Авто» is the first in «VPN», so an app that has just
+  been installed connects with nothing chosen. With one key there is no «Авто».
+- The home network (`192.168.0.0/16` and the other private addresses) goes past the VPN, everything else goes through it.
+  **There are no [routing rules](routing.md) here:** Russian sites open through the VPN as well.
+- For sing-box it is the whole profile: the tunnel, DNS through the VPN, and IPv4 only, because the servers let no IPv6
+  out. On iOS, macOS and tvOS the tunnel has an IPv6 address too: without it the system would let IPv6 past the VPN. For
+  Mihomo the app itself adds the tunnel and the DNS.
+- Xray 26.9.9 and newer accepts over REALITY only a client with the X25519MLKEM768 key exchange. Mihomo does it when the
+  config says so, therefore `support-x25519mlkem768: true` always stands there. Older versions of Xray do not mind.
+
+**What a format does not have:**
+
+| | Mihomo | Stash | sing-box |
+|---|---|---|---|
+| VLESS TCP and Hysteria2 | yes | yes | yes |
+| VLESS XHTTP | yes, with every setting of a [key type](key-types.md#the-settings) | no | no |
+| `spiderX` | no | no | no |
+
+A key the format does not have is left out. When all of them are, the app gets one entry, as in
+[a stopped subscription](#a-stopped-subscription): its name advises another app.
+
+`services/client_nodes.py` writes a key in every format; `subscription_server/formats.py` chooses the format and writes
+what stands around the keys. In the job `setup-e2e` the real `mihomo -t` and `sing-box check` read these documents, and a
+request goes through every key (`tests/e2e/check_apps.py`).
+
 ### Fail-closed behaviour
 
-Every rejection is the **same empty `404`** — unknown token, revoked bundle, deleted bundle, a
+Every rejection is the **same empty `404`** — unknown token, unknown format in the address, revoked bundle, deleted bundle, a
 bundle with no active children (a [stopped one](#a-stopped-subscription) is the exception), a malformed child row, an unreadable database, and the feature
 flag being off. (A relay member whose relay is off is skipped, not fatal — see above.) A caller therefore cannot tell a token that never existed from one that was
 revoked, and never receives a partial configuration. The endpoint **never** emits a `5xx`: an
@@ -207,6 +255,8 @@ vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&securit
 
 - The text is percent-encoded, as in any link, and repeated in the `announce` header. The language is the owner's, the
   time zone [the bot's](timezone.md).
+- In the [formats](#the-formats) of Mihomo and sing-box it is the same entry: a server at the same address, called what
+  the reason is.
 - `192.0.2.1` is a documentation address (RFC 5737): nobody has it. Not `127.0.0.1` or `0.0.0.0`: on a phone a local
   proxy may listen there.
 - `Profile-Update-Interval` becomes `1`: the app asks every hour, so the servers are back in it soon after the access is.
@@ -226,13 +276,15 @@ read-only for it. When that file cannot be used, the subscription is served.
 
 | Header | Value |
 |---|---|
+| `Content-Type` | `text/plain`; `application/yaml` for Mihomo, `application/json` for sing-box. |
+| `Content-Disposition` | Mihomo only: the bundle's label as a file name, which is what Clash apps call the profile. |
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the answer is a reason instead of servers. |
 | `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. For an owner with a [traffic quota](access-limits.md#the-traffic-quota) `upload=`/`download=` are the use of the current period, and `total=` is the quota in bytes. |
-| `announce` | The reason, as `base64:`, only when the subscription is [stopped](#a-stopped-subscription) or [the device has no place](#a-device-without-a-place). |
+| `announce` | The reason, as `base64:`, only when the subscription is [stopped](#a-stopped-subscription), [the device has no place](#a-device-without-a-place) or the app's [format](#the-formats) has none of the keys. |
 | `x-hwid-active` | `true`, only when the device has no place. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
-| `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
+| `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). A [format](#the-formats) at the end of the address is kept. Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
 | `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
 
 `total=` is emitted **only with a traffic quota**: without one any value there would be invented, and
