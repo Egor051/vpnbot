@@ -75,8 +75,10 @@ BACK_PASSES = 2
 # many reports of different passes of the relay, before it is told.
 CONFIRM_SECONDS = 120.0
 CONFIRM_REPORTS = 2
-# How often a relay in trouble is asked for its report, whatever RELAY_HEALTH_INTERVAL is.
+# How often a relay in trouble is asked for its report, whatever RELAY_HEALTH_INTERVAL is, and how
+# many of them at once: the main server has one CPU. Relays past MAX_TRACKED wait for the health pass.
 WATCH_SECONDS = 60.0
+WATCH_AT_ONCE = 2
 # The names of a dead relay that Cloudflare did not take: asked again after this, twice as
 # long each time, up to the limit — for as long as the relay is dead.
 RETRY_SECONDS = 300
@@ -202,9 +204,10 @@ class RelayFailoverMonitor(_Alerts):
         self._probe = probe
         self._monotonic = monotonic
         self._sleep = sleep
-        # By relay id; both only of relays in trouble. Not stored: a restart begins anew.
+        # By relay id; both only of relays in trouble, MAX_TRACKED at most. Not stored: a restart begins anew.
         self._dead: dict[int, _Dead] = {}
         self._watches: dict[int, asyncio.Task[None]] = {}
+        self._asking = asyncio.Semaphore(WATCH_AT_ONCE)
         self._closed = False
 
     async def shutdown(self) -> None:
@@ -230,7 +233,7 @@ class RelayFailoverMonitor(_Alerts):
         """A kept status (a listener of services/relays.py)."""
         raw = payload.get("failover")
         waiting = await self._report(relay, raw if isinstance(raw, Mapping) else None)
-        if not waiting or self._closed or relay.id in self._watches:
+        if not waiting or self._closed or relay.id in self._watches or len(self._watches) >= MAX_TRACKED:
             return
         # Its own context: not the language of the admin whose button asked for this status.
         self._watches[relay.id] = asyncio.create_task(
@@ -248,7 +251,8 @@ class RelayFailoverMonitor(_Alerts):
                     relay = await self.failover.relays_repo.get_by_id(relay_id)
                     if relay is None or not relay.enabled:
                         return
-                    report = await self.relays.failover_now(relay)
+                    async with self._asking:
+                        report = await self.relays.failover_now(relay)
                     if report is not None and not await self._report(relay, report):
                         return
                     silent = False
@@ -288,7 +292,8 @@ class RelayFailoverMonitor(_Alerts):
     def _look(self, relay: Relay, state: FailoverState, entry: Mapping[str, Any]) -> None:
         """What this process saw of a trouble that is not told yet."""
         if state.status == "dead":
-            if entry.get("trouble") != "dead":
+            if entry.get("trouble") != "dead" and (relay.id in self._dead or len(self._dead) < MAX_TRACKED):
+                # No place now: one is free as soon as another relay's trouble is told or over.
                 self._dead.setdefault(relay.id, _Dead(self._monotonic())).seen(state.at)
         elif (dead := self._dead.pop(relay.id, None)) is not None and state.status not in TROUBLES:
             logger.info("Relay %s found no live upstream for %d s, now «%s» — not told", relay.name,

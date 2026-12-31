@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from test_relay import ADMIN
 from i18n import t, use_locale
 from models.dto import Relay, ServerPolicy
 from repositories.key_templates import KeyTemplateRepository
+from services import relay_failover_monitor
 from services.relay import RelaySnapshot
 from services.relay_failover_monitor import (
     BACK_PASSES,
@@ -458,6 +460,49 @@ async def test_one_watch_per_relay_beside_the_health_passes(way: Way, told: Told
     told.sleepers.clear()
     await way.health_pass()
     assert told.watches == 0, "a bot that stops begins nothing"
+
+
+async def test_many_relays_in_trouble_are_asked_a_few_at_once(
+    way: Way, told: Told, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One outage takes every relay at once: the asks and what is remembered stay bounded, and a
+    relay without a place gets one when another's trouble is told."""
+    monkeypatch.setattr(relay_failover_monitor, "MAX_TRACKED", 5)
+    way.says("dead", "tcp")
+    base = await way.world.get(way.relay.id)
+    fleet = {base.id + n: replace(base, id=base.id + n, name=f"ru{n + 1}") for n in range(8)}
+    asking, most = 0, 0
+
+    async def ask(relay: Relay) -> Mapping[str, Any]:
+        nonlocal asking, most
+        asking += 1
+        most = max(most, asking)
+        await asyncio.sleep(0.002)
+        asking -= 1
+        return {"enabled": True, "state": dict(way.state)}
+
+    async def known(relay_id: int) -> Relay:
+        return fleet[relay_id]
+
+    monkeypatch.setattr(way.world.relay_service, "failover_now", ask)
+    monkeypatch.setattr(way.monitor.failover.relays_repo, "get_by_id", known)
+
+    async def health_pass() -> None:
+        for relay in fleet.values():
+            await way.monitor.relay_status(relay, {"failover": {"enabled": True, "state": dict(way.state)}})
+
+    await health_pass()
+    assert told.watches == len(way.monitor._dead) == 5
+    for _ in range(3):
+        way.says("dead", "tcp")
+        await told.minute()
+    assert most == relay_failover_monitor.WATCH_AT_ONCE
+    assert len(told.take()) == 5 and not way.monitor._dead
+    for _ in range(3):
+        way.says("dead", "tcp")
+        told.now[0] += 300
+        await health_pass()
+    assert len(told.take()) == 3, "the others are told by the health pass"
 
 
 async def test_a_relay_that_does_not_answer_is_asked_on(way: Way, told: Told) -> None:
