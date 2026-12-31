@@ -8,13 +8,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **The pause, the traffic quota and the term of an access, the core** (docs/access-limits.md). A person, a subscription
-  or a single key can be stopped, until a time or until it is lifted, and comes back as the same access: the link, the
-  UUID, the password and the AmneziaWG address stay. Nobody else's connection breaks. The quota counts Xray, Hysteria2 and
-  AmneziaWG together, per day, week, month, 30 days or for good; a deleted key does not take its traffic out of the count.
-  What a backend was not told while it was down is repeated every minute. **There are no buttons yet, and the update
-  pauses and limits nobody.**
+- **The traffic quota and the term of an access, the core** (docs/access-limits.md), next to the pause of 3.12.0. The
+  quota counts Xray, Hysteria2 and AmneziaWG together, per day, week, month, 30 days or for good; a deleted key does not
+  take its traffic out of the count. When it runs out, all of the person's keys and proxies stop, and the same ones come
+  back with the next period or a higher quota. The term of a key or of a whole subscription can be made longer, also after
+  it has ended. **There are no buttons yet, and the update limits nobody.**
 - `KEY_EXPIRED_KEEP_DAYS` (30): how long an expired key is kept before it is revoked. In «⚙️ Параметры» → «⏳ Сроки ключей».
+
+### Changed
+
+- **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
+  would bring the same key back, and «🚨 Компрометация», the REALITY rotation, a block and the closing of a server treat it
+  like a paused one. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is switched
+  off. That is a new text: «✏️ Тексты бота» has it among the placeholders until you write your own.
+
+### Fixed
+
+- **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
+  With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
+  session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a
+  deletion, a block, an auto-revoke and the end of a term. After «🚨 Компрометация» it ends the sessions of the old
+  password and leaves those of the new one alone. A revoke no longer waits for the Traffic Stats API; when that is down,
+  the sessions end once it is back. The first start after the update also ends what earlier revokes had left open; what an
+  earlier «🚨 Компрометация» left open ends with `sudo systemctl restart hysteria-server`. Without
+  `HYSTERIA2_STATS_SECRET` nothing changes.
+- **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
+  `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
+
+## [3.12.0](https://github.com/Egor051/vpnbot/releases/tag/v3.12.0) — 2026-12-31
+
+### Added
+
+- **The pause of an access, the core** (docs/access-limits.md). A person, a subscription or a single key can be stopped,
+  until a time or until it is lifted, and comes back as the same access: the link, the UUID, the password and the
+  AmneziaWG address stay. Nobody else's connection breaks. What a backend was not told while it was down is repeated
+  every minute. **There are no buttons yet, and the update pauses nobody.**
 - **What the bot says to the users is the owner's own text** (docs/user-texts.md): the rules, the greeting, the support
   contact, the answers to requests, the notifications and the FAQ are changed in «📢 Рассылки → ✏️ Тексты бота», in
   Russian and English apart. Before a save the bot shows the whole screen as a user will see it; the previous text comes
@@ -28,11 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **An expired key is switched off first and revoked 30 days after its term, not at once.** Until then a longer term
-  would bring the same key back. `KEY_EXPIRED_KEEP_DAYS=0` keeps the old way. Its owner gets one message, when the key is
-  switched off: a short neutral text, yours to change in «✏️ Тексты бота».
-- «🚨 Компрометация» and the REALITY rotation change the secrets of the stopped keys too, a block and the closing of a
-  server take them along. The dashboard, the card of a relay and «Прокси» name them when there are any.
+- «🚨 Компрометация» and the REALITY rotation change the secrets of the paused keys too, a block and the closing of a
+  server take them along. The dashboard, the card of a relay and «Прокси» name the paused ones when there are any.
 - **The subscription's port opens within seconds of its start, not after ~20** (docs/subscription.md#start-to-bind-delay).
   The process no longer loads the Telegram library it never used: a tenth of the CPU time, and 117 MB of memory less.
 - The broadcasts about maintenance go to every user in the language they chose, not in the admin's.
@@ -48,16 +73,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`XRAY_MANAGE_SHORT_IDS=true`, off by default) and when Xray did not confirm the change.
 - A revoked XHTTP key opens nothing new in an app that is running. Up to Xray v26.11.9 the app could go on in the
   connection it had to the replaced inbound.
-- **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
-  With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
-  session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a
-  deletion, a block, an auto-revoke and the end of a term. After «🚨 Компрометация» it ends the sessions of the old
-  password and leaves those of the new one alone. A revoke no longer waits for the Traffic Stats API; when that is down,
-  the sessions end once it is back. The first start after the update also ends what earlier revokes had left open; what an
-  earlier «🚨 Компрометация» left open ends with `sudo systemctl restart hysteria-server`. Without
-  `HYSTERIA2_STATS_SECRET` nothing changes.
-- **A key deleted while the bot reads the traffic no longer fails that reading for everybody.** The log said
-  `… background stats collection failed` with `FOREIGN KEY constraint failed`, and the traffic was counted one reading later.
 - **No «neither main nor any spare server answers» after a scheduled reboot of the main server**
   (docs/failover.md#in-the-bot). The bot used to send the report the relay had written while main was down. Now
   it tells the trouble only when it lasts for 2 minutes and in two different reports; meanwhile it asks the
@@ -5551,7 +5566,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Managed MTProto secrets and env files are `root:root 0600`; backup directories are `root:root 0700`.
 - `XRAY_APPLY_MODE=api` + `PRIVILEGE_HELPERS_ENABLED=true` combination rejected at startup.
 
-[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.11.2...HEAD
+[Unreleased]: https://github.com/Egor051/vpnbot/compare/v3.12.0...HEAD
 [2.1.0]: https://github.com/Egor051/vpnbot/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Egor051/vpnbot/compare/v1.3.0...v2.0.0
 [1.3.0]: https://github.com/Egor051/vpnbot/compare/v1.2.0...v1.3.0
