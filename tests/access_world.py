@@ -279,10 +279,12 @@ class World:
         )
         for issuer in (self.xray, self.awg, self.hysteria, self.socks5, self.bundles):
             issuer.access = self.access
+        self.access.hold_bundles = self.bundles.still
         stats: Any = self.stats
         transfers: Any = self.transfers
         self.polls = TrafficStatsService(stats=self.traffic, vpn_keys=self.vpn_keys, users_repo=self.users_repo, users=self.users,
                                          awg=transfers, xray=stats, hysteria=core)
+        self.polls.begin_periods = self.access.begin_periods
         self.expiry = self.expiry_job(keep_days=30)
 
     @classmethod

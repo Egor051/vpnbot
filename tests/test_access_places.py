@@ -3,9 +3,11 @@ is neither forgotten nor taken for a broken one, and each backend gets it out an
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +56,14 @@ async def shared(tmp_path: Path) -> AsyncIterator[World]:
     world = await World.open(tmp_path, xray_manage_short_ids=False, xray_short_id=OLD_SID)
     yield world
     await world.db.close()
+
+
+def test_the_app_wires_the_access_state() -> None:
+    text = (Path(__file__).resolve().parents[1] / "bot" / "app.py").read_text(encoding="utf-8")
+    for wired in ("issuer.access = access_state_service", "access_state_service.hold_bundles = key_bundle_service.still",
+                  "traffic_stats_service.begin_periods = access_state_service.begin_periods",
+                  "backend_recovery.after_ok = access_state_service.settle_due"):
+        assert f" {wired}\n" in text, wired
 
 
 async def _relay(world: World, *names: str) -> None:
@@ -263,6 +273,28 @@ async def test_an_expired_subscription_says_so(world: World) -> None:
     await world.expiry.suspend_expired_keys()
     result = await world.bundles.reconcile_composition(bundle.id, actor_user_id=ADMIN)
     assert result.skip_reason is ReconcileSkipReason.EXPIRED
+
+
+async def test_a_key_on_its_way_into_a_subscription_gets_the_new_term(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The subscription is given the key it lacks, and an admin makes its term longer meanwhile."""
+    bundle = await world.bundle(expires_at="2026-12-31T00:00:00+00:00")
+    lost = next(key for key in await world.bundles_repo.list_keys_of_bundle(bundle.id) if key.key_type is VpnKeyType.HYSTERIA2)
+    await world.hysteria.delete_hysteria2_key(ADMIN, lost.id)
+    issue, asked = world.hysteria.issue, []
+
+    async def slowly(*args: Any, **options: Any) -> Any:
+        asked.append(asyncio.create_task(world.access.set_bundle_expiry(ADMIN, bundle.id, timedelta(days=30))))
+        await asyncio.wait(asked, timeout=0.1)  # it goes as far as it can
+        return await issue(*args, **options)
+
+    monkeypatch.setattr(world.hysteria, "issue", slowly)
+    added = await world.bundles.reconcile_composition(bundle.id, actor_user_id=ADMIN)
+    await asked[0]
+    keys = await world.bundles_repo.list_keys_of_bundle(bundle.id)
+    assert added.outcome is ReconcileOutcome.APPLIED and len(keys) == 2
+    assert {key.expires_at for key in keys} == {"2027-01-30T00:00:00+00:00"}
 
 
 async def test_closing_a_server_takes_the_suspended_keys_along(world: World) -> None:

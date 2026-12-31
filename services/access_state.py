@@ -20,7 +20,7 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from contextlib import AsyncExitStack
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -152,6 +152,9 @@ class AccessStateService:
         self.user_locks = user_locks
         # By AccessRow.kind, told in this order.
         self.backends = backends
+        # KeyBundleService.still, which is built after this service: no key is on its way into a
+        # subscription until the block ends. Taken before the lock of a person, as everywhere.
+        self.hold_bundles: Callable[[], AbstractAsyncContextManager[None]] = nullcontext
         # The backends that did not go through last time: a fault is one warning, not one a minute.
         self._failing: set[str] = set()
 
@@ -185,7 +188,7 @@ class AccessStateService:
         """Settle whoever is not in the state they should be in: a pause ended, a period began, the
         traffic ran out, a backend could not be told. Reads short rows only when there is nobody."""
         now = self._now()
-        limits = {found.user_id: await self._current(found, now) for found in await self.limits.list_in_force()}
+        limits = await self._in_force(now)
         due = set()
         for row in await self.rows.candidates():
             reason = self._wanted(row, limits.get(row.owner_user_id), now)
@@ -288,18 +291,24 @@ class AccessStateService:
         found = await self.limits.get(user_id)
         return await self._current(found, now) if found is not None else None
 
+    async def _in_force(self, now: datetime) -> dict[int, UserLimits]:
+        return {found.user_id: await self._current(found, now) for found in await self.limits.list_in_force()}
+
     async def _current(self, limits: UserLimits, now: datetime) -> UserLimits:
         """*limits* with the count of the period *now* is in: it starts at zero when that is a new one."""
         if limits.quota_bytes is None:
             return limits
-        started = moment(limits.period_started_at)
-        start = (
-            next_start(limits.quota_period, started, now) if started is not None else first_start(limits.quota_period, now)
-        )
+        start = next_start(limits.quota_period, limits.period_started_at, now)
         if start is None:
             return limits
-        await self.limits.start_period(limits.user_id, _stored(start), seen=limits.period_started_at)
+        await self.limits.start_period(limits.user_id, start, seen=limits.period_started_at)
         return await self.limits.get(limits.user_id) or limits
+
+    async def begin_periods(self) -> None:
+        """Begin the periods that are due. The traffic pollers ask for it in the transaction that adds
+        their bytes (services/traffic_stats.py): what is polled after midnight is of the new period, and
+        the pass of the minute does not take it away again."""
+        await self._in_force(self._now())
 
     # ── what the issuing services ask ─────────────────────────────────────────
 
@@ -407,7 +416,7 @@ class AccessStateService:
             before = await self.limits.get(user_id)
             counting = before is not None and before.quota_bytes is not None and before.quota_period is period
             await self.limits.set_quota(
-                user_id, quota_bytes=quota_bytes, period=period, period_started_at=_stored(first_start(period, self._now())),
+                user_id, quota_bytes=quota_bytes, period=period, period_started_at=first_start(period, self._now()),
                 restart=not counting, actor_user_id=actor_user_id, now=self.clock.now(),
             )
             await self._audit(actor_user_id, "user_quota_set", AuditEntityType.USER, user_id, {
@@ -435,7 +444,7 @@ class AccessStateService:
             before = await self._limits_of(user_id, self._now())
             if before is None or before.quota_bytes is None:
                 raise InvalidOperation("the person has no quota", key="err_quota_none")
-            await self.limits.start_period(user_id, before.period_started_at)
+            await self.limits.start_period(user_id, before.period_started_at, seen=before.period_started_at)
             await self._audit(actor_user_id, "user_usage_reset", AuditEntityType.USER, user_id,
                               {"used_bytes": before.used_bytes})
             return await self._settle_locked((user_id,), actor_user_id)
@@ -469,10 +478,11 @@ class AccessStateService:
             return await self._settle_locked((key.owner_user_id,), actor_user_id)
 
     async def set_bundle_expiry(self, actor_user_id: int, bundle_id: int, term: timedelta | datetime | None) -> Settled:
-        """The same for a whole subscription: one term for all of its keys, counted from the longest."""
+        """The same for a whole subscription: one term for all of its keys, counted from the longest. A
+        key on its way into the subscription would come with the old one: it is waited for."""
         await self.users.require_superadmin(actor_user_id)
         bundle = await self._standing_bundle(bundle_id)
-        async with self.user_locks.lock(bundle.user_id):
+        async with self.hold_bundles(), self.user_locks.lock(bundle.user_id):
             keys = [key for key in await self.bundles.list_keys_of_bundle(bundle_id) if key.status in ISSUED_KEY_STATUSES]
             if not keys:
                 raise InvalidOperation("the subscription has no keys to extend", key="err_expiry_no_keys")

@@ -652,7 +652,7 @@ class KeyBundleService:
         self.backend_health = backend_health or BackendHealth()
         # Serialises whole-bundle operations. Always the OUTERMOST lock: the child
         # services take their own per-user and per-backend locks underneath, and
-        # nothing else ever takes this one, so no cycle is possible.
+        # whoever else needs it (:meth:`still`) takes it first, so no cycle is possible.
         self._lock = asyncio.Lock()
         # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
         self.access: AccessGate | None = None

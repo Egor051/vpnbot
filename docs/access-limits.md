@@ -52,9 +52,9 @@ backup.
 
 - It counts both directions of all of the person's keys together: Xray, Hysteria2 and AmneziaWG. SOCKS5 is not measured,
   but it stops with the rest when the quota runs out.
-- The bytes are added in the same write as the hourly statistics. A deleted key leaves its traffic in the count, and so
-  does the last minute before a stop. AmneziaWG is the exception: its counter goes with the peer, so what moved between
-  the last poll and the stop is not counted.
+- The bytes are added in the same write as the hourly statistics, to the period in which the poll saw them. A deleted key
+  leaves its traffic in the count, and so does the last minute before a stop. AmneziaWG is the exception: its counter goes
+  with the peer, so what moved between the last poll and the stop is not counted.
 - It is checked once a minute, on the numbers of the last poll (`XRAY_STATS_INTERVAL`, `HYSTERIA2_STATS_INTERVAL`,
   `AWG_STATS_INTERVAL`): a person can use a little more than the quota.
 - When one of these intervals is 0, or Hysteria2 is on without the secret of its Traffic Stats API, a quota cannot be set:
@@ -69,8 +69,8 @@ backup.
 | `month` | on the 1st at midnight |
 | `days30` | every 30 days from the date it was set, at midnight |
 
-Midnight is the one of the bot's time zone ([timezone.md](timezone.md)). Another amount for the same period keeps what is
-used so far; another period starts at zero.
+Midnight is the one of the bot's time zone ([timezone.md](timezone.md)). Another zone begins a new period only where it is
+another date already. Another amount for the same period keeps what is used so far; another period starts at zero.
 
 There is no automatic renewal: «no term and a monthly quota» is the same thing.
 

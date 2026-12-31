@@ -156,6 +156,51 @@ async def test_a_term_made_longer_while_the_job_goes_on_is_kept(world: World, mo
     assert await world.works(late) and (await world.key(over.id)).status is VpnKeyStatus.REVOKED
 
 
+async def test_a_term_made_longer_while_the_owners_are_told(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The keys to tell of are read, and one of them gets a longer term: it is not over, and the end of
+    the new term is told of."""
+    late, over = await world.hy2_key(expires_at=ENDS), await world.hy2_key(BOB, expires_at=ENDS)
+    world.clock.value = ENDS
+    read, extended = world.vpn_keys.list_expired_untold, []
+
+    async def page(*args: Any) -> Any:
+        found = await read(*args)
+        if not extended:
+            extended.append(await world.access.set_key_expiry(ADMIN, late.id, timedelta(days=30)))
+        return found
+
+    monkeypatch.setattr(world.vpn_keys, "list_expired_untold", page)
+    await world.expiry.suspend_expired_keys()
+    assert extended == [Settled(returned=1)] and await world.works(late)
+    assert [chat for chat, _ in world.bot.sent] == [BOB] and not await world.works(over)
+    world.clock.shift(days=30)
+    await world.expiry.suspend_expired_keys()
+    assert [chat for chat, _ in world.bot.sent] == [BOB, ANN]
+
+
+@pytest.mark.parametrize("when", ["before", "while"])
+async def test_a_reminder_of_the_old_term_uses_up_none_of_the_new(
+    world: World, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The term is made longer *before* the reminder goes, which is not sent then, or *while* it does."""
+    key = await world.hy2_key(expires_at=ENDS)
+    job = world.expiry_job(keep_days=30, notify_days=(7,))
+    owner, bot = (job, "_owner"), (world.bot, "send_message")
+    target, name = owner if when == "before" else bot
+    real = getattr(target, name)
+
+    async def meanwhile(*args: Any, **options: Any) -> Any:
+        monkeypatch.setattr(target, name, real)
+        await world.access.set_key_expiry(ADMIN, key.id, timedelta(days=30))
+        return await real(*args, **options)
+
+    monkeypatch.setattr(target, name, meanwhile)
+    sent = 0 if when == "before" else 1
+    assert await job.notify_expiring_keys() == sent == len(world.bot.sent)
+    world.clock.shift(days=25)
+    assert await job.notify_expiring_keys() == 1 and len(world.bot.sent) == sent + 1
+
+
 async def test_many_keys_are_closed_in_pages(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("services.key_expiry._EXPIRY_BATCH", 2)
     keys = [await world.hy2_key(owner, expires_at=ENDS) for owner in (ANN, BOB, ANN, BOB, ANN)]

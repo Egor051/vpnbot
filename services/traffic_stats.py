@@ -1,6 +1,7 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 from adapters.awg_config import AwgConfigAdapter
 from adapters.hysteria_stats import HysteriaStatsAdapter
@@ -74,6 +75,9 @@ class TrafficStatsService:
         # None when the Hysteria2 Traffic Stats API is not configured; hy2 keys
         # then surface as "stats unavailable" instead of accumulating counters.
         self.hysteria = hysteria
+        # AccessStateService.begin_periods, which is built after this service: the periods of the
+        # traffic quotas that are due begin before the bytes of a poll are added to them.
+        self.begin_periods: Callable[[], Awaitable[None]] | None = None
         self._refresh_lock = asyncio.Lock()
         # Hour of the last traffic_hourly retention pass; see prune_hourly_history.
         self._pruned_hour_utc: int | None = None
@@ -145,6 +149,8 @@ class TrafficStatsService:
             # commit() is a no-op inside an explicit transaction, so a batch of N
             # keys flushes once instead of issuing N fsyncs (synchronous=FULL).
             async with self.stats.db.transaction():
+                if self.begin_periods is not None:
+                    await self.begin_periods()
                 for key in keys:
                     stats: TrafficStats | None
                     if key.key_type == VpnKeyType.AWG:

@@ -806,6 +806,8 @@ async def _build_app(
     # Nothing new for a person who is paused or out of traffic.
     for issuer in (xray_service, awg_service, hysteria_service, socks5_service, mtproto_service, key_bundle_service):
         issuer.access = access_state_service
+    access_state_service.hold_bundles = key_bundle_service.still
+    traffic_stats_service.begin_periods = access_state_service.begin_periods
     # The single keys' names (docs/key-templates.md): one holder, read by both link builders.
     single_names = SingleNames(key_type_catalog)
     xray_service.single_names = single_names

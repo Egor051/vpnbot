@@ -943,12 +943,16 @@ class VpnKeyRepository(SuspensionStore):
         rows = await cursor.fetchall()
         return [key for row in rows if (key := _row_to_vpn_key(row)) is not None]
 
-    async def mark_expiry_notified(self, key_id: int, threshold_days: int) -> None:
-        """Record that a key's expiry was notified at the given threshold in days."""
+    async def mark_expiry_notified(self, key_id: int, threshold_days: int, *, term: str | None = None) -> bool:
+        """Record that a key's expiry was notified at the given threshold in days. *term*: the
+        ``expires_at`` the message is about. False, and nothing recorded: the key has another one by
+        now, whose reminders count anew (:meth:`set_expiry`)."""
         async with self.db.transaction():
             row = await self.db.conn.execute_fetchone(
-                "SELECT expiry_notified_days FROM vpn_keys WHERE id = ?", (key_id,)
+                "SELECT expires_at, expiry_notified_days FROM vpn_keys WHERE id = ?", (key_id,)
             )
+            if term is not None and (row is None or row["expires_at"] != term):
+                return False
             current_raw = str(row["expiry_notified_days"]) if row and row["expiry_notified_days"] else ""
             existing = {int(d) for d in current_raw.split(",") if d.strip().isdigit()}
             existing.add(threshold_days)
@@ -957,6 +961,7 @@ class VpnKeyRepository(SuspensionStore):
                 "UPDATE vpn_keys SET expiry_notified_days = ? WHERE id = ?",
                 (new_value, key_id),
             )
+        return True
 
     async def list_expired_active(
         self, now: str, limit: int = 100, *, after: tuple[str, int] | None = None

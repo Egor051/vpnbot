@@ -84,9 +84,10 @@ class KeyExpiryService:
                 break
         while untold := await self.vpn_keys.list_expired_untold(now, _EXPIRY_BATCH):
             for key in untold:
-                # Marked first: at most one message a key, whatever becomes of it.
-                await self.vpn_keys.mark_expiry_notified(key.id, 0)
-                await self._notify_owner_expired(key, "key_expired_suspended")
+                # Marked first: at most one message a key, whatever becomes of it. Not marked: an admin
+                # has made its term longer since the page was read, and it is not over.
+                if await self.vpn_keys.mark_expiry_notified(key.id, 0, term=key.expires_at):
+                    await self._notify_owner_expired(key, "key_expired_suspended")
         return count
 
     async def revoke_expired_keys(self) -> int:
@@ -109,7 +110,7 @@ class KeyExpiryService:
             batch, after = await self.vpn_keys.list_expired_active_page(due, _EXPIRY_BATCH, after=after, suspended=True)
             for key in batch:
                 async with self._owner_lock(key):
-                    if not await self._still_over(key, due):
+                    if not await self._has_its_term(key):
                         continue
                     # A degraded backend fails every key alike: one traceback per run,
                     # one line for each later key (hundreds of tracebacks every run
@@ -131,12 +132,10 @@ class KeyExpiryService:
         """The lock a longer term is set under (services/access_state.py)."""
         return nullcontext() if self.access_state is None else self.access_state.user_locks.lock(key.owner_user_id)
 
-    async def _still_over(self, key: VpnKey, due: str) -> bool:
-        """A page is read long before its last key is revoked: an admin may have made the term longer."""
-        if self.access_state is None:
-            return True
+    async def _has_its_term(self, key: VpnKey) -> bool:
+        """A page of keys is read long before the turn of its last one: an admin may have changed the term."""
         fresh = await self.vpn_keys.get_by_id(key.id)
-        return fresh is not None and fresh.expires_at is not None and fresh.expires_at <= due
+        return fresh is not None and fresh.expires_at == key.expires_at
 
     async def _revoke_expired_key(self, key: VpnKey, *, with_traceback: bool = True) -> bool:
         """Revoke one expired key; False when that failed."""
@@ -184,18 +183,20 @@ class KeyExpiryService:
                 if key.id in notified_this_run:
                     # Already reminded at a smaller threshold this run; record this
                     # larger threshold as handled so it never re-fires later.
-                    await self.vpn_keys.mark_expiry_notified(key.id, days)
+                    await self.vpn_keys.mark_expiry_notified(key.id, days, term=key.expires_at)
                     continue
                 owner = await self._owner(owners, key.owner_user_id)
                 if owner is not None and not owner.expiry_notifications_enabled:
                     # Opted out of expiry reminders. Skip WITHOUT marking notified so
                     # the reminder can still fire if they re-enable before expiry.
                     continue
+                if not await self._has_its_term(key):
+                    continue
                 remaining = self._remaining_days(now, key.expires_at)
                 try:
                     await self._notify_owner_expiring_soon(key, remaining, owner)
                     # mark_expiry_notified is called only if send succeeded
-                    await self.vpn_keys.mark_expiry_notified(key.id, days)
+                    await self.vpn_keys.mark_expiry_notified(key.id, days, term=key.expires_at)
                     notified_this_run.add(key.id)
                     count += 1
                 except Exception:

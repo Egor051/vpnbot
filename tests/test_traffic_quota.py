@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -44,55 +44,73 @@ def _at(text: str) -> datetime:
 
 @pytest.mark.parametrize(("zone_key", "period", "now", "start"), [
     # Midnight is the one people see, not the one of UTC.
-    pytest.param("UTC+3", DAY, "2026-12-30 20:59", "2026-12-29 21:00", id="day_before_midnight"),
-    pytest.param("UTC+3", DAY, "2026-12-30 21:00", "2026-12-30 21:00", id="day_at_midnight"),
-    pytest.param("UTC-5", DAY, "2026-12-30 04:59", "2026-12-29 05:00", id="day_west"),
-    pytest.param("UTC+3", WEEK, "2026-12-30 12:00", "2026-12-27 21:00", id="week_from_monday"),
-    pytest.param("UTC+3", WEEK, "2027-01-03 20:59", "2026-12-27 21:00", id="week_sunday_evening"),
-    pytest.param("UTC+3", WEEK, "2027-01-03 21:00", "2027-01-03 21:00", id="week_monday"),
-    pytest.param("UTC+3", MONTH, "2026-12-31 20:59", "2026-11-30 21:00", id="month_last_minute"),
-    pytest.param("UTC+3", MONTH, "2026-12-31 21:00", "2026-12-31 21:00", id="month_new_year"),
-    pytest.param("UTC+3", MONTH, "2027-02-28 21:00", "2027-02-28 21:00", id="month_after_february"),
+    pytest.param("UTC+3", DAY, "2026-12-30 20:59", "2026-12-30T00:00:00+03:00", id="day_before_midnight"),
+    pytest.param("UTC+3", DAY, "2026-12-30 21:00", "2026-12-31T00:00:00+03:00", id="day_at_midnight"),
+    pytest.param("UTC-5", DAY, "2026-12-30 04:59", "2026-12-29T00:00:00-05:00", id="day_west"),
+    pytest.param("UTC+3", WEEK, "2026-12-30 12:00", "2026-12-28T00:00:00+03:00", id="week_from_monday"),
+    pytest.param("UTC+3", WEEK, "2027-01-03 20:59", "2026-12-28T00:00:00+03:00", id="week_sunday_evening"),
+    pytest.param("UTC+3", WEEK, "2027-01-03 21:00", "2027-01-04T00:00:00+03:00", id="week_monday"),
+    pytest.param("UTC+3", MONTH, "2026-12-31 20:59", "2026-12-01T00:00:00+03:00", id="month_last_minute"),
+    pytest.param("UTC+3", MONTH, "2026-12-31 21:00", "2027-01-01T00:00:00+03:00", id="month_new_year"),
+    pytest.param("UTC+3", MONTH, "2027-02-28 21:00", "2027-03-01T00:00:00+03:00", id="month_after_february"),
     # Summer time ends on 2026-10-25 and begins on 2027-03-28: the day is 25 or 23 hours long.
-    pytest.param("Europe/Berlin", DAY, "2026-10-25 22:59", "2026-10-24 22:00", id="day_of_25_hours"),
-    pytest.param("Europe/Berlin", DAY, "2027-03-28 21:59", "2027-03-27 23:00", id="day_of_23_hours"),
-    pytest.param("Europe/Berlin", MONTH, "2027-04-01 00:00", "2027-03-31 22:00", id="month_in_summer_time"),
-    pytest.param("UTC+3", DAYS30, "2026-12-30 12:34", "2026-12-30 12:34", id="days30_from_now"),
-    pytest.param("UTC+3", NEVER, "2026-12-30 12:34", "2026-12-30 12:34", id="never_from_now"),
+    pytest.param("Europe/Berlin", DAY, "2026-10-25 22:59", "2026-10-25T00:00:00+02:00", id="day_of_25_hours"),
+    pytest.param("Europe/Berlin", DAY, "2027-03-28 21:59", "2027-03-28T00:00:00+01:00", id="day_of_23_hours"),
+    pytest.param("Europe/Berlin", MONTH, "2027-04-01 00:00", "2027-04-01T00:00:00+02:00", id="month_in_summer_time"),
+    pytest.param("UTC+3", DAYS30, "2026-12-30 12:34", "2026-12-30T15:34:00+03:00", id="days30_from_now"),
+    pytest.param("UTC+3", NEVER, "2026-12-30 12:34", "2026-12-30T15:34:00+03:00", id="never_from_now"),
 ])
 def test_the_period_a_new_quota_begins_with(zone_key: str, period: QuotaPeriod, now: str, start: str) -> None:
     use_zone(parse_zone(zone_key))
-    assert first_start(period, _at(now)) == _at(start)
-    assert next_start(period, _at(start), _at(now)) is None, "and it is that one until the next"
+    assert first_start(period, _at(now)) == start
+    assert next_start(period, start, _at(now)) is None, "and it is that one until the next"
 
 
 @pytest.mark.parametrize(("period", "started", "now", "start"), [
-    pytest.param(DAY, "2026-12-29 21:00", "2026-12-30 20:59", None, id="same_day"),
-    pytest.param(DAY, "2026-12-29 21:00", "2026-12-30 21:00", "2026-12-30 21:00", id="next_day"),
-    pytest.param(DAY, "2026-12-01 21:00", "2026-12-30 21:05", "2026-12-30 21:00", id="the_bot_was_off_for_a_month"),
-    pytest.param(WEEK, "2026-12-27 21:00", "2027-01-03 20:59", None, id="same_week"),
-    pytest.param(WEEK, "2026-12-27 21:00", "2027-01-03 21:00", "2027-01-03 21:00", id="next_week"),
-    pytest.param(MONTH, "2026-11-30 21:00", "2026-12-31 20:59", None, id="same_month"),
-    pytest.param(MONTH, "2026-11-30 21:00", "2026-12-31 21:00", "2026-12-31 21:00", id="next_month"),
+    pytest.param(DAY, "2026-12-30T00:00", "2026-12-30 20:59", None, id="same_day"),
+    pytest.param(DAY, "2026-12-30T00:00", "2026-12-30 21:00", "2026-12-31T00:00", id="next_day"),
+    pytest.param(DAY, "2026-12-02T00:00", "2026-12-30 21:05", "2026-12-31T00:00", id="the_bot_was_off_for_a_month"),
+    pytest.param(WEEK, "2026-12-28T00:00", "2027-01-03 20:59", None, id="same_week"),
+    pytest.param(WEEK, "2026-12-28T00:00", "2027-01-03 21:00", "2027-01-04T00:00", id="next_week"),
+    pytest.param(MONTH, "2026-12-01T00:00", "2026-12-31 20:59", None, id="same_month"),
+    pytest.param(MONTH, "2026-12-01T00:00", "2026-12-31 21:00", "2027-01-01T00:00", id="next_month"),
     # Thirty days from the date it was switched on, at midnight; not from the hour.
-    pytest.param(DAYS30, "2026-12-30 12:34", "2027-01-28 20:59", None, id="days30_the_last_evening"),
-    pytest.param(DAYS30, "2026-12-30 12:34", "2027-01-28 21:00", "2027-01-28 21:00", id="days30_over"),
-    pytest.param(DAYS30, "2026-12-30 12:34", "2027-03-10 08:00", "2027-02-27 21:00", id="days30_the_second_one_missed"),
-    pytest.param(NEVER, "2020-01-01 00:00", "2026-12-30 12:00", None, id="never"),
+    pytest.param(DAYS30, "2026-12-30T15:34", "2027-01-28 20:59", None, id="days30_the_last_evening"),
+    pytest.param(DAYS30, "2026-12-30T15:34", "2027-01-28 21:00", "2027-01-29T00:00", id="days30_over"),
+    pytest.param(DAYS30, "2026-12-30T15:34", "2027-03-10 08:00", "2027-02-28T00:00", id="days30_the_second_one_missed"),
+    pytest.param(NEVER, "2020-01-01T00:00", "2026-12-30 12:00", None, id="never"),
     # A clock set back gives nobody a new period.
-    pytest.param(DAY, "2026-12-30 21:00", "2026-12-28 12:00", None, id="the_clock_went_back"),
+    pytest.param(DAY, "2026-12-31T00:00", "2026-12-28 12:00", None, id="the_clock_went_back"),
+    pytest.param(DAYS30, "2026-12-31T00:00", "2026-12-28 12:00", None, id="days30_the_clock_went_back"),
 ])
 def test_when_the_next_period_begins(period: QuotaPeriod, started: str, now: str, start: str | None) -> None:
-    assert next_start(period, _at(started), _at(now)) == (None if start is None else _at(start))
+    assert next_start(period, f"{started}:00+03:00", _at(now)) == (None if start is None else f"{start}:00+03:00")
+
+
+@pytest.mark.parametrize("started", [None, "", "soon"], ids=["none", "empty", "damaged"])
+def test_a_count_without_a_start_starts_now(started: str | None) -> None:
+    assert next_start(MONTH, started, _at("2026-12-30 12:00")) == "2026-12-01T00:00:00+03:00"
 
 
 @pytest.mark.parametrize("period", [DAY, WEEK, MONTH, DAYS30], ids=lambda period: period.value)
-@pytest.mark.parametrize("other", ["UTC", "UTC-3", "UTC+12", "Europe/Moscow"])
+@pytest.mark.parametrize("other", ["UTC", "UTC-12", "UTC+11", "Europe/Moscow"])
 def test_another_time_zone_is_not_another_period(period: QuotaPeriod, other: str) -> None:
-    now = _at("2026-12-30 08:00")  # the same date in every one of them
+    now = _at("2026-12-30 12:00")  # the same date in every one of them, midnight in the second
     started = first_start(period, now)
     use_zone(parse_zone(other))
     assert next_start(period, started, now) is None
+
+
+def test_another_time_zone_is_another_day_where_the_date_is_another() -> None:
+    now = _at("2026-12-30 12:00")
+    use_zone(parse_zone("UTC+14"))
+    assert next_start(DAY, "2026-12-30T00:00:00+03:00", now) == "2026-12-31T00:00:00+14:00"
+    assert next_start(MONTH, "2026-12-01T00:00:00+03:00", now) is None
+    # Yesterday is not later than today, and the date it was switched on stays that date.
+    use_zone(parse_zone("UTC-12"))
+    assert next_start(DAY, "2026-12-31T00:00:00+14:00", now) is None
+    assert next_start(DAYS30, "2026-12-31T01:30:00+03:00", _at("2027-01-30 11:59")) is None
+    assert next_start(DAYS30, "2026-12-31T01:30:00+03:00", _at("2027-01-30 12:00")) == "2027-01-30T00:00:00-12:00"
 
 
 # ── the count ─────────────────────────────────────────────────────────────────
@@ -102,7 +120,7 @@ async def test_the_traffic_of_every_protocol_uses_up_the_quota(world: World) -> 
     others = await world.xray_key(BOB)
     await world.poll()  # the first poll seeds the counters
     await world.access.set_quota(ADMIN, ANN, 100 * MB, MONTH)
-    assert (await world.limits_of()).period_started_at == "2026-11-30T21:00:00+00:00"
+    assert (await world.limits_of()).period_started_at == "2026-12-01T00:00:00+03:00"
 
     world.stats.move(str(xray.email_label), up=10 * MB, down=30 * MB)
     world.stats.move(str(others.email_label), down=500 * MB)
@@ -138,7 +156,7 @@ async def test_the_next_period_gives_the_access_back(world: World) -> None:
     assert await world.access.settle_due() == Settled(returned=1)
     assert await world.works(key) and await world.link(key) == link
     limits = await world.limits_of()
-    assert (limits.used_bytes, limits.period_started_at) == (0, "2026-12-31T21:00:00+00:00")
+    assert (limits.used_bytes, limits.period_started_at) == (0, "2027-01-01T00:00:00+03:00")
 
 
 async def test_a_deleted_key_leaves_its_traffic_in_the_count(world: World) -> None:
@@ -171,6 +189,36 @@ async def test_what_a_stopped_key_still_moves_is_counted(world: World) -> None:
     world.core.move(str(hy2.email_label), down=1 * MB)
     await world.poll()
     assert (await world.limits_of()).used_bytes == 8 * MB
+
+
+@pytest.mark.parametrize("first", ["poll", "pass"])
+async def test_what_is_polled_after_midnight_is_of_the_new_day(world: World, first: str) -> None:
+    """Whichever sees the new day first: no byte of it is lost."""
+    key = await world.xray_key()
+    await world.poll()
+    await world.access.set_quota(ADMIN, ANN, 10 * MB, DAY)
+    world.stats.move(str(key.email_label), down=9 * MB)
+    await world.poll()
+    world.clock.value = "2026-12-30T21:00:00+00:00"  # midnight, UTC+3
+    world.stats.move(str(key.email_label), down=2 * MB)
+    if first == "pass":
+        await world.access.settle_due()
+    await world.poll()
+    assert await world.access.settle_due() == Settled()
+    limits = await world.limits_of()
+    assert (limits.used_bytes, limits.period_started_at) == (2 * MB, "2026-12-31T00:00:00+03:00")
+
+
+async def test_another_zone_of_the_bot_gives_no_traffic_back(world: World) -> None:
+    """The day in the new zone begins at this very moment, and it is the date the day began with."""
+    key = await world.hy2_key()
+    await world.access.set_quota(ADMIN, ANN, MB, DAY)
+    await _spend(world, MB)
+    assert await world.access.settle(ANN) == Settled(stopped=1)
+    use_zone(parse_zone("UTC-12"))
+    assert await world.access.settle_due() == Settled() and not await world.works(key)
+    world.clock.shift(days=1)
+    assert await world.access.settle_due() == Settled(returned=1)
 
 
 async def test_a_poll_writes_the_hour_and_the_quota_together(world: World) -> None:
@@ -223,7 +271,7 @@ async def test_another_amount_keeps_the_count_and_another_period_starts_it_anew(
 
     assert await world.access.set_quota(ADMIN, ANN, 5 * MB, DAYS30) == Settled(returned=1)
     limits = await world.limits_of()
-    assert (limits.used_bytes, limits.period_started_at) == (0, world.clock.now())
+    assert (limits.used_bytes, limits.period_started_at) == (0, "2026-12-30T15:00:00+03:00")
 
 
 async def test_a_quota_taken_away_or_reset_gives_the_access_back(world: World) -> None:
@@ -321,6 +369,5 @@ async def test_a_new_period_is_begun_once(world: World) -> None:
     await _spend(world, MB)
     assert await world.limits.start_period(ANN, world.clock.now(), seen=seen) is False
     await world.access.settle_due()
-    assert (await world.limits_of()).used_bytes == MB
-    assert timedelta(0) < _at(world.clock.now()[:19]) - datetime.fromisoformat(
-        str((await world.limits_of()).period_started_at)) < timedelta(days=1)
+    limits = await world.limits_of()
+    assert (limits.used_bytes, limits.period_started_at) == (MB, "2026-12-31T00:00:00+03:00")
