@@ -9,7 +9,7 @@ import i18n
 from bot.availability import current_availability
 from bot.container import Services
 from bot.formatters import personal_cabinet_text, settings_intro_text
-from bot.handlers.common import answer_callback_error, answer_message_error
+from bot.handlers.common import access_for_screen, answer_callback_error, answer_message_error
 from bot.keyboards.settings import personal_cabinet_keyboard, settings_menu_keyboard
 from bot.messages import safe_callback_answer, safe_edit_message_text
 from bot.private_chat import ensure_private_callback, ensure_private_message
@@ -43,6 +43,7 @@ async def _build_cabinet_text(services: Services, user: User) -> str:
         traffic=traffic,
         proxy_count=proxy_count,
         available=await current_availability(services),
+        access=await access_for_screen(services, user.telegram_user_id),
     )
 
 

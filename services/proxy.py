@@ -26,10 +26,12 @@ class ProxyService:
         self.endpoints = endpoints or ProxyEndpoints(settings)
 
     async def list_user_accesses(self, actor_user_id: int) -> list[ProxyAccess]:
-        """Return the user's active proxy accesses, with the address they are reached at now."""
+        """Return the proxy accesses the user has, with the address they are reached at now: the active
+        ones, and the suspended, which come back (docs/access-limits.md)."""
         await self.users.require_approved_or_admin(actor_user_id)
         accesses = await self.accesses.list_by_owner(actor_user_id)
-        return [self.endpoints.current(access) for access in accesses if access.status == ProxyAccessStatus.ACTIVE]
+        return [self.endpoints.current(access) for access in accesses
+                if access.status in (ProxyAccessStatus.ACTIVE, ProxyAccessStatus.SUSPENDED)]
 
     async def list_all_user_accesses_for_admin(self, actor_user_id: int, owner_user_id: int) -> list[ProxyAccess]:
         """Return all of a user's proxy accesses; requires superadmin."""

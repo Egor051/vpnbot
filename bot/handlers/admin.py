@@ -39,6 +39,7 @@ from bot.fsm.states import AdminCreateKeyStates, AdminAnnouncementStates, AdminE
 from bot.guards import require_superadmin, require_moderator_or_admin
 from bot.handlers.admin_dashboard import stop_server_status_auto_refresh
 from bot.handlers.common import (
+    access_for_screen,
     answer_callback_error,
     answer_message_error,
     chosen_relay,
@@ -1419,7 +1420,8 @@ async def admin_user_keys(callback: CallbackQuery, services: Services) -> None:
         )
         await safe_edit_message_text(
             callback.message,
-            keys_page_text(items, current_page, viewer_user_id=callback.from_user.id, owner_user_id=user_id),
+            keys_page_text(items, current_page, viewer_user_id=callback.from_user.id, owner_user_id=user_id,
+                           access=await access_for_screen(services, user_id)),
             reply_markup=keys_list_keyboard(
                 items,
                 page=current_page,

@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     # bot.availability / bot.protocol_texts reach those services through
     # services.key_bundles — a runtime import here would close that cycle.
     from bot.availability import Availability
+    from services.access_view import PersonAccess
 from services.relay_reboot import server_restart_when
 from utils.display_time import DATE, DATETIME_S, TIME_S, when
 from utils.formatting import (
@@ -108,6 +109,11 @@ def key_status_text(key: VpnKey) -> str:
     if key.status is VpnKeyStatus.SUSPENDED and key.suspend_reason == SuspendReason.EXPIRED:
         return t("key_status_expired")
     return status_text(key.status)
+
+
+def key_state_text(key: VpnKey, access: "PersonAccess | None") -> str:
+    """:func:`key_status_text`, and of a suspended key why it is and when it is back. *access*: of its owner."""
+    return (access.key_state(key.id) if access is not None else None) or key_status_text(key)
 
 
 def key_type_label(key: VpnKey) -> str:
@@ -208,6 +214,13 @@ def owner_traffic_lines(traffic: OwnerTrafficTotals) -> list[str]:
     ]
 
 
+def access_lines(access: "PersonAccess | None") -> list[str]:
+    """The pause of a person or their traffic that ran out, and their traffic quota: no line without them."""
+    if access is None:
+        return []
+    return [*([access.state] if access.state else []), *([t("quota_line", quota=access.quota)] if access.quota else [])]
+
+
 def personal_cabinet_text(
     user: User,
     *,
@@ -217,6 +230,7 @@ def personal_cabinet_text(
     traffic: OwnerTrafficTotals,
     proxy_count: int,
     available: "Availability",
+    access: "PersonAccess | None" = None,
 ) -> str:
     """Build the personal cabinet card: profile fields plus a personal summary.
 
@@ -235,6 +249,7 @@ def personal_cabinet_text(
         f"{t('field_role')}: {h(role_text(user.role))}",
         f"{t('field_registered')}: {h(when(user.created_at, DATETIME_S))}",
         "",
+        *access_lines(access),
         cabinet_active_keys_line(
             {Protocol.XRAY: active_xray, Protocol.AWG: active_awg, Protocol.HYSTERIA2: active_hysteria2},
             available,
@@ -245,14 +260,15 @@ def personal_cabinet_text(
     return "\n".join(lines)
 
 
-def key_list_card(key: VpnKey, *, viewer_user_id: int) -> str:
+def key_list_card(key: VpnKey, *, viewer_user_id: int, access: "PersonAccess | None" = None) -> str:
     note = key_note_for_viewer(key, viewer_user_id)
     label = key_display_label(key, viewer_user_id=viewer_user_id)
     parts = [
         # Status rides the heading behind a dot, exactly as the entry's button
         # below spells it — the card and the button then read as one line each
         # instead of the card spending a whole row on a word the button repeats.
-        f"<b>{key_title(key)} · {h(key_status_text(key))}</b>",
+        # Of a suspended key the card says more: why, and when it is back.
+        f"<b>{key_title(key)} · {h(key_state_text(key, access))}</b>",
         f"{t('field_label')}: {code(label)}",
         f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
     ]
@@ -282,6 +298,11 @@ def bundle_status_text(status: KeyBundleStatus) -> str:
     }.get(status, status.value)
 
 
+def bundle_state_text(bundle: KeyBundle, access: "PersonAccess | None") -> str:
+    """:func:`bundle_status_text`, and of a subscription with no key that works why, as :func:`key_state_text`."""
+    return (access.bundle_state(bundle.id) if access is not None else None) or bundle_status_text(bundle.status)
+
+
 def bundle_title(bundle: KeyBundle) -> str:
     """``All-in-One #177`` — the bundle's heading on every screen.
 
@@ -300,7 +321,7 @@ def bundle_note_for_viewer(bundle: KeyBundle, viewer_user_id: int) -> str | None
     return bundle.note if bundle.user_id == viewer_user_id else None
 
 
-def bundle_card_text(bundle: KeyBundle, *, viewer_user_id: int) -> str:
+def bundle_card_text(bundle: KeyBundle, *, viewer_user_id: int, access: "PersonAccess | None" = None) -> str:
     """The compact bundle card — the same four fields a key card shows.
 
     Lives next to :func:`key_list_card` because «My keys» renders the two
@@ -312,7 +333,7 @@ def bundle_card_text(bundle: KeyBundle, *, viewer_user_id: int) -> str:
         [
             # Status behind a dot in the heading, like key_list_card and like the
             # entry's own button — the two entities keep reading identically.
-            f"<b>{h(bundle_title(bundle))} · {h(bundle_status_text(bundle.status))}</b>",
+            f"<b>{h(bundle_title(bundle))} · {h(bundle_state_text(bundle, access))}</b>",
             f"{t('field_label')}: {code(bundle.label)}",
             f"{t('field_created')}: {h(when(bundle.created_at, DATETIME_S))}",
             f"{t('field_note')}: {h(short_note(note))}",
@@ -320,11 +341,11 @@ def bundle_card_text(bundle: KeyBundle, *, viewer_user_id: int) -> str:
     )
 
 
-def list_item_card(item: VpnKey | KeyBundle, *, viewer_user_id: int) -> str:
+def list_item_card(item: VpnKey | KeyBundle, *, viewer_user_id: int, access: "PersonAccess | None" = None) -> str:
     """Render one entry of «My keys», whichever kind of entry it is."""
     if isinstance(item, KeyBundle):
-        return bundle_card_text(item, viewer_user_id=viewer_user_id)
-    return key_list_card(item, viewer_user_id=viewer_user_id)
+        return bundle_card_text(item, viewer_user_id=viewer_user_id, access=access)
+    return key_list_card(item, viewer_user_id=viewer_user_id, access=access)
 
 
 def keys_page_text(
@@ -333,8 +354,9 @@ def keys_page_text(
     *,
     viewer_user_id: int,
     owner_user_id: int | None = None,
+    access: "PersonAccess | None" = None,
 ) -> str:
-    """Render one page of «My keys» as a flat list of cards.
+    """Render one page of «My keys» as a flat list of cards. *access*: of whoever has them.
 
     Deliberately NOT grouped by protocol any more. The grouping only ever existed
     in the text — the keyboard below it listed the same entries in fetch order — so
@@ -346,11 +368,14 @@ def keys_page_text(
     title = t("keys_user_title") if owner_user_id else t("keys_my_title")
     if not items:
         return paragraphs(title, user_text("one_key_one_device"), t("keys_page_empty"))
-    cards = [list_item_card(item, viewer_user_id=viewer_user_id) for item in items]
-    return paragraphs(t("keys_page_title", title=title, page=page + 1), user_text("one_key_one_device"), *cards)
+    cards = [list_item_card(item, viewer_user_id=viewer_user_id, access=access) for item in items]
+    quota = t("quota_line", quota=access.quota) if access is not None and access.quota else ""
+    return paragraphs(t("keys_page_title", title=title, page=page + 1), quota, user_text("one_key_one_device"), *cards)
 
 
-def key_screen_text(key: VpnKey, *, viewer_user_id: int, stats: TrafficStats | None) -> str:
+def key_screen_text(
+    key: VpnKey, *, viewer_user_id: int, stats: TrafficStats | None, access: "PersonAccess | None" = None
+) -> str:
     """The key's own screen: its fields, then its traffic.
 
     The traffic is printed here instead of behind a «Статистика» button — a key's
@@ -361,20 +386,20 @@ def key_screen_text(key: VpnKey, *, viewer_user_id: int, stats: TrafficStats | N
     """
     return "\n".join(
         [
-            key_detail_text(key, viewer_user_id=viewer_user_id),
+            key_detail_text(key, viewer_user_id=viewer_user_id, access=access),
             "",
             *traffic_stats_block(stats),
         ]
     )
 
 
-def key_detail_text(key: VpnKey, *, viewer_user_id: int) -> str:
+def key_detail_text(key: VpnKey, *, viewer_user_id: int, access: "PersonAccess | None" = None) -> str:
     """The key's fields, without its traffic — see :func:`key_screen_text`."""
     note = key_note_for_viewer(key, viewer_user_id)
     label = key_display_label(key, viewer_user_id=viewer_user_id)
     lines = [
         f"<b>{key_title(key)}</b>",
-        f"{t('field_status')}: {h(key_status_text(key))}",
+        f"{t('field_status')}: {h(key_state_text(key, access))}",
         f"{t('field_label')}: {code(label)}",
         f"{t('field_created')}: {h(when(key.created_at, DATETIME_S))}",
         f"{t('field_updated')}: {h(when(key.updated_at, DATETIME_S))}",
@@ -793,11 +818,15 @@ def mtproto_proxy_text(payload: dict[str, object]) -> str:
     )
 
 
-def proxy_access_text(accesses: list[ProxyAccess]) -> str:
-    socks5 = next((access for access in accesses if access.access_type == ProxyAccessType.SOCKS5), None)
-    mtproto = next((access for access in accesses if access.access_type == ProxyAccessType.MTPROTO), None)
+def proxy_access_text(accesses: list[ProxyAccess], access: "PersonAccess | None" = None) -> str:
+    """The accesses the user connects with; of a suspended one why it is and when it is back."""
+    socks5 = next((item for item in accesses if item.access_type == ProxyAccessType.SOCKS5), None)
+    mtproto = next((item for item in accesses if item.access_type == ProxyAccessType.MTPROTO), None)
     parts: list[str] = []
-    if socks5 is not None:
+    if socks5 is not None and socks5.status is ProxyAccessStatus.SUSPENDED:
+        state = access.proxy_state(socks5.id) if access is not None else None
+        parts.append(f"<b>SOCKS5</b>\n{h(state or t('key_status_suspended'))}")
+    elif socks5 is not None:
         parts.append(socks5_proxy_text(socks5.payload))
     if mtproto is not None:
         parts.append(mtproto_proxy_text(mtproto.payload))

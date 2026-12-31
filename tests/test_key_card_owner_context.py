@@ -7,7 +7,7 @@ that user's key list. `bot/handlers/callbacks.py` re-renders the very same card
 when a wizard is cancelled — and did it without that context, so an admin who
 cancelled out of a wizard on a foreign key got the owner's keyboard on it.
 
-Both paths now call one `admin_owner_context`, and these tests compare the two
+Both paths now show one `key_card_view`, and these tests compare the two
 keyboards button for button rather than asserting a particular layout, so the
 guarantee survives the next change to what the keyboard contains.
 """
@@ -17,6 +17,7 @@ import asyncio
 from types import SimpleNamespace
 
 import bot.handlers.callbacks as callbacks_mod
+import bot.handlers.keys as keys_mod
 from bot.handlers.callbacks import cancel_callback
 from bot.handlers.common import admin_owner_context
 from bot.keyboards.keys import key_actions_keyboard
@@ -109,10 +110,8 @@ def _cancel_to_key_card(key: VpnKey, monkeypatch) -> object:  # type: ignore[no-
 
     monkeypatch.setattr(callbacks_mod, "ensure_private_callback", ok, raising=False)
     monkeypatch.setattr(callbacks_mod, "safe_edit_message_text", edit, raising=False)
-    monkeypatch.setattr(callbacks_mod, "stats_views_for_screen", no_views, raising=False)
-    monkeypatch.setattr(
-        callbacks_mod, "key_screen_text", lambda k, viewer_user_id, stats=None: "CARD", raising=False
-    )
+    monkeypatch.setattr(keys_mod, "stats_views_for_screen", no_views)
+    monkeypatch.setattr(keys_mod, "key_screen_text", lambda k, **_kwargs: "CARD")
 
     callback = _Callback()
     state = _State({"cancel_target": f"key:open:{key.id}"})
