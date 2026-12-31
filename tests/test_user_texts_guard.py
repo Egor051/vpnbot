@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -18,10 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ("adapters", "bot", "db", "i18n", "repositories", "scripts", "services", "subscription_server", "utils", "warp")
 
 
-def _sources() -> list[tuple[str, ast.Module]]:
+def _sources() -> Iterator[tuple[str, ast.Module]]:
+    """One tree at a time: those of the whole bot together take 200 MB."""
     files = [path for name in RUNTIME for path in sorted((ROOT / name).rglob("*.py"))] + sorted(ROOT.glob("*.py"))
     assert len(files) > 200
-    return [(str(path.relative_to(ROOT)), ast.parse(path.read_text(encoding="utf-8"))) for path in files]
+    for path in files:
+        yield str(path.relative_to(ROOT)), ast.parse(path.read_text(encoding="utf-8"))
 
 
 def test_a_text_of_the_owner_is_shown_by_user_text_only() -> None:
