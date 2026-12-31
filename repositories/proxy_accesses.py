@@ -1,7 +1,7 @@
 
 import json
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
 from aiosqlite import Row
 
@@ -18,6 +18,7 @@ from models.dto import (
 )
 from models.enums import ProxyAccessStatus, ProxyAccessType
 from repositories._helpers import _clamp_limit, _clamp_offset, enum_value, json_loads_dict
+from repositories.suspension import SuspensionStore
 from services.errors import InvalidTransition
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ def _row_to_proxy_access(row: Row | None) -> ProxyAccess | None:
         apply_generation=int(row["apply_generation"] or 0) if "apply_generation" in keys else 0,
         activated_at=row["activated_at"] if "activated_at" in keys else None,
         last_apply_at=row["last_apply_at"] if "last_apply_at" in keys else None,
+        suspend_reason=row["suspend_reason"] if "suspend_reason" in keys else None,
+        suspended_at=row["suspended_at"] if "suspended_at" in keys else None,
     )
 
 
@@ -140,7 +143,9 @@ LEFT JOIN users u ON u.telegram_user_id = pa.owner_user_id
 """
 
 
-class ProxyAccessRepository:
+class ProxyAccessRepository(SuspensionStore):
+    _suspension_table: ClassVar[str] = "proxy_accesses"
+
     def __init__(self, db: Database) -> None:
         self.db = db
 

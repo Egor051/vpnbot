@@ -2983,47 +2983,47 @@ services/ip_change.py:872	no_3	Мастер настройки: смена IP	no
 services/ip_change.py:877	relay_4	Мастер настройки: смена IP	relay {name}: {why}	relay {name}: {why}
 services/ip_change.py:879	no_relay_sees_reachable_after_min	Мастер настройки: смена IP	no relay sees {new} reachable on {port} after {relay_wait} min (was {old})	за {relay_wait} мин ни один relay не достал {new} по порту {port} (раньше был {old})
 services/ip_change.py:893	run	Мастер настройки: смена IP	run #{id}	запуск #{id}
-services/reality_rotation.py:193	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
-services/reality_rotation.py:194	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
-services/reality_rotation.py:197	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
-services/reality_rotation.py:199	keys_storing_shared_shortid_they_get	Мастер настройки: ротация REALITY	keys storing the shared shortId {old_sid}: {count} — they get {new_sid} (their links and subscriptions render it from there)	ключей с общим shortId {old_sid}: {count} — они получат {new_sid} (он же попадёт в их ссылки и подписки)
-services/reality_rotation.py:203	keys_their_own_managed_shortid_not	Мастер настройки: ротация REALITY	keys with their own (managed) shortId: {managed} — not touched	ключей со своим shortId: {managed} — не трогаем
-services/reality_rotation.py:204	links_imported_hand_standalone_xray_key	Мастер настройки: ротация REALITY	links imported by hand: {count} standalone xray key(s) of {owners} user(s)	ссылки, добавленные вручную: {count} отдельных ключей Xray у {owners} польз.
-services/reality_rotation.py:211	no_shortid_move	Мастер настройки: ротация REALITY	no shortId to move	переносить нечего: shortId не меняется
-services/reality_rotation.py:214	key_moved_shortid	Мастер настройки: ротация REALITY	{moved} key(s) moved to the shortId {new_sid}	ключей переведено на shortId {new_sid}: {moved}
-services/reality_rotation.py:215	key_store_shortid	Мастер настройки: ротация REALITY	{moved} key(s) store the shortId {new_sid}	ключей с shortId {new_sid}: {moved}
-services/reality_rotation.py:252	nothing_bot_check_key_alone_links	Мастер настройки: ротация REALITY	nothing of the bot's to check (the key alone: links take pbk from .env)	в боте проверять нечего: сменился только ключ, ссылки берут его из .env
-services/reality_rotation.py:255	key_still_store_shortid	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid}	ключей ещё со старым shortId {old_sid}: {count}
-services/reality_rotation.py:256	keys_store	Мастер настройки: ротация REALITY	keys {left} store {old_sid}	ключи {left}: shortId {old_sid}
-services/reality_rotation.py:257	no_key_stores_old_shortid	Мастер настройки: ротация REALITY	no key stores the old shortId{new_sid}	ключей со старым shortId не осталось{new_sid}
-services/reality_rotation.py:257	they_store	Мастер настройки: ротация REALITY	; they store {new_sid}	; у всех {new_sid}
-services/reality_rotation.py:258	no_key_stores_shortid	Мастер настройки: ротация REALITY	no key stores the shortId {old_sid}	ключей с shortId {old_sid} нет
-services/reality_rotation.py:272	key_store_shortid_again	Мастер настройки: ротация REALITY	↩️ {back} key(s) store the shortId {old_sid} again	↩️ ключей возвращено на shortId {old_sid}: {back}
-services/reality_rotation.py:288	tells_user_about_key_imported_hand	Мастер настройки: ротация REALITY	📣 «Разослать» tells {count} user(s) about {count2} key(s) imported by hand	📣 «Разослать» сообщит {count} польз. о {count2} ключах, добавленных вручную
-services/compromise.py:242	hysteria2_active_key_get_new_password	Мастер настройки: компрометация	Hysteria2: {hy2_keys} active key(s) get a new password; live sessions are kicked	Hysteria2: новый пароль у {hy2_keys} активных ключей; живые подключения оборвутся
-services/compromise.py:243	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
-services/compromise.py:246	socks5_active_access_es_get_new	Мастер настройки: компрометация	SOCKS5: {socks5} active access(es) get a new password (the Linux user's and the link)	SOCKS5: новый пароль у {socks5} активных доступов (у пользователя Linux и в ссылке)
-services/compromise.py:247	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
-services/compromise.py:249	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
-services/compromise.py:250	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
-services/compromise.py:252	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
-services/compromise.py:254	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
-services/compromise.py:256	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
-services/compromise.py:264	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
-services/compromise.py:266	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
-services/compromise.py:267	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
-services/compromise.py:284	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
-services/compromise.py:297	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
-services/compromise.py:304	nothing	Мастер настройки: компрометация	nothing	ничего
-services/compromise.py:305	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
-services/compromise.py:308	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
-services/compromise.py:309	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
-services/compromise.py:314	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
-services/compromise.py:331	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
-services/compromise.py:332	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
-services/compromise.py:333	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
-services/compromise.py:336	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
-services/compromise.py:344	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
+services/reality_rotation.py:194	key_still_store_shortid_their_links	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid} — their links would break	{count} ключей ещё со старым shortId {old_sid}: их ссылки перестанут работать
+services/reality_rotation.py:195	keys_storing_shortid	Мастер настройки: ротация REALITY	keys storing the shortId {old_sid}: {count}	ключей с shortId {old_sid}: {count}
+services/reality_rotation.py:198	shortid_grace_open_grace_first	Мастер настройки: ротация REALITY	a shortId grace is open — «Завершить переходный период» first	идёт переходный период shortId — сначала «Завершить переходный период»
+services/reality_rotation.py:200	keys_storing_shared_shortid_they_get	Мастер настройки: ротация REALITY	keys storing the shared shortId {old_sid}: {count} — they get {new_sid} (their links and subscriptions render it from there)	ключей с общим shortId {old_sid}: {count} — они получат {new_sid} (он же попадёт в их ссылки и подписки)
+services/reality_rotation.py:204	keys_their_own_managed_shortid_not	Мастер настройки: ротация REALITY	keys with their own (managed) shortId: {managed} — not touched	ключей со своим shortId: {managed} — не трогаем
+services/reality_rotation.py:205	links_imported_hand_standalone_xray_key	Мастер настройки: ротация REALITY	links imported by hand: {count} standalone xray key(s) of {owners} user(s)	ссылки, добавленные вручную: {count} отдельных ключей Xray у {owners} польз.
+services/reality_rotation.py:212	no_shortid_move	Мастер настройки: ротация REALITY	no shortId to move	переносить нечего: shortId не меняется
+services/reality_rotation.py:215	key_moved_shortid	Мастер настройки: ротация REALITY	{moved} key(s) moved to the shortId {new_sid}	ключей переведено на shortId {new_sid}: {moved}
+services/reality_rotation.py:216	key_store_shortid	Мастер настройки: ротация REALITY	{moved} key(s) store the shortId {new_sid}	ключей с shortId {new_sid}: {moved}
+services/reality_rotation.py:253	nothing_bot_check_key_alone_links	Мастер настройки: ротация REALITY	nothing of the bot's to check (the key alone: links take pbk from .env)	в боте проверять нечего: сменился только ключ, ссылки берут его из .env
+services/reality_rotation.py:256	key_still_store_shortid	Мастер настройки: ротация REALITY	{count} key(s) still store the shortId {old_sid}	ключей ещё со старым shortId {old_sid}: {count}
+services/reality_rotation.py:257	keys_store	Мастер настройки: ротация REALITY	keys {left} store {old_sid}	ключи {left}: shortId {old_sid}
+services/reality_rotation.py:258	no_key_stores_old_shortid	Мастер настройки: ротация REALITY	no key stores the old shortId{new_sid}	ключей со старым shortId не осталось{new_sid}
+services/reality_rotation.py:258	they_store	Мастер настройки: ротация REALITY	; they store {new_sid}	; у всех {new_sid}
+services/reality_rotation.py:259	no_key_stores_shortid	Мастер настройки: ротация REALITY	no key stores the shortId {old_sid}	ключей с shortId {old_sid} нет
+services/reality_rotation.py:273	key_store_shortid_again	Мастер настройки: ротация REALITY	↩️ {back} key(s) store the shortId {old_sid} again	↩️ ключей возвращено на shortId {old_sid}: {back}
+services/reality_rotation.py:289	tells_user_about_key_imported_hand	Мастер настройки: ротация REALITY	📣 «Разослать» tells {count} user(s) about {count2} key(s) imported by hand	📣 «Разослать» сообщит {count} польз. о {count2} ключах, добавленных вручную
+services/compromise.py:247	hysteria2_key_get_new_password_live	Мастер настройки: компрометация	Hysteria2: {hy2_keys} key(s) get a new password; live sessions are kicked	Hysteria2: ключей с новым паролем — {hy2_keys}; живые подключения оборвутся
+services/compromise.py:248	hysteria2_links_imported_hand_key_re	Мастер настройки: компрометация	Hysteria2 links imported by hand: {count} key(s) — re-import (subscriptions follow on their next refresh)	ссылки Hysteria2, добавленные вручную: {count} — их надо добавить заново (подписки обновятся сами)
+services/compromise.py:251	socks5_access_es_get_new_password	Мастер настройки: компрометация	SOCKS5: {socks5} access(es) get a new password (the Linux user's and the link)	SOCKS5: доступов с новым паролем — {socks5} (у пользователя Linux и в ссылке)
+services/compromise.py:252	socks5_link_old_password_stops_once	Мастер настройки: компрометация	SOCKS5: {socks5} link(s) — the old password stops at once	SOCKS5: ссылок — {socks5}, старый пароль перестанет работать сразу
+services/compromise.py:254	subscriptions_active_one_get_new_token	Мастер настройки: компрометация	subscriptions: {subs} active one(s) get a new token	подписки: новый токен у {subs} активных
+services/compromise.py:255	subscriptions_every_old_sub_url_dies	Мастер настройки: компрометация	subscriptions: every old sub-URL dies — {subs} user link(s) to import again	подписки: старые адреса перестанут работать — {subs} ссылок надо добавить заново
+services/compromise.py:257	reality_keys_store_shortid_get	Мастер настройки: компрометация	REALITY: the keys that store the shortId {old_sid} get {new_sid}	REALITY: ключи с shortId {old_sid} получат {new_sid}
+services/compromise.py:259	vless_links_imported_hand_key	Мастер настройки: компрометация	VLESS links imported by hand: {count} key(s)	ссылки VLESS, добавленные вручную: {count}
+services/compromise.py:261	totp_stored_secret_re_encrypted_new	Мастер настройки: компрометация	TOTP: {totp} stored secret(s) re-encrypted with the new key	TOTP: перешифруется новым ключом секретов: {totp}
+services/compromise.py:269	totp_not_wired_bot	Мастер настройки: компрометация	TOTP is not wired in this bot	TOTP в этом боте не подключён
+services/compromise.py:271	totp_secret_re_encrypted	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted	перешифровано секретов TOTP: {done} из {total}
+services/compromise.py:272	totp_secret_re_encrypted_new_key	Мастер настройки: компрометация	{done} of {total} TOTP secret(s) re-encrypted with the new key	перешифровано новым ключом секретов TOTP: {done} из {total}
+services/compromise.py:289	reality_no_shortid_move	Мастер настройки: компрометация	REALITY: no shortId to move	REALITY: shortId не меняется
+services/compromise.py:302	subscription	Мастер настройки: компрометация	subscription #{id}: {name}	подписка #{id}: {name}
+services/compromise.py:309	nothing	Мастер настройки: компрометация	nothing	ничего
+services/compromise.py:310	rotated_2	Мастер настройки: компрометация	{k}: {v} rotated	{k}: сменено {v}
+services/compromise.py:313	rotated_failed	Мастер настройки: компрометация	rotated {text}; failed: {failures}	сменено: {text}; не удалось: {failures}
+services/compromise.py:314	rotated_3	Мастер настройки: компрометация	rotated {text}	сменено: {text}
+services/compromise.py:319	not_wired_bot	Мастер настройки: компрометация	{kind}: not wired in this bot	{kind}: в этом боте не подключено
+services/compromise.py:336	totp_secret_do_not_decrypt_key	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt with the key file	секретов TOTP не открывается ключом из файла: {count}
+services/compromise.py:337	totp_secret_do_not_decrypt	Мастер настройки: компрометация	{count} TOTP secret(s) do not decrypt	секретов TOTP не открывается: {count}
+services/compromise.py:338	every_totp_secret_decrypts_new_key	Мастер настройки: компрометация	every TOTP secret decrypts with the new key	все секреты TOTP открываются новым ключом
+services/compromise.py:341	user_tell	Мастер настройки: компрометация	{users} user(s) to tell («📣 Разослать»)	сообщить надо {users} польз. («📣 Разослать»)
+services/compromise.py:349	tells_user_what_re_import	Мастер настройки: компрометация	📣 «Разослать» tells {count} user(s) what to re-import	📣 «Разослать» сообщит {count} польз., что добавить заново
 services/site.py:229	vpn_bot_site_status		vpn-bot-site status	—
 services/site.py:230	exit_2	Мастер настройки: сайт	exit {returncode}	код выхода {returncode}
 services/site.py:323	spiderx_keys_were_not_re_laid	Мастер настройки: сайт	spiderX: the keys were not re-laid (vpn-bot-site status did not answer) — they will be at the next site run	spiderX: ключи не получили пути нового сайта (vpn-bot-site не ответил). Получат при следующей выкладке
@@ -3358,6 +3358,7 @@ services/wizard.py	run_state:failed	Первичная настройка: че�
 services/wizard.py	run_state:cancelled	Первичная настройка: чем закончился запуск мастера	cancelled	отменой
 models/enums.py	proxy_status:pending_apply	Прокси: статус доступа	pending_apply	создаётся
 models/enums.py	proxy_status:active	Прокси: статус доступа	active	активен
+models/enums.py	proxy_status:suspended	Прокси: статус доступа	suspended	приостановлен
 models/enums.py	proxy_status:apply_failed	Прокси: статус доступа	apply_failed	не удалось создать
 models/enums.py	proxy_status:pending_revoke	Прокси: статус доступа	pending_revoke	отзывается
 models/enums.py	proxy_status:revoked	Прокси: статус доступа	revoked	отозван

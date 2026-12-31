@@ -2,9 +2,10 @@
 import asyncio
 import logging
 import secrets
+from collections.abc import Collection
 
 from adapters.clock import ClockProvider
-from adapters.hysteria_stats import HysteriaStatsAdapter
+from adapters.hysteria_stats import HysteriaStatsAdapter, HysteriaStatsUnavailable
 from adapters.id_generator import IdGenerator
 from bot.formatters import (
     hysteria2_key_link,
@@ -18,6 +19,7 @@ from i18n import t
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
 from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.key_naming import SingleNames
@@ -35,6 +37,7 @@ logger = logging.getLogger(__name__)
 # almost immediately; PENDING_APPLY only exists in the tiny window of issue().
 HYSTERIA2_REVOCABLE_STATUSES: set[VpnKeyStatus] = {
     VpnKeyStatus.ACTIVE,
+    VpnKeyStatus.SUSPENDED,
     VpnKeyStatus.PENDING_APPLY,
     VpnKeyStatus.APPLY_FAILED,
 }
@@ -88,6 +91,8 @@ class HysteriaService:
             user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         )
         self._lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
         """Create a new Hysteria2 key for the owner."""
@@ -265,6 +270,36 @@ class HysteriaService:
             )
             return await self._get_key(key_id)
 
+    async def close_suspended(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """End the live sessions of the suspended keys of *key_ids* and note which have none left. What
+        did not go through, by key id (services/access_state.py). A new handshake is refused already:
+        hy2_auth takes active keys only. Without the Traffic Stats API a session lives until its client
+        reconnects, as after a revoke.
+
+        A kick ends one session of the key, at its next traffic, and one that nobody takes waits: it
+        would cut the first connection after the return. So only a key that is online is kicked, and it
+        counts as closed once it is not: the next pass looks again."""
+        async with self._lock:
+            keys = await self.vpn_keys.list_suspended(VpnKeyType.HYSTERIA2, key_ids)
+            live: set[str] = set()
+            if self.stats is not None and keys:
+                try:
+                    online = await self.stats.query_online()
+                    live = {key.email_label for key in keys if key.email_label and online.get(key.email_label)}
+                    await self.stats.kick(sorted(live))
+                except HysteriaStatsUnavailable as exc:
+                    return {key.id: exc for key in keys}
+            await self.vpn_keys.confirm_suspended(
+                [key.id for key in keys if key.email_label not in live], self.clock.now())
+            return {}
+
+    async def reopen(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """Make the suspended keys of *key_ids* active again: hy2_auth reads the live database."""
+        async with self._lock:
+            keys = await self.vpn_keys.list_suspended(VpnKeyType.HYSTERIA2, key_ids)
+            await self.vpn_keys.mark_resumed([key.id for key in keys], self.clock.now())
+            return {}
+
     async def delete_hysteria2_key(self, actor_user_id: int, key_id: int) -> None:
         """Hard-delete a Hysteria2 key (used by the UI and by protocol-disable).
 
@@ -340,6 +375,8 @@ class HysteriaService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
 
     async def _ensure_server_issues(
         self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool, own_type: str | None = None,
@@ -367,12 +404,13 @@ class HysteriaService:
         return key
 
     async def rotate_secret(self, key_id: int) -> VpnKey:
-        """A new password for an ACTIVE Hysteria2 key («🚨 Компрометация», docs/compromise.md):
-        a pure DB write — hy2_auth reads the live database, so the old password stops at the
-        next handshake —, then a kick of the live sessions that authenticated with it."""
+        """A new password for an active or a suspended Hysteria2 key («🚨 Компрометация»,
+        docs/compromise.md): a pure DB write — hy2_auth reads the live database, so the old password
+        stops at the next handshake, and a suspended key returns with the new one —, then a kick of
+        the live sessions that authenticated with it."""
         async with self._lock:
             key = await self._get_key(key_id)
-            if key.key_type != VpnKeyType.HYSTERIA2 or key.status != VpnKeyStatus.ACTIVE:
+            if key.key_type != VpnKeyType.HYSTERIA2 or key.status not in {VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED}:
                 raise InvalidOperation("Hysteria2-ключ не активен", key="err_hy2_not_active")
             payload = {**key.payload, "secret": secrets.token_hex(24)}
             await self.vpn_keys.update_payload(key.id, payload, dict(key.public_payload), self.clock.now())

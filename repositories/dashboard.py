@@ -19,6 +19,8 @@ class KeysSummary:
     expiring_30d: int
     stuck: int
     avg_per_user: float
+    # Stopped for now (docs/access-limits.md): neither active nor stuck.
+    suspended: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +123,8 @@ class DashboardRepository:
               SUM(CASE WHEN status = 'active' AND expires_at IS NOT NULL
                             AND expires_at > ? AND expires_at <= ?   THEN 1 ELSE 0 END) AS expiring_30d,
               SUM(CASE WHEN status IN ('pending_apply','apply_failed','pending_revoke','pending_delete','delete_failed','failed')
-                       THEN 1 ELSE 0 END) AS stuck
+                       THEN 1 ELSE 0 END) AS stuck,
+              SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended
             FROM vpn_keys
             WHERE status != 'deleted'
             """,
@@ -154,6 +157,7 @@ class DashboardRepository:
             expiring_30d=int(row["expiring_30d"] or 0),
             stuck=int(row["stuck"] or 0),
             avg_per_user=avg,
+            suspended=int(row["suspended"] or 0),
         )
 
     async def traffic_totals(self) -> TrafficTotals:

@@ -207,6 +207,13 @@ class VpnKey:
     # The code of the admin's own key type the key was issued with (services/key_types.py);
     # None: a factory one. Its settings are the link's only and are never copied here.
     own_type: str | None = None
+    # The reversible stop (docs/access-limits.md): why the key is suspended (models.enums.SuspendReason;
+    # as stored, a newer version may know more reasons), when its backend confirmed that it is closed
+    # (None on a suspended key: not yet), and the pause of this very key.
+    suspend_reason: str | None = None
+    suspended_at: str | None = None
+    paused_at: str | None = None
+    paused_until: str | None = None
 
     def __repr__(self) -> str:
         # payload carries AWG private_key/preshared_key; uuid IS the VLESS credential;
@@ -490,10 +497,24 @@ class KeyBundle:
     # Its owner wants no routing rules (docs/routing.md), and when it was left without them.
     routing_none: bool = False
     routing_stopped_at: int = 0
+    # The pause of the whole subscription; the bundle itself stays active.
+    paused_at: str | None = None
+    paused_until: str | None = None
 
     def __repr__(self) -> str:
         # token is the secret sub-URL credential — never expose it in repr.
         return _redacted_repr(self, frozenset({"token"}))
+
+
+@dataclass(frozen=True, slots=True)
+class UserLimits:
+    """The limits of one person (``user_limits``, docs/access-limits.md). No row: none of them."""
+
+    user_id: int
+    paused_at: str | None = None
+    paused_until: str | None = None
+    updated_at: str = ""
+    updated_by: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,6 +648,9 @@ class ProxyAccess:
     apply_generation: int = 0
     activated_at: str | None = None
     last_apply_at: str | None = None
+    # As in VpnKey.
+    suspend_reason: str | None = None
+    suspended_at: str | None = None
 
     def __repr__(self) -> str:
         # payload may carry proxy secrets/credentials — never expose it in repr.

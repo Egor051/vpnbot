@@ -16,6 +16,9 @@ A REALITY client needs the server's **public key** (`pbk`) and **one of its shor
 | shortIds | `config.json`, `realitySettings.shortIds` — **a list** | **yes**: the new shortId is added next to the old one; the old one goes at «🏁 Завершить переходный период» |
 | a key's shortId | `vpn_keys.payload.short_id` of every key — written when the key is issued, **also** with `XRAY_MANAGE_SHORT_IDS=false` | the links and the subscriptions render it from there, so a new `XRAY_SHORT_ID` alone would change nothing: the bot moves the keys that store the old shared shortId to the new one |
 
+A paused key ([access-limits.md](access-limits.md)) is moved with the others: it returns with the shortId it
+stores.
+
 Keys with their own shortId (`XRAY_MANAGE_SHORT_IDS=true`, `short_id_managed`) keep it: only the shared
 shortId rotates. `vless-xhttp-reality` has no REALITY of its own (it rides `vless-in`'s), so the HTTP keys
 follow `vless-in`.

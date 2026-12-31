@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS vpn_keys (
   owner_user_id INTEGER NOT NULL REFERENCES users(telegram_user_id) ON DELETE CASCADE,
   username TEXT,
   key_type TEXT NOT NULL CHECK(key_type IN ('xray','awg','hysteria2')),
-  status TEXT NOT NULL CHECK(status IN ('pending_apply','active','apply_failed','pending_revoke','revoked','pending_delete','delete_failed','deleted','failed')),
+  status TEXT NOT NULL CHECK(status IN ('pending_apply','active','suspended','apply_failed','pending_revoke','revoked','pending_delete','delete_failed','deleted','failed')),
   note TEXT,
   uuid TEXT,
   email_label TEXT,
@@ -179,7 +179,16 @@ CREATE TABLE IF NOT EXISTS vpn_keys (
   -- The key type of the admin's own (key_types.code) the key was issued with; NULL: a factory
   -- one. NOT a foreign key, like relay: a deleted key's row keeps the code forever, and the
   -- code of a deleted type is never given out again. Mirrors _migrate_v56.
-  own_type TEXT
+  own_type TEXT,
+  -- The reversible stop (docs/access-limits.md). suspend_reason: why the key is 'suspended'
+  -- (models.enums.SuspendReason; no CHECK, like transport). suspended_at: when the backend confirmed
+  -- that the key is closed; NULL on a suspended key means "not there yet", and the minute pass tries
+  -- again. paused_at / paused_until: the pause of this very key; until NULL = until it is lifted.
+  -- Mirrors _migrate_v57.
+  suspend_reason TEXT,
+  suspended_at TEXT,
+  paused_at TEXT,
+  paused_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS key_bundles (
@@ -218,7 +227,11 @@ CREATE TABLE IF NOT EXISTS key_bundles (
   -- routing_stopped_at — when it was left without rules, by the owner or by a move to a
   -- template without them (unix seconds, 0: never). Mirrors _migrate_v54.
   routing_none INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1)),
-  routing_stopped_at INTEGER NOT NULL DEFAULT 0
+  routing_stopped_at INTEGER NOT NULL DEFAULT 0,
+  -- The pause of the whole subscription (docs/access-limits.md). The bundle stays 'active': only its
+  -- keys are suspended. Mirrors _migrate_v57.
+  paused_at TEXT,
+  paused_until TEXT
 );
 
 -- The routing profiles (docs/routing.md): which sites and addresses the client apps send past
@@ -517,7 +530,7 @@ CREATE TABLE IF NOT EXISTS proxy_accesses (
   username TEXT,
   access_type TEXT NOT NULL CHECK(access_type IN ('socks5','mtproto')),
   status TEXT NOT NULL CHECK(status IN (
-    'pending_apply','active','apply_failed','pending_revoke','revoked','revoke_failed','inactive',
+    'pending_apply','active','suspended','apply_failed','pending_revoke','revoked','revoke_failed','inactive',
     'pending_delete','delete_failed','deleted'
   )),
   secret_fingerprint TEXT,
@@ -535,7 +548,35 @@ CREATE TABLE IF NOT EXISTS proxy_accesses (
   revoked_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
   deleted_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
   reason TEXT,
-  error TEXT
+  error TEXT,
+  -- The reversible stop, as in vpn_keys. Mirrors _migrate_v57.
+  suspend_reason TEXT,
+  suspended_at TEXT
+);
+
+-- The limits of a person (docs/access-limits.md). No row: no limits. So far only the pause is written:
+-- the columns of the quota and of the device limit wait for the code. Mirrors _migrate_v57.
+--   quota_bytes       — the traffic allowed in one period, both directions together; NULL: no quota.
+--   quota_period      — when the count starts anew, in the bot's time zone.
+--   period_started_at — the start of the period the count belongs to.
+--   used_*_bytes      — counted by the traffic pollers, in the transaction that writes traffic_hourly:
+--                       a deleted key takes nothing back.
+--   warned_percent    — the highest warning already sent in this period.
+--   paused_at / paused_until — the pause of the person; until NULL = until it is lifted.
+--   device_limit      — NULL: the common one, 0: no limit.
+CREATE TABLE IF NOT EXISTS user_limits (
+  user_id INTEGER PRIMARY KEY REFERENCES users(telegram_user_id) ON DELETE CASCADE,
+  quota_bytes INTEGER CHECK (quota_bytes IS NULL OR quota_bytes > 0),
+  quota_period TEXT NOT NULL DEFAULT 'never' CHECK (quota_period IN ('never', 'day', 'week', 'month', 'days30')),
+  period_started_at TEXT,
+  used_down_bytes INTEGER NOT NULL DEFAULT 0,
+  used_up_bytes INTEGER NOT NULL DEFAULT 0,
+  warned_percent INTEGER NOT NULL DEFAULT 0,
+  paused_at TEXT,
+  paused_until TEXT,
+  device_limit INTEGER CHECK (device_limit IS NULL OR device_limit >= 0),
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -579,6 +620,8 @@ CREATE TABLE IF NOT EXISTS deleted_key_traffic_archive (
 --              keeps its buckets, so the windows include deleted keys.
 --   downloaded_bytes / uploaded_bytes — the exact delta the poller added to
 --              vpn_key_traffic_stats during that hour, in the same transaction.
+--   owner_user_id — whose traffic it is: the key's owner when it was counted. No foreign key
+--              either; NULL: an hour of before v57 whose key is nowhere any more. Mirrors _migrate_v57.
 -- Pruned after 400 days by the traffic pollers (TrafficStatsService).
 CREATE TABLE IF NOT EXISTS traffic_hourly (
   hour_utc INTEGER NOT NULL,
@@ -586,6 +629,7 @@ CREATE TABLE IF NOT EXISTS traffic_hourly (
   protocol TEXT NOT NULL,
   downloaded_bytes INTEGER NOT NULL DEFAULT 0,
   uploaded_bytes INTEGER NOT NULL DEFAULT 0,
+  owner_user_id INTEGER,
   PRIMARY KEY (hour_utc, key_id, protocol)
 );
 

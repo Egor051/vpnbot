@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 56
+CURRENT_SCHEMA_VERSION = 57
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -71,6 +71,91 @@ CREATE TABLE IF NOT EXISTS key_types (
   updated_at TEXT NOT NULL,
   created_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
   deleted_at TEXT
+)
+"""
+# v57 (docs/access-limits.md): the two tables whose status learns 'suspended'. A CHECK changes only by a
+# rebuild (Database._rebuild_table), {name} is the table being filled. Both and user_limits are
+# restated in schema.sql.
+VPN_KEYS_V57_DDL = """
+CREATE TABLE {name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id INTEGER NOT NULL REFERENCES users(telegram_user_id) ON DELETE CASCADE,
+  username TEXT,
+  key_type TEXT NOT NULL CHECK(key_type IN ('xray','awg','hysteria2')),
+  status TEXT NOT NULL CHECK(status IN ('pending_apply','active','suspended','apply_failed','pending_revoke','revoked','pending_delete','delete_failed','deleted','failed')),
+  note TEXT,
+  uuid TEXT,
+  email_label TEXT,
+  public_key TEXT,
+  client_ip TEXT,
+  payload_json TEXT NOT NULL,
+  public_payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  revoked_at TEXT,
+  expires_at TEXT DEFAULT NULL,
+  expiry_notified_days TEXT DEFAULT NULL,
+  transport TEXT NOT NULL DEFAULT 'tcp',
+  xhttp_profile TEXT NOT NULL DEFAULT 'base',
+  spider_x TEXT,
+  deleted_at TEXT,
+  created_by INTEGER NOT NULL,
+  revoked_by INTEGER,
+  deleted_by INTEGER,
+  bundle_id INTEGER REFERENCES key_bundles(id) ON DELETE RESTRICT,
+  relay TEXT,
+  name_rand TEXT,
+  own_type TEXT,
+  suspend_reason TEXT,
+  suspended_at TEXT,
+  paused_at TEXT,
+  paused_until TEXT
+)
+"""
+PROXY_ACCESSES_V57_DDL = """
+CREATE TABLE {name} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_user_id INTEGER NOT NULL REFERENCES users(telegram_user_id) ON DELETE CASCADE,
+  username TEXT,
+  access_type TEXT NOT NULL CHECK(access_type IN ('socks5','mtproto')),
+  status TEXT NOT NULL CHECK(status IN (
+    'pending_apply','active','suspended','apply_failed','pending_revoke','revoked','revoke_failed','inactive',
+    'pending_delete','delete_failed','deleted'
+  )),
+  secret_fingerprint TEXT,
+  apply_generation INTEGER NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL,
+  public_payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  activated_at TEXT,
+  last_apply_at TEXT,
+  last_shown_at TEXT,
+  revoked_at TEXT,
+  deleted_at TEXT,
+  created_by INTEGER NOT NULL REFERENCES users(telegram_user_id) ON DELETE RESTRICT,
+  revoked_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  deleted_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL,
+  reason TEXT,
+  error TEXT,
+  suspend_reason TEXT,
+  suspended_at TEXT
+)
+"""
+USER_LIMITS_DDL = """
+CREATE TABLE IF NOT EXISTS user_limits (
+  user_id INTEGER PRIMARY KEY REFERENCES users(telegram_user_id) ON DELETE CASCADE,
+  quota_bytes INTEGER CHECK (quota_bytes IS NULL OR quota_bytes > 0),
+  quota_period TEXT NOT NULL DEFAULT 'never' CHECK (quota_period IN ('never', 'day', 'week', 'month', 'days30')),
+  period_started_at TEXT,
+  used_down_bytes INTEGER NOT NULL DEFAULT 0,
+  used_up_bytes INTEGER NOT NULL DEFAULT 0,
+  warned_percent INTEGER NOT NULL DEFAULT 0,
+  paused_at TEXT,
+  paused_until TEXT,
+  device_limit INTEGER CHECK (device_limit IS NULL OR device_limit >= 0),
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(telegram_user_id) ON DELETE SET NULL
 )
 """
 # routing_profiles (v54, docs/routing.md) — restated in schema.sql.
@@ -609,6 +694,10 @@ class Database:
             await self._migrate_v56()
             await self._set_schema_version(56)
             version = 56
+        if version < 57:
+            await self._migrate_v57()
+            await self._set_schema_version(57)
+            version = 57
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -848,6 +937,7 @@ class Database:
             ("vpn_keys", "revoked_by", True),
             ("vpn_keys", "deleted_by", True),
             ("key_bundles", "user_id", False),
+            ("user_limits", "user_id", False),
             ("proxy_accesses", "owner_user_id", False),
             ("proxy_accesses", "created_by", False),
             ("proxy_accesses", "revoked_by", True),
@@ -912,6 +1002,7 @@ class Database:
                 (
                     "pending_apply",
                     "active",
+                    "suspended",
                     "apply_failed",
                     "pending_revoke",
                     "revoked",
@@ -942,6 +1033,7 @@ class Database:
                 (
                     "pending_apply",
                     "active",
+                    "suspended",
                     "apply_failed",
                     "pending_revoke",
                     "revoked",
@@ -2608,6 +2700,91 @@ class Database:
         await self.conn.execute(KEY_TYPES_DDL)
         if "own_type" not in await self._table_columns("vpn_keys"):
             await self.conn.execute("ALTER TABLE vpn_keys ADD COLUMN own_type TEXT")
+
+    async def _migrate_v57(self) -> None:
+        # The reversible stop of an access and the limits of a person (docs/access-limits.md).
+        # Nobody is paused and nobody has a limit after it: every link and every access stays as it was.
+        #
+        #  1) 'suspended' in the CHECK of vpn_keys and proxy_accesses, with the columns that go with
+        #     it: a rebuild of both, everything else copied as it is.
+        #  2) key_bundles.paused_at/paused_until, the pause of a whole subscription.
+        #  3) user_limits, empty.
+        #  4) traffic_hourly.owner_user_id, filled from the keys there are and, for deleted ones, from
+        #     deleted_key_traffic_archive.
+        #  5) The two UNIQUE partial indexes that list the statuses holding an address or the only
+        #     access of its type: dropped here, created by indexes.sql with 'suspended' in the list.
+        #     On a fresh database the chain above has just created the older ones, so this step is not
+        #     part of the rebuild.
+        await self._rebuild_table("vpn_keys", VPN_KEYS_V57_DDL, unless="'suspended'")
+        await self._rebuild_table("proxy_accesses", PROXY_ACCESSES_V57_DDL, unless="'suspended'")
+        present = await self._table_columns("key_bundles")
+        for column in ("paused_at", "paused_until"):
+            if column not in present:
+                await self.conn.execute(f"ALTER TABLE key_bundles ADD COLUMN {column} TEXT")
+        await self.conn.execute(USER_LIMITS_DDL)
+        if "owner_user_id" not in await self._table_columns("traffic_hourly"):
+            await self.conn.execute("ALTER TABLE traffic_hourly ADD COLUMN owner_user_id INTEGER")
+        # The archive has no index on key_id, and there is an hour row per key and hour of 400 days.
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_v57_archive_key ON deleted_key_traffic_archive(key_id, owner_user_id)"
+        )
+        await self.conn.execute(
+            """
+            UPDATE traffic_hourly
+            SET owner_user_id = COALESCE(
+              (SELECT k.owner_user_id FROM vpn_keys k WHERE k.id = traffic_hourly.key_id),
+              (SELECT a.owner_user_id FROM deleted_key_traffic_archive a WHERE a.key_id = traffic_hourly.key_id LIMIT 1)
+            )
+            WHERE owner_user_id IS NULL
+            """
+        )
+        await self.conn.execute("DROP INDEX IF EXISTS idx_v57_archive_key")
+        await self.conn.execute("DROP INDEX IF EXISTS idx_vpn_keys_client_ip_reserved")
+        await self.conn.execute("DROP INDEX IF EXISTS idx_proxy_accesses_one_live_per_user_type")
+
+    async def _rebuild_table(self, table: str, ddl: str, *, unless: str) -> None:
+        """Replace *table* by the one *ddl* describes, with every row, value and id it has and with its
+        AUTOINCREMENT counter: the only way to change a CHECK. A table whose DDL already holds *unless*
+        is left alone (a fresh database, a second run).
+
+        The same way as _migrate_v29_vpn_keys_key_type_check, which explains it: on the raw connection,
+        in one transaction of its own, with foreign keys OFF around it, so that dropping the old table
+        does not take the rows that refer to it along. The indexes go with the old table; indexes.sql
+        creates them at the end of the same bootstrap, and of every later one.
+        """
+        existing = await self.conn.execute_fetchone(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        )
+        if existing is None or unless in str(existing["sql"] or ""):
+            return
+        await self.commit()
+        raw = self._raw_conn()
+        await raw.execute("PRAGMA foreign_keys = OFF")
+        try:
+            await raw.execute("BEGIN")
+            await raw.execute(f"DROP TABLE IF EXISTS {table}_new")
+            await raw.execute(ddl.format(name=f"{table}_new"))
+            columns = [str(row["name"]) for row in await raw.execute_fetchall(f"PRAGMA table_info({table})")]
+            known = {str(row["name"]) for row in await raw.execute_fetchall(f"PRAGMA table_info({table}_new)")}
+            unknown = [name for name in columns if name not in known]
+            if unknown:
+                raise RuntimeError(f"SQLite: {table} has columns this version does not know: {', '.join(unknown)}")
+            names = ", ".join(columns)
+            await raw.execute(f"INSERT INTO {table}_new ({names}) SELECT {names} FROM {table}")
+            # The counter is not MAX(id): the numbers of deleted keys and of the subscriptions
+            # (repositories.vpn_keys.reserve_key_number) are above it and must not be given out again.
+            counter = await raw.execute_fetchall("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,))
+            await raw.execute(f"DROP TABLE {table}")
+            await raw.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+            for row in counter:
+                await raw.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
+                await raw.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, row["seq"]))
+            await raw.commit()
+        except Exception:
+            await raw.rollback()
+            raise
+        finally:
+            await raw.execute("PRAGMA foreign_keys = ON")
 
     async def _table_exists(self, table_name: str) -> bool:
         row = await self.conn.execute_fetchone(

@@ -18,8 +18,8 @@ from services.key_types import KeyTypes, OwnType, Value, dump_settings, known_vi
 logger = logging.getLogger(__name__)
 
 _COLUMNS = "code, name, base, settings, name_template, visibility"
-# A key that has, or is about to get, its place on the server.
-_LIVE = "status IN ('pending_apply', 'active')"
+# A key that has its place on the server, is about to get it or will get it back.
+_LIVE = "status IN ('pending_apply', 'active', 'suspended')"
 
 
 def _own_type(row: Row) -> OwnType:

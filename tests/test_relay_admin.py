@@ -596,7 +596,7 @@ async def test_usage_counts_keys_bundles_and_singles(world: _World) -> None:
     relay = await world.relay_repo.get_by_name("ru1")
     assert relay is not None
     _, usage = await world.relays.usage(ADMIN, relay.id)
-    assert (usage.keys, usage.bundle_keys, usage.bundles, usage.active_keys, usage.single_active_keys) == (4, 2, 1, 4, 2)
+    assert (usage.keys, usage.bundle_keys, usage.bundles, usage.active_keys, usage.imported_keys) == (4, 2, 1, 4, 2)
     overview = await world.relays.list_overview(ADMIN)
     assert [(o.relay.name, o.active_keys) for o in overview] == [("ru1", 4)]
     assert estate["direct"].relay is None

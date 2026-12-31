@@ -27,9 +27,18 @@ from adapters.clock import ClockProvider
 from adapters.id_generator import IdGenerator
 from config.settings import Settings
 from models.dto import KeyBundle, TelegramUserProfile, VpnKey
-from models.enums import AuditEntityType, KeyBundleKind, KeyBundleStatus, UserRole, VpnKeyStatus, VpnKeyType
+from models.enums import (
+    ISSUED_KEY_STATUSES,
+    AuditEntityType,
+    KeyBundleKind,
+    KeyBundleStatus,
+    UserRole,
+    VpnKeyStatus,
+    VpnKeyType,
+)
 from repositories.key_bundles import KeyBundleRepository
 from repositories.key_templates import KeyTemplateRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.backend_health import BackendHealth
 from services.errors import AccessDenied, InvalidOperation, NotFound
@@ -415,6 +424,9 @@ class ReconcileSkipReason(StrEnum):
     MIXED_EXPIRY = "mixed_expiry"
     # The shared expires_at has already passed.
     EXPIRED = "expired"
+    # Some of its keys are suspended (docs/access-limits.md): they are whole and return by
+    # themselves, so nothing is added to the bundle or taken from it meanwhile.
+    SUSPENDED = "suspended"
     # A child of a target member is not active and not being removed (revoked,
     # failed to apply, …).
     INACTIVE_CHILD = "inactive_child"
@@ -541,6 +553,17 @@ def _skipped_result(
     )
 
 
+def _suspended_result(bundle: KeyBundle, children: Iterable[VpnKey]) -> ReconcileResult | None:
+    """Why *bundle* is left as it is while keys of it are suspended; None: none is."""
+    suspended = [key for key in children if key.status is VpnKeyStatus.SUSPENDED]
+    if not suspended:
+        return None
+    return _skipped_result(
+        bundle, ReconcileSkipReason.SUSPENDED,
+        tuple(f"{child_audit_name(key)}#{key.id}: {key.suspend_reason}" for key in suspended),
+    )
+
+
 def _noop_result(bundle: KeyBundle) -> ReconcileResult:
     return ReconcileResult(
         bundle_id=bundle.id,
@@ -629,6 +652,8 @@ class KeyBundleService:
         # services take their own per-user and per-backend locks underneath, and
         # nothing else ever takes this one, so no cycle is possible.
         self._lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     @asynccontextmanager
     async def still(self) -> AsyncIterator[None]:
@@ -645,15 +670,15 @@ class KeyBundleService:
 
     @asynccontextmanager
     async def composition(self, bundle_id: int) -> AsyncIterator[tuple[KeyBundle, tuple[VpnKey, ...]]]:
-        """An active bundle and its active keys in the seam's order, held still: no other
-        operation on a bundle runs until the block ends. For the superadmin's template of one
+        """An active bundle and its keys, active or suspended, in the seam's order, held still: no
+        other operation on a bundle runs until the block ends. For the superadmin's template of one
         subscription (services/key_templates_admin.py), which checks the right itself."""
         self._require_enabled()
         async with self._lock:
             bundle = await self._get_bundle(bundle_id)
             if bundle.status is not KeyBundleStatus.ACTIVE:
                 raise InvalidOperation("bundle is not active", key="tpl_err_personal_empty")
-            keys = [key for key in await self.bundles.list_keys_of_bundle(bundle.id) if key.status is VpnKeyStatus.ACTIVE]
+            keys = [key for key in await self.bundles.list_keys_of_bundle(bundle.id) if key.status in ISSUED_KEY_STATUSES]
             yield bundle, tuple(sorted(keys, key=lambda key: subscription_sort_key(key, self.relays.snapshot)))
 
     # ── creation ──────────────────────────────────────────────────────
@@ -869,7 +894,7 @@ class KeyBundleService:
             targets = [
                 key
                 for key in await self.bundles.list_keys_of_bundle(bundle_id)
-                if key.key_type is VpnKeyType.XRAY and key.status is VpnKeyStatus.ACTIVE
+                if key.key_type is VpnKeyType.XRAY and key.status in ISSUED_KEY_STATUSES
             ]
             if not targets:
                 raise InvalidOperation(
@@ -1172,6 +1197,9 @@ class KeyBundleService:
                 ReconcileSkipReason.UNSUPPORTED_CHILD,
                 tuple(f"{key.key_type.value}#{key.id}" for key in unsupported),
             )
+        suspended = _suspended_result(bundle, children)
+        if suspended is not None:
+            return suspended
         active = [key for key in children if key.status is VpnKeyStatus.ACTIVE]
         inactive = [key for key in children if key.status is not VpnKeyStatus.ACTIVE]
         if not active:
@@ -1309,6 +1337,9 @@ class KeyBundleService:
                 ReconcileSkipReason.UNSUPPORTED_CHILD,
                 tuple(f"{key.key_type.value}#{key.id}" for key in unsupported),
             )
+        suspended = _suspended_result(bundle, children)
+        if suspended is not None:
+            return suspended
         active = [key for key in children if key.status is VpnKeyStatus.ACTIVE]
         if not active:
             return _skipped_result(bundle, ReconcileSkipReason.NO_ACTIVE_CHILDREN)
@@ -1354,8 +1385,13 @@ class KeyBundleService:
         # active child of the main server or of a relay available right now, whatever its
         # policy hides — but not of a server that is closed too. An active child of a relay
         # switched off keeps nothing alive, and removing such children loses nothing either.
+        # When none of the keys to remove works now, the suspended ones count as well: a
+        # subscription must have something to serve once its pause is over.
+        works = any(key.status is VpnKeyStatus.ACTIVE for key in own)
+        served = {VpnKeyStatus.ACTIVE} if works else ISSUED_KEY_STATUSES
+
         def rendered(key: VpnKey) -> bool:
-            return key.status is VpnKeyStatus.ACTIVE and (key.relay is None or relay_available(relays, key.relay))
+            return key.status in served and (key.relay is None or relay_available(relays, key.relay))
 
         delete = tuple(sorted(own, key=lambda key: key.id))
         own_ids = {key.id for key in own}
@@ -1838,6 +1874,8 @@ class KeyBundleService:
             raise AccessDenied("Нельзя создавать ключи для другого пользователя", key="err_create_for_other")
         if allow_pending_owner and actor.role != UserRole.SUPERADMIN:
             raise AccessDenied("Только администратор может выдавать ключи гостям", key="err_guest_admin_only")
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
 
     async def _get_bundle(self, bundle_id: int) -> KeyBundle:
         bundle = await self.bundles.get_by_id(bundle_id)

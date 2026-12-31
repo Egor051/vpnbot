@@ -257,6 +257,7 @@ async def _card_screen(
     text = relay_card_text(
         relay,
         active_keys=usage.active_keys,
+        suspended_keys=usage.suspended_keys,
         probe=services.relay_health.last_probe(relay.id),
         reason=_reason(services),
         pending_attach=pending,
@@ -433,11 +434,13 @@ async def relay_toggle(callback: CallbackQuery, state: FSMContext, services: Ser
         confirmed = callback.data.endswith(":ok")
         try:
             relay, usage = await services.relays.usage(callback.from_user.id, relay_id)
-            if relay.enabled and usage.active_keys > 0 and not confirmed:
+            # A suspended key returns through this relay: its link would be as dead.
+            keys = usage.active_keys + usage.suspended_keys
+            if relay.enabled and keys > 0 and not confirmed:
                 await safe_callback_answer(callback)
                 await _edit(
                     callback,
-                    t("relay_toggle_enabled_confirm", label=h(relay.label), count=usage.active_keys),
+                    t("relay_toggle_enabled_confirm", label=h(relay.label), count=keys),
                     relay_toggle_confirm_keyboard(relay_id, "enabled"),
                 )
                 return

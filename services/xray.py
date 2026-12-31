@@ -7,13 +7,14 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from adapters.clock import ClockProvider
+from adapters.errors import XrayClientAlreadyExistsError
 from adapters.id_generator import IdGenerator
-from adapters.xray_config import XrayConfigAdapter
+from adapters.xray_config import XrayClient, XrayConfigAdapter
 from bot.formatters import (
     create_type_label,
     key_config_card,
@@ -23,8 +24,9 @@ from bot.formatters import (
 )
 from config.settings import Settings
 from models.dto import TelegramUserProfile, VpnKey, VpnKeyCreateResult
-from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
+from models.enums import ISSUED_KEY_STATUSES, AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
+from services.access_state import AccessGate
 from services.audit import AuditService
 from services.backend_health import (
     CREATE_NOT_UNDONE,
@@ -78,6 +80,7 @@ logger = logging.getLogger(__name__)
 
 XRAY_ACCESS_MAY_EXIST_STATUSES = {
     VpnKeyStatus.ACTIVE,
+    VpnKeyStatus.SUSPENDED,
     VpnKeyStatus.PENDING_APPLY,
     VpnKeyStatus.APPLY_FAILED,
     VpnKeyStatus.PENDING_REVOKE,
@@ -222,6 +225,8 @@ class XrayService:
         self.user_locks: UserLockManager = user_locks if user_locks is not None else getattr(users, "user_locks", UserLockManager())
         self.backend_health = backend_health or BackendHealth()
         self._lock = asyncio.Lock()
+        # Whether the person is stopped (services/access_state.py): asked before anything new is issued.
+        self.access: AccessGate | None = None
 
     async def _ensure_module_enabled(self) -> None:
         if self.modules is not None and not await self.modules.is_enabled("xray"):
@@ -597,7 +602,9 @@ class XrayService:
             except InvalidOperation:
                 if owed:
                     late = await self._get_key(key_id)
-                    if late.key_type == VpnKeyType.XRAY and late.status in {VpnKeyStatus.ACTIVE, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED}:
+                    if late.key_type == VpnKeyType.XRAY and late.status in {
+                        VpnKeyStatus.ACTIVE, VpnKeyStatus.SUSPENDED, VpnKeyStatus.PENDING_APPLY, VpnKeyStatus.APPLY_FAILED,
+                    }:
                         await self.vpn_keys.set_status(key_id, VpnKeyStatus.PENDING_REVOKE, self.clock.now())
                 raise
             key = await self._get_key(key_id)
@@ -625,6 +632,77 @@ class XrayService:
                 details={"owner_user_id": key.owner_user_id, "expires_at": key.expires_at},
             )
             return await self._get_key(key_id)
+
+    async def close_suspended(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """Take the suspended keys of *key_ids* out of Xray, one write of the config an inbound, and note
+        which are closed. What did not go through, by key id (services/access_state.py). Their shortIds
+        stay on the inbound: the keys are going to return with them."""
+        self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+            closed: list[int] = []
+            failed: dict[int, Exception] = {}
+            for transport, keys in (await self._suspended_by_transport(key_ids)).items():
+                try:
+                    adapter = self._adapter_optional(transport)
+                    if adapter is not None:  # no inbound, no client: as in _remove_xray_access
+                        await adapter.change_clients(remove=[self._key_uuid(key) for key in keys], add=[])
+                    for key in keys:
+                        if not self._key_uuid(key):
+                            await self._remove_xray_access(key)  # a damaged row: by its label
+                except Exception as exc:
+                    failed.update((key.id, exc) for key in keys)
+                    continue
+                closed += [key.id for key in keys]
+            await self.vpn_keys.confirm_suspended(closed, self.clock.now())
+            return failed
+
+    async def reopen(self, key_ids: Collection[int]) -> dict[int, Exception]:
+        """Put the suspended keys of *key_ids* back into Xray as they were — UUID, label, flow and
+        shortId — with one write an inbound, and only then make them active. What did not go through,
+        by key id."""
+        self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+        async with self._lock:
+            # Re-check under the lock (degraded may have been set while we waited).
+            self.backend_health.require_mutation_allowed(VpnKeyType.XRAY)
+            opened: list[int] = []
+            failed: dict[int, Exception] = {}
+            for transport, keys in (await self._suspended_by_transport(key_ids)).items():
+                clients: dict[int, XrayClient] = {}
+                for key in keys:
+                    try:
+                        uuid_value, label, short_id, flow, managed, _transport = self._xray_restore_values(key)
+                    except InvalidOperation as exc:
+                        failed[key.id] = exc
+                        continue
+                    # A shortId that is not the bot's own is the operator's to keep on the inbound.
+                    clients[key.id] = XrayClient(uuid_value, label, flow, short_id if managed else "")
+                refused: Collection[str] = ()
+                adapter = self._adapter_optional(transport)
+                try:
+                    if adapter is not None:  # no inbound: active without a client, as it was before the pause
+                        refused = (await adapter.change_clients(remove=[], add=list(clients.values()))).refused
+                except Exception as exc:
+                    failed.update((key_id, exc) for key_id in clients)
+                    continue
+                for key_id, client in clients.items():
+                    if client.uuid_value in refused:
+                        failed[key_id] = XrayClientAlreadyExistsError("another client has the label of the key")
+                    else:
+                        opened.append(key_id)
+            await self.vpn_keys.mark_resumed(opened, self.clock.now())
+            return failed
+
+    async def _suspended_by_transport(self, key_ids: Collection[int]) -> dict[str, list[VpnKey]]:
+        groups: dict[str, list[VpnKey]] = {}
+        for key in await self.vpn_keys.list_suspended(VpnKeyType.XRAY, key_ids):
+            groups.setdefault(self._key_transport(key), []).append(key)
+        return groups
+
+    @staticmethod
+    def _key_uuid(key: VpnKey) -> str:
+        return str(key.uuid or key.payload.get("uuid") or "").strip()
 
     async def delete_key(self, actor_user_id: int, key_id: int) -> None:
         """Delete an Xray key."""
@@ -724,7 +802,7 @@ class XrayService:
                     break
                 for key in keys:
                     last_id = key.id
-                    uuid_value = str(key.uuid or key.payload.get("uuid") or "").strip()
+                    uuid_value = self._key_uuid(key)
                     email_label = str(key.email_label or key.payload.get("email_label") or "").strip()
                     transport = self._key_transport(key)
                     if uuid_value and email_label and transport in renames:
@@ -803,7 +881,8 @@ class XrayService:
         # payload write cannot straddle a state change for the same key.
         async with self._lock:
             key = await self._get_xray_key_for_manage(actor_user_id, key_id)
-            if key.status != VpnKeyStatus.ACTIVE:
+            # A suspended key takes it as well: the server knows nothing of the fingerprint.
+            if key.status not in ISSUED_KEY_STATUSES:
                 raise InvalidOperation("Fingerprint можно изменить только у активного ключа", key="err_fp_active_only")
             new_payload = {**key.payload, "fingerprint": fingerprint}
             # Same derivation as the config screen (stored spiderX, the key's own
@@ -918,6 +997,8 @@ class XrayService:
             owner = await self.users.require_approved_or_admin(owner_user_id)
             if owner.role not in {UserRole.SUPERADMIN, UserRole.APPROVED_USER}:
                 raise AccessDenied("Владелец ключа не имеет доступа", key="err_owner_no_access")
+        if self.access is not None:
+            await self.access.require_not_stopped(owner_user_id)
 
     async def _ensure_server_issues(
         self, actor_user_id: int, relay: str | None, member: str, *, in_bundle: bool, own_type: str | None = None,
@@ -1221,25 +1302,40 @@ class XrayService:
 
     async def _remove_non_live_xray_clients(self, keys: list[VpnKey]) -> int:
         recovered = 0
+        suspended: dict[str, list[VpnKey]] = {}
         for key in keys:
             if key.status == VpnKeyStatus.ACTIVE:
                 continue
-            adapter = self._adapter_optional(self._key_transport(key))
+            transport = self._key_transport(key)
+            adapter = self._adapter_optional(transport)
             if adapter is None:
                 continue
             client = adapter.find_client(uuid_value=key.uuid, email_label=key.email_label)
             if client is None:
                 continue
+            if key.status == VpnKeyStatus.SUSPENDED and key.uuid:
+                suspended.setdefault(transport, []).append(key)
+                continue
             await self._remove_xray_access(key)
             recovered += 1
-            await self._write_audit_best_effort(
-                actor_user_id=None,
-                action="xray_startup_non_live_removed",
-                entity_type=AuditEntityType.VPN_KEY,
-                entity_id=key.id,
-                details={"previous_status": key.status.value},
-            )
+            await self._audit_non_live_removed(key)
+        # Whoever was stopped while Xray could not be told: one write for all of them, as in
+        # close_suspended, and not one a client.
+        for transport, group in suspended.items():
+            await self._adapter_for(transport).change_clients(remove=[str(key.uuid) for key in group], add=[])
+            recovered += len(group)
+            for key in group:
+                await self._audit_non_live_removed(key)
         return recovered
+
+    async def _audit_non_live_removed(self, key: VpnKey) -> None:
+        await self._write_audit_best_effort(
+            actor_user_id=None,
+            action="xray_startup_non_live_removed",
+            entity_type=AuditEntityType.VPN_KEY,
+            entity_id=key.id,
+            details={"previous_status": key.status.value},
+        )
 
     async def _remove_or_degrade_xray_orphans(
         self,

@@ -1504,7 +1504,7 @@ class RelayService:
             await self.refresh_catalog()
             reimport: int | None = None
             if "host" in changes:
-                reimport = (await self.relays.usage(after.name)).single_active_keys
+                reimport = (await self.relays.usage(after.name)).imported_keys
             suggest = None
             if "host" in changes and host_is_ipv4(after.host) and not _covers(after.source_ips, after.host):
                 suggest = after.host
