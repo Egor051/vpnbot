@@ -33,6 +33,7 @@ from services.backend_health import (
     UnknownEntry,
     unknown_entry,
 )
+from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.notes import normalize_note
 from services.protocol_availability import ModuleToggles
@@ -120,6 +121,8 @@ class AwgService:
         # services/access_state.py: whether the person is stopped, asked before anything new is issued,
         # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
+        # services/devices.py: a single key takes a place of the person's device limit.
+        self.devices: DeviceService | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
         """Create a new AWG key for the owner."""
@@ -150,6 +153,8 @@ class AwgService:
 
         async with self.user_locks.lock(owner.telegram_user_id):
             await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
+            if self.devices is not None:
+                await self.devices.require_place(owner.telegram_user_id)
             async with self._lock:
                 # Re-check under the serialization lock: the backend may have been
                 # marked degraded (by reconcile or a failed compensation) while we

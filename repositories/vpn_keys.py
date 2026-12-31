@@ -483,6 +483,15 @@ class VpnKeyRepository(SuspensionStore):
         row = await cursor.fetchone()
         return int(row["cnt"]) if row is not None else 0
 
+    async def count_active_single(self, owner_user_id: int) -> int:
+        """How many ACTIVE keys of the owner are in no subscription: each takes a place of a device
+        (docs/devices.md)."""
+        row = await self.db.conn.execute_fetchone(
+            f"SELECT COUNT(*) AS cnt FROM vpn_keys WHERE owner_user_id = ? AND status = ?{_BUNDLED_FILTER}",
+            (owner_user_id, VpnKeyStatus.ACTIVE.value),
+        )
+        return int(row["cnt"]) if row is not None else 0
+
     async def sum_traffic_for_owner(self, owner_user_id: int) -> OwnerTrafficTotals:
         """Return an owner's ↓/↑ totals of all time, deleted keys included, plus how many
         rows fed them.

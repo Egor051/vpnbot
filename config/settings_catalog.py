@@ -137,6 +137,7 @@ CATALOG: tuple[Parameter, ...] = (
     Parameter("SUBSCRIPTION_RATE_LIMIT_SECONDS", "subscription", INT, 5, 0, _HOUR, SECONDS, OFF, services=_SUB,
               presets=(0, 5, 10, 30, 60)),
     Parameter("SUBSCRIPTION_RATE_LIMIT_BURST", "subscription", INT, 5, 1, 100, services=_SUB, presets=(3, 5, 10, 20)),
+    Parameter("DEVICE_LIMIT_DEFAULT", "subscription", INT, 0, 0, 100, COUNT, OFF, services=_SUB, presets=(0, 1, 2, 3, 5, 10)),
     Parameter("SUBSCRIPTION_HUB_MISS_PER_MINUTE", "subscription", INT, 60, 0, 6000, COUNT, UNLIMITED, services=_SUB,
               presets=(0, 30, 60, 120, 300)),
     # -- links -----------------------------------------------------------------

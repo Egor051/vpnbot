@@ -874,6 +874,8 @@ class Settings:
     # single client: with a burst of 1 two devices refreshing at once throttle
     # each other, which is what this exists to prevent.
     subscription_rate_limit_burst: int = 5
+    # How many devices a person without a limit of their own may have (docs/devices.md); 0: no limit.
+    device_limit_default: int = 0
     # Requests through another server (a relay) are limited per token, so tokens that
     # resolve to nothing were not limited at all (audit Z10-013). This many such misses
     # per minute through each relay; beyond it a token of no active subscription gets
@@ -1406,6 +1408,7 @@ def load_settings(env_path: str | Path | None = None, *, service_env: bool = Fal
         subscription_update_interval_hours=_param_int("SUBSCRIPTION_UPDATE_INTERVAL_HOURS"),
         subscription_rate_limit_seconds=_param_int("SUBSCRIPTION_RATE_LIMIT_SECONDS"),
         subscription_rate_limit_burst=_param_int("SUBSCRIPTION_RATE_LIMIT_BURST"),
+        device_limit_default=_param_int("DEVICE_LIMIT_DEFAULT"),
         subscription_hub_miss_per_minute=_param_int("SUBSCRIPTION_HUB_MISS_PER_MINUTE"),
         subscription_lock_path=Path(
             _optional("SUBSCRIPTION_LOCK_PATH", "/run/vpn-bot-subscription/subscription.lock")

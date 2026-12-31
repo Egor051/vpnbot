@@ -21,6 +21,7 @@ from models.enums import AuditEntityType, UserRole, VpnKeyStatus, VpnKeyType
 from repositories.vpn_keys import VpnKeyRepository
 from services.access_state import AccessGate
 from services.audit import AuditService
+from services.devices import DeviceService
 from services.errors import AccessDenied, InvalidOperation, NotFound
 from services.hysteria_sessions import HysteriaSessions
 from services.key_naming import SingleNames
@@ -97,6 +98,8 @@ class HysteriaService:
         # services/access_state.py: whether the person is stopped, asked before anything new is issued,
         # and the last traffic of a key that is taken away.
         self.access: AccessGate | None = None
+        # services/devices.py: a single key takes a place of the person's device limit.
+        self.devices: DeviceService | None = None
 
     async def create_key(self, actor_user_id: int, owner: TelegramUserProfile, note: str | None) -> VpnKeyCreateResult:
         """Create a new Hysteria2 key for the owner."""
@@ -131,6 +134,8 @@ class HysteriaService:
 
         async with self.user_locks.lock(owner.telegram_user_id):
             await self._ensure_can_create(actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner)
+            if self.devices is not None and not in_bundle:
+                await self.devices.require_place(owner.telegram_user_id)
             async with self._lock:
                 await self._ensure_can_create(
                     actor_user_id, owner.telegram_user_id, allow_pending_owner=allow_pending_owner

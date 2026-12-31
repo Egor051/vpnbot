@@ -94,6 +94,8 @@ SystemCallErrorNumber=EPERM
 # request would fail closed with SQLITE_CANTOPEN. This is the ONLY writable path
 # and it does NOT weaken the read-only guarantee on the data: the process opens
 # the connection with `mode=ro`, so a write to the database itself still raises.
+# The devices of the subscriptions are a file of their own there, subscription.db,
+# and this process writes it (docs/devices.md).
 ReadWritePaths=/opt/vpn-service/data
 
 # TLS material for the public listener needs NO directive here: ProtectSystem=strict

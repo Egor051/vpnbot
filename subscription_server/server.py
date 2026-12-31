@@ -15,8 +15,10 @@ from aiohttp.typedefs import Handler
 
 from bot.rate_limit import RateLimitExceeded, RateLimiter
 from models.dto import Relay
+from repositories.devices import FILE_NAME, DeviceStore, Places
 from services.geo_files import FILE_NAMES
 from subscription_server.config import SubscriptionConfig
+from subscription_server.devices import DeviceDesk
 from subscription_server.geo import CHECK_USER_AGENT, DownloadCounter, GeoFileResponse, GeoShelf
 from subscription_server.hosts import HostCounter, hosts_file_from_env
 from subscription_server.render import SubscriptionRenderError, render_subscription
@@ -34,6 +36,8 @@ _LIMITER_KEY: web.AppKey[RateLimiter] = web.AppKey("subscription_limiter", RateL
 # Wall clock (unix seconds) the renderer reads once per response — only the
 # rotating spiderX of bundle children depends on it. Injectable for tests.
 _CLOCK_KEY: web.AppKey[Callable[[], float]] = web.AppKey("subscription_clock")
+# The devices of the subscriptions and their places (subscription_server/devices.py).
+_DEVICES_KEY: web.AppKey[DeviceDesk] = web.AppKey("subscription_devices", DeviceDesk)
 # The TCP connect of POST /relay/ssh-probe. Injectable for tests (every test client
 # is 127.0.0.1, which the handler refuses to connect to).
 _PROBE_CONNECT_KEY: web.AppKey[ProbeConnect] = web.AppKey("relay_probe_connect")
@@ -347,9 +351,10 @@ async def _subscription_handler(request: web.Request) -> web.Response:
 
     Fail-closed by construction — every failure path returns the same empty 404,
     and the only 200 is one that carries a fully rendered set of links, or the
-    reason why an active subscription has none now (docs/access-limits.md). The
-    endpoint never emits a 5xx (a traceback would leak internals to the
-    internet), never a partial config, and never the token itself into the log.
+    reason why an active subscription has none now (docs/access-limits.md) or
+    gives none to this device (docs/devices.md). The endpoint never emits a 5xx (a
+    traceback would leak internals to the internet), never a partial config, and
+    never the token itself into the log.
     """
     store: ReadOnlyBundleStore = request.app[_STORE_KEY]
     config: SubscriptionConfig = request.app[_CONFIG_KEY]
@@ -425,11 +430,13 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                 misses.missed(through[0], per_minute)
             return _not_found()
 
+        refusal = await request.app[_DEVICES_KEY].refusal(view, request.headers)
         try:
             shelf = request.app[_GEO_KEY]
             rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY],
                                            user_agent=request.headers.get(hdrs.USER_AGENT), host=request.host,
-                                           serving=shelf.current() if shelf is not None else None)
+                                           serving=shelf.current() if shelf is not None else None,
+                                           refusal=refusal)
         except SubscriptionRenderError as exc:
             # A malformed/incomplete child: serve nothing rather than a
             # subscription that is quietly missing a protocol.
@@ -460,6 +467,9 @@ async def _subscription_handler(request: web.Request) -> web.Response:
         if rendered.stop is not None:
             logger.info("subscription: bundle_id=%s (token %s) is stopped (%s) — served the reason instead of links",
                         view.bundle.id, fingerprint, rendered.stop.reason.value)
+        elif refusal is not None:
+            logger.info("subscription: bundle_id=%s (token %s): the device gets no servers (%s) — served the reason instead",
+                        view.bundle.id, fingerprint, "no place is left" if isinstance(refusal, Places) else "it sends no HWID")
         else:
             logger.info(
                 "subscription: served bundle_id=%s (token %s) with %d links",
@@ -736,6 +746,7 @@ def build_app(
     app[_CONFIG_KEY] = config
     app[_LIMITER_KEY] = RateLimiter()
     app[_CLOCK_KEY] = clock
+    app[_DEVICES_KEY] = DeviceDesk(DeviceStore(config.db_path.with_name(FILE_NAME), creates=True), config.settings, clock)
     app[_PROBE_CONNECT_KEY] = probe_connect
     app[_HUB_NETWORKS_KEY] = _HubNetworks()
     app[_HUB_MISS_KEY] = _HubMissBudget()

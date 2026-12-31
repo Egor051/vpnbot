@@ -1,4 +1,5 @@
-"""The limits of the people: their pause and their traffic quota (``user_limits``, docs/access-limits.md).
+"""The limits of the people: their pause and their traffic quota (docs/access-limits.md), and how many devices
+they may have (docs/devices.md): ``user_limits``.
 
 The bytes used are written by :meth:`repositories.traffic_stats.TrafficStatsRepository.upsert_success`,
 in the transaction of the traffic itself; here they are only read and set back to zero.
@@ -62,6 +63,23 @@ class UserLimitsRepository:
             (user_id, paused_at, paused_until, now, actor_user_id),
         )
         await self.db.commit()
+
+    async def set_device_limit(self, user_id: int, limit: int | None, *, actor_user_id: int, now: str) -> None:
+        """How many devices the person may have. None: as many as the common limit says, 0: any number."""
+        await self.db.conn.execute(
+            """
+            INSERT INTO user_limits (user_id, device_limit, updated_at, updated_by) VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+              device_limit = excluded.device_limit, updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            """,
+            (user_id, limit, now, actor_user_id),
+        )
+        await self.db.commit()
+
+    async def own_device_limits(self) -> set[int]:
+        """The people whom the common device limit does not concern: they have one of their own."""
+        cursor = await self.db.conn.execute("SELECT user_id FROM user_limits WHERE device_limit IS NOT NULL")
+        return {int(row["user_id"]) for row in await cursor.fetchall()}
 
     async def set_quota(
         self, user_id: int, *, quota_bytes: int | None, period: QuotaPeriod, period_started_at: str | None,

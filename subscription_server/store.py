@@ -176,11 +176,16 @@ class BundleView:
     # switched on: the response is then exactly what it was before them.
     routing: RoutingView | None = None
     # The children that are suspended, when none is active (docs/access-limits.md): the subscription
-    # says why instead of giving links, in the language of its owner (None: the bot's).
+    # says why instead of giving links.
     stopped: tuple[VpnKey, ...] = ()
+    # The owner's, for a reason said instead of links; None: the bot's.
     language: str | None = None
-    # The owner's pause and traffic quota; None: they have none.
+    # The owner's pause, traffic quota and device limit; None: they have none of their own.
     limits: UserLimits | None = None
+    # Whose devices take the owner's places (docs/devices.md): their ACTIVE subscriptions, and how many
+    # ACTIVE single keys take one each.
+    owner_bundles: frozenset[int] = frozenset()
+    single_keys: int = 0
 
     @property
     def expires_at(self) -> str | None:
@@ -267,8 +272,10 @@ class ReadOnlyBundleStore:
                 children = await self._bundles.list_keys_of_bundle(bundle.id)
                 active = tuple(key for key in children if key.status is VpnKeyStatus.ACTIVE)
                 stopped = () if active else tuple(key for key in children if key.status is VpnKeyStatus.SUSPENDED)
-                owner = await self._users.get_by_id(bundle.user_id) if stopped else None
+                owner = await self._users.get_by_id(bundle.user_id)
                 limits = await self._limits.get(bundle.user_id)
+                owner_bundles = frozenset(await self._bundles.active_owners(bundle.user_id))
+                single_keys = await self._vpn_keys.count_active_single(bundle.user_id)
                 if stopped or limits is not None:
                     await self._follow_zone()
                 totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id)
@@ -310,6 +317,8 @@ class ReadOnlyBundleStore:
             stopped=stopped,
             language=owner.language if owner is not None else None,
             limits=limits,
+            owner_bundles=owner_bundles,
+            single_keys=single_keys,
         )
 
     async def _follow_zone(self) -> None:

@@ -4,7 +4,7 @@ a client app gets over HTTP from the endpoint, a process of its own that only re
 from __future__ import annotations
 
 import base64
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -65,15 +65,16 @@ def _zone() -> Iterator[None]:
     use_zone(parse_zone(DEFAULT_ZONE))
 
 
-async def fetch(world: World, bundle: KeyBundle | str) -> Answer:
+async def fetch(world: World, bundle: KeyBundle | str, headers: Mapping[str, str] | None = None) -> Answer:
+    """What an app gets that sends *headers*."""
     store = ReadOnlyBundleStore(world.db.path)
     await store.connect()
     app = build_app(store, load_config(world.settings), clock=datetime.fromisoformat(world.clock.value).timestamp)
     try:
         async with TestClient(TestServer(app)) as client:
-            answer = await client.get(f"/sub/{bundle if isinstance(bundle, str) else bundle.token}")
-            headers = {name: value for name, value in answer.headers.items() if name not in ("Date", "Content-Length")}
-            return Answer(answer.status, await answer.text(), headers)
+            answer = await client.get(f"/sub/{bundle if isinstance(bundle, str) else bundle.token}", headers=headers)
+            said = {name: value for name, value in answer.headers.items() if name not in ("Date", "Content-Length")}
+            return Answer(answer.status, await answer.text(), said)
     finally:
         await store.close()
 
