@@ -52,9 +52,9 @@ XMUX_ALL: dict[str, Any] = {"xmux.cMaxReuseTimes": "64-128", "xmux.hMaxRequestTi
                             "xmux.hKeepAlivePeriod": 0}
 
 FORMS: dict[str, tuple[OwnType, ServerLimits]] = {
-    "on VLESS TCP": (OwnType("vless-edge", "VLESS Edge", "xray_tcp", {"fingerprint": "edge", "spiderX": "/a b?q=1"}, "{flag} {type} {rand:3}{city}"), LIMITS),
+    "on VLESS TCP": (OwnType("vless-edge", "VLESS Edge", "xray_tcp", {"fingerprint": "safari", "spiderX": "/a b?q=1"}, "{flag} {type} {rand:3}{city}"), LIMITS),
     "every setting": (OwnType("vse", "Все сразу | да", "xray_http_base", {
-        "fingerprint": "360", "spiderX": "/новости", "mode": "packet-up", "xPaddingBytes": "100-1000", "noGRPCHeader": True,
+        "fingerprint": "chrome", "spiderX": "/новости", "mode": "packet-up", "xPaddingBytes": "100-1000", "noGRPCHeader": True,
         "scMaxEachPostBytes": "500000-1000000", "scMinPostsIntervalMs": 30, CONCURRENCY: "16-32", **XMUX_ALL}, "{relay}{type}: {proto} {profile}", "approved"), LIMITS),
     "a copy of a profile": (OwnType("multi", "Мульти", "xray_http_multi", usual_settings("xray_http_multi")), LIMITS),
     "a POST outside packet-up": (OwnType("post", "Без пакетов", "xray_http_base", {
@@ -83,6 +83,7 @@ WRONG: dict[str, tuple[OwnType, ServerLimits, list[list[str]]]] = {
     "the name of a factory type": (replace(_TCP, name="vless xhttp · базовый"), LIMITS, [["name", "type_taken"]]),
     "the word of a factory type": (replace(_TCP, name="vless-tcp"), LIMITS, [["name", "type_taken"]]),
     "a word": (_with(_HTTP, fingerprint="opera", mode="fast"), LIMITS, [["fingerprint", "word"], ["mode", "word"]]),
+    "a fingerprint that is gone": (_with(_TCP, fingerprint="edge"), LIMITS, [["fingerprint", "word"]]),
     "a path": (_with(_TCP, spiderX="news"), LIMITS, [["spiderX", "path"]]),
     "a long path": (_with(_TCP, spiderX="/" + "я" * SPIDER_X_MAX), LIMITS, [["spiderX", "path"]]),
     "numbers": (_with(_HTTP, xPaddingBytes="много", xmux__maxConnections="17", xmux__cMaxReuseTimes="30-10", xmux__hMaxRequestTimes="0",
@@ -108,11 +109,12 @@ IMPORTS: dict[str, tuple[str, ServerLimits]] = {
     "a link of a strict server": (_xhttp_link(), STRICT),
     "a tcp link": (_link(type="tcp", flow="xtls-rprx-vision"), LIMITS),
     "a link without a type": (_link(headerType="none") + " с пробелом", LIMITS),
-    "a link with pluses and broken percents": (_link(fp="ios").replace("spx=%2Fa", "spx=/a+b%zz%D0%BA%ff&fp="), LIMITS),
+    "a link with pluses and broken percents": (_link(fp="chrome").replace("spx=%2Fa", "spx=/a+b%zz%D0%BA%ff&fp="), LIMITS),
+    "a link with a fingerprint that is gone": (_link(fp="edge"), LIMITS),
     "a link of splithttp without extra": (_link(type="splithttp", mode="AUTO"), LIMITS),
     "an outbound": (json.dumps(_outbound(), ensure_ascii=False), LIMITS),
     "streamSettings": (json.dumps(_stream()), LIMITS),
-    "streamSettings of raw": (json.dumps({"network": "raw", "security": "reality", "realitySettings": {"fingerprint": "qq"}, "rawSettings": {"header": 1}}), LIMITS),
+    "streamSettings of raw": (json.dumps({"network": "raw", "security": "reality", "realitySettings": {"fingerprint": "firefox"}, "rawSettings": {"header": 1}}), LIMITS),
     "xhttpSettings under its name": (json.dumps({"xhttpSettings": _xhttp()}), LIMITS),
     "xhttpSettings": ("\n " + json.dumps(_xhttp(), indent=2) + "\n", LIMITS),
     "xhttpSettings without extra": (json.dumps({"path": "/p", "xPaddingBytes": "200-300"}), LIMITS),

@@ -26,7 +26,7 @@ const PADDING = 'xPaddingBytes';
 // Every setting there is, in the order it is written: `word` (one of `words`), `path`, `flag`, `range`
 // (a number or «a-b») or `number`.
 export const SETTINGS = {
-  fingerprint: { kind: 'word', words: ['firefox', 'chrome', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized'] },
+  fingerprint: { kind: 'word', words: ['firefox', 'chrome', 'safari'] },
   spiderX: { kind: 'path' },
   mode: { kind: 'word', words: ['auto', 'stream-one', 'stream-up', 'packet-up'] },
   [PADDING]: { kind: 'range', low: 1, high: 65535 },

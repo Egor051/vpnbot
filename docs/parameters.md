@@ -79,3 +79,6 @@ A new parameter is a row of `config/settings_catalog.py` (`load_settings` takes 
 same row in `SETTINGS` of `vpn-bot-wizard-lib`, a name and a description in both catalogues (`param_<name>`,
 `param_<name>_about`) and its description in `.env.example`. A new variable that has no place in the bot is a row with
 the reason in `NOT_OFFERED`. `tests/test_settings_catalog.py` finds what was forgotten.
+
+A choice that is taken away moves from `choices` to `gone` of its row: an `.env` that still says it does not stop the bot,
+which runs with the factory value and logs a WARNING.

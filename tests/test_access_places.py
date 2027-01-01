@@ -347,14 +347,14 @@ async def test_a_paused_subscription_is_revoked_and_deleted_whole(world: World, 
 async def test_a_fingerprint_chosen_on_the_pause_is_in_the_returned_link(world: World) -> None:
     single, bundle = await world.xray_key(), await world.bundle()
     await world.access.pause_user(ADMIN, ANN)
-    await world.xray.change_fingerprint(ADMIN, single.id, "edge")
-    await world.bundles.change_fingerprint(ADMIN, bundle.id, "edge")
+    await world.xray.change_fingerprint(ADMIN, single.id, "safari")
+    await world.bundles.change_fingerprint(ADMIN, bundle.id, "safari")
     async with world.bundles.composition(bundle.id) as (_bundle, keys):
         assert len(keys) == 2, "its composition is what it will be"
     await world.access.resume_user(ADMIN, ANN)
-    assert "fp=edge" in await world.link(single)
+    assert "fp=safari" in await world.link(single)
     children = [key for key in await world.bundles_repo.list_keys_of_bundle(bundle.id) if key.key_type is VpnKeyType.XRAY]
-    assert {key.payload["fingerprint"] for key in children} == {"edge"}
+    assert {key.payload["fingerprint"] for key in children} == {"safari"}
 
 
 # ── the person ────────────────────────────────────────────────────────────────

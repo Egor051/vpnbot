@@ -212,6 +212,8 @@ fi
 step "through those keys: the internet, not the server itself (real xray and hysteria clients)"
 E2E_LOOPBACK_NAMES="$DOMAIN" python3 "${REPO_ROOT}/tests/e2e/check_closed_networks.py" "${WORK}/links.json" \
   || fail "the closed networks are not closed"
+step "with every fingerprint the bot offers, a key connects"
+python3 "${REPO_ROOT}/tests/e2e/check_fingerprints.py" "${WORK}/links.json" || fail "a fingerprint is refused"
 # --------------------------------------------------------------------------- #
 step "the firewall confirmed, «🔗 All-in-One → ✅ Включить подписку», and a subscription with every kind of key"
 python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" subscription "$OPERATOR" | tee "${WORK}/subscription.out" \

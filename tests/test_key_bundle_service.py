@@ -448,20 +448,20 @@ def test_fingerprint_of_an_existing_bundle_is_restamped_on_every_vless_child(tmp
                 ADMIN, h.owner, "note", expires_at=EXPIRES_AT, fingerprint="safari"
             )
 
-            bundle, changed = await h.service.change_fingerprint(ADMIN, result.bundle.id, "edge")
+            bundle, changed = await h.service.change_fingerprint(ADMIN, result.bundle.id, "firefox")
 
             assert changed == 4
             assert bundle.id == result.bundle.id
             children = await h.bundles.list_keys_of_bundle(result.bundle.id)
             xray = [key for key in children if key.key_type is VpnKeyType.XRAY]
             hy2 = [key for key in children if key.key_type is VpnKeyType.HYSTERIA2]
-            assert {key.payload.get("fingerprint") for key in xray} == {"edge"}
+            assert {key.payload.get("fingerprint") for key in xray} == {"firefox"}
             # The stored client link is rebuilt, not just the payload field.
-            assert all("fp=edge" in str(key.public_payload.get("link", "")) for key in xray)
+            assert all("fp=firefox" in str(key.public_payload.get("link", "")) for key in xray)
             assert hy2[0].payload.get("fingerprint") is None
 
             details = h.audit.details_for("key_bundle_fingerprint_changed")
-            assert details["fingerprint"] == "edge"
+            assert details["fingerprint"] == "firefox"
             assert details["key_ids"] == [key.id for key in xray]
         finally:
             await h.db.close()
@@ -477,7 +477,7 @@ def test_fingerprint_change_is_refused_on_a_revoked_bundle(tmp_path: Path) -> No
             await h.service.revoke_bundle(ADMIN, result.bundle.id)
 
             with pytest.raises(InvalidOperation) as excinfo:
-                await h.service.change_fingerprint(ADMIN, result.bundle.id, "edge")
+                await h.service.change_fingerprint(ADMIN, result.bundle.id, "firefox")
             assert excinfo.value.key == "err_bundle_fp_active_only"
         finally:
             await h.db.close()
@@ -495,7 +495,7 @@ def test_fingerprint_change_is_refused_on_a_bundle_without_a_vless_child(tmp_pat
             result = await h.service.create_bundle(ADMIN, h.owner, None, expires_at=EXPIRES_AT)
 
             with pytest.raises(InvalidOperation) as excinfo:
-                await h.service.change_fingerprint(ADMIN, result.bundle.id, "edge")
+                await h.service.change_fingerprint(ADMIN, result.bundle.id, "firefox")
             assert excinfo.value.key == "err_bundle_no_vless"
         finally:
             await h.db.close()
@@ -510,7 +510,7 @@ def test_fingerprint_change_is_refused_for_a_foreign_bundle(tmp_path: Path) -> N
             result = await h.service.create_bundle(ADMIN, h.owner, None, expires_at=EXPIRES_AT)
 
             with pytest.raises(AccessDenied):
-                await h.service.change_fingerprint(OWNER + 1, result.bundle.id, "edge")
+                await h.service.change_fingerprint(OWNER + 1, result.bundle.id, "firefox")
         finally:
             await h.db.close()
 

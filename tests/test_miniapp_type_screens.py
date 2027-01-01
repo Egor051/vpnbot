@@ -81,7 +81,7 @@ async def test_a_type_in_use_goes_through_the_page_like_through_the_text(page: D
     assert (said["w"], said["c"], said["v"], said["n"], said["b"], said["s"]) == ("type", "svoy", type_version(own), "Свой", "xray_tcp", {})
     assert await page.state.get_state() == KeyTypeStates.document.state
 
-    text = _text(own, fingerprint="edge", type="Свой 2")
+    text = _text(own, fingerprint="safari", type="Свой 2")
     await page.send_from_page(text)
     assert page.chat.keyboard is None and t("mapp_received") in page.texts
     shown = page.shown
@@ -96,14 +96,14 @@ async def test_a_type_in_use_goes_through_the_page_like_through_the_text(page: D
     await page.send_from_page(text)
     await page.tap("kt:appre")
     said = _opened(page)
-    assert (said["c"], said["v"], said["n"], said["s"]) == ("svoy", type_version(own), "Свой 2", {"fingerprint": "edge"})
-    await page.send_from_page(text.replace("edge", "ios"))
+    assert (said["c"], said["v"], said["n"], said["s"]) == ("svoy", type_version(own), "Свой 2", {"fingerprint": "safari"})
+    await page.send_from_page(text.replace("safari", "chrome"))
     assert t("tpl_doc_stale") not in page.shown
     await page.tap(page.button("kt:ok:"))
     saved = await _own(page, "svoy")
-    assert (saved.name, saved.settings) == ("Свой 2", {"fingerprint": "ios"}) and _audited(page, "key_type_updated")[-1]["code"] == "svoy"
+    assert (saved.name, saved.settings) == ("Свой 2", {"fingerprint": "chrome"}) and _audited(page, "key_type_updated")[-1]["code"] == "svoy"
     after = await estate.served(bundle)
-    assert [_asked(link)["fp"] for link in after if link not in before] == ["ios"] and len(set(after) & set(before)) == 1
+    assert [_asked(link)["fp"] for link in after if link not in before] == ["chrome"] and len(set(after) & set(before)) == 1
 
 
 def _asks(desk: Desk) -> bool:  # noqa: F811
@@ -140,7 +140,7 @@ async def test_a_type_made_before_its_code_was_reserved_is_changed_and_not_made_
     said = _opened(page)
     assert (said["c"], said["v"]) == ("new", type_version(own))
     await page.state.clear()
-    await page.send_from_page(_text(own, type="Edge", fingerprint="edge"))
+    await page.send_from_page(_text(own, type="Edge", fingerprint="safari"))
     assert t("tpl_doc_diff_title", name="Edge") in page.shown and t("tpl_doc_stale") not in page.shown
     await page.tap(page.button("kt:ok:"))
     ((code, name),) = [(kept.code, kept.name) for kept in (await page.estate.own.types(ADMIN)).items]
@@ -172,13 +172,13 @@ async def test_an_answer_after_a_restart_is_still_read(page: Desk) -> None:
 
 async def test_a_type_changed_or_deleted_while_the_page_was_open(page: Desk) -> None:
     own = await page.estate.type("Свой")
-    old = _text(own, fingerprint="edge")
+    old = _text(own, fingerprint="safari")
     changed = await page.estate.change(own, settings={"spiderX": "/a"})
     await page.send_from_page(old)
     assert t("tpl_doc_stale") in page.shown and "spiderX" in page.shown
     await page.send_from_page(old.replace(f"version: {type_version(own)}\n", ""))
     assert t("tpl_doc_stale") in page.shown, "a text without a version is not taken for a fresh one"
-    await page.send_from_page(_text(changed, fingerprint="edge"))
+    await page.send_from_page(_text(changed, fingerprint="safari"))
     assert t("tpl_doc_stale") not in page.shown
     await page.estate.own.delete(ADMIN, "svoy")
     await page.tap("kt:appre")
@@ -211,7 +211,7 @@ async def test_what_the_page_would_not_send_gets_the_errors_of_the_text(page: De
 async def test_only_the_superadmin_is_listened_to(page: Desk) -> None:
     own = await page.estate.type("Свой")
     page.as_user(OWNER)
-    await page.send_from_page(_text(own, fingerprint="edge"))
+    await page.send_from_page(_text(own, fingerprint="safari"))
     assert await page.state.get_state() is None and not await page.state.get_data()
     for data in ("kt:app:svoy", "kt:appn", "kt:appre", "kt:appx:svoy", "kt:appxn"):
         await page.tap(data)
@@ -227,7 +227,7 @@ async def test_the_keyboard_goes_whichever_way_the_editor_is_left(page: Desk, wa
     if way == "close":
         await page.type(t("btn_mapp_close"))
     elif way == "text":
-        await page.type(_text(own, fingerprint="edge"))
+        await page.type(_text(own, fingerprint="safari"))
         assert t("tpl_doc_diff_title", name="Свой") in page.shown
     else:
         await page.tap({"cancel": "kt:appx:svoy", "card": "kt:c:svoy", "menu": "kt:menu", "new": "kt:new", "templates": "tpl:menu"}[way])

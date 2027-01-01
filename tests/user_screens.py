@@ -7,7 +7,8 @@ other set of protocols are kept as one hash each (:func:`matrix`).
 
 What the bot puts together by itself may say something new in a later version: then the fixture gets the new
 answer, and with the strings of the version before nothing else may differ. So far: ``faq:key_statuses`` and
-``faq:settings`` (an expired key is switched off first, and revoked later)."""
+``faq:settings`` (an expired key is switched off first, and revoked later), ``faq:fingerprint`` and
+``faq:trouble`` (Xray refuses most of the fingerprints they named)."""
 
 from __future__ import annotations
 

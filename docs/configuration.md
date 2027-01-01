@@ -70,7 +70,7 @@ optional with the shown default.
 | `XRAY_REALITY_PUBLIC_KEY` | No* | — | Xray Reality public key (base64url). Required to issue keys. | `ABC123...` |
 | `XRAY_SNI` | No* | — | SNI (Server Name Indication) for Reality. Required to issue keys. | `www.microsoft.com` |
 | `XRAY_FLOW` | No | `xtls-rprx-vision` | VLESS flow control. | `xtls-rprx-vision` |
-| `XRAY_FINGERPRINT` | No | `chrome` | Global fallback TLS fingerprint (the key-creation flow lets the user pick per key). One of: `chrome`, `firefox`, `safari`, `ios`, `android`, `edge`, `360`, `qq`, `random`, `randomized`, `randomizedalpn`, `randomizednoalpn`. | `chrome` |
+| `XRAY_FINGERPRINT` | No | `chrome` | Global fallback TLS fingerprint (the key-creation flow lets the user pick per key). One of: `firefox`, `chrome`, `safari`. A name offered before does not stop the bot: it runs with `chrome` and logs a WARNING. See the note below. | `chrome` |
 | `XRAY_NETWORK_TYPE` | No | `tcp` | Network type: `tcp` or `raw`. | `tcp` |
 | `XRAY_SHORT_ID` | No* | — | Hex short ID of even length, up to 16 characters. Required if `XRAY_MANAGE_SHORT_IDS=false`. | `abcd1234` |
 | `XRAY_MANAGE_SHORT_IDS` | No | `false` | Let the bot manage short IDs automatically: every new VLESS TCP key gets its own. With `XRAY_APPLY_MODE=api` a shortId added or removed with a key rebuilds the inbound through the API (`rmi` + `adi`), no reload of Xray (the shipped unit has no `ExecReload=`). **On Xray 26.12.22 that ends the open connections of everybody on the inbound** ([details](deployment.md#open-connections-when-a-key-changes)). If the API step fails, the change is applied through `systemctl restart`, with a WARNING. | `false` |
@@ -101,6 +101,29 @@ _Legacy aliases accepted: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SE
 > that override the mode and add `xhttpSettings.extra` tuning in the generated link
 > (no server-side change; the profile is stored per key). See
 > [`xray-xhttp-inbound.md`](xray-xhttp-inbound.md#client-transport-profiles-vless-xhttp).
+
+> **TLS fingerprints (`XRAY_FINGERPRINT`, the choice at a key, `fingerprint` of an
+> [own key type](key-types.md)).** The **app** resolves the name in a link (`fp=`): its core sends
+> the ClientHello of that browser. REALITY of Xray refuses, since v26.9.9, a hello without an
+> X25519MLKEM768 key share, and the bot installs v26.12.22. It offers the names whose hello has one:
+>
+> - `chrome` — in apps with an Xray core of v25.6.8 and later;
+> - `firefox` and `safari` — in apps with an Xray core of v26.3.27 and later.
+>
+> Mihomo sends that key share only when its config says so. The [Mihomo format](subscription.md#the-formats)
+> of a subscription does, a plain `vless://` link does not: by a link Mihomo v1.19.36 connects to such a
+> server with none of the names.
+>
+> The other names offered before are gone. `ios`, `edge`, `qq`, `android` and `360` are refused in
+> every app, and no core knows `randomizedalpn`. `random`, `randomized` and `randomizednoalpn` are
+> thrown anew at every start of the app: the same key connects today and does not tomorrow. The list
+> `random` picks from is safe in v26.12.22 only, up to v26.11.9 it is not.
+>
+> **Keys, own types and an `.env` with such a name keep working without a new key.** It counts as
+> «not chosen», and the link gets the next choice: of the type, of the key, `XRAY_FINGERPRINT`, else
+> `chrome`. Nothing stored is rewritten. A subscription hands out the new link at its next update; a
+> single key has to be copied from the bot anew. The list is `utils/fingerprints.py`; CI connects with
+> each of its names through the core the bot installs (`tests/e2e/check_fingerprints.py`).
 
 > **Per-key spiderX (`XRAY_SPIDER_X_POOL`).** spiderX is a purely **client-side**
 > REALITY parameter: it is emitted into VLESS client links as `&spx=<url-encoded>`

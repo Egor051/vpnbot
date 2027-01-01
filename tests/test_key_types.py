@@ -58,7 +58,6 @@ from services.key_templates import (
 from services.key_templates_admin import NeedsConfirmation, SingleType, StaleVersion
 from services.key_titles import key_type_title, member_title, name_types_by
 from services.key_types import (
-    FINGERPRINTS,
     MODES,
     SETTINGS,
     TYPES_MAX,
@@ -83,6 +82,7 @@ from services.template_document import apply_document, parse_template, template_
 from services.xray import _XHTTP_PROFILE_EXTRA, _XHTTP_PROFILE_MODE, profile_settings
 from subscription_server.render import render_links
 from subscription_server.store import ReadOnlyBundleStore
+from utils.fingerprints import FINGERPRINTS
 
 PERSON = TelegramUserProfile(OWNER, f"user{OWNER}", "User")
 XHTTP = "xray_http_base"
@@ -158,7 +158,7 @@ def _without_name(link: str) -> str:
 
 
 @pytest.mark.parametrize(("name", "value", "stored"), [
-    ("fingerprint", "Edge", "edge"), ("spiderX", " /a b ", "/a b"), ("mode", "packet-up", "packet-up"), ("noGRPCHeader", True, True),
+    ("fingerprint", "Safari", "safari"), ("spiderX", " /a b ", "/a b"), ("mode", "packet-up", "packet-up"), ("noGRPCHeader", True, True),
     ("noGRPCHeader", False, None), ("xPaddingBytes", "100-1000", "100-1000"), ("xPaddingBytes", "100 – 1000", "100-1000"),
     ("scMaxEachPostBytes", "500000", 500000), ("scMaxEachPostBytes", 500000, 500000), ("xmux.maxConnections", "4-4", 4),
     ("xmux.hKeepAlivePeriod", 0, 0), ("fingerprint", "", None), ("mode", None, None),
@@ -186,7 +186,7 @@ def test_what_is_not_a_value_is_refused(name: str, value: object) -> None:
 def test_which_settings_a_base_has() -> None:
     assert settings_of("xray_tcp") == ("fingerprint", "spiderX") and settings_of("hysteria2") == ()
     assert settings_of("xray_http_base") == settings_of("xray_http_multi") == settings_of("xray_http_antisib") == tuple(SETTINGS)
-    assert check_settings("hysteria2", {"fingerprint": "edge"}, ServerLimits())[0][1].key == "kt_err_field"
+    assert check_settings("hysteria2", {"fingerprint": "safari"}, ServerLimits())[0][1].key == "kt_err_field"
     assert check_settings("xray_tcp", {"mode": "auto"}, ServerLimits())[0][1].key == "kt_err_field"
     assert VALID_FINGERPRINTS == list(FINGERPRINTS)
 
@@ -218,7 +218,7 @@ def test_the_warnings_never_keep_from_saving() -> None:
     assert warnings_of(XHTTP, posts, "auto") == ["kt_warn_packet_up"] == warnings_of(XHTTP, {**posts, "mode": "stream-up"}, "packet-up")
     assert warnings_of(XHTTP, posts, "packet-up") == [] == warnings_of(XHTTP, {**posts, "mode": "packet-up"}, "auto")
     assert warnings_of(XHTTP, {"xmux.maxConnections": 2}, "auto") == ["kt_warn_xmux"]
-    assert warnings_of("xray_tcp", {"fingerprint": "edge"}, "auto") == []
+    assert warnings_of("xray_tcp", {"fingerprint": "safari"}, "auto") == []
 
 
 def _config(**xhttp: Any) -> dict[str, Any]:
@@ -283,7 +283,7 @@ def test_a_code_is_made_of_the_name(name: str, taken: tuple[str, ...], code: str
 
 
 async def test_two_types_stand_next_to_their_base_on_one_server(types: _TypeEstate) -> None:
-    edge = await types.type("VLESS Edge", settings={"fingerprint": "edge"})
+    edge = await types.type("VLESS Edge", settings={"fingerprint": "chrome"})
     quiet = await types.type("Тихий", settings={"fingerprint": "safari", "spiderX": "/tyho"}, name_template="{flag} {type} {rand:3}")
     _template, bundle = await types.subscription("xray_tcp", edge.member, quiet.member, "hysteria2")
 
@@ -293,7 +293,7 @@ async def test_two_types_stand_next_to_their_base_on_one_server(types: _TypeEsta
     assert all(key.email_label and key.email_label.startswith("xray_tcp_") for name, key in keys.items() if name != "hysteria2")
     links = await types.served(bundle)
     vless = [_asked(link) for link in links[:3]]
-    assert [asked["fp"] for asked in vless] == ["firefox", "edge", "safari"]
+    assert [asked["fp"] for asked in vless] == ["firefox", "chrome", "safari"]
     assert [asked.get("spx") for asked in vless] == [None, None, "/tyho"], "no pool in these settings"
     assert len({urlsplit(link).username for link in links[:3]}) == 3, "each has its own client on the server"
     names = _names(links)
@@ -303,7 +303,7 @@ async def test_two_types_stand_next_to_their_base_on_one_server(types: _TypeEsta
     # Nothing of a type is in the key: only its code. The fingerprint there is what the person chose.
     for name in ("own:vless-edge", "own:tihiy"):
         assert keys[name].payload["fingerprint"] == "firefox" and keys[name].own_type == name.removeprefix("own:")
-        assert "edge" not in json.dumps([keys[name].payload, keys[name].public_payload]) and "link" not in keys[name].public_payload
+        assert "chrome" not in json.dumps([keys[name].payload, keys[name].public_payload]) and "link" not in keys[name].public_payload
 
 
 async def test_a_changed_setting_is_served_at_the_next_fetch_and_no_key_is_written(types: _TypeEstate) -> None:
@@ -314,10 +314,10 @@ async def test_a_changed_setting_is_served_at_the_next_fetch_and_no_key_is_writt
     assert _without_name(before[1]).replace(urlsplit(before[1]).username or "", "") == _without_name(before[0]).replace(
         urlsplit(before[0]).username or "", ""), "a type that says nothing gives the link of its base"
 
-    own = await types.change(own, settings={"fingerprint": "edge", "spiderX": "/x y"}, name_template="{type}!")
+    own = await types.change(own, settings={"fingerprint": "safari", "spiderX": "/x y"}, name_template="{type}!")
     after = await types.served(bundle)
     assert after[0] == before[0]
-    assert (_asked(after[1])["fp"], _asked(after[1])["spx"], unquote(urlsplit(after[1]).fragment)) == ("edge", "/x y", "VLESS Edge!")
+    assert (_asked(after[1])["fp"], _asked(after[1])["spx"], unquote(urlsplit(after[1]).fragment)) == ("safari", "/x y", "VLESS Edge!")
     await types.change(own, settings={}, name_template=None)
     assert await types.served(bundle) == before
     assert [tuple(row) for row in await types.db.conn.execute_fetchall("SELECT * FROM vpn_keys")] == rows
@@ -330,7 +330,7 @@ async def test_the_bot_and_the_subscription_give_one_link(types: _TypeEstate) ->
     types.settings = types.xray.settings = settings
     made = [await types.type(f"Тип {base}", base) for base in MEMBERS]
     full = await types.type("Всё", XHTTP, settings={
-        "fingerprint": "ios", "spiderX": "/s", "mode": "packet-up", "xPaddingBytes": "200-300", "noGRPCHeader": True,
+        "fingerprint": "safari", "spiderX": "/s", "mode": "packet-up", "xPaddingBytes": "200-300", "noGRPCHeader": True,
         "scMaxEachPostBytes": "10000-500000", "scMinPostsIntervalMs": 30, "xmux.maxConnections": 2, "xmux.hKeepAlivePeriod": 45})
     _template, bundle = await types.subscription(*MEMBERS, *(own.member for own in made), full.member)
     store = ReadOnlyBundleStore(types.tmp_path / "vpn.db")
@@ -344,7 +344,7 @@ async def test_the_bot_and_the_subscription_give_one_link(types: _TypeEstate) ->
             service = types.hysteria if key_member_name(key) == "hysteria2" else types.xray
             kwargs = {} if service is types.hysteria else {"bundle_member": True, "now_unix": at}
             assert _without_name(service.connection_link(key, **kwargs)) in served, key_slot_name(key)  # type: ignore[arg-type]
-    asked = _asked(next(link for link in served if "fp=ios" in link))
+    asked = _asked(next(link for link in served if "fp=safari" in link))
     assert (asked["mode"], asked["spx"]) == ("packet-up", "/s"), "the type's path is not rotated"
     assert asked["extra"] == ('{"xPaddingBytes":"200-300","noGRPCHeader":true,"scMaxEachPostBytes":"10000-500000","scMinPostsIntervalMs":30,'
                               '"xmux":{"maxConnections":2,"hKeepAlivePeriod":45}}')
@@ -373,18 +373,18 @@ def _numbers(extra: Any) -> Any:
 
 
 async def test_a_persons_fingerprint_gives_way_and_is_kept(types: _TypeEstate) -> None:
-    own = await types.type("VLESS Edge", settings={"fingerprint": "edge"})
+    own = await types.type("VLESS Edge", settings={"fingerprint": "safari"})
     _template, bundle = await types.subscription("xray_tcp", own.member)
     await types.service.change_fingerprint(ADMIN, bundle.id, "chrome")
     links = await types.served(bundle)
-    assert [_asked(link)["fp"] for link in links] == ["chrome", "edge"]
+    assert [_asked(link)["fp"] for link in links] == ["chrome", "safari"]
     # A key added later gets the person's choice, not the type's.
     template = await types.templates.get((await types.bundle(bundle.id)).template_id or 0)
     assert template is not None
     await types.svc.update(ADMIN, template.id, members=[*template.members, TemplateMember(XHTTP)])
     await types.svc.apply(ADMIN, template.id)
     assert {key.payload["fingerprint"] for key in (await types.keys(bundle)).values()} == {"chrome"}
-    assert [_asked(link)["fp"] for link in await types.served(bundle)] == ["chrome", "edge", "chrome"]
+    assert [_asked(link)["fp"] for link in await types.served(bundle)] == ["chrome", "safari", "chrome"]
 
 
 # ── gone, damaged ────────────────────────────────────────────────────────────
@@ -397,7 +397,7 @@ async def test_a_persons_fingerprint_gives_way_and_is_kept(types: _TypeEstate) -
 async def test_a_type_that_is_gone_or_damaged_never_breaks_a_subscription(
     types: _TypeEstate, damage: str, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    own = await types.type("Свой", "xray_http_multi", settings={"fingerprint": "edge", "xPaddingBytes": "100-200"})
+    own = await types.type("Свой", "xray_http_multi", settings={"fingerprint": "safari", "xPaddingBytes": "100-200"})
     _template, bundle = await types.subscription("xray_tcp", own.member, "xray_http_multi")
     await types.db.conn.execute(damage)
     await types.db.commit()
@@ -422,7 +422,7 @@ async def test_a_type_that_is_gone_or_damaged_never_breaks_a_subscription(
 
 async def test_the_policy_of_a_server_switches_a_type_off_with_its_protocol(types: _TypeEstate) -> None:
     await types.add_relay("ru1", in_subscriptions=True)
-    own = await types.type("VLESS Edge", settings={"fingerprint": "edge"})
+    own = await types.type("VLESS Edge", settings={"fingerprint": "safari"})
     _template, bundle = await types.subscription(
         TemplateMember("xray_tcp", "all"), TemplateMember(own.member, "all"), TemplateMember("hysteria2", "all"))
     assert len(await types.served(bundle)) == 6
@@ -576,14 +576,14 @@ async def test_only_the_superadmin_and_only_so_many(types: _TypeEstate) -> None:
 
 async def test_a_save_over_somebody_elses_is_refused(types: _TypeEstate) -> None:
     own = await types.type("VLESS Edge")
-    now = await types.change(own, settings={"fingerprint": "edge"})
+    now = await types.change(own, settings={"fingerprint": "safari"})
     with pytest.raises(StaleVersion):
-        await types.change(own, settings={"fingerprint": "ios"})
+        await types.change(own, settings={"fingerprint": "chrome"})
     # The base is what it was made on, whatever a save says; the audit has what was and what is.
-    saved = await types.own.save(ADMIN, replace(now, base="hysteria2", settings={"fingerprint": "ios"}), expected=type_version(now))
+    saved = await types.own.save(ADMIN, replace(now, base="hysteria2", settings={"fingerprint": "chrome"}), expected=type_version(now))
     assert saved.base == "xray_tcp"
     (*_, last) = [item for item in types.audit.items if item["action"] == "key_type_updated"]
-    assert last["details"] == {"code": "vless-edge", "name": "VLESS Edge", "old": {"fingerprint": "edge"}, "new": {"fingerprint": "ios"}}
+    assert last["details"] == {"code": "vless-edge", "name": "VLESS Edge", "old": {"fingerprint": "safari"}, "new": {"fingerprint": "chrome"}}
     with pytest.raises(NotFound):
         await types.own.save(ADMIN, OwnType("nope", "x", "xray_tcp"), expected="")
 
@@ -716,7 +716,7 @@ async def test_a_type_nobody_asked_for_changes_nothing(types: _TypeEstate) -> No
     await types.add_relay("ru1", in_subscriptions=True)
     bundles = [await types.create(kind) for kind in KeyBundleKind]
     before = [await types.served(bundle) for bundle in bundles]
-    await types.type("VLESS Edge", settings={"fingerprint": "edge"}, name_template="{type}")
+    await types.type("VLESS Edge", settings={"fingerprint": "safari"}, name_template="{type}")
     await types.type("Мульти", "xray_http_multi", settings={"xPaddingBytes": 100})
     assert [await types.served(bundle) for bundle in bundles] == before
     assert parse_members(dump_members((TemplateMember("own:vless-edge", "all", "x"),))) == (TemplateMember("own:vless-edge", "all", "x"),)

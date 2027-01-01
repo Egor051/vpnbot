@@ -9,8 +9,9 @@ from i18n import t
 from models.dto import KeyBundle, Relay, VpnKey
 from models.enums import ISSUED_KEY_STATUSES, VpnKeyStatus, VpnKeyType
 from services.key_titles import PROTOCOL_TITLES, type_fingerprint
-from services.key_types import FINGERPRINTS, OwnType
+from services.key_types import OwnType
 from services.protocol_availability import Protocol
+from utils.fingerprints import FINGERPRINTS
 
 VALID_FINGERPRINTS = list(FINGERPRINTS)
 
@@ -216,21 +217,10 @@ def confirm_keyboard(action: str, key_id: int, owner_user_id: int | None = None,
 
 def fp_choice_keyboard() -> InlineKeyboardMarkup:
     """Build the fingerprint selection keyboard for Xray key creation."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t("btn_fp_firefox"),    callback_data="fp:firefox")],
-            [InlineKeyboardButton(text="Chrome",               callback_data="fp:chrome")],
-            [InlineKeyboardButton(text="Safari",               callback_data="fp:safari")],
-            [InlineKeyboardButton(text="iOS",                  callback_data="fp:ios")],
-            [InlineKeyboardButton(text="Android",              callback_data="fp:android")],
-            [InlineKeyboardButton(text="Edge",                 callback_data="fp:edge")],
-            [InlineKeyboardButton(text="360",                  callback_data="fp:360")],
-            [InlineKeyboardButton(text="QQ",                   callback_data="fp:qq")],
-            [InlineKeyboardButton(text=t("btn_fp_random"),     callback_data="fp:random")],
-            [InlineKeyboardButton(text=t("btn_fp_randomized"), callback_data="fp:randomized")],
-            [InlineKeyboardButton(text=t("btn_cancel"),        callback_data="cancel")],
-        ]
-    )
+    rows = [[InlineKeyboardButton(text=t("btn_fp_firefox") if name == "firefox" else name.capitalize(), callback_data=f"fp:{name}")]
+            for name in FINGERPRINTS]
+    rows.append([InlineKeyboardButton(text=t("btn_cancel"), callback_data="cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def mtu_choice_keyboard() -> InlineKeyboardMarkup:

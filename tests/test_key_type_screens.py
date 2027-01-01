@@ -277,16 +277,16 @@ async def test_a_type_is_made_changed_and_deleted_from_the_screens(desk: Desk) -
 
     # A choice, then a typed value. Nobody has a key of it: saved at once.
     await desk.tap(f"kt:s:vless-edge:{_index('fingerprint')}")
-    await desk.tap(desk.button(f"kt:v:vless-edge:{_index('fingerprint')}:{_choice('fingerprint', 'edge')}:"))
-    assert desk.chat.popups == [(t("tpl_saved"), False)] and "<b>edge</b>" in desk.shown
+    await desk.tap(desk.button(f"kt:v:vless-edge:{_index('fingerprint')}:{_choice('fingerprint', 'safari')}:"))
+    assert desk.chat.popups == [(t("tpl_saved"), False)] and "<b>safari</b>" in desk.shown
     await desk.tap(f"kt:s:vless-edge:{_index('spiderX')}")
     await desk.type("news")
     assert t("tpl_try_again") in desk.shown, "a path starts with /"
     await desk.type("/news")
-    assert (await _own(desk, "vless-edge")).settings == {"fingerprint": "edge", "spiderX": "/news"}
+    assert (await _own(desk, "vless-edge")).settings == {"fingerprint": "safari", "spiderX": "/news"}
     await desk.tap(f"kt:s:vless-edge:{_index('spiderX')}")
     await desk.tap(desk.button(f"kt:v:vless-edge:{_index('spiderX')}:{kb.USUAL}:"))
-    assert (await _own(desk, "vless-edge")).settings == {"fingerprint": "edge"}
+    assert (await _own(desk, "vless-edge")).settings == {"fingerprint": "safari"}
 
     # The names and who may issue it.
     await desk.tap("kt:en:vless-edge")
@@ -304,11 +304,11 @@ async def test_a_type_is_made_changed_and_deleted_from_the_screens(desk: Desk) -
     await desk.tap(desk.button("kt:er:vless-edge:"))
     assert (await _own(desk, "vless-edge")).name_template is None
     assert len(_audited(desk, "key_type_updated")) == 7
-    assert _audited(desk, "key_type_updated")[0]["new"] == {"fingerprint": "edge"}
+    assert _audited(desk, "key_type_updated")[0]["new"] == {"fingerprint": "safari"}
 
     await desk.tap("kt:cp:vless-edge")
     copied = await _own(desk, "edge-2-copy")
-    assert (copied.settings, copied.visibility) == ({"fingerprint": "edge"}, "admins")
+    assert (copied.settings, copied.visibility) == ({"fingerprint": "safari"}, "admins")
     await desk.tap("kt:menu")
     assert [data for data in desk.buttons if data.startswith("kt:c:")] == ["kt:c:vless-edge", "kt:c:edge-2-copy"]
 
@@ -328,10 +328,10 @@ async def test_a_type_in_use_says_whom_a_change_reaches_before_it_is_saved(desk:
     second = await estate.create_from(template)
     single = await estate.single(own)
     before = {bundle.id: await estate.served(bundle) for bundle in (first, second)}
-    index, edge = _index("fingerprint"), _choice("fingerprint", "edge")
+    index, safari = _index("fingerprint"), _choice("fingerprint", "safari")
 
     await desk.tap(f"kt:s:svoy:{index}")
-    await desk.tap(f"kt:v:svoy:{index}:{edge}:{type_version(own)}")
+    await desk.tap(f"kt:v:svoy:{index}:{safari}:{type_version(own)}")
     assert t("tpl_doc_diff_title", name="Свой") in desk.shown
     assert t("kt_reach_subscriptions", count=2) in desk.shown and t("kt_reach_singles", count=1) in desk.shown
     assert (await _own(desk, "svoy")).settings == {}, "nothing is saved yet"
@@ -339,18 +339,18 @@ async def test_a_type_in_use_says_whom_a_change_reaches_before_it_is_saved(desk:
     old_save = desk.button("kt:ok:")
 
     # Another difference takes its place: the button of the first one saves nothing.
-    await desk.tap(f"kt:v:svoy:{index}:{_choice('fingerprint', 'ios')}:{type_version(own)}")
+    await desk.tap(f"kt:v:svoy:{index}:{_choice('fingerprint', 'chrome')}:{type_version(own)}")
     await desk.tap(old_save)
     assert desk.chat.popups == [(t("tpl_nothing_pending"), True)] and (await _own(desk, "svoy")).settings == {}
 
-    await desk.tap(f"kt:v:svoy:{index}:{edge}:{type_version(own)}")
+    await desk.tap(f"kt:v:svoy:{index}:{safari}:{type_version(own)}")
     await desk.tap(desk.button("kt:ok:"))
-    assert (await _own(desk, "svoy")).settings == {"fingerprint": "edge"}
-    assert _audited(desk, "key_type_updated")[-1]["new"] == {"fingerprint": "edge"}
+    assert (await _own(desk, "svoy")).settings == {"fingerprint": "safari"}
+    assert _audited(desk, "key_type_updated")[-1]["new"] == {"fingerprint": "safari"}
     after = await estate.served(first)
-    assert [link for link in after if link not in before[first.id]] == [link for link in after if _asked(link)["fp"] == "edge"]
+    assert [link for link in after if link not in before[first.id]] == [link for link in after if _asked(link)["fp"] == "safari"]
     assert len(after) == 2 and len(set(after) & set(before[first.id])) == 1, "the factory key next to it is as it was"
-    assert _asked(estate.xray.connection_link(await estate.vpn_keys.get_by_id(single.id)))["fp"] == "edge"
+    assert _asked(estate.xray.connection_link(await estate.vpn_keys.get_by_id(single.id)))["fp"] == "safari"
     # The same button again: there is nothing left to save.
     await desk.tap(old_save)
     assert desk.chat.popups == [(t("tpl_nothing_pending"), True)]
@@ -371,7 +371,7 @@ async def test_a_change_under_an_open_screen_is_never_lost(desk: Desk) -> None:
     estate = desk.estate  # noqa: F811
     own = await estate.type("Свой")
     index = _index("fingerprint")
-    old = f"kt:v:svoy:{index}:{_choice('fingerprint', 'edge')}:{type_version(own)}"
+    old = f"kt:v:svoy:{index}:{_choice('fingerprint', 'safari')}:{type_version(own)}"
     changed = await estate.change(own, settings={"spiderX": "/a"})
     for stale in (old, f"kt:v:svoy:{index}:{kb.USUAL}:{type_version(own)}", f"kt:vis:svoy:e:{type_version(own)}",
                   f"kt:er:svoy:{type_version(own)}", f"kt:dok:svoy:{type_version(own)}"):
@@ -388,13 +388,13 @@ async def test_a_change_under_an_open_screen_is_never_lost(desk: Desk) -> None:
 
     # The difference is on the screen, somebody else saves: it is shown anew over what there is now.
     await estate.single(own)
-    await desk.tap(f"kt:v:svoy:{index}:{_choice('fingerprint', 'edge')}:{type_version(changed)}")
+    await desk.tap(f"kt:v:svoy:{index}:{_choice('fingerprint', 'safari')}:{type_version(changed)}")
     await estate.change(changed, settings={"spiderX": "/c"})
     await desk.tap(desk.button("kt:ok:"))
     assert desk.chat.popups == [(t("tpl_doc_err_stale"), True)] and desk.shown.startswith(t("tpl_doc_stale"))
     assert "<code>/c</code>" in desk.shown and (await _own(desk, "svoy")).settings == {"spiderX": "/c"}
     await desk.tap(desk.button("kt:ok:"))
-    assert (await _own(desk, "svoy")).settings == {"fingerprint": "edge", "spiderX": "/b"}
+    assert (await _own(desk, "svoy")).settings == {"fingerprint": "safari", "spiderX": "/b"}
 
 
 async def test_a_value_the_server_would_refuse_is_told_at_once(desk: Desk) -> None:
@@ -496,7 +496,7 @@ async def _wizard(desk: Desk, first: str, *, fingerprint: str | None) -> str:
 
 async def test_a_user_issues_a_key_of_a_type_that_is_for_them(desk: Desk) -> None:
     estate = desk.estate  # noqa: F811
-    own = await estate.type("VLESS Edge", settings={"fingerprint": "edge"}, visibility="approved")
+    own = await estate.type("VLESS Edge", settings={"fingerprint": "safari"}, visibility="approved")
     plain = await estate.type("Без отпечатка", visibility="approved")
     await estate.type("Скрытый")
     desk.as_user(OWNER)
@@ -505,18 +505,18 @@ async def test_a_user_issues_a_key_of_a_type_that_is_for_them(desk: Desk) -> Non
     assert offered == ["keys:create:own:vless-edge", f"keys:create:own:{plain.code}"] == desk.buttons[-3:-1], "behind the factory ones"
 
     shown = await _wizard(desk, "keys:create:own:vless-edge", fingerprint=None)
-    assert "VLESS Edge" in shown and t("kt_fingerprint_fixed", fingerprint="edge") in shown
+    assert "VLESS Edge" in shown and t("kt_fingerprint_fixed", fingerprint="safari") in shown
     await desk.tap("create:confirm")
     key = await _newest(desk)
     assert (key.own_type, key.payload.get("fingerprint")) == (own.code, None), "nobody chose one: the type's is not written down as a choice"
-    assert _asked(estate.xray.connection_link(key))["fp"] == "edge"
+    assert _asked(estate.xray.connection_link(key))["fp"] == "safari"
 
     desk.time_passes()
-    shown = await _wizard(desk, f"keys:create:own:{plain.code}", fingerprint="ios")
-    assert "Fingerprint: ios" in shown
+    shown = await _wizard(desk, f"keys:create:own:{plain.code}", fingerprint="chrome")
+    assert "Fingerprint: chrome" in shown
     await desk.tap("create:confirm")
     key = await _newest(desk)
-    assert (key.own_type, key.payload["fingerprint"]) == (plain.code, "ios")
+    assert (key.own_type, key.payload["fingerprint"]) == (plain.code, "chrome")
 
     # Not theirs, not there, and not theirs any more while the confirm screen is open.
     for gone in ("keys:create:own:skrytyy", "keys:create:own:nope"):
@@ -535,14 +535,14 @@ async def test_a_user_issues_a_key_of_a_type_that_is_for_them(desk: Desk) -> Non
 
 async def test_an_abandoned_wizard_leaves_nothing_of_a_type_to_the_next(desk: Desk) -> None:
     estate = desk.estate  # noqa: F811
-    await estate.type("VLESS Edge", settings={"fingerprint": "edge"}, visibility="approved")
+    await estate.type("VLESS Edge", settings={"fingerprint": "safari"}, visibility="approved")
     desk.as_user(OWNER)
     await desk.tap("keys:create:own:vless-edge")
-    shown = await _wizard(desk, "keys:create:xray", fingerprint="ios")
-    assert "VLESS TCP" in shown and "Edge" not in shown and "Fingerprint: ios" in shown
+    shown = await _wizard(desk, "keys:create:xray", fingerprint="chrome")
+    assert "VLESS TCP" in shown and "Edge" not in shown and "Fingerprint: chrome" in shown
     await desk.tap("create:confirm")
     key = await _newest(desk)
-    assert (key.own_type, key.payload["fingerprint"]) == (None, "ios")
+    assert (key.own_type, key.payload["fingerprint"]) == (None, "chrome")
 
 
 async def test_a_type_goes_with_the_protocol_of_its_base(desk: Desk) -> None:
@@ -561,11 +561,11 @@ async def test_a_type_goes_with_the_protocol_of_its_base(desk: Desk) -> None:
 
 async def test_the_admin_issues_a_key_of_a_type_to_somebody(desk: Desk) -> None:
     estate = desk.estate  # noqa: F811
-    own = await estate.type("Свой", settings={"fingerprint": "edge"})
+    own = await estate.type("Свой", settings={"fingerprint": "safari"})
     await desk.state.set_state(admin.AdminCreateKeyStates.choosing_type)
     await desk.state.update_data(owner_user_id=OWNER)
     shown = await _wizard(desk, f"admin:cown:svoy:{OWNER}", fingerprint=None)
-    assert "Свой" in shown and t("kt_fingerprint_fixed", fingerprint="edge") in shown
+    assert "Свой" in shown and t("kt_fingerprint_fixed", fingerprint="safari") in shown
     await desk.tap("admin:cconfirm")
     key = await _newest(desk)
     assert (key.own_type, key.owner_user_id, key.created_by) == (own.code, OWNER, ADMIN)
@@ -584,34 +584,34 @@ async def test_a_fingerprint_of_the_type_is_told_not_changed(desk: Desk) -> None
     own = await estate.type("Свой", visibility="approved")
     key = await estate.single(own)
     assert f"key:fp:{key.id}" in _callbacks(key_actions_keyboard(key))
-    own = await estate.change(own, settings={"fingerprint": "edge"})
+    own = await estate.change(own, settings={"fingerprint": "safari"})
     assert f"key:fp:{key.id}" not in _callbacks(key_actions_keyboard(key))
     card = key_detail_text(key, viewer_user_id=OWNER)
-    assert t("kt_fingerprint_fixed", fingerprint="edge") in card and "Свой" in card and t("kt_card_base", base="VLESS TCP") in card
+    assert t("kt_fingerprint_fixed", fingerprint="safari") in card and "Свой" in card and t("kt_card_base", base="VLESS TCP") in card
     # The button of a card drawn before; the choice of a screen opened before.
     desk.as_user(OWNER)
-    refused = t("kt_err_fingerprint_fixed", fingerprint="edge")
+    refused = t("kt_err_fingerprint_fixed", fingerprint="safari")
     await desk.tap(f"key:fp:{key.id}")
     assert desk.told(refused) and await desk.state.get_state() is None
     await estate.change(own, settings={})
     await desk.tap(f"key:fp:{key.id}")
-    await estate.change(await _own(desk, "svoy"), settings={"fingerprint": "edge"})
-    await desk.tap("fp:ios")
+    await estate.change(await _own(desk, "svoy"), settings={"fingerprint": "safari"})
+    await desk.tap("fp:chrome")
     assert desk.told(refused)
     assert (await estate.vpn_keys.get_by_id(key.id)).payload["fingerprint"] == key.payload["fingerprint"]
 
 
 async def test_a_subscription_says_how_many_keys_took_the_fingerprint(desk: Desk) -> None:
     estate = desk.estate  # noqa: F811
-    own = await estate.type("Свой", settings={"fingerprint": "edge"})
+    own = await estate.type("Свой", settings={"fingerprint": "safari"})
     free = await estate.type("Свободный")
     _template, bundle = await estate.subscription("xray_tcp", own.member, free.member, "hysteria2")
     desk.as_user(OWNER)
     await desk.tap(f"bundle:fp:{bundle.id}")
-    await desk.tap("fp:ios")
+    await desk.tap("fp:chrome")
     assert t("bundle_fp_updated", count=2) in desk.shown and t("bundle_fp_kept", count=1) in desk.shown
     links = await estate.served(bundle)
-    assert sorted(_asked(link)["fp"] for link in links if link.startswith("vless")) == ["edge", "ios", "ios"]
+    assert sorted(_asked(link)["fp"] for link in links if link.startswith("vless")) == ["chrome", "chrome", "safari"]
     children = await estate.children(bundle.id)
     assert bundle_fp_updated_text([key for key in children if key.own_type is None], 1) == t("bundle_fp_updated", count=1)
 
@@ -627,7 +627,7 @@ async def test_a_subscription_says_how_many_keys_took_the_fingerprint(desk: Desk
 @pytest.mark.parametrize("asks", [True, False], ids=["a free key", "all fixed"])
 async def test_the_wizard_of_a_subscription_asks_only_for_what_counts(desk: Desk, asks: bool) -> None:
     estate = desk.estate  # noqa: F811
-    own = await estate.type("Свой", settings={"fingerprint": "edge"})
+    own = await estate.type("Свой", settings={"fingerprint": "safari"})
     template = await estate.make("basic", members=[TemplateMember(own.member), TemplateMember("xray_tcp" if asks else "hysteria2")])
     data = {"key_type": keys.BUNDLE_KEY_TYPE, "bundle_kind": "basic", "bundle_template": template.id}
     assert await keys._bundle_takes_fingerprint(desk.services, OWNER, data) is asks  # type: ignore[arg-type]
@@ -689,7 +689,7 @@ async def test_the_test_key_goes_round_no_rule(desk: Desk) -> None:
 
 def _worst(base: str, letter: str) -> OwnType:
     """As long as they come."""
-    full = {"fingerprint": "randomized", "spiderX": "/" + letter * 127, "mode": "packet-up", "xPaddingBytes": "1000-1000", "noGRPCHeader": True,
+    full = {"fingerprint": "firefox", "spiderX": "/" + letter * 127, "mode": "packet-up", "xPaddingBytes": "1000-1000", "noGRPCHeader": True,
             "scMaxEachPostBytes": "100000-1000000", "scMinPostsIntervalMs": "100-1000", "xmux.maxConnections": "10-16",
             "xmux.cMaxReuseTimes": "1000-10000", "xmux.hMaxRequestTimes": "10000-100000", "xmux.hMaxReusableSecs": "10000-86400",
             "xmux.hKeepAlivePeriod": 3600}
