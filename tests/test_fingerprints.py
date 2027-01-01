@@ -5,8 +5,8 @@ What a server of Xray v26.12.22 answers to each name was tried with the real cor
 about every name that is offered. Here every name that was ever offered goes every way a fingerprint gets to a person:
 
 * the link: chosen by the type of the key, by the person and by XRAY_FINGERPRINT, in every combination;
-* what was issued and set up before: a single key, a subscription as its endpoint serves it, a type of the admin's
-  own, .env. Nothing of that is rewritten, and no start and no screen fails on it;
+* what was issued and set up before: a single key, a subscription as its endpoint serves it, in every format, a type
+  of the admin's own, .env. Nothing of that is rewritten, and no start and no screen fails on it;
 * what is offered: the buttons, the checks behind them, the parameter, the root helper and the page have one list.
 """
 
@@ -18,16 +18,18 @@ import re
 from dataclasses import replace
 from itertools import product
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+from access_world import NOW
 from test_key_bundle_reconcile import ADMIN, OWNER
 from test_key_type_screens import Desk, _choice, _index, _own, _wizard, desk  # noqa: F401 (the fixture)
 from test_key_types import _asked, _TypeEstate, estate, types  # noqa: F401 (the fixtures)
 from test_relay_subscriptions import _callbacks
 from test_settings_catalog import _load, clean_env, lib  # noqa: F401 (the fixtures)
 from test_settings_params import World, _run, world  # noqa: F401 (the fixture)
+from test_subscription_reason import fetch
 
 from bot.availability import FULL_AVAILABILITY
 from bot.fsm.states import CreateKeyStates, EditFpStates
@@ -112,6 +114,19 @@ async def test_what_was_issued_before_connects_without_a_new_key(types: _TypeEst
         assert [_asked(link)["fp"] for link in served + copied] == [_first(name)] * 6, name
         assert sum(_asked(link).get("spx") == "/own" for link in served + copied) == 2, "the type keeps its other settings"
         assert await _rows(types) == before, "nothing stored is rewritten"
+
+
+async def test_the_apps_that_read_a_config_are_told_the_same(types: _TypeEstate) -> None:  # noqa: F811
+    """Mihomo and sing-box get a document in place of the links (docs/subscription.md, «The formats»)."""
+    own = await types.type("Свой")
+    _template, bundle = await types.subscription("xray_tcp", "xray_http_base", "xray_http_multi", own.member, "hysteria2")
+    for name in EVER:
+        await _stored(types, name)
+        place: Any = SimpleNamespace(db=types.db, clock=SimpleNamespace(value=NOW), settings=replace(
+            types.settings, xray_fingerprint=name, subscription_rate_limit_seconds=0))
+        mihomo, box = [(await fetch(place, bundle, path=path)).body for path in ("/mihomo", "/singbox")]
+        assert re.findall(r'client-fingerprint: "(.*)"', mihomo) == [_first(name)] * 4, name
+        assert re.findall(r'"fingerprint": "(.*)"', box) == [_first(name)] * 2, (name, "it has no XHTTP")
 
 
 async def test_a_new_key_of_an_old_subscription_is_not_given_a_refused_one(types: _TypeEstate) -> None:  # noqa: F811

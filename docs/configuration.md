@@ -110,6 +110,10 @@ _Legacy aliases accepted: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SE
 > - `chrome` — in apps with an Xray core of v25.6.8 and later;
 > - `firefox` and `safari` — in apps with an Xray core of v26.3.27 and later.
 >
+> Mihomo sends that key share only when its config says so. The [Mihomo format](subscription.md#the-formats)
+> of a subscription does, a plain `vless://` link does not: by a link Mihomo v1.19.36 connects to such a
+> server with none of the names.
+>
 > The other names offered before are gone. `ios`, `edge`, `qq`, `android` and `360` are refused in
 > every app, and no core knows `randomizedalpn`. `random`, `randomized` and `randomizednoalpn` are
 > thrown anew at every start of the app: the same key connects today and does not tomorrow. The list

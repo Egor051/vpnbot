@@ -1,4 +1,5 @@
-"""The TLS fingerprints of the VLESS links (``fp``): what a link may ask for.
+"""The TLS fingerprints of the VLESS keys: what a client may be told, ``fp`` of a link and its place in
+the other formats (services/client_nodes.py).
 
 REALITY of Xray refuses, since v26.9.9, a ClientHello without an X25519MLKEM768 key share before the
 optional X25519 one, whatever the app. The name is resolved by the CLIENT's core, so it is the
@@ -13,7 +14,7 @@ every other one that was ever offered is in :data:`GONE`:
 
 A name that is gone is still in what was issued and set up before: in keys, in key types of the
 admin's own, in ``.env``. Nothing of that is rewritten: it reads as «not chosen», and
-:func:`link_fingerprint` puts the next one into the link.
+:func:`link_fingerprint` puts the next one into what the client gets.
 
 Kept free of dependencies, so that config, the services and the bot read the same list.
 """

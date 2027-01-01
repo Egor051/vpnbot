@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from check_closed_networks import CONTROL, PORT, ask, client, serve_probe
+from check_closed_networks import CONTROL, PORT, ask, client, on_loopback, serve_probe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -45,14 +44,10 @@ def connects(link: str, name: str, work: Path, *, tries: int) -> bool:
 def main() -> int:
     links = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).values()
     link = next(one for one in links if one.startswith("vless://"))
-    subprocess.run(["ip", "address", "add", f"{CONTROL}/32", "dev", "lo"], check=True)
-    try:
+    with tempfile.TemporaryDirectory() as tmp, on_loopback(CONTROL):
         serve_probe()
-        with tempfile.TemporaryDirectory() as tmp:
-            refused = [name for name in FINGERPRINTS if not connects(link, name, Path(tmp), tries=15)]
-            seen = not connects(link, NEVER, Path(tmp), tries=2)
-    finally:
-        subprocess.run(["ip", "address", "del", f"{CONTROL}/32", "dev", "lo"], check=False)
+        refused = [name for name in FINGERPRINTS if not connects(link, name, Path(tmp), tries=15)]
+        seen = not connects(link, NEVER, Path(tmp), tries=2)
     if refused:
         raise SystemExit(f"E2E FAILURE: the bot offers fingerprints this Xray refuses: {', '.join(refused)} (utils/fingerprints.py)")
     if not seen:
