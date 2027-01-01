@@ -86,7 +86,6 @@ Android
 Chrome
 Safari
 Firefox
-QQ
 Telegram
 Cloudflare
 Google
@@ -190,11 +189,6 @@ drop-in
 reloadcmd
 jump
 WAN
-
-# Имена отпечатков браузеров (так они называются в клиентах)
-Edge
-Random
-Randomized
 
 # Команды, права и подписи чужих программ — целиком, как их печатают
 systemctl status

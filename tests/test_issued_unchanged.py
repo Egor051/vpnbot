@@ -7,7 +7,8 @@ of every subscription, with the spiderX rotation off and on, and of every single
 off. Here the database is upgraded by this version and served by this version's endpoint store and renderer.
 
 A difference is a change of what people already have in their clients. The fixture is not made anew for it:
-the change is wrong, or the admin has to make it himself.
+the change is wrong, or the admin has to make it himself. The one exception is a link that connects nowhere
+any more: REFUSED below.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ ISSUED = Path(__file__).resolve().parent / "fixtures" / "issued"
 POOL = ("/", "/api", "/blog/", "/static/app.js", "/v2/feed")
 # The second the links of the fixture were rendered at.
 AT = 1_800_000_000
+# Xray refuses this fingerprint in every app since v26.9.9: the link of the key issued with it carries XRAY_FINGERPRINT
+# instead (utils/fingerprints.py). What is stored of the key stays as it is.
+REFUSED = ("&fp=edge&", "&fp=chrome&")
 
 
 @pytest.fixture
@@ -76,7 +80,9 @@ async def _served(estate: _TplEstate, said: dict[str, Any]) -> dict[str, Any]:
 
 
 async def test_everything_issued_by_v3_9_0_is_served_as_it_was(upgraded: _TplEstate) -> None:
-    said = json.loads((ISSUED / "v3.9.0.json").read_text(encoding="utf-8"))
+    issued = (ISSUED / "v3.9.0.json").read_text(encoding="utf-8")
+    assert issued.count(REFUSED[0]) == 2, "one single key, with the relay on and off"
+    said = json.loads(issued.replace(*REFUSED))
     row = await upgraded.db.conn.execute_fetchone("SELECT value FROM schema_meta WHERE key = 'schema_version'")
     assert row is not None and int(row["value"]) == CURRENT_SCHEMA_VERSION > 54
     before = [tuple(row) for row in await upgraded.db.conn.execute_fetchall("SELECT * FROM vpn_keys")]

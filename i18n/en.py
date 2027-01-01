@@ -421,9 +421,10 @@ STRINGS: dict[str, str] = {
     ),
     "faq_trouble_xray": "<b>Xray:</b> if the connection won't establish, update your VPN app to the latest version.",
     "faq_trouble_xray_fingerprint": (
-        "When creating new Xray keys, pick the Firefox or Edge fingerprint "
-        "right away — those are the most stable options. Changing the fingerprint on an already-created "
-        "key is not recommended: it won't fix a connection problem and can even make things worse."
+        "When creating new Xray keys, pick the Firefox fingerprint "
+        "right away — it is the most stable option. If the app is old and can't be updated, pick Chrome: "
+        "earlier versions connect with it as well. If a key worked and stopped, copy it from the bot again: "
+        "its link may have changed. A subscription updates by itself."
     ),
     "faq_trouble_hy2": "<b>Hysteria2:</b> make sure your app supports Hysteria2.",
     "faq_trouble_hy2_udp_switch_xray_awg": (
@@ -518,16 +519,14 @@ STRINGS: dict[str, str] = {
     "faq_choice_pick_awg": "If minimal latency matters and there's no blocking, go with AWG.",
     "faq_choice_pick_hy2": "On flaky mobile connections with packet loss, try Hysteria2.",
     "faq_fingerprint_intro": (
-        "A fingerprint is an imitation of the TLS stack of a popular browser or device. "
+        "A fingerprint is an imitation of the TLS stack of a popular browser. "
         "Xray pretends to be a regular browser so its traffic looks like ordinary HTTPS. "
         "This makes it harder to detect and block VPN traffic."
     ),
     "faq_fingerprint_options": (
-        "<b>Firefox</b> and <b>Randomized</b> — a good choice for most cases. "
-        "Note: Randomized is less stable than real fingerprints.\n"
-        "<b>Chrome / Safari / iOS / Android / Edge / 360 / QQ</b> — alternatives if Firefox doesn't work.\n"
-        "<b>Random</b> — a random fingerprint from the list is picked each time.\n"
-        "<b>Randomized</b> — a random fingerprint with randomized TLS parameters; maximally obfuscates the pattern."
+        "<b>Firefox</b> — a good choice for most cases.\n"
+        "<b>Chrome / Safari</b> — alternatives if Firefox doesn't work. "
+        "Chrome suits old versions of the apps better."
     ),
     "faq_fingerprint_scope_awg": "The fingerprint applies only to Xray keys and has no effect on AWG.",
     "faq_fingerprint_scope": "The fingerprint applies only to Xray keys.",
@@ -1561,8 +1560,6 @@ STRINGS: dict[str, str] = {
     "btn_mtu_recommended": "1280 (recommended)",
     "btn_enter_manually": "Enter manually",
     "btn_fp_firefox": "Firefox (recommended)",
-    "btn_fp_random": "Random — random from list (not recommended)",
-    "btn_fp_randomized": "Randomized — fully randomized params",
     "btn_change_fp": "Change Fingerprint",
     "btn_open_key": "Open key",
     "btn_permanent": "Permanent",
@@ -4567,7 +4564,7 @@ STRINGS: dict[str, str] = {
     "kt_menu_row": "• <b>{name}</b> — {base}; for: {who}; active keys: {keys}",
     "kt_menu_empty": "There are no types of your own yet.",
     "kt_new_ask": "Which key should the new type be based on? The base cannot be changed later.\n\nThe settings can be taken from a ready link or JSON, or you can send the whole type as text.",
-    "kt_new_name_ask": "Base: <b>{base}</b>\n\nSend the name of the type, up to 32 characters. For example: VLESS Edge.",
+    "kt_new_name_ask": "Base: <b>{base}</b>\n\nSend the name of the type, up to 32 characters. For example: VLESS Safari.",
     "kt_created": "✅ The type is created. Only the admins can use it for now.",
     "kt_name_ask": "Now: {name}\n\nSend the new name of the type, up to 32 characters.",
     "kt_client_name_ask": "Send the name the keys of this type have in the client: a text with placeholders in curly brackets. <code>{type}</code> is the name of the type. A name set in the composition of a template goes first.",
@@ -4611,7 +4608,7 @@ STRINGS: dict[str, str] = {
     "kt_set_hmaxrequesttimes": "Requests per connection",
     "kt_set_hmaxreusablesecs": "Connection lifetime",
     "kt_set_hkeepaliveperiod": "Keep-alive check",
-    "kt_about_fingerprint": "Which browser or device the client pretends to be when it connects. Change it when a key is blocked with one fingerprint and works with another. The fingerprint of the type goes before the one the user chose.",
+    "kt_about_fingerprint": "Which browser the client pretends to be when it connects. Change it when a key is blocked with one fingerprint and works with another. The fingerprint of the type goes before the one the user chose.",
     "kt_about_spiderx": "The page the client starts to crawl the cover site from. Usually every key has its own, and it changes with time. A path set here is the same for all the keys of the type.",
     "kt_about_mode": "How the client sends data over HTTP:\n<code>auto</code> — it chooses, through REALITY that is <code>stream-one</code>;\n<code>stream-one</code> — one request both ways;\n<code>stream-up</code> — a stream of its own for the upload;\n<code>packet-up</code> — the upload in many short requests. It helps where long requests are cut.",
     "kt_about_xpaddingbytes": "How many random bytes to add to the requests, so that their size does not repeat.",

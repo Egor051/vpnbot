@@ -71,7 +71,7 @@
 | `XRAY_REALITY_PUBLIC_KEY` | Нет* | — | Публичный ключ Xray Reality (base64url). Нужен для выдачи ключей. |
 | `XRAY_SNI` | Нет* | — | SNI для Reality. Нужен для выдачи ключей. |
 | `XRAY_FLOW` | Нет | `xtls-rprx-vision` | VLESS flow control. |
-| `XRAY_FINGERPRINT` | Нет | `chrome` | Глобальный fallback TLS-fingerprint (при создании ключа пользователь выбирает per key). Один из: `chrome`, `firefox`, `safari`, `ios`, `android`, `edge`, `360`, `qq`, `random`, `randomized`, `randomizedalpn`, `randomizednoalpn`. |
+| `XRAY_FINGERPRINT` | Нет | `chrome` | Глобальный fallback TLS-fingerprint (при создании ключа пользователь выбирает per key). Один из: `firefox`, `chrome`, `safari`. Имя из прежнего списка бота не остановит: он возьмёт `chrome` и напишет WARNING в лог. Подробнее ниже. |
 | `XRAY_NETWORK_TYPE` | Нет | `tcp` | Тип сети: `tcp` или `raw`. |
 | `XRAY_SHORT_ID` | Нет* | — | Hex short ID чётной длины, до 16 символов. Обязателен, если `XRAY_MANAGE_SHORT_IDS=false`. |
 | `XRAY_MANAGE_SHORT_IDS` | Нет | `false` | Разрешить боту управлять short ID автоматически: у каждого нового ключа VLESS TCP будет свой. При `XRAY_APPLY_MODE=api` shortId, добавленный или удалённый вместе с ключом, пересобирает inbound через API (`rmi` + `adi`), без reload Xray (у поставляемого юнита нет `ExecReload=`). **На Xray 26.12.22 это обрывает открытые соединения всех, кто на этом inbound** ([подробнее](deployment.ru.md#открытые-соединения-при-изменении-ключа)). Если шаг API не удался, изменение применяется через `systemctl restart` с WARNING в логе. |
@@ -101,6 +101,30 @@ _Legacy-aliases: `XRAY_SERVER_ADDRESS` (= `XRAY_PUBLIC_HOST`), `XRAY_SERVER_PORT
 > которые переопределяют `mode` и добавляют тюнинг `xhttpSettings.extra` в генерируемую
 > ссылку (без изменений на сервере; профиль хранится по ключу). См.
 > [`xray-xhttp-inbound.ru.md`](xray-xhttp-inbound.ru.md#клиентские-профили-транспорта-vless-xhttp).
+
+> **TLS-отпечатки (`XRAY_FINGERPRINT`, выбор у ключа, `fingerprint`
+> [своего типа ключа](key-types.ru.md)).** Имя из ссылки (`fp=`) разбирает **приложение**: его ядро
+> отправляет ClientHello этого браузера. REALITY в Xray начиная с v26.9.9 отклоняет ClientHello без
+> доли ключа X25519MLKEM768, а бот ставит v26.12.22. Он предлагает имена, у которых она есть:
+>
+> - `chrome` — в приложениях с ядром Xray v25.6.8 и новее;
+> - `firefox` и `safari` — в приложениях с ядром Xray v26.3.27 и новее.
+>
+> Mihomo отправляет эту долю ключа, только если так сказано в его конфигурации. В
+> [формате Mihomo](subscription.ru.md#форматы) у подписки это сказано, в обычной ссылке `vless://` — нет:
+> по ссылке Mihomo v1.19.36 не подключается к такому серверу ни с одним из имён.
+>
+> Остальных имён прежнего списка больше нет. `ios`, `edge`, `qq`, `android` и `360` сервер отклоняет
+> во всех приложениях, а `randomizedalpn` не знает ни одно ядро. `random`, `randomized` и
+> `randomizednoalpn` выбираются заново при каждом запуске приложения: один и тот же ключ сегодня
+> подключается, а завтра нет. Список, из которого выбирает `random`, безопасен только в v26.12.22, до
+> v26.11.9 включительно — нет.
+>
+> **Ключи, свои типы и `.env` с таким именем работают без перевыпуска.** Оно считается «не
+> выбранным», и в ссылку попадает следующий выбор: типа, ключа, `XRAY_FINGERPRINT`, иначе `chrome`.
+> Сохранённое не переписывается. Подписка отдаст новую ссылку при следующем обновлении, одиночный
+> ключ надо скопировать из бота заново. Список — `utils/fingerprints.py`; CI подключается с каждым
+> именем из него через то ядро, которое ставит бот (`tests/e2e/check_fingerprints.py`).
 
 > **Per-key spiderX (`XRAY_SPIDER_X_POOL`).** spiderX — чисто **клиентский** параметр
 > REALITY: он добавляется в клиентские ссылки VLESS как `&spx=<url-encoded>` и **никогда**

@@ -63,7 +63,7 @@ test('a link goes over the settings it has a say about', () => {
   const state = opened('every setting');
   takeImport(state, readImport('{"extra": {"xmux": {"maxConnections": 4}}}', limits));
   // `extra` alone says nothing of the fingerprint, the path and the mode.
-  assert.equal(lineOf(state, 'fingerprint'), 'fingerprint: 360');
+  assert.equal(lineOf(state, 'fingerprint'), 'fingerprint: chrome');
   assert.equal(lineOf(state, 'mode'), 'mode: packet-up');
   assert.equal(lineOf(state, 'noGRPCHeader'), 'noGRPCHeader:');
   assert.equal(lineOf(state, CONNECTIONS), `${CONNECTIONS}: 4`);
@@ -73,14 +73,14 @@ test('a link goes over the settings it has a say about', () => {
   assert.equal(lineOf(state, CONCURRENCY), `${CONCURRENCY}: 8`);
 
   // A type that exists keeps its base; a new one takes the base of the link.
-  const tcp = readImport('vless://a@b:443?type=tcp&fp=ios', limits);
+  const tcp = readImport('vless://a@b:443?type=tcp&fp=firefox', limits);
   const before = typeDocumentOf(state);
   assert.throws(() => takeImport(state, tcp), { message: 'base' });
   assert.equal(typeDocumentOf(state), before);
   const fresh = opened('a new one on a profile');
   takeImport(fresh, tcp);
   assert.equal(fresh.base, 'xray_tcp');
-  assert.ok(typeDocumentOf(fresh).endsWith('\nfingerprint: ios\nspiderX:'));
+  assert.ok(typeDocumentOf(fresh).endsWith('\nfingerprint: firefox\nspiderX:'));
   const profile = opened('a new one on a profile');
   takeImport(profile, readImport('{"extra": {}}', limits));
   assert.equal(profile.base, 'xray_http_multi', 'the profile is not in a link');
@@ -114,7 +114,7 @@ test('a field that does nothing now is hidden and comes back', () => {
 
 test('another base brings its own settings and keeps what was typed', () => {
   const state = opened('a new one');
-  state.values.fingerprint = 'edge';
+  state.values.fingerprint = 'safari';
   setBase(state, 'xray_http_multi');
   const brought = samples.forms.find(({ title }) => title === 'a new one').state.g.xray_http_multi;
   for (const [name, value] of Object.entries(brought)) assert.equal(state.values[name], String(value), name);
@@ -122,24 +122,31 @@ test('another base brings its own settings and keeps what was typed', () => {
   setBase(state, 'xray_http_base');
   assert.equal(state.values[CONNECTIONS], '7');
   assert.equal(state.values['xmux.cMaxReuseTimes'], '');
-  assert.equal(state.values.fingerprint, 'edge');
+  assert.equal(state.values.fingerprint, 'safari');
   setBase(state, 'hysteria2');
   assert.ok(typeDocumentOf(state).endsWith('\nbase: hysteria2\naccess: admins\nname in the client:'));
   assert.deepEqual([settingsOf('hysteria2'), activeOf(state), leftOut(state)], [[], [], []]);
   setBase(state, 'xray_tcp');
-  assert.equal(lineOf(state, 'fingerprint'), 'fingerprint: edge');
+  assert.equal(lineOf(state, 'fingerprint'), 'fingerprint: safari');
 });
 
 test('a value has one form', () => {
   for (const [name, value, stored] of [
-    ['fingerprint', 'Edge', 'edge'], ['spiderX', ' /a b ', '/a b'], ['noGRPCHeader', false, null], ['xPaddingBytes', '100 – 1000', '100-1000'],
+    ['fingerprint', 'Safari', 'safari'], ['spiderX', ' /a b ', '/a b'], ['noGRPCHeader', false, null], ['xPaddingBytes', '100 – 1000', '100-1000'],
     ['scMaxEachPostBytes', '500000', 500000], [CONNECTIONS, '4-4', 4], ['xmux.hKeepAlivePeriod', 0, 0], ['mode', '', null], ['mode', null, null],
   ]) assert.equal(canonical(name, value), stored, name);
-  for (const [name, value] of [['fingerprint', 'ed ge'], ['noGRPCHeader', 'yes'], ['xPaddingBytes', true], [CONNECTIONS, 1.5], ['spiderX', '/a\u0007'], ['mode', ['auto']]]) {
+  for (const [name, value] of [['fingerprint', 'sa fari'], ['noGRPCHeader', 'yes'], ['xPaddingBytes', true], [CONNECTIONS, 1.5], ['spiderX', '/a\u0007'], ['mode', ['auto']]]) {
     assert.throws(() => canonical(name, value), { message: SETTINGS[name].kind }, name);
   }
   assert.deepEqual(boundsOf('scMaxEachPostBytes', limitsOf([[], 5, 1, 2])), [10000, 5]);
   assert.deepEqual(boundsOf('xPaddingBytes', limitsOf([[], 5, 1, 2])), [1, 2]);
+});
+
+test('a fingerprint that is gone, from a bot of before: the form opens and says what there is instead', () => {
+  const state = opened('on VLESS TCP');
+  state.values.fingerprint = 'edge';
+  assert.deepEqual(typeProblemsOf(state, RESERVED), [{ where: 'fingerprint', code: 'word', params: { known: 'firefox, chrome, safari' } }]);
+  assert.equal(lineOf(state, 'fingerprint'), 'fingerprint: edge');
 });
 
 test('the server decides the rest: its fields are named, a number is not offered', () => {

@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from services.access_view import PersonAccess
 from services.relay_reboot import server_restart_when
 from utils.display_time import DATE, DATETIME_S, TIME_S, when
+from utils.fingerprints import usable
 from utils.formatting import (
     code,
     format_bytes,
@@ -415,11 +416,12 @@ def key_detail_text(key: VpnKey, *, viewer_user_id: int, access: "PersonAccess |
             # (the config read reports that one as corrupted).
             lines.append(f"MTU: {h(str(mtu).strip())}")
     else:
-        fp, fixed = key.payload.get("fingerprint"), type_fingerprint(key)
+        # One that is gone is not in the key's link: the card does not name it.
+        fp, fixed = usable(key.payload.get("fingerprint")), type_fingerprint(key)
         if fixed is not None:
             lines.append(t("kt_fingerprint_fixed", fingerprint=h(fixed)))
         elif fp:
-            lines.append(f"Fingerprint: {h(str(fp))}")
+            lines.append(f"Fingerprint: {h(fp)}")
         if key.client_ip:
             lines.append(f"{t('field_ip')}: {code(key.client_ip)}")
         if key.public_key:

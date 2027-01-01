@@ -4,13 +4,13 @@ saved is services/key_types_admin.py's to say, with the checks a button goes thr
 
 ::
 
-    тип: VLESS Edge
+    тип: VLESS Safari
     версия: 3f9a1c0e
     основа: vless-tcp
     доступ: админам
     имя в клиенте: {flag} {type}
 
-    fingerprint: edge
+    fingerprint: safari
     spiderX:
 
 * The words are Russian or English, whatever the reader's language; a setting is written by its
@@ -35,7 +35,6 @@ from services.key_types import (
     CONCURRENCY,
     CONNECTIONS,
     FINGERPRINT,
-    FINGERPRINTS,
     MODE,
     MODES,
     NO_GRPC,
@@ -49,6 +48,7 @@ from services.key_types import (
     type_version,
 )
 from services.template_document import MEMBER_OF, Change, member_word, visibility_word, visibility_words
+from utils.fingerprints import FINGERPRINTS
 
 _FIELDS = ("name", "version", "base", "visibility", "name_template")
 _FLAG_WORDS = {"yes": "yes", "no": "no"}

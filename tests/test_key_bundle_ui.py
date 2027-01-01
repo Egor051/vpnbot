@@ -1264,14 +1264,14 @@ def test_fingerprint_wizard_still_targets_a_single_key_without_a_bundle_id() -> 
             return _key(key_id)
 
     async def run() -> None:
-        callback = _Callback("fp:edge")
+        callback = _Callback("fp:safari")
         state = _State({"key_id": 5})
         services = _services(lifecycle=lifecycle)
         services.xray = _Xray()
         services.vpn_keys = _Keys()
         await edit_fp_select(callback, state, services, RateLimiter())  # type: ignore[arg-type]
 
-        assert changed == [(5, "edge")]
+        assert changed == [(5, "safari")]
         assert lifecycle.calls == []
 
     asyncio.run(run())

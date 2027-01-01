@@ -81,7 +81,8 @@ def _number(text: str) -> int | None:
 
 
 def canonical(param: Parameter, raw: str | None, factory: str) -> str | None:
-    """*raw* of .env as load_settings reads it, spelled one way; None: the bot would refuse it."""
+    """*raw* of .env as load_settings reads it, spelled one way; None: the bot would refuse it, or
+    it is a choice that is gone (:func:`in_force`)."""
     text = (raw or "").strip()
     if raw is None or (not text and param.kind in (INT, BOOL, DAYS)):
         return factory
@@ -101,6 +102,11 @@ def canonical(param: Parameter, raw: str | None, factory: str) -> str | None:
             return None
         text = ",".join(map(str, sorted({day for day in days if day is not None}, reverse=True)))
     return text if allowed(param, text) else None
+
+
+def in_force(param: Parameter, raw: str | None, factory: str) -> str | None:
+    """What the bot runs with while .env says *raw*: the factory value in place of a choice that is gone."""
+    return factory if (raw or "").strip().lower() in param.gone else canonical(param, raw, factory)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +222,7 @@ class SettingsParamsService:
             if (older := _INHERITS.get(param.name)) is not None:
                 factory = canonical(param, env.get(older), factory) or factory
             raw = env.get(param.name)
-            value = canonical(param, raw, factory)
+            value = in_force(param, raw, factory)
             state = ParamState(param, raw, value, factory)
             if param.name in draft:
                 wanted = draft[param.name]

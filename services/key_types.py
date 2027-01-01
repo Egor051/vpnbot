@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 
 from services.errors import InvalidOperation
 from services.key_templates import MEMBERS, OWN_CODE_MAX, VISIBILITIES, TemplateError, own_code, own_member
+from utils.fingerprints import FINGERPRINTS, GONE
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +40,6 @@ TYPE_NAME_MAX = 32
 # What a stored value may be read as: longer is not one of ours.
 SETTINGS_MAX_CHARS = 4096
 
-# The TLS fingerprints a link may ask for; bot/keyboards/keys.py offers the same.
-FINGERPRINTS: tuple[str, ...] = (
-    "firefox", "chrome", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized",
-)
 MODES: tuple[str, ...] = ("auto", "stream-one", "stream-up", "packet-up")
 SPIDER_X_MAX = 128
 # The largest POST the server takes unless its config says otherwise (Xray's own default).
@@ -260,10 +257,14 @@ def canonical(name: str, value: object) -> Value | None:
 
 
 def parse_settings(raw: str) -> dict[str, Value]:
-    """The settings of a type from its stored JSON; ValueError when it is not one of ours."""
+    """The settings of a type from its stored JSON; ValueError when it is not one of ours. A
+    fingerprint that is gone (utils/fingerprints.py) was one of ours: the type has none now, and
+    keeps the rest."""
     data = json.loads(raw) if len(raw) <= SETTINGS_MAX_CHARS else None
     if not isinstance(data, dict) or not set(data) <= set(SETTINGS):
         raise ValueError("not the settings of a key type")
+    if data.get(FINGERPRINT) in GONE:
+        del data[FINGERPRINT]
     try:
         values = {name: canonical(name, data[name]) for name in SETTINGS if name in data}
     except TemplateError as exc:

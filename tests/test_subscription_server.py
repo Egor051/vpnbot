@@ -321,9 +321,9 @@ async def _give_own_types(harness: _Harness) -> KeyTypeCatalog:
     """The VLESS children become keys of the admin's own types (docs/key-types.md), one with every setting."""
     repo = KeyTypeRepository(harness.db)
     settings: dict[str, dict[str, str | int | bool]] = {
-        "xray_tcp": {"fingerprint": "edge", "spiderX": "/own path"}, "xray_http_base": {
+        "xray_tcp": {"fingerprint": "safari", "spiderX": "/own path"}, "xray_http_base": {
             "mode": "packet-up", "xPaddingBytes": "200-300", "noGRPCHeader": True, "scMaxEachPostBytes": 500_000, "xmux.maxConnections": 2},
-        "xray_http_multi": {}, "xray_http_antisib": {"fingerprint": "ios"}}
+        "xray_http_multi": {}, "xray_http_antisib": {"fingerprint": "firefox"}}
     for number, (base, values) in enumerate(settings.items()):
         await repo.create(OwnType(f"own-{number}", f"Тип {number}", base, values), now="now", actor=ADMIN)
         await harness.db.conn.execute("UPDATE vpn_keys SET own_type = ? WHERE email_label GLOB ?", (f"own-{number}", f"{base}_*"))
@@ -350,7 +350,7 @@ async def test_subscription_links_match_the_single_key_view(tmp_path: Path, own:
     try:
         resp = await client.get(f"/sub/{harness.token}")
         links = _decode(await resp.text())
-        assert sum("fp=edge" in link or "fp=ios" in link or "noGRPCHeader" in link for link in links) == (3 if own else 0)
+        assert sum("fp=safari" in link or "fp=firefox" in link or "noGRPCHeader" in link for link in links) == (3 if own else 0)
         by_prefix = {link.split("#")[0]: link.split("#", 1)[1] for link in links}
 
         reference = XrayService(

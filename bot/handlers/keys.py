@@ -1338,6 +1338,9 @@ async def edit_fp_select(
     if callback.from_user is None or callback.message is None or callback.data is None:
         return
     fp = callback.data.split(":", 1)[1]
+    if fp not in VALID_FINGERPRINTS:  # a button of an older message
+        await safe_callback_answer(callback, t("fp_invalid"), show_alert=True)
+        return
     data = await state.get_data()
     await state.clear()
     try:

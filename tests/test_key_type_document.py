@@ -24,7 +24,7 @@ from services.key_types_admin import usual_settings
 from services.template_document import member_word
 
 pytestmark = pytest.mark.timeout(60)
-FULL = {"fingerprint": "edge", "spiderX": "/a b?c=1", "mode": "packet-up", "xPaddingBytes": "100-1000", "noGRPCHeader": True,
+FULL = {"fingerprint": "safari", "spiderX": "/a b?c=1", "mode": "packet-up", "xPaddingBytes": "100-1000", "noGRPCHeader": True,
         "scMaxEachPostBytes": 500_000, "scMinPostsIntervalMs": "10-50", "xmux.maxConnections": 4, "xmux.cMaxReuseTimes": "64-128",
         "xmux.hMaxRequestTimes": 600, "xmux.hMaxReusableSecs": "1800-3000", "xmux.hKeepAlivePeriod": 0}
 
@@ -96,27 +96,27 @@ async def test_a_text_is_shown_then_saved_with_one_button(desk: Desk) -> None:  
     _template, bundle = await desk.estate.subscription("xray_tcp", own.member)
     before = await desk.estate.served(bundle)
     text = await _open(desk, "svoy")
-    await desk.type(text.replace("Свой", "Другой").replace("fingerprint:\n", "fingerprint: Edge\n").replace("доступ: админам", "доступ: всем"))
-    for change in (("Другой",), ("edge",), (t("kt_reach_subscriptions", count=1),)):
+    await desk.type(text.replace("Свой", "Другой").replace("fingerprint:\n", "fingerprint: Safari\n").replace("доступ: админам", "доступ: всем"))
+    for change in (("Другой",), ("safari",), (t("kt_reach_subscriptions", count=1),)):
         assert all(said in desk.shown for said in change)
     assert await _own(desk, "svoy") == own and await desk.estate.served(bundle) == before
     # The input is open: another text gives another difference, and the first button is over.
     first = desk.button("kt:ok:")
-    await desk.type(text.replace("fingerprint:\n", "fingerprint: ios\n"))
-    assert "ios" in desk.shown and "Другой" not in desk.shown
+    await desk.type(text.replace("fingerprint:\n", "fingerprint: chrome\n"))
+    assert "chrome" in desk.shown and "Другой" not in desk.shown
     second = desk.button("kt:ok:")
     await desk.tap(first)
     assert desk.chat.popups == [(t("tpl_nothing_pending"), True)]
     await desk.tap(second)
     saved = await _own(desk, "svoy")
-    assert (saved.name, saved.settings, saved.visibility) == ("Свой", {"fingerprint": "ios"}, "admins")
+    assert (saved.name, saved.settings, saved.visibility) == ("Свой", {"fingerprint": "chrome"}, "admins")
     assert await desk.state.get_state() is None and len(_audited(desk, "key_type_updated")) == 1
 
 
 async def test_a_wrong_text_is_answered_whole_and_nothing_waits(desk: Desk) -> None:  # noqa: F811
     own = await desk.estate.type("Свой", "xray_http_base")
     text = await _open(desk, "svoy")
-    await desk.type(text.replace("fingerprint:\n", "fingerprint: ios\n"))
+    await desk.type(text.replace("fingerprint:\n", "fingerprint: chrome\n"))
     save = desk.button("kt:ok:")
     lines = len(text.rstrip("\n").splitlines())
     bad = (text.replace("тип: Свой", "тип: Hysteria2").replace("основа: vless-xhttp-base", "основа: vless-tcp")
@@ -137,10 +137,10 @@ async def test_a_text_of_an_older_state_is_shown_against_the_present(desk: Desk)
     own = await desk.estate.type("Свой")
     text = await _open(desk, "svoy")
     now = await desk.estate.change(own, settings={"spiderX": "/theirs"})
-    await desk.type(text.replace("fingerprint:\n", "fingerprint: edge\n"))
+    await desk.type(text.replace("fingerprint:\n", "fingerprint: safari\n"))
     assert desk.shown.startswith(t("tpl_doc_stale")) and "<code>/theirs</code>" in desk.shown
     # Without its version line the text is held against the state it was sent with.
-    await desk.type("\n".join(line for line in text.splitlines() if not line.startswith("версия")).replace("fingerprint:", "fingerprint: edge"))
+    await desk.type("\n".join(line for line in text.splitlines() if not line.startswith("версия")).replace("fingerprint:", "fingerprint: safari"))
     assert desk.shown.startswith(t("tpl_doc_stale")) and await _own(desk, "svoy") == now
     await desk.estate.own.delete(ADMIN, "svoy")
     await desk.type(text)
@@ -155,28 +155,28 @@ async def test_a_new_type_from_a_text(desk: Desk) -> None:  # noqa: F811
     await desk.type("доступ: всем")
     assert t("kt_err_no_base", known=", ".join(member_word(m) for m in MEMBERS)) in desk.shown
     assert not (await desk.estate.own.types(ADMIN)).items
-    await desk.type("тип: Быстрый\nоснова: hysteria2\nfingerprint: edge")
+    await desk.type("тип: Быстрый\nоснова: hysteria2\nfingerprint: safari")
     assert t("tpl_doc_problems", count=1) in desk.shown, "a setting that Hysteria2 does not have"
     # A line that is not there: what the profile of the base says.
-    await desk.type("тип: Мой\nоснова: vless-xhttp-multi\nдоступ: всем\nmode:\nfingerprint: ios")
+    await desk.type("тип: Мой\nоснова: vless-xhttp-multi\nдоступ: всем\nmode:\nfingerprint: chrome")
     assert t("kt_new_title", name="Мой") in desk.shown
     assert not (await desk.estate.own.types(ADMIN)).items, "the button makes it"
     await desk.tap(desk.button("kt:ok:"))
     own = await _own(desk, "moy")
     usual = {name: value for name, value in usual_settings("xray_http_multi").items() if name != "mode"}
-    assert (own.settings, own.visibility) == ({"fingerprint": "ios", **usual}, "approved")
+    assert (own.settings, own.visibility) == ({"fingerprint": "chrome", **usual}, "approved")
     assert len(_audited(desk, "key_type_created")) == 1
 
 
 async def test_a_type_whose_settings_are_damaged_is_set_anew(desk: Desk) -> None:  # noqa: F811
     """A type the bot cannot read says so on its card and is served as its base until it is saved."""
-    await desk.estate.type("Свой", settings={"fingerprint": "edge"})
+    await desk.estate.type("Свой", settings={"fingerprint": "safari"})
     await desk.estate.db.conn.execute("UPDATE key_types SET settings = '{'")
     await desk.estate.db.commit()
     await desk.tap("kt:c:svoy")
     assert t("kt_card_damaged") in desk.shown
     text = await _open(desk, "svoy")
-    await desk.type(text.replace("fingerprint:\n", "fingerprint: ios\n"))
+    await desk.type(text.replace("fingerprint:\n", "fingerprint: chrome\n"))
     await desk.tap(desk.button("kt:ok:"))
     own = await _own(desk, "svoy")
-    assert (own.damaged, own.settings) == (False, {"fingerprint": "ios"}) and t("kt_card_damaged") not in desk.shown
+    assert (own.damaged, own.settings) == (False, {"fingerprint": "chrome"}) and t("kt_card_damaged") not in desk.shown
