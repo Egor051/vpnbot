@@ -22,7 +22,9 @@ from subscription_server.devices import DeviceDesk
 from subscription_server.formats import Format, format_for
 from subscription_server.geo import CHECK_USER_AGENT, DownloadCounter, GeoFileResponse, GeoShelf
 from subscription_server.hosts import HostCounter, hosts_file_from_env
-from subscription_server.render import SubscriptionRenderError, render_subscription
+from subscription_server.page import HEADERS as PAGE_HEADERS
+from subscription_server.page import is_browser, render_page
+from subscription_server.render import SubscriptionRenderError, page_address, render_subscription
 from subscription_server.store import BundleStoreUnavailable, ReadOnlyBundleStore
 
 logger = logging.getLogger(__name__)
@@ -349,7 +351,8 @@ def _not_found() -> web.Response:
 
 async def _subscription_handler(request: web.Request) -> web.Response:
     """Serve ``GET /sub/{token}`` and ``GET /sub/{token}/{format}``: the bundle's keys in the
-    format of the app that asks or of the path (subscription_server/formats.py), or a bare 404.
+    format of the app that asks or of the path (subscription_server/formats.py), the page
+    (subscription_server/page.py) to a browser, or a bare 404.
 
     Fail-closed by construction — every failure path returns the same empty 404,
     and the only 200 is one that carries a fully rendered set of keys, or the
@@ -434,8 +437,14 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                 misses.missed(through[0], per_minute)
             return _not_found()
 
-        refusal = await request.app[_DEVICES_KEY].refusal(view, request.headers)
         try:
+            address = page_address(view, config.settings, request.host) if asked is None and is_browser(request.headers) else None
+            if address is not None:
+                # In a thread: a QR code is a few milliseconds of computing.
+                page = await asyncio.to_thread(render_page, view, config.settings, address, clock=request.app[_CLOCK_KEY])
+                logger.info("subscription: bundle_id=%s (token %s) — the page for a browser", view.bundle.id, fingerprint)
+                return web.Response(text=page, content_type="text/html", headers=PAGE_HEADERS)
+            refusal = await request.app[_DEVICES_KEY].refusal(view, request.headers)
             shelf = request.app[_GEO_KEY]
             rendered = render_subscription(view, config.settings, clock=request.app[_CLOCK_KEY],
                                            user_agent=user_agent, host=request.host,

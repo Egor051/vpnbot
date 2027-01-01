@@ -1,4 +1,5 @@
 
+import math
 import time
 from collections import OrderedDict
 
@@ -44,7 +45,7 @@ class RateLimiter:
                 if used >= allowance:
                     # A refusal never extends the window: a client hammering the
                     # endpoint waits out the window it opened, no longer.
-                    raise RateLimitExceeded(max(1, int(retry_after)))
+                    raise RateLimitExceeded(math.ceil(retry_after))
                 self._windows[key] = (started, used + 1)
                 return
         self._windows[key] = (now, 1)
@@ -61,7 +62,7 @@ class RateLimiter:
         started, used = window
         left = cooldown_seconds - (time.monotonic() - started)
         if left > 0 and used >= max(1, int(burst)):
-            return max(1, int(left))
+            return math.ceil(left)
         return 0
 
     def _trim(self) -> None:

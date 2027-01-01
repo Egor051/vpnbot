@@ -6,7 +6,8 @@ docs/subscription.md, «The formats».
   python3 check_apps.py <url>     the subscription as the bot gives it, https://<name>:<port>/sub/<token>
 
 * The endpoint is asked over TLS, its certificate checked, as each app asks it: by its ``User-Agent``. The
-  configs of Xray are asked for by their path: no template here has «⚡️ Авто» on.
+  configs of Xray are asked for by their path: no template here has «⚡️ Авто» on. A browser gets the page, and
+  not a word of any key on it.
 * `mihomo -t`, `sing-box check` and `xray run -test` (the core of the setup, with the geo files of its release)
   have nothing against what it says, nor against the documents of tests/fixtures/subscription_formats: every
   kind of key, types of the admin's own, the rules of a routing profile, no servers and why.
@@ -45,8 +46,8 @@ CA = os.environ.get("E2E_CA", "/usr/local/share/ca-certificates/vpnbot-e2e-ca.cr
 ITSELF = "what it chooses by itself"
 
 
-def served(url: str, user_agent: str, kind: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})  # noqa: S310 — the endpoint's own https
+def served(url: str, user_agent: str, kind: str, accept: str = "*/*") -> str:
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": accept})  # noqa: S310 — the endpoint's own https
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     for left in (1, 0):
         try:
@@ -97,6 +98,10 @@ def main() -> int:
     clash, box = served(url, "clash-verge/v2.4.2", "application/yaml"), served(url, "SFA/1.14.12", "application/json")
     apple, stash = served(url, "SFI/1.14.12", "application/json"), served(url, "Stash/3.4.0", "application/yaml")
     xray = served(f"{url}/xray", "Happ/3.0", "application/json")
+    page = served(url, "Mozilla/5.0 (X11; Linux x86_64)", "text/html", accept="text/html,*/*;q=0.8")
+    secrets = re.findall(r'^    (?:uuid|password): "(.+)"$', clash, re.M)
+    assert url in page and "<svg " in page and len(secrets) == 5 and not any(secret in page for secret in secrets), page
+    print("a browser gets the page", flush=True)
     profile = json.loads(box)
     outbounds = {str(out["tag"]): str(out["type"]) for out in profile["outbounds"]}
     clash_keys, box_keys = keys_of(clash), [tag for tag, kind in outbounds.items() if kind in ("vless", "hysteria2")]

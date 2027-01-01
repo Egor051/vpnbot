@@ -29,6 +29,7 @@ from services.key_naming import (
 from services.key_templates import AUTO_MAX, AUTO_MEMBERS
 from services.key_types import NO_TYPES, KeyTypeCatalog, KeyTypes
 from services.relay import RelayCatalog, RelaySnapshot
+from services.subscription_info import subscription_address
 from services.xray import XrayService
 from services.routing_profiles import (
     DEFAULT_ROUTING,
@@ -288,11 +289,11 @@ def render_subscription(
     an empty body, never a partial config and never a 500.
     """
     now = datetime.fromtimestamp(clock(), UTC)
-    headers = _headers(view, settings, now, asked)
+    headers = _headers(view, settings, now, asked, host)
     if made.family is Format.MIHOMO:
         # Clash apps call a profile by the name of the file.
         headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(view.bundle.label, safe='')}"
-    stop = joint([stop_of(key, view.bundle, view.limits, now) for key in view.stopped])
+    stop = stop_now(view, now)
     reason, body, count = None, "", 0
     with use_locale(view.language):
         if stop is not None:
@@ -326,15 +327,26 @@ def render_subscription(
     return RenderedSubscription(body=body, headers=headers, made=made, link_count=count, stop=stop)
 
 
-def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
-    """The host the geo files are named at: the one the client came to with *asked* (it reaches that
-    one), but only when it is a name of ours the certificate covers. Anything else in the request:
-    the subscription's own host."""
+def stop_now(view: BundleView, now: datetime) -> Stop | None:
+    """Why the subscription gives no servers; None: it is not stopped."""
+    return joint([stop_of(key, view.bundle, view.limits, now) for key in view.stopped])
+
+
+def own_host(view: BundleView, settings: Settings, asked: str | None) -> str:
+    """The host the geo files and the page are named at: the one the client came to with *asked* (it
+    reaches that one), but only when it is a name of ours the certificate covers. Anything else in the
+    request: the subscription's own host."""
     name = request_host(asked)
     ours = {view.backup_host, *(relay.host for relay in view.relays.enabled)}
     if name is not None and view.cert_names is not None and name in ours and covers(view.cert_names, name):
         return name
     return (settings.hysteria2_sni or settings.hysteria2_host).strip()
+
+
+def page_address(view: BundleView, settings: Settings, asked: str | None) -> str | None:
+    """Where a browser gets the page of the subscription (subscription_server/page.py): its own address. None: the
+    endpoint has no public one."""
+    return subscription_address(own_host(view, settings, asked), settings.subscription_public_port, view.bundle.token)
 
 
 def profile_rules(
@@ -362,7 +374,7 @@ def _to_send(
     problems = check(profile.data)
     if problems:
         raise problems[0].error
-    name, port = geo_host(view, settings, host), settings.subscription_public_port
+    name, port = own_host(view, settings, host), settings.subscription_public_port
     base = base_url(name, port, serving.secret) if serving is not None and name and port > 0 else None
     return replace(profile, data=dressed(profile.data, serving, base))
 
@@ -403,7 +415,7 @@ def routing_header(
         return None
 
 
-def _headers(view: BundleView, settings: Settings, now: datetime, asked: str | None = None) -> dict[str, str]:
+def _headers(view: BundleView, settings: Settings, now: datetime, asked: str | None, host: str | None) -> dict[str, str]:
     headers = {
         "Profile-Title": _profile_title(view.bundle.label),
         "Profile-Update-Interval": str(settings.subscription_update_interval_hours),
@@ -414,6 +426,13 @@ def _headers(view: BundleView, settings: Settings, now: datetime, asked: str | N
     fallback = fallback_url(view, settings)
     if fallback:
         headers["fallback-url"] = f"{fallback}/{asked}" if asked else fallback
+    if view.info.support:
+        headers["support-url"] = view.info.support
+    if view.info.announce:  # a reason why there are no servers goes in its place
+        headers["announce"] = _base64_value(view.info.announce)
+    page = page_address(view, settings, host) if view.info.page else None
+    if page is not None:
+        headers["profile-web-page-url"] = page
     return headers
 
 
@@ -433,16 +452,11 @@ def fallback_url(view: BundleView, settings: Settings) -> str | None:
     server, so the URL reaches the very same endpoint; its certificate must cover the name —
     the bot gives no other backup host, and a spare outside the certificate gives no header.
     """
-    if settings.subscription_public_port <= 0:
-        return None
     host = view.backup_host
     if not host:
         spares = view.relays.spares if view.fallback_url else ()
         host = next((r.host for r in spares if view.cert_names is None or covers(view.cert_names, r.host)), "")
-    if not host:
-        return None
-    netloc = host if settings.subscription_public_port == 443 else f"{host}:{settings.subscription_public_port}"
-    return f"https://{netloc}/sub/{quote(view.bundle.token, safe='')}"
+    return subscription_address(host, settings.subscription_public_port, view.bundle.token)
 
 
 def _profile_title(label: str) -> str:

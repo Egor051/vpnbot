@@ -283,6 +283,13 @@ class AccessStates(StatesGroup):
     quota = State()
 
 
+class SubscriptionInfoStates(StatesGroup):
+    """«💬 Поддержка и объявление»: the typed texts."""
+
+    support = State()
+    announce = State()
+
+
 class UserTextStates(StatesGroup):
     """«✏️ Тексты бота»: the typed text (which one and in which language is in the FSM data)."""
 

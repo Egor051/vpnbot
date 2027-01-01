@@ -29,6 +29,7 @@ from services.key_templates import BundleTemplate, Placeholder
 from services.key_types import NO_TYPES, KeyTypes
 from services.relay import EMPTY_RELAYS, RelaySnapshot
 from services.routing_profiles import DEFAULT_ROUTING, RoutingView
+from services.subscription_info import META_INFO, NO_INFO, SubscriptionInfo, read_info
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +191,8 @@ class BundleView:
     # ACTIVE single keys take one each.
     owner_bundles: frozenset[int] = frozenset()
     single_keys: int = 0
+    # The support, the announcement and whether the apps are given the page.
+    info: SubscriptionInfo = NO_INFO
 
     @property
     def auto(self) -> bool:
@@ -288,8 +291,7 @@ class ReadOnlyBundleStore:
                 limits = await self._limits.get(bundle.user_id)
                 owner_bundles = frozenset(await self._bundles.active_owners(bundle.user_id))
                 single_keys = await self._vpn_keys.count_active_single(bundle.user_id)
-                if stopped or limits is not None:
-                    await self._follow_zone()
+                await self._follow_zone()
                 totals = await self._vpn_keys.sum_traffic_for_owner(bundle.user_id)
                 relays = RelaySnapshot.of(
                     await self._relays.list_all(), direct_host=await self._relays.direct_host(),
@@ -305,6 +307,7 @@ class ReadOnlyBundleStore:
                 routing = await self._routing.view(template.routing if template is not None else DEFAULT_ROUTING)
                 rules = routing.profile if routing is not None and (whole or (template is not None and template.auto)) else None
                 own = read_own(await self._db.get_meta(META_OWN)) if rules is not None and names_own(rules.data) else {}
+                info = read_info(await self._db.get_meta(META_INFO))
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1
                 logger.error(
@@ -334,11 +337,12 @@ class ReadOnlyBundleStore:
             limits=limits,
             owner_bundles=owner_bundles,
             single_keys=single_keys,
+            info=info,
         )
 
     async def _follow_zone(self) -> None:
         """The days this process names, and the midnight a quota starts anew at, are of the bot's zone
-        (docs/timezone.md): a change made in the bot is seen here at the next request that needs it."""
+        (docs/timezone.md): a change made in the bot is seen here at the next request."""
         stored = await self._db.get_meta(META_KEY) or ""
         if stored != self._zone:
             await load_zone(self._db)

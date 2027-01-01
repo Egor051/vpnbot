@@ -41,7 +41,7 @@ from bot.geo import geo_failed_text
 from bot.miniapp import MiniAppNotifier
 from bot.keyboards import geo as geo_keyboards
 from bot.backend_health_views import TelegramRecoveryNotifier
-from bot.handlers import admin, admin_access, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, devices, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
+from bot.handlers import admin, admin_access, admin_backup, admin_packages, admin_params, admin_bundles, admin_cert, admin_fleet, admin_geo, admin_key_templates, admin_key_type_sources, admin_key_types, admin_miniapp, admin_template_text, admin_dns, admin_domain, admin_drift, admin_fallback, admin_dashboard, admin_ipchange, admin_maintenance, admin_modules, admin_relay_setup, admin_relays, admin_repair, admin_rescue, admin_resilience, admin_rotation, admin_routing, admin_schedule, admin_servers, admin_site, admin_subscription_info, admin_user_texts, admin_warp, admin_warp_split, admin_warp_split_sources, admin_warp_split_ui, admin_wizard, backend_buttons, callbacks, common, devices, first_setup, key_bundles, keys, proxy, relay_hardening, relay_sshd, relay_watch, routing_rules, security, settings as settings_handler, ssh_port, start, ufw
 from bot.bundle_choice import longest_screen
 from bot.bundles import subscription_host
 from bot.cert_views import offer_keyboard, offer_text
@@ -164,6 +164,7 @@ from services.cert_coverage import CertCoverage, WildcardOffer
 from services.settings_params import SettingsParamsService
 from services.drift import DriftService
 from services.repair import RepairService
+from services.subscription_info import SubscriptionInfoService
 from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
 from services.site_events import SiteEventsMonitor
@@ -1619,6 +1620,7 @@ async def _build_app(
         user_texts=user_text_admin,
         routing=routing_service,
         geo=geo_service,
+        subscription_info=SubscriptionInfoService(store=db, users=user_service, audit=audit_service),
         miniapp=miniapp_service,
         servers=server_service,
         access_state=access_state_service,
@@ -1867,6 +1869,7 @@ async def _build_app(
     dp.include_router(admin_rescue.router)
     dp.include_router(first_setup.router)
     dp.include_router(admin_bundles.router)
+    dp.include_router(admin_subscription_info.router)
     dp.include_router(admin_routing.router)
     dp.include_router(admin_geo.router)
     dp.include_router(admin_key_templates.router)

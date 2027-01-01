@@ -56,6 +56,7 @@ from services.repair import RepairService
 from services.fleet import FleetService
 from services.main_watch import MainWatchService
 from services.rescue import RescueService
+from services.subscription_info import SubscriptionInfoService
 from services.subscription_switch import SubscriptionSwitchService
 from services.site import SiteService
 from services.site_events import SiteEventsMonitor
@@ -274,6 +275,8 @@ class Services:
     routing: RoutingService | None = None
     # «📦 Geo-файлы» (services/geo_admin.py, docs/geo-files.md).
     geo: GeoService | None = None
+    # «💬 Поддержка и объявление» (services/subscription_info.py, docs/subscription.md). None in test doubles.
+    subscription_info: SubscriptionInfoService | None = None
     # «🧩 Мини-апп» (services/miniapp.py, docs/miniapp.md).
     miniapp: MiniAppService | None = None
     # «🖥 Серверы» (services/servers.py, docs/servers.md): what is handed out through the main

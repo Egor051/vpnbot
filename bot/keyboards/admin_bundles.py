@@ -33,14 +33,15 @@ def subscription_off_confirm_keyboard() -> InlineKeyboardMarkup:
 
 
 def admin_bundles_panel_keyboard(*, published: bool = True) -> InlineKeyboardMarkup:
-    """The section screen: the bulk operation, «🧩 Шаблоны», «🖥 Серверы», «🧭 Маршрутизация», the
-    endpoint's switch, back. *published*: the endpoint has a public port, else it gets one."""
+    """The section screen: the bulk operation, «🧩 Шаблоны», «🖥 Серверы», «🧭 Маршрутизация», «💬 Поддержка и
+    объявление», the endpoint's switch, back. *published*: the endpoint has a public port, else it gets one."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text=t("btn_aio_sync"), callback_data=f"admin:aio:plan:{MODE_SYNC}")],
             [InlineKeyboardButton(text=t("btn_tpl_section"), callback_data="tpl:menu")],
             [InlineKeyboardButton(text=t("btn_srv_section"), callback_data="srv:menu")],
             [InlineKeyboardButton(text=t("btn_rt_section"), callback_data="rt:menu")],
+            [InlineKeyboardButton(text=t("btn_say_section"), callback_data="admin:aio:say")],
             *([] if published else [[InlineKeyboardButton(text=t("btn_sub_on"), callback_data="admin:aio:on")]]),
             [InlineKeyboardButton(text=t("btn_sub_off"), callback_data="admin:aio:off")],
             [InlineKeyboardButton(text=t("btn_back"), callback_data="admin:grp:infra")],

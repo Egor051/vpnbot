@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from bot.availability import Availability
 from bot.container import Services
@@ -52,6 +51,7 @@ from services.key_bundles import (
 from services.key_titles import member_title, type_fingerprint
 from services.routing_admin import PersonRouting
 from services.relay import EMPTY_RELAYS, RelaySnapshot
+from services.subscription_info import subscription_address
 from services.template_text import template_title
 from services.user_texts import user_text
 from utils.display_time import DATETIME_S, when
@@ -67,10 +67,6 @@ logger = logging.getLogger(__name__)
 # bundle. Deliberately NOT a VpnKeyType member: a bundle is a parent row, not a
 # protocol, and no key of this type is ever written.
 BUNDLE_KEY_TYPE = "bundle"
-
-# HTTPS default port — omitted from the sub-URL so a standard deployment yields
-# the short, copy-pasteable form.
-_DEFAULT_HTTPS_PORT = 443
 
 
 # ── flag gate ─────────────────────────────────────────────────────────────────
@@ -126,15 +122,7 @@ def subscription_url(settings: Settings, token: str, *, host: str | None = None)
     configured, so the config screen can say so plainly instead of handing the
     user a link that cannot resolve.
     """
-    host = host or subscription_host(settings)
-    port = settings.subscription_public_port
-    if not host or port <= 0:
-        return None
-    # A bare IPv6 literal has to be bracketed before a port can be appended.
-    netloc = f"[{host}]" if ":" in host and not host.startswith("[") else host
-    if port != _DEFAULT_HTTPS_PORT:
-        netloc = f"{netloc}:{port}"
-    return f"https://{netloc}/sub/{quote(token, safe='')}"
+    return subscription_address(host or subscription_host(settings), settings.subscription_public_port, token)
 
 
 # ── labels ────────────────────────────────────────────────────────────────────

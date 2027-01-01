@@ -3,7 +3,8 @@
 A **separate process** (`python -m subscription_server`, unit
 `deploy/vpn-bot-subscription.service`) that serves `GET /sub/{token}` — the subscription of an
 all-in-one bundle: every child key of that bundle, as ordinary client links in base64 or
-[in the format of the app](#the-formats) that asks. It is **disabled by default** (`SUBSCRIPTION_ENABLED=false`, in which case every request
+[in the format of the app](#the-formats) that asks, and [a page](#the-page-for-a-browser) for a browser. It is **disabled by default**
+(`SUBSCRIPTION_ENABLED=false`, in which case every request
 is answered with `404` and users see nothing about bundles); a superadmin
 [switches it on from the bot](#switching-it-on-and-off-from-the-bot). Its only other route,
 [`POST /relay/ssh-probe`](#relay-ssh-probe-post-relayssh-probe), answers the relays of the
@@ -176,6 +177,7 @@ Every app has the same address. The endpoint chooses the format by the beginning
 
 | `User-Agent` | What the app gets |
 |---|---|
+| a browser: begins with `Mozilla/`, and `text/html` is in `Accept` | [the page of the subscription](#the-page-for-a-browser) |
 | `flclash`, `mihomo`, `koala-clash`, `prizrak-box`, `flowvy`, `clash-verge`, `clash-nyanpasu`, `clashx meta`, `clash-meta`, `clash.meta`, `clashmeta` | a config of Mihomo (YAML) |
 | `stash` | the same without the XHTTP keys |
 | `sfa`, `sfw`, `sfl`, `sfi`, `sfm`, `sft`, `sing-box`, `singbox` — the official apps of sing-box | a profile of sing-box (JSON), for version 1.12 and newer |
@@ -267,6 +269,44 @@ are written into the config entry by entry and wait for no files: up to 300 entr
 that no longer fits is left out. With rules it is worth having the bot [give out the geo files](geo-files.md) too: the
 whole ones weigh 28 MB, and INCY does not cut them down itself for ready configs.
 
+### The page for a browser
+
+The address of a subscription opened in a browser shows its page: the name, the state, the traffic used, the term,
+buttons of the apps, a QR code, and the address itself, which one tap selects. When the subscription is
+[stopped](#a-stopped-subscription), the reason and the day it is back stand there. The numbers are the ones of the bot,
+the language is the owner's of the subscription.
+
+- The apps get their servers as before. An address that ends with a [format](#the-formats) gives that format to a browser too.
+- The buttons add the subscription to Happ, INCY, v2RayTun, Streisand, Hiddify, Stash, Clash and sing-box, if the app is
+  installed on this device. With a [device limit](devices.md) Happ, INCY and v2RayTun are left: the others do not say which
+  device they are on, and would get a reason instead of servers.
+- **The page has no link of a single key.** A browser sends no HWID, and with them it would be a way around the device limit.
+  The page takes no place, and it opens when no place is left.
+- The page loads nothing and runs nothing, its `Content-Security-Policy` forbids it. It stays in no cache (`no-store`), gives
+  its address to no other site (`no-referrer`) and is closed to search engines (`noindex`).
+- The address on the page is the one the person came by, when it is a name of the bot's and in the certificate, for example that
+  of an [internal relay](failover.md#subscriptions-for-russia). Else the main one.
+- An unknown, a revoked and a deleted subscription answer a browser with the empty `404` too. While the subscriptions have no
+  public port, there is no page.
+
+### The support, an announcement and the link to the page
+
+«🔗 All-in-One» → «💬 Поддержка и объявление» (superadmin only) says what an app shows next to the subscription. **Nothing is
+set after the deploy, and the apps see what they saw before.**
+
+| What | Header | What a person sees in the app |
+|---|---|---|
+| The support link: an address `https://…` or a Telegram name (`@name`) | `support-url` | a button that opens it |
+| The announcement: up to 200 characters and 5 lines, without formatting | `announce`, as `base64:` | a text next to the subscription |
+| The link to the page: on or off | `profile-web-page-url` | a button that opens [the page of the subscription](#the-page-for-a-browser) |
+
+- The headers go to every app. Happ, INCY and a few others show them, the rest pass over them.
+- The endpoint reads the setting at every request (`schema_meta`, key `subscription_info`), nothing has to be restarted. A
+  person sees a change when their app updates the subscription.
+- While the subscription is stopped or the device has no place, `announce` is the reason, not the announcement.
+- The support and the announcement are on the page as well, and the page opens without the link in the app too.
+- No TOTP code is asked: these are words for the people, as [the texts of the bot](user-texts.md) are. Every change goes to the audit.
+
 ### Fail-closed behaviour
 
 Every rejection is the **same empty `404`** — unknown token, unknown format in the address, revoked bundle, deleted bundle, a
@@ -330,7 +370,8 @@ read-only for it. When that file cannot be used, the subscription is served.
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the answer is a reason instead of servers. |
 | `Subscription-Userinfo` | `upload=`/`download=` are the subscription owner's traffic of **all time, deleted keys included** — the number the bot shows as «Трафик за всё время» in the personal cabinet, on the admin's user card and on the subscription's own screen, off the same query (`repositories/traffic_scope.py`). Deleted keys count because a client app's counter reads as "what this account has used", and deleting a key must not walk it backwards. Omitted when nothing was ever measured for that owner (a measured zero IS reported). `expire=` comes from the children's shared `expires_at` as unix seconds (omitted when the bundle has no expiry). The header itself is omitted when neither is available. For an owner with a [traffic quota](access-limits.md#the-traffic-quota) `upload=`/`download=` are the use of the current period, and `total=` is the quota in bytes. |
-| `announce` | The reason, as `base64:`, only when the subscription is [stopped](#a-stopped-subscription), [the device has no place](#a-device-without-a-place) or the app's [format](#the-formats) has none of the keys. |
+| `announce` | The reason, as `base64:`, when the subscription is [stopped](#a-stopped-subscription), [the device has no place](#a-device-without-a-place) or the app's [format](#the-formats) has none of the keys. At any other time the [announcement](#the-support-an-announcement-and-the-link-to-the-page), if there is one. |
+| `support-url`, `profile-web-page-url` | The support link and the address of [the page](#the-page-for-a-browser), if the superadmin has [set them](#the-support-an-announcement-and-the-link-to-the-page). |
 | `x-hwid-active` | `true`, only when the device has no place. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). A [format](#the-formats) at the end of the address is kept. Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
@@ -396,17 +437,16 @@ guard before any service is reached; a superadmin sees one screen, «🔗 All-in
 | **Create key** | An «All-in-One» option next to VLESS / AmneziaWG / Hysteria2. After the AmneziaWG notice it asks for the **template** (each described, in the user's language), then reuses the ordinary create wizard (note → expiry → confirm). The result screen lists what the bundle actually contains and names any protocol left out because its backend is off. Admins create a bundle through this same wizard; the admin «issue a key to a user» flow has no all-in-one option. |
 | **My keys** | An ordinary entry in the list, sorted by creation date among the keys and numbered from the same running count as them. A superadmin's «Ключи пользователя» lists a person's subscriptions the same way, for [the pause and the term](access-limits.md#the-buttons). |
 | **Bundle card** | The same five actions a key card has — Config · Stats · Revoke · Note · Delete — plus a line saying AmneziaWG is issued as a **separate key**. A stopped subscription has the reason and the day it is back in place of the status; a stopped key of one that works is named under «Состав». With a [device limit](devices.md#the-screens) «📱 Устройства: 2 из 3» leads to the person's devices. |
-| **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line). |
+| **Admin panel → «🧩 Протоколы» → «🔗 All-in-One»** | Superadmin only: the templates and the bulk sync of [Bringing existing bundles in line](#bringing-existing-bundles-in-line), [the support and the announcement](#the-support-an-announcement-and-the-link-to-the-page). |
 
 - **Config** shows `https://<host>[:<port>]/sub/<token>`. The host is **not a setting of its
   own**: it is `HYSTERIA2_SNI` (falling back to `HYSTERIA2_HOST`), because the endpoint
   terminates TLS with a copy of the certificate that domain already has — so the URL, the
   certificate and the hy2 links stay on one domain by construction. The port is
   `SUBSCRIPTION_PUBLIC_PORT`; with it at `0` (loopback-only) the screen says the endpoint is
-  not published instead of showing an unreachable link. **No QR image** — there is no QR
-  library in the dependency tree and this feature is not a reason to add one; the URL is a
-  tap-to-copy `<code>` block. The token reaches the chat and nothing else: no log line
-  formats it.
+  not published instead of showing an unreachable link. The URL is a tap-to-copy `<code>`
+  block, and its QR code comes next. The token reaches the chat and nothing else: no log line
+  formats it. Opened in a browser, the URL shows [the page of the subscription](#the-page-for-a-browser).
 - **Stats** start with the owner's «Трафик за всё время»: the number the client app shows beside
   this subscription ([response headers](#response-headers)), in the same units (GB from 1 GB on).
   Below it, «Из них через ключи этой подписки»: the bundle total **plus a per-protocol split**

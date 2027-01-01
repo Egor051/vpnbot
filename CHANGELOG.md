@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A page for a browser at the address of a subscription** (docs/subscription.md#the-page-for-a-browser), where there was a
+  block of letters before: whether the subscription works and why not, how much traffic is used, till when it lasts, buttons
+  that add it to Happ, INCY, v2RayTun, Streisand, Hiddify, Stash, Clash or sing-box, and a QR code. It has no links of single
+  keys, so it is no way around the device limit. The apps get what they got before.
+- **The support link, an announcement and the link to that page in the apps**
+  (docs/subscription.md#the-support-an-announcement-and-the-link-to-the-page): «🔗 All-in-One» → «💬 Поддержка и объявление».
+  Happ, INCY and a few other apps show them next to the subscription, after its next update. **After the update none of
+  them is set.** While a subscription is stopped, the reason stands in place of the announcement.
 - **«⚡️ Авто» for Happ and INCY** (docs/subscription.md#configs-of-xray-auto), a switch on the card of a subscription
   template. **After the update it is off.** With it on, both apps get ready configs instead of links: «⚡️ Авто» first, in
   which the app itself takes the fastest server and leaves one that stops answering, then every key by itself. It chooses
@@ -70,6 +78,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   needs an Xray core of v25.6.8 or later in the app, `firefox` and `safari` one of v26.3.27 or later. The FAQ advises
   Chrome for them, and Edge no longer; an answer of your own in «✏️ Тексты бота» stays as you wrote it.
 - A moderator's card of a person no longer says «Ключей нет» of keys the moderator does not see.
+- An app that the subscription endpoint asked to come back in some seconds (`Retry-After` of a `429`) and that did exactly so was
+  refused once more: the time was rounded down. So was «Слишком часто. Повторите через N сек.» of the bot.
 - **Revoking a Hysteria2 key ends every open session of it, not only one** (docs/hysteria.md#an-open-session-after-a-revoke).
   With two devices on a key, the second went on until it reconnected by itself, for days at times: the core ends one
   session per request, and the bot sent one. Now it repeats the request while the key is online: after a revoke, a

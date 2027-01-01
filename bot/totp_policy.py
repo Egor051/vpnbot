@@ -138,6 +138,11 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
     "admin_user_texts.text_reset": "safe: the placeholder again; the text stays as the previous one, audited",
     # ── All-in-One ──────────────────────────────────────────────────────────────
     "admin_bundles.admin_bundles_panel": "view: the bulk operation and the way to the templates",
+    # «💬 Поддержка и объявление»: words for the users in their apps, no access and no server state
+    "admin_subscription_info.info_menu": "view: what the apps show of a subscription besides its servers",
+    "admin_subscription_info.info_ask": "step: asks for the support link or the announcement",
+    "admin_subscription_info.info_input": "safe: a link and a text for the users — as admin_user_texts.text_save; audited",
+    "admin_subscription_info.info_set": "safe: a text for the users taken away, or the address of their page in the apps; audited",
     "admin_bundles.subscription_on": "view: the plan of switching the subscription on, read-only; «Применить» under it is gated (wizard_subscription)",
     "admin_bundles.subscription_off": "view: what stops working; switching off under it is gated (wizard_subscription)",
     "admin_bundles.admin_bundles_removed": "view: an alert under a button of an older bot; nothing is planned or written",

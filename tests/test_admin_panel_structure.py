@@ -42,6 +42,7 @@ from bot.fsm.states import (
     WarpSplitStates,
     GeoStates,
     KeyTemplateStates,
+    SubscriptionInfoStates,
     RoutingStates,
     UserTextStates,
 )
@@ -58,6 +59,7 @@ from bot.handlers import (
     admin_key_templates,
     admin_key_type_sources,
     admin_key_types,
+    admin_subscription_info,
     admin_user_texts,
     admin_template_text,
     admin_maintenance,
@@ -113,6 +115,7 @@ from bot.keyboards import admin_user_texts as kb_utx
 from bot.keyboards import common as kb_common
 from bot.keyboards import keys as kb_keys
 from bot.keyboards import geo as kb_geo
+from bot.keyboards import subscription_info as kb_say
 from bot.keyboards import miniapp as kb_mapp
 from bot.keyboards import routing as kb_rt
 from bot.keyboards import warp_keyboard as kb_warp
@@ -141,6 +144,7 @@ from config.settings_catalog import CATALOG, GROUPS
 from services.settings_param import SettingsChange
 from services.settings_params import HistoryEntry, ParamState, ParamsView, spell
 from services.site import SiteStatus
+from services.subscription_info import SubscriptionInfo
 from services.user_texts import GROUPS as USER_TEXT_GROUPS
 from services.user_texts import SLOTS
 from services.user_texts_admin import SlotState
@@ -174,7 +178,7 @@ ROUTERS = [
     ssh_port, relay_hardening, relay_sshd, relay_watch, backend_buttons, ufw,
     admin_wizard, admin_fleet, admin_cert, admin_dns, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation,
     admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue, first_setup,
-    admin_bundles, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
+    admin_bundles, admin_subscription_info, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
     admin_key_type_sources, admin_user_texts, routing_rules, keys,
     key_bundles, proxy, callbacks,
 ]
@@ -484,6 +488,9 @@ CASES: list[tuple[str, Callable[[], InlineKeyboardMarkup], str | None]] = [
     ("aio_confirm", lambda: kb_aio.admin_bundles_confirm_keyboard(), None),
     ("aio_back", kb_aio.admin_bundles_back_keyboard, None),
     ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), None),
+    *[(f"say_menu:{info.page}", lambda info=info: kb_say.info_keyboard(info), None)
+      for info in (SubscriptionInfo(), SubscriptionInfo("https://t.me/x", "x", page=True))],
+    ("say_cancel", kb_say.info_cancel_keyboard, SubscriptionInfoStates.support.state),
     *[(f"geo_menu:{on}", lambda on=on: kb_geo.menu_keyboard(_geo_overview(on)), None) for on in (True, False)],
     *[(f"geo_confirm:{verb}", lambda verb=verb: kb_geo.confirm_keyboard("x", f"geo:{verb}"), None)
       for verb in ("okon", "okoff", "okback:202612162203", "okod:my-direct")],
@@ -738,6 +745,7 @@ PARENTS: list[tuple[str, Callable[[], InlineKeyboardMarkup], str]] = [
     ("relays_from_wizard", lambda: _from_wizard(lambda: kb_rel.relays_list_keyboard([])), "wiz:menu"),
     ("relay_card_from_wizard", lambda: _from_wizard(lambda: kb_rel.relay_card_keyboard(_relay())), "admin:relays~w"),
     ("aio_panel", kb_aio.admin_bundles_panel_keyboard, "admin:grp:infra"),
+    ("say_menu", lambda: kb_say.info_keyboard(SubscriptionInfo()), "admin:aio"),
     ("rt_menu", lambda: kb_rt.menu_keyboard(_rt_overview()), "admin:aio"),
     ("geo_menu", lambda: kb_geo.menu_keyboard(_geo_overview()), "rt:menu"),
     ("geo_when", lambda: kb_geo.schedule_keyboard(GeoState(), []), "geo:menu"),
@@ -790,7 +798,7 @@ def test_back_leads_to_the_parent(name: str, factory: Callable[[], InlineKeyboar
 
 ADMIN_MODULES = [admin, admin_access, admin_dashboard, admin_warp, admin_warp_split, admin_warp_split_ui,
                  admin_warp_split_sources, admin_modules, admin_relays, admin_relay_setup, admin_fallback, admin_maintenance, admin_bundles,
-                 admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
+                 admin_subscription_info, admin_site, admin_backup, admin_ipchange, admin_domain, admin_rotation, admin_packages, admin_schedule, admin_params, admin_drift, admin_repair, admin_rescue,
                  admin_servers, admin_routing, admin_geo, admin_key_templates, admin_template_text, admin_key_types,
                  admin_key_type_sources, admin_user_texts, admin_miniapp, admin_resilience]
 GUARDS = {"require_superadmin", "require_moderator_or_admin"}

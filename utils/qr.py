@@ -82,13 +82,8 @@ def _png(modules: Sequence[Sequence[bool | None]], scale: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
 
 
-def render_config_qr(content: str) -> bytes:
-    """Render ``content`` as a PNG QR code and return its bytes.
-
-    ``content`` must be exactly what the user needs to connect — this function is
-    deliberately dumb about protocols so the QR and the text/file delivered
-    alongside it can never disagree about what was encoded.
-    """
+def qr_matrix(content: str) -> Sequence[Sequence[bool | None]]:
+    """The modules of the QR code of *content* (True — dark), with the quiet zone around them."""
     if not content:
         raise ValueError("refusing to render a QR code for empty content")
     code = qrcode.QRCode(error_correction=_ERROR_CORRECTION, box_size=_BOX_SIZE, border=_BORDER)
@@ -105,4 +100,15 @@ def render_config_qr(content: str) -> bytes:
         code.make(fit=True)
     except (qrcode.exceptions.DataOverflowError, ValueError) as exc:
         raise QrPayloadTooLarge(len(content.encode("utf-8"))) from exc
-    return _png(code.get_matrix(), _BOX_SIZE)  # get_matrix() includes the quiet zone
+    modules: Sequence[Sequence[bool | None]] = code.get_matrix()  # includes the quiet zone
+    return modules
+
+
+def render_config_qr(content: str) -> bytes:
+    """Render ``content`` as a PNG QR code and return its bytes.
+
+    ``content`` must be exactly what the user needs to connect — this function is
+    deliberately dumb about protocols so the QR and the text/file delivered
+    alongside it can never disagree about what was encoded.
+    """
+    return _png(qr_matrix(content), _BOX_SIZE)
