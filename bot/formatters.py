@@ -3,11 +3,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from datetime import datetime
-import ipaddress
-from urllib.parse import quote
 from html import escape
 
-from config.settings import Settings
 from i18n import t
 from models.dto import (
     AccessRequest,
@@ -38,10 +35,10 @@ from models.enums import (
 from repositories.announcements import AnnouncementBatch
 from services.dashboard import DashboardSnapshot
 from services.health import HealthCheckResult
-from services.key_naming import NameStyle, key_display_name, normalize_profile, normalize_transport
+from services.key_naming import normalize_profile, normalize_transport
 from services.key_titles import key_type_title, member_title, own_types, type_fingerprint, type_sets_fingerprint
 from services.online_clients import OnlineClients
-from services.relay import RelaySnapshot, RelayUnavailable, relay_link_host
+from services.relay import RelayUnavailable
 from services.protocol_availability import Protocol
 from services.server_status import ServerStatus
 from services.service_text import say, say_code
@@ -684,70 +681,6 @@ def awg_config_text(config_text: str) -> str:
 
 def hysteria2_config_text(config_text: str) -> str:
     return paragraphs(config_text, user_text("hy2_config_hint"))
-
-
-def format_hysteria2_link(
-    label: str,
-    secret: str,
-    *,
-    host: str,
-    port: int,
-    sni: str,
-    insecure: bool = False,
-) -> str:
-    """Build a ``hysteria2://`` client URI for a single issued key.
-
-    The userinfo component is the single auth token (our per-key secret) — NOT a
-    ``user:pass`` pair. Every interpolated value is percent-encoded via
-    ``urllib.parse.quote`` so a label containing URL metacharacters cannot break
-    the link. ``host``/``port``/``sni`` are the global server settings shared by
-    every key. Plain QUIC (no salamander obfuscation) on UDP/443 — no obfs params.
-    The server presents a valid cert for the SNI domain, so ``insecure`` defaults
-    to off and is only added to the link when explicitly requested.
-    """
-    user = quote(secret, safe="")
-    sni_q = quote(sni, safe="")
-    label_q = quote(label, safe="")
-    query = f"sni={sni_q}"
-    if insecure:
-        query += "&insecure=1"
-    return f"hysteria2://{user}@{_uri_host(host)}:{port}/?{query}#{label_q}"
-
-
-def _uri_host(host: str) -> str:
-    """``host`` as a URI authority host: an IPv6 literal goes in brackets (RFC 3986)."""
-    if host.startswith("[") and host.endswith("]"):
-        return host
-    try:
-        parsed = ipaddress.ip_address(host)
-    except ValueError:
-        return host
-    return f"[{host}]" if parsed.version == 6 else host
-
-
-def hysteria2_key_link(
-    key: VpnKey, settings: Settings, relays: RelaySnapshot, *, style: NameStyle = NameStyle.SINGLE,
-    name: str | None = None,
-) -> str:
-    """THE ``hysteria2://`` link of a key — what every hy2 entry point renders.
-
-    :func:`format_hysteria2_link` above is the pure URI encoder and takes the host
-    as given; this is where the host is chosen BY THE KEY: a direct key keeps
-    ``HYSTERIA2_HOST``, a relay key gets its relay's ``host`` from *relays* (or
-    :class:`services.relay.RelayUnavailable` when that relay is switched off or
-    gone — never a silent fallback). Port, SNI and ``insecure`` are the server's
-    own values either way — the relay forwards UDP/443 1:1, so ``sni`` stays
-    ``HYSTERIA2_SNI`` and the certificate matches. The ``#fragment`` comes from
-    :func:`services.key_naming.key_display_name`.
-    """
-    return format_hysteria2_link(
-        name if name is not None else key_display_name(key, style, settings, relays),
-        str(key.payload.get("secret") or ""),
-        host=relay_link_host(relays, key.relay, direct_host=settings.hysteria2_host),
-        port=settings.hysteria2_port,
-        sni=settings.hysteria2_sni,
-        insecure=settings.hysteria2_insecure,
-    )
 
 
 def proxy_section_separator() -> str:

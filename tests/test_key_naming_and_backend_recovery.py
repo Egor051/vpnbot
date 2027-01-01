@@ -252,7 +252,7 @@ def test_xray_link_fragment_uses_generated_email_label(tmp_path: Path) -> None:
         audit=_Audit(),  # type: ignore[arg-type]
     )
 
-    link = service._build_vless_link("00000000-0000-4000-8000-000000000000", "abcd", "xray_m91Bc")
+    link = service._vless_node("00000000-0000-4000-8000-000000000000", "abcd", "xray_m91Bc").link
 
     assert link.endswith("#xray_m91Bc")
 

@@ -127,17 +127,24 @@ def xray_names(server: dict[str, Any]) -> dict[str, object]:
 @contextmanager
 def client(scheme: str, link: str, work: Path) -> Iterator[int]:
     socks = SOCKS[scheme]
-    config = xray_client(link, socks) if scheme == "vless" else hysteria_client(link, socks)
-    with running(scheme, config, socks, work):
+    if scheme == "vless":
+        argv = [XRAY, "run", "-config", written(work, scheme, xray_client(link, socks))]
+    else:
+        argv = [HYSTERIA, "client", "-c", written(work, scheme, hysteria_client(link, socks))]
+    with running(scheme, argv, socks, work):
         yield socks
 
 
-@contextmanager
-def running(scheme: str, config: dict[str, object], socks: int, work: Path) -> Iterator[None]:
-    path = work / f"{scheme}.json"  # JSON is YAML: hysteria reads it as well
+def written(work: Path, name: str, config: object) -> str:
+    path = work / f"{name}.json"  # JSON is YAML: hysteria reads it as well
     path.write_text(json.dumps(config), encoding="utf-8")
-    argv = [HYSTERIA, "client", "-c", str(path)] if scheme == "hysteria2" else [XRAY, "run", "-config", str(path)]
-    log = work / f"{scheme}.log"
+    return str(path)
+
+
+@contextmanager
+def running(name: str, argv: list[str], socks: int, work: Path) -> Iterator[None]:
+    """A client, from the moment its port *socks* answers. Its words: ``<name>.log`` in *work*."""
+    log = work / f"{name}.log"
     with log.open("wb") as out:
         proc = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, cwd=work)
     try:
@@ -151,7 +158,7 @@ def running(scheme: str, config: dict[str, object], socks: int, work: Path) -> I
         else:
             proc.kill()
         if proc.poll() is not None:
-            raise SystemExit(f"E2E FAILURE: the {scheme} client did not start:\n{log.read_text(errors='replace')[-3000:]}")
+            raise SystemExit(f"E2E FAILURE: the {name} client did not start:\n{log.read_text(errors='replace')[-3000:]}")
         yield
     finally:
         proc.send_signal(signal.SIGTERM)
@@ -220,14 +227,23 @@ def loopback_ports() -> dict[int, tuple[str, bool]]:
     return found
 
 
+@contextmanager
+def on_loopback(*addresses: str) -> Iterator[None]:
+    for address in addresses:
+        subprocess.run(["ip", "address", "add", f"{address}/32", "dev", "lo"], check=True)
+    try:
+        yield
+    finally:
+        for address in addresses:
+            subprocess.run(["ip", "address", "del", f"{address}/32", "dev", "lo"], check=False)
+
+
 def main() -> int:
     links = list(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).values())
     by_scheme = {link.partition("://")[0]: link for link in links}
     assert set(by_scheme) == set(SOCKS), f"one VLESS and one Hysteria2 link, got {sorted(by_scheme)}"
     bad: list[str] = []
-    for address in (CONTROL, PRIVATE):
-        subprocess.run(["ip", "address", "add", f"{address}/32", "dev", "lo"], check=True)
-    try:
+    with on_loopback(CONTROL, PRIVATE):
         serve_probe()
         hosts = ["127.0.0.1", "0.0.0.0", PRIVATE, "localhost", *filter(None, os.environ.get("E2E_LOOPBACK_NAMES", "").split())]  # noqa: S104 — addresses to ask
         for host in (CONTROL, *hosts):
@@ -267,7 +283,8 @@ def main() -> int:
                     print(f"{scheme}: the control answers over TCP and UDP, {len(hosts)} closed hosts and "
                           f"{len(ports)} loopback services do not" if not any(b.startswith(scheme) for b in bad)
                           else f"{scheme}: NOT closed", flush=True)
-            with running("names", xray_names(server), NAMES_SOCKS, Path(tmp)):
+            names = [XRAY, "run", "-config", written(Path(tmp), "names", xray_names(server))]
+            with running("names", names, NAMES_SOCKS, Path(tmp)):
                 if (got := ask(f"http://open.example.net:{PORT}/", socks=NAMES_SOCKS)) != "200":
                     raise SystemExit(f"E2E FAILURE: names: the control answered {got}")
                 for host in ("closed.example.net", "open.example.net"):
@@ -275,9 +292,6 @@ def main() -> int:
                         bad.append(f"names: a name of a closed address answered {got} with Host: {host}")
                 print("names: the address decides, not the host a request names" if not any(b.startswith("names") for b in bad)
                       else "names: NOT closed", flush=True)
-    finally:
-        for address in (CONTROL, PRIVATE):
-            subprocess.run(["ip", "address", "del", f"{address}/32", "dev", "lo"], check=False)
     if bad:
         raise SystemExit("E2E FAILURE: a client reaches the server itself:\n  " + "\n  ".join(bad))
     return 0

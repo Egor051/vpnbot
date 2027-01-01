@@ -1,4 +1,4 @@
-"""Drive the full backup and the restore through the mock Bot API (tests/e2e/run_*_e2e.sh). Not a test module.
+"""Drive the keys, the full backup and the restore through the mock Bot API (tests/e2e/run_*_e2e.sh). Not a test module.
 
 It plays the operator, as tests/e2e/drive_setup.py does: presses the buttons the bot shows
 (callback queries injected into the mock), sends a document and a key, and follows the runs in
@@ -8,6 +8,10 @@ its buttons, never remembered.
   python3 drive_backup.py issue <operator>               two keys (VLESS REALITY, Hysteria2) through
                                                          the bot's own dialog; prints {key id: link}
   python3 drive_backup.py links <operator> <id>...       «🔑 Конфиг» of each key again; {key id: link}
+  python3 drive_backup.py subscription <operator>        «Подтвердить» under the message about the firewall
+                                                         of the first setup, «🔗 All-in-One → ✅ Включить
+                                                         подписку», then a subscription of the extended
+                                                         template; prints its address
   python3 drive_backup.py backup <operator> <out file>   «💾 → 📥 Скачать полный бэкап»: the file the
                                                          bot sends, saved
   python3 drive_backup.py dump-keys                      the keys of the database (JSON), but the
@@ -32,8 +36,10 @@ from typing import Any
 
 MOCK = "http://127.0.0.1:8081"
 DB = "file:/opt/vpn-service/data/vpn.db?mode=ro"
+FIREWALL = "/var/lib/vpn-bot/ufw-deadman.json"
 TIMEOUT = 1800
 _LINK = re.compile(r"(?:vless|hysteria2)://[^\s<\"']+")
+_SUBSCRIPTION = re.compile(r"https://[^\s<\"']+/sub/[\w-]+")
 
 
 def call(path: str, body: Any = None, *, raw: bytes | None = None) -> Any:
@@ -107,11 +113,11 @@ def rows(sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
         conn.close()
 
 
-def links_since(chat: int, after: int) -> list[str]:
+def links_since(chat: int, after: int, what: re.Pattern[str] = _LINK) -> list[str]:
     out = []
     for mid, msg in messages(chat):
         if mid > after:
-            out += [html.unescape(m) for m in _LINK.findall(str(msg.get("text", "")))]
+            out += [html.unescape(m) for m in what.findall(str(msg.get("text", "")))]
     return out
 
 
@@ -127,17 +133,22 @@ def _anchor(user: int) -> int:
                         lambda: find_button(user, "keys:list", mark) or find_button(user, "menu:main", mark), 60)[0])
 
 
+def _to_the_end(user: int, kind: str, mark: int, *, fingerprint: bool) -> None:
+    """The steps every key has after its type, from the note prompt on."""
+    say(user, f"ci-{kind}", "the note")
+    if fingerprint:
+        press(user, *wait_for("the fingerprint step", lambda: find_button(user, "fp:chrome", mark), 60))
+    press(user, *wait_for("the expiry step", lambda: find_button(user, "expiry:permanent", mark), 60))
+    press(user, *wait_for("the confirmation", lambda: find_button(user, "create:confirm", mark), 60))
+
+
 def _issue_one(user: int, kind: str, link_prefix: str) -> tuple[int, str]:
     mark = last_id(user)
     ids_before = {r["id"] for r in rows("SELECT id FROM vpn_keys")}
     press(user, _anchor(user), f"keys:create:{kind}")
     # The note prompt: the message turns into it, with «Отмена» (callback "cancel").
     wait_for("the note prompt", lambda: find_button(user, "cancel", mark), 60)
-    say(user, f"ci-{kind}", "the note")
-    if kind == "xray":
-        press(user, *wait_for("the fingerprint step", lambda: find_button(user, "fp:chrome", mark), 60))
-    press(user, *wait_for("the expiry step", lambda: find_button(user, "expiry:permanent", mark), 60))
-    press(user, *wait_for("the confirmation", lambda: find_button(user, "create:confirm", mark), 60))
+    _to_the_end(user, kind, mark, fingerprint=kind == "xray")
 
     def issued() -> Any:
         new = [r["id"] for r in rows("SELECT id FROM vpn_keys") if r["id"] not in ids_before]
@@ -162,6 +173,61 @@ def issue(user: int) -> dict[int, str]:
         key_id, link = _issue_one(user, kind, prefix)
         out[key_id] = link
     return out
+
+
+def _applied(user: int, ok: tuple[int, str], mode: str) -> int:
+    """«✅ Применить» under a plan, and the run of *mode* up to its end. The run's id."""
+    run_id = int(ok[1].rsplit(":", 1)[-1])
+    plan = next(m for i, m in messages(user) if i == ok[0])
+    print("plan:\n" + html.unescape(re.sub(r"<[^>]+>", "", str(plan.get("text", ""))))[:3000], flush=True)
+    press(user, *ok)
+
+    def ended() -> Any:
+        # The mode: while a restore's apply lays the backup's database, the row with this id is the
+        # SOURCE host's run of the same number (its first setup, long finished) until the helper
+        # carries this host's runs over (carry_over_runs) — without the mode the wait ended there.
+        found = rows("SELECT state, summary, finished_at FROM wizard_runs WHERE id = ? AND mode = ?", (run_id, mode))
+        return found[0] if found and found[0]["finished_at"] else None
+
+    row = wait_for(f"the end of the {mode} run #{run_id}", ended, TIMEOUT)
+    print(f"{mode} run #{run_id}: {row['state']} — {row['summary']}", flush=True)
+    if row["state"] != "succeeded":
+        raise SystemExit(f"E2E FAILURE: the {mode} run ended {row['state']}: {row['summary']}")
+    return run_id
+
+
+def confirm_firewall(user: int) -> None:
+    """The first setup switches the firewall on, and that waits for the owner's word (or goes back by itself in
+    ten minutes). Until then no plan of the wizard changes the firewall, and the subscription needs a port in it."""
+    def waits() -> bool:
+        with open(FIREWALL, encoding="utf-8") as fh:
+            return bool(json.load(fh)["state"] == "pending")
+
+    if waits():
+        press(user, *wait_for("the message about the firewall", lambda: find_button(user, "ufw:ok:"), 90))
+        wait_for("the firewall confirmed", lambda: not waits(), 90)
+
+
+def switch_subscription_on(user: int) -> None:
+    anchor = _anchor(user)
+    press(user, anchor, "admin:aio:on")
+    _applied(user, wait_for("the plan of the subscription", lambda: find_button(user, "wiz:ok:", anchor - 1), 300), "subscription")
+
+
+def issue_subscription(user: int) -> str:
+    """Every kind of key there is: the extended template."""
+    mark = last_id(user)
+    template = rows("SELECT id FROM bundle_templates WHERE slug = 'extended'")[0]["id"]
+    press(user, _anchor(user), "keys:create:bundle")
+    step = wait_for("the subscription's first step", lambda: find_button(user, "keys:create:bundle:", mark), 60)
+    if step[1].endswith(":ack"):  # AmneziaWG is offered here: a subscription does not hold it
+        press(user, *step)
+    choice = wait_for("the choice of the template", lambda: find_button(user, f"keys:create:bundle:tpl:{template}", mark), 60)
+    press(user, *choice)
+    # The same message turns into the note prompt: «Отмена» was there before too.
+    wait_for("the note prompt", lambda: not find_button(user, "keys:create:bundle:tpl:", mark) and find_button(user, "cancel", mark), 60)
+    _to_the_end(user, "subscription", mark, fingerprint=True)
+    return str(wait_for("the subscription's address", lambda: (links_since(user, mark, _SUBSCRIPTION) or [None])[-1], 180))
 
 
 def _show_one(user: int, key_id: int) -> str:
@@ -212,23 +278,7 @@ def restore(user: int, path: str, key: str) -> None:
     update_id = say(user, key, "the key")
     key_message = 10_000 + update_id
     wait_for("the key's message deleted", lambda: key_message in deleted(), 60)
-    ok = wait_for("the restore's plan («✅ Применить»)", lambda: find_button(user, "wiz:ok:", mark), 900)
-    run_id = int(ok[1].rsplit(":", 1)[-1])
-    plan = next(m for i, m in messages(user) if i == ok[0])
-    print("plan:\n" + html.unescape(re.sub(r"<[^>]+>", "", str(plan.get("text", ""))))[:3000], flush=True)
-    press(user, *ok)
-
-    def ended() -> Any:
-        # `mode = 'restore'`: while apply lays the backup's database, the row with this id is the
-        # SOURCE host's run of the same number (its first setup, long finished) until the helper
-        # carries this host's runs over (carry_over_runs) — without the mode the wait ended there.
-        found = rows("SELECT state, summary, finished_at FROM wizard_runs WHERE id = ? AND mode = 'restore'", (run_id,))
-        return found[0] if found and found[0]["finished_at"] else None
-
-    row = wait_for(f"the end of the restore run #{run_id}", ended, TIMEOUT)
-    print(f"restore run #{run_id}: {row['state']} — {row['summary']}", flush=True)
-    if row["state"] != "succeeded":
-        raise SystemExit(f"E2E FAILURE: the restore ended {row['state']}: {row['summary']}")
+    run_id = _applied(user, wait_for("the restore's plan («✅ Применить»)", lambda: find_button(user, "wiz:ok:", mark), 900), "restore")
 
     def chain_done() -> Any:
         meta = rows("SELECT value FROM schema_meta WHERE key = 'restore_chain'")
@@ -263,6 +313,10 @@ def main() -> int:
         print("RESULT " + json.dumps(issue(user)), flush=True)
     elif verb == "links":
         print("RESULT " + json.dumps(links(user, [int(x) for x in sys.argv[3:]])), flush=True)
+    elif verb == "subscription":
+        confirm_firewall(user)
+        switch_subscription_on(user)
+        print("RESULT " + issue_subscription(user), flush=True)
     elif verb == "backup":
         backup(user, sys.argv[3])
     elif verb == "restore":

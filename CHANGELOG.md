@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A subscription in the format of the app that asks** (docs/subscription.md#the-formats). Clash Verge, FlClash and the
+  other apps on Mihomo get a config of Mihomo, Stash the same without the XHTTP keys, the official apps of sing-box a
+  profile of sing-box. The rest, Happ, INCY and v2RayTun among them, get the same links as before. The address does not
+  change; an app that calls itself something else is given it with `/mihomo`, `/singbox` or `/base64` at the end. The
+  config has the group «VPN», which the person chooses a server in, and «Авто», which takes the fastest one that answers.
+  Everything but the home network goes through the VPN there: the routing rules are not in it. sing-box has no XHTTP, so
+  such keys are left out, and when a subscription has no others, the app gets one entry that advises another app.
 - **The device limit** (docs/devices.md): how many devices a person may have, for everybody (`DEVICE_LIMIT_DEFAULT`,
   «⚙️ Параметры → 🔗 Подписка → Лимит устройств») and for one person on their card. A place is taken by each device a
   subscription is on, known by the HWID its app sends, and by each single key. A new device beyond the limit gets one

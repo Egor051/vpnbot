@@ -47,6 +47,10 @@ STRINGS: dict[str, str] = {
     "device_refused_keys": "Device limit: {used} of {limit}, delete a single key in the bot",
     "device_refused_app": "This app does not tell the device, use Happ, INCY or v2RayTun",
     "device_refused_off": "The app did not tell the device, turn on sending the HWID in its settings",
+    # ── inside a config of Mihomo or sing-box (subscription_server/formats.py): the group that chooses the
+    # fastest server by itself, and the one entry of an app that can use none of the keys ──
+    "sub_group_auto": "Auto",
+    "sub_refused_format": "This app does not support the keys of this subscription, use Happ, INCY or v2RayTun",
     # ── «⏸ Pause», «⏳ Term», «📊 Traffic limit» of an admin (bot/access_views.py) ──
     "btn_acc_pause": "⏸ Pause",
     "btn_acc_pause_change": "⏸ Change the pause",

@@ -1,8 +1,9 @@
 # Own key types
 
 An own type is a factory key type (its **base**) with settings of the client's side: another fingerprint, an XHTTP
-mode, a number of connections. The settings live in the link only. Nothing changes on the server: not the inbound, not
-the client's UUID, not its label.
+mode, a number of connections. The settings live on the client's side only: in the link and in the
+[other formats of a subscription](subscription.md#the-formats). Nothing changes on the server: not the inbound, not the
+client's UUID, not its label.
 
 Russian version: [key-types.ru.md](key-types.ru.md).
 
@@ -59,6 +60,10 @@ either.
 | `xmux.hMaxRequestTimes` | 1–100,000 | the client decides |
 | `xmux.hMaxReusableSecs` | 10–86,400 | the client decides |
 | `xmux.hKeepAlivePeriod` | 0–3600, one number only: Xray reads no range here | the client decides |
+
+**In a config of Mihomo and sing-box** ([the formats of a subscription](subscription.md#the-formats)) the same settings
+hold, but there is no `spiderX`, and only Mihomo has the XHTTP keys. Which field stands for which setting is written in
+`services/client_nodes.py`; `tests/test_client_nodes.py` stops a setting for which that has not been decided.
 
 A type on «Multi-connection» or «Anti-blocking» starts with a copy of the profile's settings and lives on by itself:
 a change of the profile in a later version of the bot does not touch it.
