@@ -47,9 +47,10 @@ STRINGS: dict[str, str] = {
     "device_refused_keys": "Device limit: {used} of {limit}, delete a single key in the bot",
     "device_refused_app": "This app does not tell the device, use Happ, INCY or v2RayTun",
     "device_refused_off": "The app did not tell the device, turn on sending the HWID in its settings",
-    # ── inside a config of Mihomo or sing-box (subscription_server/formats.py): the group that chooses the
-    # fastest server by itself, and the one entry of an app that can use none of the keys ──
+    # ── inside a config (subscription_server/formats.py): the group that chooses the fastest server by itself,
+    # the same as a server of its own in Happ and INCY, and the one entry of an app that can use none of the keys ──
     "sub_group_auto": "Auto",
+    "sub_auto": "⚡️ Auto",
     "sub_refused_format": "This app does not support the keys of this subscription, use Happ, INCY or v2RayTun",
     # ── «⏸ Pause», «⏳ Term», «📊 Traffic limit» of an admin (bot/access_views.py) ──
     "btn_acc_pause": "⏸ Pause",
@@ -4431,6 +4432,8 @@ STRINGS: dict[str, str] = {
     "btn_tpl_kind": "🎨 Style: {kind}",
     "btn_tpl_order": "↕️ Order: {order}",
     "btn_tpl_visibility": "👁 Offered to: {who}",
+    "btn_tpl_auto_on": "⚡️ Auto: on",
+    "btn_tpl_auto_off": "⚡️ Auto: off",
     "btn_tpl_default": "⭐ Make it the default",
     "btn_tpl_copy": "📋 Copy",
     "btn_tpl_restore": "↩️ Restore the factory look",
@@ -4508,6 +4511,21 @@ STRINGS: dict[str, str] = {
     "tpl_delete_move_ask": "Active subscriptions made from «{name}»: {count}. Move them to another template — «{name}» is deleted after that. A plan comes first.",
     "tpl_deleted_after_move": "🗑 The template is deleted.",
     "tpl_not_deleted": "⚠️ The template is not deleted: it still has subscriptions, or it became the default. Repeat the delete — it finishes the rest.",
+    "tpl_auto_title": "⚡️ <b>“Auto” in the template “{name}”</b>",
+    "tpl_auto_about": (
+        "Happ and INCY get ready configs instead of links. “⚡️ Auto” stands first: the app itself takes the fastest server "
+        "and leaves one that stops answering. Below it stands every key by itself, as now.\n\n"
+        "• “Auto” holds the keys {names}, {count} of them at most.\n"
+        "• The routing rules are written into the configs themselves.\n"
+        "• Hysteria2 works in such a list only in an app with Xray 26 or newer.\n"
+        "• The servers are checked every 30 seconds. That is up to 3 MB a day for each key in “Auto”, and it counts as the person's traffic.\n"
+        "• “Online clients” in the monitoring counts such a person once for each key in “Auto”.\n\n"
+        "Other apps notice nothing."
+    ),
+    "tpl_auto_keys": "Keys for “Auto” with the servers of now: {count}.",
+    "tpl_auto_few": "⚠️ Keys for “Auto” with the servers of now: {count}. It takes at least two; until then the apps get the usual links.",
+    "tpl_auto_now_on": "<b>On.</b> Active subscriptions: {count}, they change at the next update.",
+    "tpl_auto_now_off": "<b>Off.</b> Active subscriptions: {count}, they change at the next update.",
     "tpl_restore_ask": "Put «{name}» back to its factory look? Its keys, their names, order, style and name become the factory ones. The description, who sees it and the default mark stay.",
     "tpl_restore_in_use": "Active subscriptions: {count}. The names and the order of their keys change at the next update, the keys themselves only through «🔁 Apply to existing».",
     "tpl_restored": "✅ The template has its factory look again.",

@@ -127,6 +127,7 @@ def template_card_keyboard(row: TemplateRow, *, editor: bool = False) -> InlineK
     ]
     if editor:
         buttons.insert(0, [_btn(t("btn_mapp_edit"), f"tpl:app:{tpl.id}")])
+    buttons.append([_btn(t("btn_tpl_auto_on" if tpl.auto else "btn_tpl_auto_off"), f"tpl:au:{tpl.id}")])
     buttons.append([_btn(t("btn_rt_template"), f"tpl:rt:{tpl.id}")])
     if not tpl.is_default and tpl.members:
         buttons.append([_btn(t("btn_tpl_default"), f"tpl:def:{tpl.id}")])
@@ -139,6 +140,14 @@ def template_card_keyboard(row: TemplateRow, *, editor: bool = False) -> InlineK
     buttons.append([_btn(t("btn_tpl_delete"), f"tpl:del:{tpl.id}")])
     buttons.append([_btn(t("btn_back"), "tpl:menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def template_auto_keyboard(template: BundleTemplate) -> InlineKeyboardMarkup:
+    """«⚡️ Авто»: the other state, and back to the card."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_btn(t("btn_rt_off" if template.auto else "btn_rt_on"), f"tpl:aus:{template.id}:{int(not template.auto)}")],
+        [_btn(t("btn_back"), f"tpl:t:{template.id}")],
+    ])
 
 
 def template_restore_keyboard(template_id: int) -> InlineKeyboardMarkup:

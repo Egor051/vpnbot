@@ -3,9 +3,11 @@ import base64
 import logging
 import time
 from urllib.parse import quote
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timezone
+from itertools import islice, zip_longest
+from typing import Any
 
 from config.settings import Settings
 from i18n import t, use_locale
@@ -15,7 +17,7 @@ from repositories.devices import Places
 from services.access_view import Stop, in_period, joint, stop_of, stop_sentence
 from services.client_nodes import ClientNode, Hysteria2Node, VlessNode, hysteria2_node
 from services.devices import NoHwid, refusal_sentence
-from services.geo_serving import Serving, base_url, dressed
+from services.geo_serving import Serving, base_url, dressed, own_written
 from services.key_bundles import child_slot, served_children, template_order
 from services.key_naming import (
     NameStyle,
@@ -24,6 +26,7 @@ from services.key_naming import (
     key_member_name,
     templated_display_name,
 )
+from services.key_templates import AUTO_MAX, AUTO_MEMBERS
 from services.key_types import NO_TYPES, KeyTypeCatalog, KeyTypes
 from services.relay import RelayCatalog, RelaySnapshot
 from services.xray import XrayService
@@ -32,6 +35,7 @@ from services.routing_profiles import (
     HAPP,
     INCY,
     RoutingChoice,
+    RoutingProfile,
     check,
     client_of,
     header_value,
@@ -131,10 +135,11 @@ class _VlessRenderer(XrayService):
 
 @dataclass(frozen=True, slots=True)
 class RenderedSubscription:
-    """The response body in the app's format plus the subscription headers that go with it."""
+    """The response body in the format *made* plus the subscription headers that go with it."""
 
     body: str
     headers: dict[str, str]
+    made: Format = Format.BASE64
     # How many keys the body holds — what the endpoint logs as served (a relay
     # child skipped or a server its policy leaves out is not one of them).
     link_count: int = 0
@@ -152,7 +157,14 @@ def render_links(
 def render_nodes(
     view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time
 ) -> tuple[ClientNode, ...]:
-    """Every active child of the bundle as a client connects to it (services/client_nodes.py).
+    """The keys of :func:`render_keys` as a client connects to them (services/client_nodes.py)."""
+    return tuple(node for _key, node in render_keys(view, settings, clock=clock))
+
+
+def render_keys(
+    view: BundleView, settings: Settings, *, clock: Callable[[], float] = time.time
+) -> tuple[tuple[VpnKey, ClientNode], ...]:
+    """Every active child of the bundle with what a client connects to it by.
 
     Order comes from the composition seam (:func:`services.key_bundles.subscription_sort_key`),
     NOT from the children's ``id`` order: every direct child first, then the
@@ -208,19 +220,29 @@ def render_nodes(
             view.bundle.id,
         )
     keys, names = _template_order(view, served.keys)
-    nodes: list[ClientNode] = []
+    nodes: list[tuple[VpnKey, ClientNode]] = []
     for n, key in enumerate(keys, start=1):
         name = templated_display_name(key, names.get(child_slot(key)), style, settings, relays,
                                       view.placeholders, n=n, types=view.types)
         if key.key_type is VpnKeyType.XRAY:
-            nodes.append(renderer.vless_node(key, now_unix=now_unix, style=style, name=name))
+            nodes.append((key, renderer.vless_node(key, now_unix=now_unix, style=style, name=name)))
         elif key.key_type is VpnKeyType.HYSTERIA2:
-            nodes.append(_hysteria2_node(key, settings, relays, style, name))
+            nodes.append((key, _hysteria2_node(key, settings, relays, style, name)))
         else:
             raise SubscriptionRenderError(
                 f"key {key.id} of type {key.key_type.value} cannot ride a subscription"
             )
     return tuple(nodes)
+
+
+def balanced(keys: Iterable[tuple[VpnKey, ClientNode]]) -> tuple[VlessNode, ...]:
+    """What «⚡️ Авто» chooses from: one key of every server first, in the order of the subscription, then a
+    second one of each."""
+    servers: dict[str | None, list[VlessNode]] = {}
+    for key, node in keys:
+        if isinstance(node, VlessNode) and key_member_name(key) in AUTO_MEMBERS:
+            servers.setdefault(key.relay, []).append(node)
+    return tuple(islice((node for turn in zip_longest(*servers.values()) for node in turn if node is not None), AUTO_MAX))
 
 
 def _template_order(
@@ -278,10 +300,18 @@ def render_subscription(
             reason = refusal_sentence(refusal)
             headers["x-hwid-active"] = "true"
         else:
-            nodes = render_nodes(view, settings, clock=clock)
-            if not nodes:
+            keys = render_keys(view, settings, clock=clock)
+            if not keys:
                 raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
-            body, count = write(made, nodes, auto=t("sub_group_auto"))
+            choice = balanced(keys)
+            if asked is None and len(choice) > 1 and view.auto and client_of(user_agent) in (HAPP, INCY):
+                made = Format.XRAY
+            nodes = [node for _key, node in keys]
+            if made is Format.XRAY:
+                body, count = write(made, nodes, auto=t("sub_auto"), balanced=choice,
+                                    rules=profile_rules(view, settings, host=host, serving=serving))
+            else:
+                body, count = write(made, nodes, auto=t("sub_group_auto"))
             if not count:
                 reason = t("sub_refused_format")
     if reason is not None:
@@ -291,7 +321,7 @@ def render_subscription(
     routing = routing_header(view, settings, user_agent, now=int(clock()), host=host, serving=serving)
     if routing is not None:
         headers["routing"] = routing
-    return RenderedSubscription(body=body, headers=headers, link_count=count, stop=stop)
+    return RenderedSubscription(body=body, headers=headers, made=made, link_count=count, stop=stop)
 
 
 def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
@@ -303,6 +333,36 @@ def geo_host(view: BundleView, settings: Settings, asked: str | None) -> str:
     if name is not None and view.cert_names is not None and name in ours and covers(view.cert_names, name):
         return name
     return (settings.hysteria2_sni or settings.hysteria2_host).strip()
+
+
+def profile_rules(
+    view: BundleView, settings: Settings, *, host: str | None = None, serving: Serving | None = None,
+) -> Mapping[str, Any] | None:
+    """The routing profile of the subscription, for configs that say its rules themselves
+    (subscription_server/xray_config.py). None: it has none, or — with a WARNING — one the ``routing`` header
+    could not say either."""
+    profile = view.routing.profile if view.routing is not None and not view.bundle.routing_none else None
+    if profile is None:
+        return None
+    try:
+        _to_send(view, settings, profile, host, serving)
+        return own_written(profile.data, view.own_categories)
+    except Exception as exc:
+        logger.warning("subscription: bundle_id=%s — the routing rules cannot be written into the configs, served without them: %s",
+                       view.bundle.id, exc)
+        return None
+
+
+def _to_send(
+    view: BundleView, settings: Settings, profile: RoutingProfile, host: str | None, serving: Serving | None,
+) -> RoutingProfile:
+    """The profile as Happ and INCY get it, with the addresses of the geo files; an error when it cannot be sent."""
+    problems = check(profile.data)
+    if problems:
+        raise problems[0].error
+    name, port = geo_host(view, settings, host), settings.subscription_public_port
+    base = base_url(name, port, serving.secret) if serving is not None and name and port > 0 else None
+    return replace(profile, data=dressed(profile.data, serving, base))
 
 
 def routing_header(
@@ -331,13 +391,10 @@ def routing_header(
         if profile is None:
             logger.warning("subscription: bundle_id=%s — its routing profile is gone, no rules are sent", view.bundle.id)
             return None
-        problems = check(profile.data)
-        if problems:
+        if client in (HAPP, INCY):
+            profile = _to_send(view, settings, profile, host, serving)
+        elif problems := check(profile.data):  # v2rayTun's format has no addresses of geo files
             raise problems[0].error
-        if client in (HAPP, INCY):  # v2rayTun's format has no addresses of geo files
-            name, port = geo_host(view, settings, host), settings.subscription_public_port
-            base = base_url(name, port, serving.secret) if serving is not None and name and port > 0 else None
-            profile = replace(profile, data=dressed(profile.data, serving, base))
         return header_value(client, profile, v2raytun=view.routing.settings.v2raytun)
     except Exception as exc:
         logger.warning("subscription: bundle_id=%s — the routing rules cannot be sent, served without them: %s", view.bundle.id, exc)

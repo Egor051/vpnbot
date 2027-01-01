@@ -19,7 +19,7 @@ from repositories.devices import FILE_NAME, DeviceStore, Places
 from services.geo_files import FILE_NAMES
 from subscription_server.config import SubscriptionConfig
 from subscription_server.devices import DeviceDesk
-from subscription_server.formats import format_for
+from subscription_server.formats import Format, format_for
 from subscription_server.geo import CHECK_USER_AGENT, DownloadCounter, GeoFileResponse, GeoShelf
 from subscription_server.hosts import HostCounter, hosts_file_from_env
 from subscription_server.render import SubscriptionRenderError, render_subscription
@@ -424,7 +424,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                 return web.Response(status=429, text="", content_type="text/plain", headers={"Retry-After": str(retry)})
 
         try:
-            view = await store.load_active_bundle(token)
+            view = await store.load_active_bundle(token, whole=made is Format.XRAY)
         except BundleStoreUnavailable:
             # Already error-logged and counted by the store; fail closed quietly.
             return _not_found()
@@ -476,13 +476,13 @@ async def _subscription_handler(request: web.Request) -> web.Response:
                         view.bundle.id, fingerprint, "no place is left" if isinstance(refusal, Places) else "it sends no HWID")
         elif not rendered.link_count:
             logger.info("subscription: bundle_id=%s (token %s): none of its keys exists in the format %s — served the reason instead",
-                        view.bundle.id, fingerprint, made)
+                        view.bundle.id, fingerprint, rendered.made)
         else:
             logger.info(
                 "subscription: served bundle_id=%s (token %s) as %s with %d links",
                 view.bundle.id,
                 fingerprint,
-                made,
+                rendered.made,
                 rendered.link_count,
             )
         counter = request.app[_HOSTS_KEY]
@@ -490,7 +490,7 @@ async def _subscription_handler(request: web.Request) -> web.Response:
             # «🌐 Смена домена»: the subscriptions still fetched through the old host.
             with suppress(Exception):
                 counter.record(request.host, fingerprint)
-        return web.Response(status=200, text=rendered.body, content_type=made.content_type, headers=headers)
+        return web.Response(status=200, text=rendered.body, content_type=rendered.made.content_type, headers=headers)
     except Exception:
         # Final safety net: an unexpected fault still leaves as a plain 404, so
         # aiohttp never renders a 500 with a traceback to an internet client.

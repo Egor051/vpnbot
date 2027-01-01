@@ -43,6 +43,8 @@ from services.key_bundles import (
 )
 from services.key_naming import PREFERENCE_MARKS, NameStyle, SingleNames, style_display_name
 from services.key_templates import (
+    AUTO_MAX,
+    AUTO_MEMBERS,
     FACTORY_MEMBERS,
     GROUP_ROUTES,
     KINDS,
@@ -73,7 +75,7 @@ from services.key_templates import (
 )
 from services.key_titles import member_title
 from services.key_types import KeyTypeCatalog, KeyTypes
-from services.relay import RelayCatalog
+from services.relay import RelayCatalog, server_protocol
 from services.routing_profiles import DEFAULT_ROUTING
 from services.template_document import (
     Problem,
@@ -291,7 +293,7 @@ class KeyTemplateService:
         made = await self.repo.create(
             name=new.name, description=new.description, description_en=new.description_en, kind=new.kind,
             visibility=new.visibility, members=new.members, order=new.order, now=self.clock.now(), actor=actor_user_id,
-            routing=source.routing if source is not None else DEFAULT_ROUTING)
+            routing=source.routing if source is not None else DEFAULT_ROUTING, auto=source is not None and source.auto)
         if source is not None and self.copy_hidden is not None:
             await self.copy_hidden(source.id, made.id)
         if source is not None and self.servers_changed is not None:
@@ -401,6 +403,25 @@ class KeyTemplateService:
         free = not any(titles & titles_of(tpl) for tpl in await self.repo.list_all() if tpl.id != old.id)
         return await self.update(actor_user_id, old.id, name=old.slug if free else old.name, kind=old.slug,
                                  members=FACTORY_MEMBERS[old.slug], order=ORDER_SERVER, confirmed=True)
+
+    async def set_auto(self, actor_user_id: int, template_id: int, on: bool) -> TemplateRow:
+        """«⚡️ Авто» for its subscriptions: Happ and INCY get the other form of the same keys at their next fetch."""
+        await self.users.require_superadmin(actor_user_id)
+        async with self.saving:
+            old = await self._get(template_id)
+            in_use = (await self.repo.usage()).get(old.id, 0)
+            if old.auto != on:
+                await self.repo.set_auto(old.id, on, now=self.clock.now())
+                await self._audit(actor_user_id, "key_template_auto", old, {"on": on, "subscriptions": in_use})
+        return TemplateRow(replace(old, auto=on), in_use)
+
+    def auto_keys(self, template: BundleTemplate) -> int:
+        """How many keys «⚡️ Авто» would have to choose from in its subscriptions, with the servers of now."""
+        relays, types = self.relays.snapshot, self.types.snapshot
+        members = [(types.base(slot.member) or slot.member, slot.relay) for slot in
+                   expand(template.members, [relay.name for relay in relays.for_subscriptions], relays.locations, template.order)]
+        return min(AUTO_MAX, sum(member in AUTO_MEMBERS and relays.policy(relay).serves(server_protocol(member), template.id)
+                                 for member, relay in members))
 
     async def set_default(self, actor_user_id: int, template_id: int) -> None:
         await self.users.require_superadmin(actor_user_id)
@@ -555,7 +576,8 @@ class KeyTemplateService:
                 made = await self.repo.create(name=new.name, description="", description_en="", kind=new.kind,
                                               visibility=new.visibility, members=new.members, now=self.clock.now(),
                                               actor=actor_user_id,
-                                              routing=old.routing if old is not None else DEFAULT_ROUTING)
+                                              routing=old.routing if old is not None else DEFAULT_ROUTING,
+                                              auto=old is not None and old.auto)
                 if old is not None and self.copy_hidden is not None:
                     await self.copy_hidden(old.id, made.id)
                 await self.bundles.bundles.set_kind(bundle.id, bundle.kind, now=self.clock.now(), template_id=made.id)

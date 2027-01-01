@@ -22,7 +22,8 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import quote
 
-from services.client_nodes import ClientNode
+from services.client_nodes import ClientNode, VlessNode
+from subscription_server.xray_config import LAN, document
 
 
 class Format(StrEnum):
@@ -33,6 +34,8 @@ class Format(StrEnum):
     SINGBOX = "singbox"
     # sing-box's with IPv6 inside the tunnel (:func:`_singbox`).
     SINGBOX_APPLE = "singbox-apple"
+    # An array of whole configs of Xray (subscription_server/xray_config.py).
+    XRAY = "xray"
 
     @property
     def family(self) -> Format:
@@ -41,11 +44,12 @@ class Format(StrEnum):
 
     @property
     def content_type(self) -> str:
-        return {Format.MIHOMO: "application/yaml", Format.SINGBOX: "application/json"}.get(self.family, "text/plain")
+        return {Format.MIHOMO: "application/yaml", Format.SINGBOX: "application/json",
+                Format.XRAY: "application/json"}.get(self.family, "text/plain")
 
 
 # What may follow the token in the path.
-PATHS: tuple[str, ...] = (Format.BASE64, Format.MIHOMO, Format.SINGBOX)
+PATHS: tuple[str, ...] = (Format.BASE64, Format.MIHOMO, Format.SINGBOX, Format.XRAY)
 
 _APPS: tuple[tuple[Format, tuple[str, ...]], ...] = (
     (Format.MIHOMO, ("flclash", "mihomo", "koala-clash", "prizrak-box", "flowvy", "clash-verge", "clash-nyanpasu",
@@ -61,8 +65,6 @@ GROUP = "VPN"
 _AUTO_URL, _AUTO_SECONDS, _AUTO_TOLERANCE_MS = "https://www.gstatic.com/generate_204", 300, 50
 # The names a config of Mihomo has already (config.parseProxies), and the outbound of ours in sing-box.
 _TAKEN = ("DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE", "GLOBAL", "direct")
-# The home network: past the VPN, the server lets nobody to such addresses anyway.
-_LAN = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
 # What JSON leaves as it is and YAML does not take.
 _NOT_YAML = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
 
@@ -81,15 +83,22 @@ def format_for(user_agent: str | None, asked: str | None = None) -> Format | Non
     return by_app if asked in (None, by_app.family) else Format(asked)
 
 
-def write(made: Format, nodes: Iterable[ClientNode], *, auto: str) -> tuple[str, int]:
+def write(
+    made: Format, nodes: Iterable[ClientNode], *, auto: str,
+    balanced: Iterable[VlessNode] = (), rules: Mapping[str, Any] | None = None,
+) -> tuple[str, int]:
     """(the document, how many keys are in it). A key the format cannot carry is left out; with none left
-    the document is empty. *auto*: what the group that chooses by itself is called."""
+    the document is empty. *auto*: what the group that chooses by itself is called. *balanced* and *rules* are
+    for :attr:`Format.XRAY`: the keys that group chooses from, and the data of the routing profile."""
     if made is Format.BASE64:
         links = [node.link for node in nodes]
         return _base64(links), len(links)
     if made.family is Format.SINGBOX:
         outbounds = [outbound for node in nodes if (outbound := node.singbox()) is not None]
         return (_singbox(made, outbounds, auto) if outbounds else ""), len(outbounds)
+    if made is Format.XRAY:
+        servers = [(node.name, outbound) for node in nodes if (outbound := node.xray()) is not None]
+        return (document(servers, [node.xray() for node in balanced], auto=auto, rules=rules) if servers else ""), len(servers)
     proxies = [proxy for node in nodes if (proxy := node.mihomo(stash=made is Format.STASH)) is not None]
     return (_mihomo(proxies, auto) if proxies else ""), len(proxies)
 
@@ -100,6 +109,10 @@ def write_reason(made: Format, text: str) -> str:
         return _base64([f"vless://{_NOBODY}@{_NOWHERE}:{_NO_PORT}?encryption=none&security=none&type=tcp#{quote(text, safe='')}"])
     if made.family is Format.SINGBOX:
         return _singbox(made, [{"type": "vless", "tag": text, "server": _NOWHERE, "server_port": _NO_PORT, "uuid": _NOBODY}], "")
+    if made is Format.XRAY:
+        nobody = {"address": _NOWHERE, "port": _NO_PORT, "id": _NOBODY, "encryption": "none"}
+        return document([(text, {"protocol": "vless", "settings": nobody, "streamSettings": {"network": "tcp", "security": "tls"}})],
+                        [], auto="")
     return _mihomo([{"name": text, "type": "vless", "server": _NOWHERE, "port": _NO_PORT, "uuid": _NOBODY, "network": "tcp"}], "")
 
 
@@ -129,7 +142,7 @@ def _mihomo(proxies: Sequence[dict[str, Any]], auto: str) -> str:
     if several:
         groups.append({"name": auto, "type": "url-test", "proxies": names, "url": _AUTO_URL,
                        "interval": _AUTO_SECONDS, "tolerance": _AUTO_TOLERANCE_MS})
-    lan = [f"{'IP-CIDR6' if ':' in network else 'IP-CIDR'},{network},DIRECT,no-resolve" for network in _LAN]
+    lan = [f"{'IP-CIDR6' if ':' in network else 'IP-CIDR'},{network},DIRECT,no-resolve" for network in LAN]
     config = {"proxies": proxies, "proxy-groups": groups, "rules": [*lan, f"MATCH,{GROUP}"]}
     return "\n".join(_yaml(config)) + "\n"
 

@@ -35,7 +35,7 @@ from repositories.key_templates import KeyTemplateRepository
 from repositories.routing_profiles import RoutingRepository
 from services import routing_profiles as rp
 from services.audit import AuditService
-from services.document_text import Problem, Reader, digest, lines_of
+from services.document_text import Problem, Reader, lines_of
 from services.errors import InvalidOperation, ServiceError
 from services.geo_files import (
     FILE_NAMES,
@@ -50,13 +50,17 @@ from services.geo_files import (
 from services.geo_lookup import Geo, Taken, Verdict, by_address, by_name, categories_with
 from services.geo_serving import (
     GEO_ROOT,
+    META_OWN,
     ORIGINALS,
+    OWN_NAME_RE,
     SERVED,
+    OwnCategory,
     ServedFile,
     Serving,
     base_url,
     categories_of,
     dressed,
+    read_own,
     read_serving,
     write_serving,
 )
@@ -70,7 +74,6 @@ from utils.stages import OnStage, nobody
 logger = logging.getLogger(__name__)
 
 META_STATE = "geo"
-META_OWN = "geo_own"
 OFF, DAY, WEEK = EVERY = ("off", "day", "week")
 # A category an app may still ask for: it was in the rules this long ago. An app that did not update
 # its subscription since then keeps the old rules, takes the new files — and a rule whose category
@@ -80,7 +83,6 @@ RECENT_SECONDS = 30 * 86400
 ALWAYS = "private"
 OWN_MAX = 10
 OWN_ENTRIES_MAX = 1000
-_OWN_RE = re.compile(rf"^{rp.OWN_PREFIX}[a-z0-9](?:[a-z0-9-]{{0,28}}[a-z0-9])?$")
 # Both originals twice, and the small ones.
 FREE_MIN = 200 * 1024 * 1024
 # A scheduled update that failed: again after an hour, at most this many times, then at the next moment.
@@ -185,31 +187,11 @@ def next_moment(state: GeoState, now: int) -> int:
 # ── the admin's own categories ───────────────────────────────────────────────
 
 
-@dataclass(frozen=True, slots=True)
-class OwnCategory:
-    name: str
-    sites: tuple[str, ...] = ()
-    ips: tuple[str, ...] = ()
-
-    @property
-    def entries(self) -> tuple[str, ...]:
-        return (*self.sites, *self.ips)
-
-    @property
-    def rules(self) -> tuple[str, ...]:
-        """What a profile calls it: ``geosite:my-direct``, ``geoip:my-direct``."""
-        return tuple(f"{kind}:{self.name}" for kind, items in ((GEOSITE, self.sites), (GEOIP, self.ips)) if items)
-
-    @property
-    def version(self) -> str:
-        return digest(self.name, *self.sites, "|", *self.ips)
-
-
 def read_own_name(text: str) -> str:
     """``direct``, ``my-direct`` or ``geosite:my-direct`` → ``my-direct``."""
     name = text.strip().lower().removeprefix("geosite:").removeprefix("geoip:")
     name = name if name.startswith(rp.OWN_PREFIX) else rp.OWN_PREFIX + name
-    if not _OWN_RE.match(name):
+    if not OWN_NAME_RE.match(name):
         raise _bad("geo_err_own_name")
     return name
 
@@ -322,14 +304,7 @@ class GeoService:
         await self.store.set_meta(META_STATE, state.as_json())
 
     async def own(self) -> dict[str, OwnCategory]:
-        raw = await self.store.get_meta(META_OWN)
-        try:
-            data = json.loads(raw) if raw else {}
-            return {name: OwnCategory(name, tuple(map(str, item["sites"])), tuple(map(str, item["ip"])))
-                    for name, item in sorted(data.items()) if _OWN_RE.match(name)}
-        except (ValueError, TypeError, KeyError, AttributeError):
-            logger.warning("schema_meta %s cannot be read: no categories of the admin's own", META_OWN)
-            return {}
+        return read_own(await self.store.get_meta(META_OWN))
 
     async def serving(self) -> Serving | None:
         return await asyncio.to_thread(read_serving, self.root)

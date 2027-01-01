@@ -7,7 +7,8 @@ from collections.abc import Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from i18n import t
-from services.geo_admin import EVERY, OFF, WEEK, GeoOverview, GeoState, OwnCategory
+from services.geo_admin import EVERY, OFF, WEEK, GeoOverview, GeoState
+from services.geo_serving import OwnCategory
 from utils.display_time import clock, local_minute
 
 # The hours to choose from (UTC), every three.

@@ -12,9 +12,9 @@ tests all use it.
 * A format that cannot carry a node gives ``None``: the key is left out of that format
   (subscription_server/formats.py), never written half.
 * A key type of the admin's own is made of settings (services/key_types.SETTINGS). Where each of them
-  stands in a format is :data:`MIHOMO_FIELDS` and :data:`SINGBOX_FIELDS`; ``None`` says that the format has
-  no such thing and the key works without it. tests/test_client_nodes.py holds the tables to ``SETTINGS``, so
-  a new setting is not lost in silence.
+  stands in a format is :data:`MIHOMO_FIELDS`, :data:`SINGBOX_FIELDS` and :data:`XRAY_FIELDS`; ``None`` says
+  that the format has no such thing and the key works without it. tests/test_client_nodes.py holds the
+  tables to ``SETTINGS``, so a new setting is not lost in silence.
 """
 
 from __future__ import annotations
@@ -66,6 +66,13 @@ MIHOMO_FIELDS: dict[str, str | None] = {
 }
 # The same of an outbound of sing-box. It has no XHTTP, so nothing of XHTTP either.
 SINGBOX_FIELDS: dict[str, str | None] = {**dict.fromkeys(SETTINGS), FINGERPRINT: "tls.utls.fingerprint"}
+# The same of an outbound of Xray: the settings are called there what they are called here.
+XRAY_FIELDS: dict[str, str | None] = {
+    **{name: "streamSettings.xhttpSettings.extra." + name for name in SETTINGS},
+    MODE: "streamSettings.xhttpSettings.mode",
+    FINGERPRINT: "streamSettings.realitySettings.fingerprint",
+    SPIDER_X: "streamSettings.realitySettings.spiderX",
+}
 
 
 def _uri_host(host: str) -> str:
@@ -151,11 +158,11 @@ class VlessNode:
             own[SPIDER_X] = self.spider_x
         return own if self.xhttp is None else {**own, MODE: self.xhttp.mode, **self.xhttp.settings}
 
-    def _written(self, out: dict[str, Any], fields: Mapping[str, str | None]) -> dict[str, Any]:
+    def _written(self, out: dict[str, Any], fields: Mapping[str, str | None], *, ranges_as_text: bool = False) -> dict[str, Any]:
         for name, value in self.settings.items():
             path = fields.get(name)
             if path is not None:
-                _put(out, path, str(value) if SETTINGS[name].kind == "range" else value)
+                _put(out, path, str(value) if ranges_as_text and SETTINGS[name].kind == "range" else value)
         return out
 
     def mihomo(self, *, stash: bool = False) -> dict[str, Any] | None:
@@ -175,7 +182,7 @@ class VlessNode:
             out["xhttp-opts"] = {"path": self.xhttp.path}
         elif self.flow:
             out["flow"] = self.flow
-        return self._written(out, MIHOMO_FIELDS)
+        return self._written(out, MIHOMO_FIELDS, ranges_as_text=True)
 
     def singbox(self) -> dict[str, Any] | None:
         """An outbound of sing-box; None over XHTTP, which it does not have."""
@@ -190,6 +197,20 @@ class VlessNode:
         if self.flow:
             out["flow"] = self.flow
         return self._written(out, SINGBOX_FIELDS)
+
+    def xray(self) -> dict[str, Any]:
+        """An outbound of Xray, without a tag. ``settings`` are flat: 26.12.22 refuses the ``vnext`` they used to
+        stand in, and 25.10.15 takes both."""
+        settings: dict[str, Any] = {"address": _address(self.host), "port": self.port, "id": self.uuid, "encryption": "none"}
+        stream: dict[str, Any] = {
+            "network": "tcp" if self.xhttp is None else "xhttp", "security": "reality",
+            "realitySettings": {"serverName": self.sni, "publicKey": self.public_key, "shortId": self.short_id},
+        }
+        if self.xhttp is not None:
+            stream["xhttpSettings"] = {"path": self.xhttp.path}
+        elif self.flow:
+            settings["flow"] = self.flow
+        return self._written({"protocol": "vless", "settings": settings, "streamSettings": stream}, XRAY_FIELDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +246,15 @@ class Hysteria2Node:
             tls["insecure"] = True
         return {"type": "hysteria2", "tag": self.name, "server": _address(self.host), "server_port": self.port,
                 "password": self.secret, "tls": tls}
+
+    def xray(self) -> dict[str, Any] | None:
+        """An outbound of Xray, without a tag; the core has it since 26. None for a server whose certificate is
+        not to be checked: the core cannot be told so any more."""
+        if self.insecure:
+            return None
+        return {"protocol": "hysteria", "settings": {"version": 2, "address": _address(self.host), "port": self.port},
+                "streamSettings": {"network": "hysteria", "security": "tls", "tlsSettings": {"serverName": self.sni, "alpn": ["h3"]},
+                                   "hysteriaSettings": {"version": 2, "auth": self.secret}}}
 
 
 ClientNode = VlessNode | Hysteria2Node

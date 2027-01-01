@@ -8,9 +8,10 @@ from datetime import UTC, datetime, timedelta
 from bot.handlers.common import service_error_text
 from i18n import t
 from services.errors import ServiceError
-from services.geo_admin import OFF, GeoOverview, GeoState, OwnCategory, PathCheck, next_moment
+from services.geo_admin import OFF, GeoOverview, GeoState, PathCheck, next_moment
 from services.geo_files import FILE_NAMES, GEO_KINDS
 from services.geo_lookup import Verdict
+from services.geo_serving import OwnCategory
 from utils.display_time import when, zone
 from utils.formatting import code, format_bytes, h
 
