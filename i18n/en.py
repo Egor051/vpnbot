@@ -51,6 +51,17 @@ STRINGS: dict[str, str] = {
     # the same as a server of its own in Happ and INCY, and the one entry of an app that can use none of the keys ──
     "sub_group_auto": "Auto",
     "sub_auto": "⚡️ Auto",
+    # The page of a subscription in a browser (subscription_server/page.py).
+    "page_works": "✅ Working",
+    "page_traffic": "Traffic",
+    "page_traffic_all": "{used} in total",
+    "page_term": "Valid",
+    "page_support": "💬 Contact support",
+    "page_add": "Add to an app",
+    "page_add_hint": "Tap the app that is installed on this device.",
+    "page_other": "On another device",
+    "page_other_hint": "Scan the code in the app, or paste the link into it.",
+    "page_qr": "QR code of the subscription",
     "sub_refused_format": "This app does not support the keys of this subscription, use Happ, INCY or v2RayTun",
     # ── «⏸ Pause», «⏳ Term», «📊 Traffic limit» of an admin (bot/access_views.py) ──
     "btn_acc_pause": "⏸ Pause",
@@ -1811,7 +1822,30 @@ STRINGS: dict[str, str] = {
     "btn_aio_sync": "🔄 Sync subscriptions with the settings",
     "btn_aio_run": "✅ Run",
     "btn_aio_back": "← Back to All-in-One",
-    "aio_panel_title": "<b>🔗 All-in-One</b>\n\n<b>🔄 Sync subscriptions with the settings</b> — every active subscription gets exactly what its template gives under the current settings: missing keys are created, and keys no longer in the set (a protocol switched off, a relay removed, a template changed) are <b>deleted</b>. The plan shows what will disappear.\n\n<b>🧩 Templates</b> — which keys a subscription gets, what they are called, moving subscriptions from one template to another.\n\n<b>🖥 Servers</b> — what the bot hands out through main and each relay: in subscriptions and as single keys; closing a server and revoking its keys.\n\nUsers keep their subscription link. A plan is shown first; nothing changes until you confirm.",
+    "aio_panel_title": "<b>🔗 All-in-One</b>\n\n<b>🔄 Sync subscriptions with the settings</b> — every active subscription gets exactly what its template gives under the current settings: missing keys are created, and keys no longer in the set (a protocol switched off, a relay removed, a template changed) are <b>deleted</b>. The plan shows what will disappear.\n\n<b>🧩 Templates</b> — which keys a subscription gets, what they are called, moving subscriptions from one template to another.\n\n<b>🖥 Servers</b> — what the bot hands out through main and each relay: in subscriptions and as single keys; closing a server and revoking its keys.\n\n<b>💬 Support and announcement</b> — what the apps show next to a subscription.\n\nUsers keep their subscription link. A plan is shown first; nothing changes until you confirm.",
+    "btn_say_section": "💬 Support and announcement",
+    "btn_say_support": "✏️ Support link",
+    "btn_say_support_off": "🗑 Remove the support link",
+    "btn_say_announce": "✏️ Announcement",
+    "btn_say_announce_off": "🗑 Remove the announcement",
+    "btn_say_page_on": "🌐 Link to the page: on",
+    "btn_say_page_off": "🌐 Link to the page: off",
+    "say_title": "<b>💬 Support and announcement</b>\n\nWhat an app shows next to the subscription. Happ, INCY and a few other apps can do it.",
+    "say_support": "<b>Support link:</b> {value}",
+    "say_announce": "<b>Announcement:</b> {value}",
+    "say_page_on": "<b>Link to the page of the subscription:</b> in the app",
+    "say_page_off": "<b>Link to the page of the subscription:</b> not in the app",
+    "say_none": "none",
+    "say_help": (
+        "• A person sees a change when their app updates the subscription.\n"
+        "• While a subscription is stopped, the reason stands in place of the announcement.\n"
+        "• The page opens without this button too: paste the link of the subscription into a browser. It has the state, the traffic, "
+        "the term, a QR code and buttons of the apps, and the support and the announcement from here."
+    ),
+    "say_ask_support": "Send the link a person asks for help at: an address <code>https://…</code> or a Telegram name, for example <code>@support</code>.",
+    "say_ask_announce": "Send the announcement: up to {max} characters and {lines} lines, without formatting. Everybody with a subscription will see it.",
+    "sub_err_support": "It takes an address that begins with https://, or a Telegram name, for example @support",
+    "sub_err_announce": "It does not fit: up to 200 characters and 5 lines, and here are {length} characters, {lines} lines",
     "aio_basic_removed": "This button is gone — move the subscriptions to a template instead.",
     "aio_mode_top": "Sync of subscriptions with the settings",
     "aio_started": "Started",

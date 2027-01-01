@@ -214,7 +214,11 @@ def _segments(payload: bytes, version: int) -> bytes:
 
 
 def decode_qr(png: bytes, *, error_correction: int, box_size: int = 8, border: int = 4) -> str:
-    modules = _modules(png, box_size, border)
+    return decode_modules(_modules(png, box_size, border), error_correction=error_correction)
+
+
+def decode_modules(modules: list[list[bool]], *, error_correction: int) -> str:
+    """*modules*: True — dark, without the quiet zone."""
     size = len(modules)
     if size % 4 != 1 or not 21 <= size <= 177:
         raise ValueError(f"not a QR module grid: {size}x{size}")
