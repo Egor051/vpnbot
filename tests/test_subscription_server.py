@@ -3039,9 +3039,9 @@ async def test_a_spent_miss_budget_closes_nobody_with_a_subscription(tmp_path: P
     lookups: list[str] = []
     real_load = store.load_active_bundle
 
-    async def _counting(token: str) -> object:
+    async def _counting(token: str, **options: bool) -> object:
         lookups.append(token)
-        return await real_load(token)
+        return await real_load(token, **options)
 
     store.load_active_bundle = _counting  # type: ignore[method-assign]
     try:

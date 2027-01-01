@@ -51,7 +51,10 @@ def keys_in(answer: Answer) -> list[str]:
     """What the keys of a document are called; of base64 — in the links."""
     kind = answer.headers["Content-Type"].partition(";")[0]
     if kind == "application/json":
-        return [out["tag"] for out in json.loads(answer.body)["outbounds"] if "server" in out]
+        document = json.loads(answer.body)
+        if isinstance(document, list):  # whole configs of Xray
+            return [config["remarks"] for config in document]
+        return [out["tag"] for out in document["outbounds"] if "server" in out]
     if kind == "application/yaml":
         proxies = answer.body.partition("\nproxy-groups:\n")[0]
         return [json.loads(name) for name in re.findall(r"^  - name: (.+)$", proxies, re.M)]
@@ -61,7 +64,7 @@ def keys_in(answer: Answer) -> list[str]:
 # ── the documents ─────────────────────────────────────────────────────────────
 
 
-def _on_file(name: str, text: str) -> None:
+def on_file(name: str, text: str) -> None:
     if os.environ.get("WRITE_FORMATS"):
         FILES.mkdir(exist_ok=True)
         (FILES / name).write_text(text, encoding="utf-8")
@@ -83,20 +86,21 @@ async def test_every_kind_of_key_in_every_format(estate: _TypeEstate, monkeypatc
     place: Any = SimpleNamespace(db=estate.db, clock=SimpleNamespace(value=NOW), settings=replace(
         estate.settings, xray_reality_public_key=PUBLIC_KEY, subscription_rate_limit_seconds=0))
 
-    answers = {file: await fetch(place, bundle, {"User-Agent": app}) for file, app in {
-        "links.txt": "Happ/3.0", "mihomo.yaml": "mihomo/1.19.36", "stash.yaml": "Stash/3.4.0", "singbox.json": "SFA/1.14.12",
-        "singbox-apple.json": "SFI/1.14.12"}.items()}
+    answers = {file: await fetch(place, bundle, {"User-Agent": app}, path) for file, app, path in (
+        ("links.txt", "Happ/3.0", ""), ("mihomo.yaml", "mihomo/1.19.36", ""), ("stash.yaml", "Stash/3.4.0", ""), ("singbox.json", "SFA/1.14.12", ""),
+        ("singbox-apple.json", "SFI/1.14.12", ""), ("xray.json", "Happ/3.0", "/xray"))}
     for file, answer in answers.items():
         assert answer.status == 200
-        _on_file(file, "\n".join(answer.lines) + "\n" if file == "links.txt" else answer.body)
-    links, mihomo, stash, box, apple = (keys_in(answer) for answer in answers.values())
+        on_file(file, "\n".join(answer.lines) + "\n" if file == "links.txt" else answer.body)
+    links, mihomo, stash, box, apple, (auto, *xray) = (keys_in(answer) for answer in answers.values())
     assert len(links) == 9 and len(mihomo) == 9 == len(set(mihomo)), "every key, under a name of its own"
     assert len(stash) == len(box) == len(apple) == 4, "neither has XHTTP"
+    assert auto == "⚡️ Авто" and xray == links, "a config for each key, and what chooses by itself before them"
 
 
 def test_the_reason_in_every_format() -> None:
-    for made, file in {Format.MIHOMO: "mihomo-reason.yaml", Format.SINGBOX: "singbox-reason.json"}.items():
-        _on_file(file, write_reason(made, STOPPED))
+    for made, file in {Format.MIHOMO: "mihomo-reason.yaml", Format.SINGBOX: "singbox-reason.json", Format.XRAY: "xray-reason.json"}.items():
+        on_file(file, write_reason(made, STOPPED))
     assert write_reason(Format.STASH, STOPPED) == write_reason(Format.MIHOMO, STOPPED)
     apple = json.loads(write_reason(Format.SINGBOX_APPLE, STOPPED))
     assert apple["outbounds"] == json.loads(write_reason(Format.SINGBOX, STOPPED))["outbounds"]
@@ -157,11 +161,11 @@ def test_an_app_gets_its_format(apps: tuple[str, ...], made: Format) -> None:
 
 
 def test_the_path_names_the_format_and_the_app_its_variant() -> None:
-    assert PATHS == ("base64", "mihomo", "singbox") and format_for(None) is format_for("") is Format.BASE64
+    assert PATHS == ("base64", "mihomo", "singbox", "xray") and format_for(None) is format_for("") is Format.BASE64
     for app in (None, "Happ/3.0", "clash-verge/v2", "SFA/1"):
-        assert [format_for(app, path) for path in PATHS] == [Format.BASE64, Format.MIHOMO, Format.SINGBOX]
-    assert [format_for("Stash/3", path) for path in PATHS] == [Format.BASE64, Format.STASH, Format.SINGBOX]
-    assert [format_for("SFI/1", path) for path in PATHS] == [Format.BASE64, Format.MIHOMO, Format.SINGBOX_APPLE]
+        assert [format_for(app, path) for path in PATHS] == [Format.BASE64, Format.MIHOMO, Format.SINGBOX, Format.XRAY]
+    assert [format_for("Stash/3", path) for path in PATHS] == [Format.BASE64, Format.STASH, Format.SINGBOX, Format.XRAY]
+    assert [format_for("SFI/1", path) for path in PATHS] == [Format.BASE64, Format.MIHOMO, Format.SINGBOX_APPLE, Format.XRAY]
 
 
 async def test_by_the_app_and_by_the_path_it_is_one_document(world: World) -> None:
@@ -181,12 +185,13 @@ async def test_an_unknown_format_says_no_more_than_an_unknown_subscription(world
     bundle = await world.bundle()
     nothing = await fetch(world, "x" * 43, CLASH)
     assert (nothing.status, nothing.body) == (404, "")
-    for path in ("/clash", "/xray", "/Mihomo", "/stash", "/singbox-apple", "/", "/mihomo/", "/mihomo/x", "/%6dihomo%00"):
+    for path in ("/clash", "/v2ray", "/Xray", "/Mihomo", "/stash", "/singbox-apple", "/", "/mihomo/", "/mihomo/x", "/%6dihomo%00"):
         assert await fetch(world, bundle, CLASH, path) == nothing, path
-    for path in ("", "/mihomo", "/singbox", "/base64"):
+    for path in ("", "/mihomo", "/singbox", "/base64", "/xray"):
         assert await fetch(world, "x" * 43, BOX, path) == nothing, path
     await world.bundles.revoke_bundle(ADMIN, bundle.id)
-    assert await fetch(world, bundle, BOX, "/singbox") == nothing
+    for path in ("/singbox", "/xray"):
+        assert await fetch(world, bundle, BOX, path) == nothing
 
 
 # ── no servers, and why ───────────────────────────────────────────────────────

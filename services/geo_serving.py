@@ -5,11 +5,15 @@ them stand under the public address. The subscription endpoint reads only that: 
 at once, so it names files that are there or the former ones — never half a change. While the bot's
 own files cannot be given (switched off, not built yet, a category missing) a profile keeps the links
 it has, GitHub's.
+
+The categories of the admin's own are read here too: a config that must work before an app has the files has
+their entries in it (:func:`own_written`).
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
@@ -19,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from services.document_text import digest
 from services.geo_files import FILE_NAMES, GEO_KINDS, GEOIP, GEOSITE, category_of
 from services.routing_profiles import (
     GEO_IP,
@@ -26,11 +31,14 @@ from services.routing_profiles import (
     HEADER_MAX,
     LAST_UPDATED,
     LISTS,
+    OWN_PREFIX,
     RoutingError,
     changed,
     happ_value,
     is_own,
 )
+
+logger = logging.getLogger(__name__)
 
 # Root-owned and outside the bot's data folder: that one belongs to the user the endpoint runs as,
 # and a root process must not write where another user can put a link. The files are public data.
@@ -45,6 +53,10 @@ _SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _URL_FIELD = {GEOIP: GEO_IP, GEOSITE: GEO_SITE}
 # An address of ours in a profile that came back from an app.
 _OWN_URL_RE = re.compile(r"/geo/[A-Za-z0-9_-]{16,64}/(geoip|geosite)\.dat$")
+META_OWN = "geo_own"
+OWN_NAME_RE = re.compile(rf"^{OWN_PREFIX}[a-z0-9](?:[a-z0-9-]{{0,28}}[a-z0-9])?$")
+# How many entries of the own categories, all of them together, a config has in it.
+OWN_WRITTEN_MAX = 300
 GITHUB = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases"
 _GITHUB_URL = {kind: f"{GITHUB}/latest/download/{name}" for kind, name in FILE_NAMES.items()}
 
@@ -183,4 +195,67 @@ def undressed(data: Mapping[str, Any]) -> dict[str, Any]:
         match = _OWN_URL_RE.search(str(data.get(name) or ""))
         if match is not None:
             fields[name] = _GITHUB_URL[match.group(1)]
+    return changed(data, **fields)
+
+
+# ── the admin's own categories ───────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class OwnCategory:
+    name: str
+    sites: tuple[str, ...] = ()
+    ips: tuple[str, ...] = ()
+
+    @property
+    def entries(self) -> tuple[str, ...]:
+        return (*self.sites, *self.ips)
+
+    @property
+    def rules(self) -> tuple[str, ...]:
+        """What a profile calls it: ``geosite:my-direct``, ``geoip:my-direct``."""
+        return tuple(f"{kind}:{self.name}" for kind, items in ((GEOSITE, self.sites), (GEOIP, self.ips)) if items)
+
+    @property
+    def version(self) -> str:
+        return digest(self.name, *self.sites, "|", *self.ips)
+
+
+def read_own(raw: str | None) -> dict[str, OwnCategory]:
+    """The stored ones (``schema_meta`` :data:`META_OWN`), by name."""
+    try:
+        data = json.loads(raw) if raw else {}
+        return {name: OwnCategory(name, tuple(map(str, item["sites"])), tuple(map(str, item["ip"])))
+                for name, item in sorted(data.items()) if OWN_NAME_RE.match(name)}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        logger.warning("schema_meta %s cannot be read: no categories of the admin's own", META_OWN)
+        return {}
+
+
+def names_own(data: Mapping[str, Any]) -> bool:
+    return any(is_own(code) for _kind, code in categories_of(data))
+
+
+def own_written(data: Mapping[str, Any], own: Mapping[str, OwnCategory]) -> Mapping[str, Any]:
+    """The profile with the entries of the admin's own categories in the place of their names. An app that has
+    not got our files yet would not start with a name its files do not have. A category that would make them
+    more than :data:`OWN_WRITTEN_MAX` is left out, and so is one that is gone."""
+    if not names_own(data):
+        return data
+    left, fields = OWN_WRITTEN_MAX, {}
+    for name in LISTS.values():
+        found: list[str] = []
+        for entry in map(str, data.get(name) or ()):
+            kind, code = category_of(entry) or ("", "")
+            if not is_own(code):
+                found.append(entry)
+                continue
+            category = own.get(code, OwnCategory(code))
+            entries = category.sites if kind == GEOSITE else category.ips
+            if len(entries) > left or entry.partition(":")[2].startswith("!"):
+                logger.warning("the own category %s is left out of the configs with rules of their own", code)
+                continue
+            left -= len(entries)
+            found += entries
+        fields[name] = found
     return changed(data, **fields)

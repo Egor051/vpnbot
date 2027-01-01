@@ -33,7 +33,7 @@ PLACEHOLDERS_META_KEY = "key_name_placeholders"
 # The single keys: {member: {"self": bool, "visibility": "approved"|"admins", "name": text|null}}.
 SINGLE_TYPES_META_KEY = "key_single_types"
 _COLUMNS = ("id, slug, name, description, description_en, is_default, visibility, kind, members, "
-            "routing_none, routing_profile_id, routing_stopped_at, key_order")
+            "routing_none, routing_profile_id, routing_stopped_at, key_order, auto")
 
 
 def _template(row: Row) -> BundleTemplate:
@@ -50,6 +50,7 @@ def _template(row: Row) -> BundleTemplate:
         routing=RoutingChoice(none=bool(row["routing_none"]), profile=int(row["routing_profile_id"] or 0),
                               stopped_at=int(row["routing_stopped_at"] or 0)),
         order=str(row["key_order"]),
+        auto=bool(row["auto"]),
     )
 
 
@@ -82,16 +83,17 @@ class KeyTemplateRepository:
     async def create(
         self, *, name: str, description: str, kind: str, visibility: str, members: tuple[TemplateMember, ...],
         now: str, actor: int, description_en: str = "", routing: RoutingChoice = DEFAULT_ROUTING,
-        order: str = ORDER_SERVER,
+        order: str = ORDER_SERVER, auto: bool = False,
     ) -> BundleTemplate:
         async with self.db.transaction():
             await self._require_types(members)
             cursor = await self.db.conn.execute(
                 "INSERT INTO bundle_templates (name, description, description_en, visibility, kind, members, "
                 "created_at, updated_at, created_by, "
-                "routing_none, routing_profile_id, routing_stopped_at, key_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "routing_none, routing_profile_id, routing_stopped_at, key_order, auto) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (name, description, description_en, visibility, kind, dump_members(members), now, now, actor,
-                 int(routing.none), routing.profile or None, routing.stopped_at, order),
+                 int(routing.none), routing.profile or None, routing.stopped_at, order, int(auto)),
             )
         made = await self.get(int(cursor.lastrowid)) if cursor.lastrowid is not None else None
         if made is None:
@@ -130,6 +132,11 @@ class KeyTemplateRepository:
         await self.db.conn.execute(
             "UPDATE bundle_templates SET routing_none = ?, routing_profile_id = ?, routing_stopped_at = ?, updated_at = ? "
             "WHERE id = ?", (int(choice.none), choice.profile or None, choice.stopped_at, now, template_id))
+        await self.db.commit()
+
+    async def set_auto(self, template_id: int, on: bool, *, now: str) -> None:
+        """Whether its subscriptions carry «⚡️ Авто» (docs/subscription.md)."""
+        await self.db.conn.execute("UPDATE bundle_templates SET auto = ?, updated_at = ? WHERE id = ?", (int(on), now, template_id))
         await self.db.commit()
 
     async def set_default(self, template_id: int, *, now: str) -> None:

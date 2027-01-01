@@ -329,7 +329,7 @@ jobs:
     # real nginx / xray / hysteria from the helper's release cache, UFW, the self-check —
     # green. The network is closed for root while the setup runs (tests/e2e/run_setup_e2e.sh).
     # Then real clients go through the keys the bot issues: xray, hysteria, and a subscription in
-    # mihomo and sing-box (tests/e2e/check_apps.py, docs/subscription.md).
+    # mihomo, sing-box and xray (tests/e2e/check_apps.py, docs/subscription.md).
     name: First setup end-to-end (ubuntu-24.04, systemd, mock Bot API + Cloudflare)
     runs-on: ubuntu-24.04
     needs: [already-tested]

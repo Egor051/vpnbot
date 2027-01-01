@@ -18,7 +18,7 @@ import aiosqlite
 from utils.spider_x import parse_spider_x_pool, pick_spider_x
 
 
-CURRENT_SCHEMA_VERSION = 58
+CURRENT_SCHEMA_VERSION = 59
 
 # bundle_templates (v49; v51 adds description_en) — restated in schema.sql; tests/test_schema_drift.py
 # keeps the two equal.
@@ -720,6 +720,10 @@ class Database:
             await self._migrate_v58()
             await self._set_schema_version(58)
             version = 58
+        if version < 59:
+            await self._migrate_v59()
+            await self._set_schema_version(59)
+            version = 59
         await self._validate_reference_integrity()
         await self._validate_enum_values()
 
@@ -2788,6 +2792,14 @@ class Database:
                     "INSERT OR IGNORE INTO user_texts (slot, language, text, updated_at) VALUES (?, ?, ?, ?)",
                     (slot, language, text, BUILTIN_TEMPLATE_CREATED_AT),
                 )
+
+    async def _migrate_v59(self) -> None:
+        # «⚡️ Авто» of a subscription template (docs/subscription.md). Idempotent and additive, mirrored in
+        # schema.sql. Off for every template there is: every subscription stays byte for byte as it was.
+        if "auto" not in await self._table_columns("bundle_templates"):
+            await self.conn.execute(
+                "ALTER TABLE bundle_templates ADD COLUMN auto INTEGER NOT NULL DEFAULT 0 CHECK (auto IN (0, 1))"
+            )
 
     async def _rebuild_table(self, table: str, ddl: str, *, unless: str) -> None:
         """Replace *table* by the one *ddl* describes, with every row, value and id it has and with its

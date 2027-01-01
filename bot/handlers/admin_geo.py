@@ -46,7 +46,8 @@ from bot.stored_message import StoredMessage
 from bot.totp_gate import require_totp
 from i18n import t
 from services.errors import InvalidOperation, ServiceError
-from services.geo_admin import OWN_ENTRIES_MAX, STEPS, GeoService, OwnCategory, UpdateReport, parse_own, read_own_name
+from services.geo_admin import OWN_ENTRIES_MAX, STEPS, GeoService, UpdateReport, parse_own, read_own_name
+from services.geo_serving import OwnCategory
 from services.tracked_ops import TrackedOp
 from utils.formatting import h, pre
 

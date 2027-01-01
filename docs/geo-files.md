@@ -74,6 +74,9 @@ In a profile's rules such a category is `geosite:my-direct` (the sites) and `geo
   and that cannot be switched off while a profile names one.
 * A category the rules name cannot be deleted.
 * v2rayTun does not get them: it has its own geo files.
+* The [configs of Xray](subscription.md#configs-of-xray-auto) have the entries of such a category in the place of its
+  name: an app starts a config before it has downloaded the files. That is up to 300 entries for all the categories
+  together; one that no longer fits is left out, with a `WARNING` in the journal of `vpn-bot-subscription`.
 
 ## The address
 

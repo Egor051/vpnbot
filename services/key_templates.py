@@ -49,6 +49,11 @@ from services.routing_profiles import DEFAULT_ROUTING, RoutingChoice
 from services.errors import InvalidOperation
 
 MEMBERS: tuple[str, ...] = ("xray_tcp", "hysteria2", "xray_http_base", "xray_http_multi", "xray_http_antisib")
+# «⚡️ Авто» (:attr:`BundleTemplate.auto`) chooses from the keys of these types, no more than so many of them.
+# Not from Hysteria2: an Xray core older than 26 refuses the whole config for one. The other two XHTTP types
+# reach the same servers.
+AUTO_MEMBERS: frozenset[str] = frozenset({"xray_tcp", "xray_http_base"})
+AUTO_MAX = 8
 # A key type of the admin's own (services/key_types.py): ``own:<code>``. Its code is the only
 # thing a template and a key remember about it.
 OWN_PREFIX = "own:"
@@ -168,6 +173,8 @@ class BundleTemplate:
     routing: RoutingChoice = DEFAULT_ROUTING
     # How the keys on several servers stand, one of ORDERS.
     order: str = ORDER_SERVER
+    # Happ and INCY get configs with «⚡️ Авто» instead of links (docs/subscription.md).
+    auto: bool = False
 
     @property
     def factory_members(self) -> str | None:

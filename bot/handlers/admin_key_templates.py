@@ -75,6 +75,8 @@ from i18n import t, use_locale
 from services.errors import InvalidOperation, ServiceError
 from services.key_bundles import ReconcileOutcome, ReconcileResult, ReconcileSummary
 from services.key_templates import (
+    AUTO_MAX,
+    AUTO_MEMBERS,
     BUILTIN_PLACEHOLDERS,
     MEMBERS,
     ORDER_PROTOCOL,
@@ -435,6 +437,46 @@ async def tpl_default(callback: CallbackQuery, services: Services) -> None:
         await svc.set_default(callback.from_user.id, template_id)
         await safe_callback_answer(callback, t("tpl_saved"))
         await show_card(callback.message, svc, callback.from_user.id, template_id)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+async def _show_auto(message: Message | InaccessibleMessage | None, svc: KeyTemplateService, row: TemplateRow) -> None:
+    keys = svc.auto_keys(row.template)
+    text = "\n\n".join([
+        t("tpl_auto_title", name=h(template_title(row.template))),
+        t("tpl_auto_about", names=", ".join(t(f"tpl_member_{m}") for m in MEMBERS if m in AUTO_MEMBERS), count=AUTO_MAX),
+        t("tpl_auto_keys" if keys > 1 else "tpl_auto_few", count=keys),
+        t("tpl_auto_now_on" if row.template.auto else "tpl_auto_now_off", count=row.subscriptions),
+    ])
+    await safe_edit_message_text(message, text, reply_markup=kb.template_auto_keyboard(row.template))
+
+
+@router.callback_query(F.data.regexp(r"^tpl:au:\d{1,9}$"))
+async def tpl_auto(callback: CallbackQuery, services: Services) -> None:
+    """«⚡️ Авто» of a template: what it does and the switch."""
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        (template_id,) = callback_ints(callback.data, "tpl:au:", 1)
+        row = await svc.template(callback.from_user.id, template_id)
+        await safe_callback_answer(callback)
+        await _show_auto(callback.message, svc, row)
+    except Exception as exc:
+        await answer_callback_error(callback, exc)
+
+
+@router.callback_query(F.data.regexp(r"^tpl:aus:\d{1,9}:[01]$"))
+async def tpl_auto_set(callback: CallbackQuery, services: Services) -> None:
+    try:
+        svc = await enter(callback, services)
+        if svc is None or callback.from_user is None or callback.data is None:
+            return
+        template_id, on = callback_ints(callback.data, "tpl:aus:", 2)
+        row = await svc.set_auto(callback.from_user.id, template_id, bool(on))
+        await safe_callback_answer(callback, t("tpl_saved"))
+        await _show_auto(callback.message, svc, row)
     except Exception as exc:
         await answer_callback_error(callback, exc)
 

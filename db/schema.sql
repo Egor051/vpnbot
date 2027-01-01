@@ -250,7 +250,7 @@ CREATE TABLE IF NOT EXISTS routing_profiles (
 );
 
 -- Subscription templates (docs/key-templates.md). Mirrors _migrate_v49 + _migrate_v51 + _migrate_v54 +
--- _migrate_v55.
+-- _migrate_v55 + _migrate_v59.
 --   slug       — 'basic' / 'extended' for the two seeded ones, NULL for the admin's own.
 --   name       — equal to the slug while the admin has not named it: shown as
 --                «Базовая» / "Basic" in the reader's language.
@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS routing_profiles (
 --                (docs/routing.md); routing_stopped_at — when «none» was chosen (unix seconds).
 --   key_order  — how the keys on several servers stand: 'server' (all of one server, then
 --                of the next) or 'protocol' (each member on all its servers in turn).
+--   auto       — 1: Happ and INCY get configs with «⚡️ Авто» instead of links (docs/subscription.md).
 CREATE TABLE IF NOT EXISTS bundle_templates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT UNIQUE,
@@ -287,7 +288,8 @@ CREATE TABLE IF NOT EXISTS bundle_templates (
   routing_none INTEGER NOT NULL DEFAULT 0 CHECK (routing_none IN (0, 1)),
   routing_profile_id INTEGER REFERENCES routing_profiles(id) ON DELETE SET NULL,
   routing_stopped_at INTEGER NOT NULL DEFAULT 0,
-  key_order TEXT NOT NULL DEFAULT 'server' CHECK (key_order IN ('server', 'protocol'))
+  key_order TEXT NOT NULL DEFAULT 'server' CHECK (key_order IN ('server', 'protocol')),
+  auto INTEGER NOT NULL DEFAULT 0 CHECK (auto IN (0, 1))
 );
 
 -- The admin's own key types (docs/key-types.md): a factory key type with settings of the

@@ -117,16 +117,17 @@ async def test_what_was_issued_before_connects_without_a_new_key(types: _TypeEst
 
 
 async def test_the_apps_that_read_a_config_are_told_the_same(types: _TypeEstate) -> None:  # noqa: F811
-    """Mihomo and sing-box get a document in place of the links (docs/subscription.md, «The formats»)."""
+    """Mihomo, sing-box and Xray get a document in place of the links (docs/subscription.md, «The formats»)."""
     own = await types.type("Свой")
     _template, bundle = await types.subscription("xray_tcp", "xray_http_base", "xray_http_multi", own.member, "hysteria2")
     for name in EVER:
         await _stored(types, name)
         place: Any = SimpleNamespace(db=types.db, clock=SimpleNamespace(value=NOW), settings=replace(
             types.settings, xray_fingerprint=name, subscription_rate_limit_seconds=0))
-        mihomo, box = [(await fetch(place, bundle, path=path)).body for path in ("/mihomo", "/singbox")]
+        mihomo, box, xray = [(await fetch(place, bundle, path=path)).body for path in ("/mihomo", "/singbox", "/xray")]
         assert re.findall(r'client-fingerprint: "(.*)"', mihomo) == [_first(name)] * 4, name
         assert re.findall(r'"fingerprint": "(.*)"', box) == [_first(name)] * 2, (name, "it has no XHTTP")
+        assert set(re.findall(r'"fingerprint":"(.*?)"', xray)) == {_first(name)}, name
 
 
 async def test_a_new_key_of_an_old_subscription_is_not_given_a_refused_one(types: _TypeEstate) -> None:  # noqa: F811

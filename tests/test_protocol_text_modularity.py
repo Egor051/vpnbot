@@ -1118,6 +1118,8 @@ def test_user_texts_naming_several_protocols_are_composed_variants_only() -> Non
     admin_only = {
         # «📊 Лимит трафика» of a person (superadmin): whose traffic is counted.
         "acc_quota_about",
+        # «⚡️ Авто» of a subscription template (superadmin): which keys it chooses from and why not Hysteria2.
+        "tpl_auto_about",
         # «🗑 Убрать из конфига» (superadmin): what the TOTP code confirms.
         "dangerous_backend_unknown_remove",
         "modules_panel_title",

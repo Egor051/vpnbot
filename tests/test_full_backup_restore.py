@@ -407,9 +407,10 @@ def test_restore_migrates_a_backup_of_an_older_schema(source: FbHost, target: Fb
     apply = target.wizard("vpn-bot-wizard-restore", "apply", RUN, f"digest={digest}")
     assert apply.returncode == 0, target.file(f"/var/log/vpn-bot-wizard/{RUN}.log").read_text()
     assert target.sql("SELECT value FROM schema_meta WHERE key = 'schema_version'") == [(str(CURRENT_SCHEMA_VERSION),)]
-    # What its users read then is in the database now (docs/user-texts.md).
+    # What its users read then is in the database now (docs/user-texts.md). Since v58 it has them itself.
+    legacy = LEGACY_USER_TEXTS if version < 58 else {}
     assert set(target.sql("SELECT slot, language, text FROM user_texts")) == {
-        (slot, language, text) for slot, texts in LEGACY_USER_TEXTS.items() for language, text in texts.items()}
+        (slot, language, text) for slot, texts in legacy.items() for language, text in texts.items()}
     # The run that does the restore is in the migrated database (the bot reports it after its restart).
     assert target.sql("SELECT id, mode, active FROM wizard_runs WHERE id = 7") == [(7, "restore", 1)]
     assert target.wizard("vpn-bot-wizard-restore", "verify", RUN, f"digest={digest}").returncode == 0

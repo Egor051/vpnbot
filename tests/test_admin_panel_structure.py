@@ -129,8 +129,8 @@ from services.backend_health import DegradedMark, UnknownEntry
 from services.cert import CertStatus
 from services.key_templates import MEMBERS, BundleTemplate, Placeholder, TemplateMember
 from services.key_templates_admin import SingleType, TemplateRow
-from services.geo_admin import GeoOverview, GeoState, OwnCategory
-from services.geo_serving import ServedFile, Serving
+from services.geo_admin import GeoOverview, GeoState
+from services.geo_serving import OwnCategory, ServedFile, Serving
 from services.miniapp import MiniAppState, PageCheck, Wizard
 from services.notices import OK_CALLBACKS
 from services.routing_admin import RoutingOverview, RoutingRow

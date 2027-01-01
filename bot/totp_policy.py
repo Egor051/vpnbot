@@ -158,6 +158,10 @@ UNGATED_STAFF_HANDLERS: dict[str, str] = {
         "safe: in which order a client lists the keys — no key is made or revoked; of a template in use it asks first; audited"
     ),
     "admin_key_templates.tpl_default": "safe: which template is offered first; nothing issued changes; audited",
+    "admin_key_templates.tpl_auto": "view: what «⚡️ Авто» of a template does and whether it is on",
+    "admin_key_templates.tpl_auto_set": (
+        "safe: in which form Happ and INCY get the same keys — none is made or revoked, the same button takes it back; audited"
+    ),
     "admin_key_templates.tpl_restore_ask": "view: the confirmation of the factory look",
     "admin_key_templates.tpl_restore": (
         "safe: a seeded template's members and names for NEW subscriptions; issued ones change display names only, "

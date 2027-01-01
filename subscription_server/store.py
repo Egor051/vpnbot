@@ -3,7 +3,8 @@ import asyncio
 import logging
 import os
 from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from repositories.user_limits import UserLimitsRepository
 from repositories.users import UserRepository
 from repositories.vpn_keys import VpnKeyRepository
 from services.display_zone import META_KEY, load_zone
+from services.geo_serving import META_OWN, OwnCategory, names_own, read_own
 from services.key_templates import BundleTemplate, Placeholder
 from services.key_types import NO_TYPES, KeyTypes
 from services.relay import EMPTY_RELAYS, RelaySnapshot
@@ -175,6 +177,8 @@ class BundleView:
     # The routing rules for the ``routing`` header (docs/routing.md); None while they have never been
     # switched on: the response is then exactly what it was before them.
     routing: RoutingView | None = None
+    # The geo categories of the admin's own, read only for whole configs whose rules name one.
+    own_categories: Mapping[str, OwnCategory] = field(default_factory=dict)
     # The children that are suspended, when none is active (docs/access-limits.md): the subscription
     # says why instead of giving links.
     stopped: tuple[VpnKey, ...] = ()
@@ -186,6 +190,11 @@ class BundleView:
     # ACTIVE single keys take one each.
     owner_bundles: frozenset[int] = frozenset()
     single_keys: int = 0
+
+    @property
+    def auto(self) -> bool:
+        """The template gives «⚡️ Авто» to the apps that can have it (docs/subscription.md)."""
+        return self.template is not None and self.template.auto
 
     @property
     def expires_at(self) -> str | None:
@@ -254,12 +263,15 @@ class ReadOnlyBundleStore:
     async def close(self) -> None:
         await self._db.close()
 
-    async def load_active_bundle(self, token: str) -> BundleView | None:
+    async def load_active_bundle(self, token: str, *, whole: bool = False) -> BundleView | None:
         """Return the ACTIVE bundle addressed by *token*, or None.
 
         None covers every "you get a 404" case without distinguishing them —
         unknown token, revoked bundle, deleted bundle, a bundle mid-transition —
         so the response cannot be used to confirm that a token ever existed.
+
+        *whole*: the app asked for whole configs (subscription_server/xray_config.py), whether the template
+        gives them by itself or not.
 
         Raises :class:`BundleStoreUnavailable` if the database read itself fails.
         """
@@ -291,6 +303,8 @@ class ReadOnlyBundleStore:
                 named = (template is not None and template.named) or any(own.name_template for own in types.items)
                 placeholders = await self._templates.placeholders() if named else ()
                 routing = await self._routing.view(template.routing if template is not None else DEFAULT_ROUTING)
+                rules = routing.profile if routing is not None and (whole or (template is not None and template.auto)) else None
+                own = read_own(await self._db.get_meta(META_OWN)) if rules is not None and names_own(rules.data) else {}
             except (aiosqlite.Error, OSError, ValueError) as exc:
                 self._infra_failures += 1
                 logger.error(
@@ -314,6 +328,7 @@ class ReadOnlyBundleStore:
             placeholders=placeholders,
             types=types,
             routing=routing,
+            own_categories=own,
             stopped=stopped,
             language=owner.language if owner is not None else None,
             limits=limits,

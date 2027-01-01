@@ -179,14 +179,15 @@ Every app has the same address. The endpoint chooses the format by the beginning
 | `flclash`, `mihomo`, `koala-clash`, `prizrak-box`, `flowvy`, `clash-verge`, `clash-nyanpasu`, `clashx meta`, `clash-meta`, `clash.meta`, `clashmeta` | a config of Mihomo (YAML) |
 | `stash` | the same without the XHTTP keys |
 | `sfa`, `sfw`, `sfl`, `sfi`, `sfm`, `sft`, `sing-box`, `singbox` — the official apps of sing-box | a profile of sing-box (JSON), for version 1.12 and newer |
-| any other, Happ, INCY and v2RayTun among them | the links in base64, as before |
+| `happ`, `incy`, when the template of the subscription has [«⚡️ Авто»](#configs-of-xray-auto) on | configs of Xray (JSON) |
+| any other, v2RayTun among them, and Happ and INCY without «⚡️ Авто» | the links in base64, as before |
 
 Panels count Karing among the sing-box apps too, but here it stays on base64: in the format of sing-box it would lose the
 XHTTP keys.
 
-The address can name the format as well: `/sub/<token>/mihomo`, `/sub/<token>/singbox`, `/sub/<token>/base64`. That is
-for an app that calls itself something else. The device limit, the reason instead of the servers and the empty `404` are
-the same there.
+The address can name the format as well: `/sub/<token>/mihomo`, `/sub/<token>/singbox`, `/sub/<token>/xray`,
+`/sub/<token>/base64`. That is for an app that calls itself something else. The device limit, the reason instead of the
+servers and the empty `404` are the same there.
 
 **What is in a config of Mihomo and sing-box:**
 
@@ -211,12 +212,60 @@ the same there.
 | VLESS XHTTP | yes, with every setting of a [key type](key-types.md#the-settings) | no | no |
 | `spiderX` | no | no | no |
 
+The [configs of Xray](#configs-of-xray-auto) have all of it. The exception is Hysteria2 with `HYSTERIA2_INSECURE=true`: the
+newer core cannot be told to leave a certificate unchecked.
+
 A key the format does not have is left out. When all of them are, the app gets one entry, as in
 [a stopped subscription](#a-stopped-subscription): its name advises another app.
 
 `services/client_nodes.py` writes a key in every format; `subscription_server/formats.py` chooses the format and writes
-what stands around the keys. In the job `setup-e2e` the real `mihomo -t` and `sing-box check` read these documents, and a
-request goes through every key (`tests/e2e/check_apps.py`).
+what stands around the keys. `subscription_server/xray_config.py` puts the configs of Xray together. In the job `setup-e2e`
+the real `mihomo -t`, `sing-box check` and `xray run -test` read these documents, and a request goes through every key
+(`tests/e2e/check_apps.py`).
+
+### Configs of Xray: “Auto”
+
+A superadmin switches «⚡️ Авто» ("Auto" in English) on in the template of a subscription: the template's card → «⚡️ Авто»
+([key-templates.md](key-templates.md#auto)). **After the deploy every template has it off.** While it is on, Happ and INCY
+get an array of ready configs of Xray instead of the links: «⚡️ Авто» first, then every key in a config of its own, with the
+same names and in the same order. At `/sub/<token>/xray` the array is always given. It has 200 keys at most: when the
+subscription has more, Happ and INCY get the links, and `/xray` the first 200.
+
+**How «⚡️ Авто» works:**
+
+- It holds the keys VLESS TCP and VLESS XHTTP · Base, the factory ones and those of own types built on them: one from every
+  server of the subscription first, then a second one of each, eight at most. With fewer than two there is nothing to choose
+  from, and Happ and INCY get the usual links.
+- The core checks all of these servers every 30 seconds and takes the one that answers fastest. Before the first check it
+  is the first in the list.
+- The core leaves a server that stops answering by itself. On the test bench the connection was back in 29–43 seconds. For
+  about half a minute more, new sites opened with a delay of 4 seconds: the core does not give up its old connection to the
+  DNS at once.
+- A check goes over HTTP and takes 0.8 KB, which is up to 3 MB a day for each key in «Авто». It counts as the person's
+  traffic and against their [quota](access-limits.md#the-traffic-quota).
+- For the server every check is a new connection and a line in the log of Xray, up to 16 a minute for one person.
+  «Онлайн-клиентов» ("Online clients") in the monitoring counts keys, so such a person is there once for each key in
+  «Авто».
+- There is no Hysteria2 in «Авто»: a core older than Xray 26 refuses the whole config because of one such key. Hysteria2
+  has an entry of its own, but only an app with Xray 26 or newer connects through it.
+
+**What else is in every config:**
+
+- The ports `127.0.0.1:10808` (SOCKS5) and `127.0.0.1:10809` (HTTP), which both apps expect.
+- The [routing rules](routing.md) of the subscription: which sites go directly, which through the VPN and which do not open,
+  and which DNS is asked about them. Happ and INCY hand the config to the core as it is and do not apply the rules of the
+  `routing` header to it. The header itself is still sent: by it the app downloads the geo files. A profile that cannot be
+  sent in the header does not get into the configs either.
+- Let the DNS for the sites that go through the VPN be a DoH with a name, as it is in the ready profile: INCY sends the
+  queries to a DNS written as an address past the VPN. There is no FakeDNS in the configs. The check `IPIfNonMatch` is
+  written as `IPOnDemand` with the same meaning: all the lists of sites first, then the addresses.
+- When the subscription has no rules, the home network goes past the VPN and everything else, the DNS too, through it.
+
+The core looks a category like `geosite:category-ru` up in the geo files of the app. **When one of them is missing there, no
+config starts**, so try rare categories of a profile on your own phone first. [Your own categories](geo-files.md#your-own-categories)
+are written into the config entry by entry and wait for no files: up to 300 entries in all of them together, and a category
+that no longer fits is left out. With rules it is worth having the bot [give out the geo files](geo-files.md) too: the
+whole ones weigh 28 MB, and INCY does not cut them down itself for ready configs.
 
 ### Fail-closed behaviour
 
@@ -255,8 +304,8 @@ vless://00000000-0000-0000-0000-000000000000@192.0.2.1:1?encryption=none&securit
 
 - The text is percent-encoded, as in any link, and repeated in the `announce` header. The language is the owner's, the
   time zone [the bot's](timezone.md).
-- In the [formats](#the-formats) of Mihomo and sing-box it is the same entry: a server at the same address, called what
-  the reason is.
+- In the [formats](#the-formats) of Mihomo and sing-box and at `/xray` it is the same entry: a server at the same address,
+  called what the reason is. Happ and INCY get it as a link, even when the template has «⚡️ Авто» on.
 - `192.0.2.1` is a documentation address (RFC 5737): nobody has it. Not `127.0.0.1` or `0.0.0.0`: on a phone a local
   proxy may listen there.
 - `Profile-Update-Interval` becomes `1`: the app asks every hour, so the servers are back in it soon after the access is.
@@ -276,7 +325,7 @@ read-only for it. When that file cannot be used, the subscription is served.
 
 | Header | Value |
 |---|---|
-| `Content-Type` | `text/plain`; `application/yaml` for Mihomo, `application/json` for sing-box. |
+| `Content-Type` | `text/plain`; `application/yaml` for Mihomo, `application/json` for sing-box and the configs of Xray. |
 | `Content-Disposition` | Mihomo only: the bundle's label as a file name, which is what Clash apps call the profile. |
 | `Profile-Title` | The bundle's own label (`bundle_XXXXX`); `base64:`-wrapped only if a hand-edited label is not ASCII. |
 | `Profile-Update-Interval` | `SUBSCRIPTION_UPDATE_INTERVAL_HOURS` (hours); `1` while the answer is a reason instead of servers. |
@@ -285,7 +334,7 @@ read-only for it. When that file cannot be used, the subscription is served.
 | `x-hwid-active` | `true`, only when the device has no place. |
 | `Cache-Control` | `no-store` — the body is a live credential set. |
 | `fallback-url` | The second address of this very subscription, when there is one: through an internal relay (`https://<relay's name>:<port>/sub/…`, [failover.md](failover.md#subscriptions-for-russia)), else through the first spare server when «🧭 Адрес подписки через запасной сервер» is on. An address outside the certificate is not given ([certificate.md](certificate.md#which-address-may-be-given-to-clients)). A [format](#the-formats) at the end of the address is kept. Happ reads the header only with a Provider ID, so the first one is also shown on the «Конфиг» screen. |
-| `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). |
+| `routing` | The routing rules, in the form of the app that asks (by its `User-Agent`): Happ, INCY and, when switched on, v2rayTun. Off by default, never sent to an unknown app ([routing.md](routing.md)). The [configs of Xray](#configs-of-xray-auto) have the same rules inside as well. |
 
 `total=` is emitted **only with a traffic quota**: without one any value there would be invented, and
 clients read a fabricated quota as a hard limit.

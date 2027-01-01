@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from test_xray_spider_x import _link_service
 
-from services.client_nodes import MIHOMO_FIELDS, SINGBOX_FIELDS, Hysteria2Node, VlessNode, Xhttp
+from services.client_nodes import MIHOMO_FIELDS, SINGBOX_FIELDS, XRAY_FIELDS, Hysteria2Node, VlessNode, Xhttp
 from services.key_templates import MEMBERS
 from services.key_types import SETTINGS, KeyTypeCatalog, KeyTypes, OwnType, Value, canonical, settings_of
 
@@ -34,10 +34,11 @@ def _at(document: Any, path: str) -> object:
 
 def test_every_setting_has_its_place_in_every_format() -> None:
     """A new setting fails here until it is decided what the other apps are told of it."""
-    assert set(MIHOMO_FIELDS) == set(SINGBOX_FIELDS) == set(SETTINGS) == set(VALUES)
+    assert set(MIHOMO_FIELDS) == set(SINGBOX_FIELDS) == set(XRAY_FIELDS) == set(SETTINGS) == set(VALUES)
     assert all(canonical(name, value) == value for name, value in VALUES.items())
     assert {name for name, path in MIHOMO_FIELDS.items() if path is None} == {"spiderX"}
     assert {name for name, path in SINGBOX_FIELDS.items() if path is not None} == {"fingerprint"}, "it has no XHTTP"
+    assert None not in XRAY_FIELDS.values(), "the core the settings are named after"
 
 
 @pytest.mark.parametrize("base", [member for member in MEMBERS if member.startswith("xray_")])
@@ -49,8 +50,9 @@ def test_a_key_type_loses_no_setting_on_the_way(tmp_path: Path, base: str) -> No
     node = service._vless_node("u", "0123", "Дом", transport=transport, profile=profile, own_type="own")
     assert node.settings == settings and (node.xhttp is None) is (base == "xray_tcp")
 
-    mihomo, box = node.mihomo(), node.singbox()
+    mihomo, box, xray = node.mihomo(), node.singbox(), node.xray()
     for name, value in settings.items():
+        assert _at(xray, str(XRAY_FIELDS[name])) == value, name
         if (path := MIHOMO_FIELDS[name]) is not None:
             # Xray reads a range as a number or «a-b», Mihomo always as text.
             assert _at(mihomo, path) == (str(value) if SETTINGS[name].kind == "range" else value), name
@@ -62,7 +64,8 @@ def test_the_apps_without_xhttp_are_not_given_half_a_key() -> None:
     assert HTTP.singbox() is None is HTTP.mihomo(stash=True)
     http = HTTP.mihomo()
     assert http is not None and http["network"] == "xhttp" and "flow" not in http, "XHTTP refuses the flow of TCP"
-    for document in (TCP.mihomo(), TCP.mihomo(stash=True), TCP.singbox()):
+    assert "flow" not in HTTP.xray()["settings"] and "flow" not in replace(TCP, flow="").xray()["settings"]
+    for document in (TCP.mihomo(), TCP.mihomo(stash=True), TCP.singbox(), TCP.xray()["settings"]):
         assert document is not None and document["flow"] == "xtls-rprx-vision"
     bare = replace(TCP, flow="")
     assert "flow" not in {**(bare.mihomo() or {}), **(bare.singbox() or {})} and "flow=" not in bare.link
@@ -72,7 +75,7 @@ def test_an_address_of_ipv6_has_its_brackets_only_in_a_link() -> None:
     for host in ("2001:db8::1", "[2001:db8::1]"):
         for node in (replace(TCP, host=host), replace(QUIC, host=host)):
             assert "@[2001:db8::1]:443" in node.link
-            assert (node.mihomo() or {})["server"] == (node.singbox() or {})["server"] == "2001:db8::1"
+            assert (node.mihomo() or {})["server"] == (node.singbox() or {})["server"] == (node.xray() or {})["settings"]["address"] == "2001:db8::1"
 
 
 def test_a_certificate_is_checked_unless_the_server_says_otherwise() -> None:
@@ -82,6 +85,8 @@ def test_a_certificate_is_checked_unless_the_server_says_otherwise() -> None:
             node.singbox()["tls"].get("insecure")
 
     assert unchecked(QUIC) == (False, None, None, None) and unchecked(replace(QUIC, insecure=True)) == (True,) * 4
+    # The newer cores of Xray cannot be told so: no such key for them, not one that never connects.
+    assert replace(QUIC, insecure=True).xray() is None is not QUIC.xray()
 
 
 def test_stash_reads_two_fields_by_other_names() -> None:
