@@ -64,6 +64,8 @@ audit. When a server has not taken a change yet, the bot says so and repeats it 
 - **The app** that refreshes the subscription gets one entry instead of servers that do not work, and its name is the
   reason ([subscription.md](subscription.md#a-stopped-subscription)). When only some of the keys are stopped, the app
   gets the others, and the card names the stopped ones under «Состав».
+- **The page of the subscription** in a browser shows the reason, the day, the traffic used and the term
+  ([subscription.md](subscription.md#the-page-for-a-browser)).
 - **«Прокси»** shows the reason in place of the login and the password, and offers no second SOCKS5.
 - **Messages** come when 80 % of the quota is used and when all of it is, each once a period, and only the second one when
   both are passed at once; when the access, a subscription or a key is paused; when the access is back, by itself or by a
