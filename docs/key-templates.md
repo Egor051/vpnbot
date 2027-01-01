@@ -17,7 +17,7 @@ Admin panel → «🔗 All-in-One» → «🧩 Шаблоны подписок �
 | Screen | What it does |
 |---|---|
 | the list | every template (⭐ the default, the number of active subscriptions), «➕ Новый шаблон» (empty, a factory composition or from text), «🔤 Плейсхолдеры», «🔑 Одиночные ключи», [«🔧 Свои типы ключей»](key-types.md) |
-| a template | its style, its order, who sees it, the keys as listed, **the names a sample of each key gets now** (with the servers that are handed out now); rename, description, members, [order](#the-order-of-the-keys), style, who sees it, «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
+| a template | its style, its order, who sees it, the keys as listed, **the names a sample of each key gets now** (with the servers that are handed out now); rename, description, members, [order](#the-order-of-the-keys), style, who sees it, [«⚡️ Авто»](#auto), «⭐ по умолчанию», copy, «🔁 Применить к существующим (N)», «↪️ Перенести подписки (N)», «↩️ Вернуть заводской вид» (a changed «Базовая» / «Расширенная»), delete |
 | «📝 Описание» | the text on the «Выберите вид подписки» screen, one per language, previewed before it is saved |
 | «📝 Редактировать текстом» | the whole template as one text, a message or a file, [below](#a-template-as-text) |
 | «🧩 Редактор» | the same text in a page inside Telegram, once that page can be opened: [miniapp.md](miniapp.md) |
@@ -90,18 +90,31 @@ and are there even when «Базовая» and «Расширенная» themse
 a new template at first: open it with «👁 Кому доступен» when it is ready. An empty template is offered
 to nobody, cannot be the default and takes no subscriptions.
 
-«📋 Копировать» on a card is something else: a copy of that very template, its descriptions and order
-included. A new template is ordered by server.
+«📋 Копировать» on a card is something else: a copy of that very template, its descriptions, order and
+«⚡️ Авто» included. A new template is ordered by server and has «⚡️ Авто» off.
 
 ### The factory look
 
 «↩️ Вернуть заводской вид» is on a changed «Базовая» or «Расширенная». The keys, their names, the
 order (by server), the style and the name become the factory ones (the name stays when another template took it);
-the description, who sees it and the default mark stay. Issued subscriptions show the old names and
+the description, who sees it, «⚡️ Авто» and the default mark stay. Issued subscriptions show the old names and
 order at their next update; their keys change only through «🔁 Применить к существующим».
 
 The routing rules its subscriptions carry — the default profile, another one or none — are chosen on the
 card with «🧭 Маршрутизация» ([routing.md](routing.md#who-gets-which-profile)). The text of a template does not hold them.
+
+### “Auto”
+
+«⚡️ Авто» ("Auto" in English) on a template's card opens a screen with a switch. After the deploy every template has it off,
+and nothing changes. While it is on, Happ and INCY get ready configs instead of the links. «⚡️ Авто» stands first in them: the
+app itself takes the fastest server and leaves one that stops answering. What the configs hold and how much traffic the
+checks of the servers take: [subscription.md](subscription.md#configs-of-xray-auto).
+
+* The keys, their names and the link of a subscription stay what they are. Issued subscriptions get the new form at their
+  next update, and the same button gives the old one back.
+* The screen shows how many keys «Авто» would have with the servers of now. With fewer than two the apps get the usual
+  links.
+* The text of a template does not hold the switch. A copy of a template and a subscription's own template keep it.
 
 ## The description on the choice screen
 
@@ -286,17 +299,19 @@ its own: the 4 lines of «Базовая» become two on all the servers, the 10
 their order stay the same, for an admin's own templates with that composition too and also while a relay is
 off, hidden or out of subscriptions (`tests/test_template_servers.py`). Other templates are not touched.
 
+Schema v59: `bundle_templates.auto`, `0` for every template there is.
+
 ## Rollback
 
 Changes are undone in the bot: «↩️ Вернуть заводской вид» and «🔁 Применить к существующим», an own
 template by its delete with a move. Nothing of this needs a version rollback; one to a release with a
-schema below 56 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
+schema below 59 restores the database of that release's deploy backup ([version-rollback.md](version-rollback.md)) — with
 everything written after it.
 
 ## After the deploy
 
 * «🧩 Шаблоны» lists the same templates with the same numbers of subscriptions, without 🔒;
-* «Базовая» shows 2 lines «Все серверы», «Расширенная» 5;
+* «Базовая» shows 2 lines «Все серверы», «Расширенная» 5, every template «⚡️ Авто: выкл»;
 * an existing subscription's link serves the same profiles under the same names in the same order as
   before;
 * «Создать ключ» → «All-in-One» shows the same choices; a description «Базовая» or «Расширенная» had is

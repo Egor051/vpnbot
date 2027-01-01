@@ -23,6 +23,10 @@ The app is known by the start of its `User-Agent`.
 A [config of Mihomo and sing-box](subscription.md#the-formats) has no rules: everything but the home network goes
 through the VPN there.
 
+When the template of a subscription has [«⚡️ Авто»](subscription.md#configs-of-xray-auto) on, Happ and INCY get ready
+configs of Xray and do not apply the rules of the header to them. So the same rules and DNS are written into the configs
+too. The header is still sent: by it the app downloads the geo files.
+
 The value is ASCII and never longer than 2048 bytes; a profile that would be longer cannot be saved.
 Whatever is wrong with a profile, the person's keys are served: without the header, with a `WARNING`
 in the journal of `vpn-bot-subscription`.

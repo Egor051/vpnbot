@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **«⚡️ Авто» for Happ and INCY** (docs/subscription.md#configs-of-xray-auto), a switch on the card of a subscription
+  template. **After the update it is off.** With it on, both apps get ready configs instead of links: «⚡️ Авто» first, in
+  which the app itself takes the fastest server and leaves one that stops answering, then every key by itself. It chooses
+  from the VLESS TCP and VLESS XHTTP · Base keys of every server, eight at most. Such a config does not listen to the rules of
+  the `routing` header, so the routing profile and its DNS are written into it. The servers are checked every 30 seconds: up to
+  3 MB a day for each key in «Авто», counted as the person's traffic. Any app gets the same configs with `/xray` at the end
+  of the address.
 - **A subscription in the format of the app that asks** (docs/subscription.md#the-formats). Clash Verge, FlClash and the
   other apps on Mihomo get a config of Mihomo, Stash the same without the XHTTP keys, the official apps of sing-box a
   profile of sing-box. The rest, Happ, INCY and v2RayTun among them, get the same links as before. The address does not
