@@ -218,7 +218,7 @@ python3 "${REPO_ROOT}/tests/e2e/drive_backup.py" subscription "$OPERATOR" | tee 
   || fail "no subscription"
 [[ "$(systemctl is-active vpn-bot-subscription.service)" == active ]] || fail "vpn-bot-subscription is not active"
 # --------------------------------------------------------------------------- #
-step "the subscription in the apps that read a config of their own (real mihomo and sing-box)"
+step "the subscription in the apps that read a config of their own (real mihomo, sing-box and xray)"
 python3 "${REPO_ROOT}/tests/e2e/check_apps.py" "$(sed -n 's/^RESULT //p' "${WORK}/subscription.out")" \
   || fail "the subscription does not work in an app"
 for secret in "$TOKEN" "$CF_TOKEN" "$code" ${KEY:+"$KEY"}; do
