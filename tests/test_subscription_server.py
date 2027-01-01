@@ -1280,6 +1280,9 @@ async def test_retry_after_carries_what_is_left_of_the_window(
         # The refusals themselves did not push the window out.
         assert int(later.headers["Retry-After"]) == 5
 
+        # A part of a second is a whole one: a client that came back at once would be refused again.
+        limiter_clock.advance(0.5)
+        assert (await client.get(f"/sub/{harness.token}")).headers["Retry-After"] == "5"
         limiter_clock.advance(5)
         assert (await client.get(f"/sub/{harness.token}")).status == 200
     finally:
