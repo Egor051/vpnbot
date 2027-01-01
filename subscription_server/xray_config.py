@@ -38,6 +38,9 @@ _PROXY, _AUTO_PREFIX, _BALANCER = "proxy", "auto-", "auto"
 # How the servers are measured. By plain HTTP: one check takes 0.8 KB, over HTTPS 5 KB, and it is the person's
 # traffic.
 _PROBE_URL, _PROBE_INTERVAL = "http://www.gstatic.com/generate_204", "30s"
+# How many keys one answer has at most. All of the rules stand in every config, which makes it 10 KB with long
+# ones: without an end, an answer would be megabytes for the server to hold and for the phone to read.
+KEYS_MAX = 200
 # The home network: past the VPN, the server lets nobody to such addresses anyway.
 LAN = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
 _SNIFFING = {"enabled": True, "destOverride": ["http", "tls", "quic"]}

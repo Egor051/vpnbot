@@ -38,9 +38,10 @@ from services.geo_serving import META_OWN, OWN_WRITTEN_MAX, OwnCategory, own_wri
 from services.key_naming import key_member_name
 from services.key_templates import ROUTE_DIRECT, TemplateMember
 from services.routing_profiles import RoutingChoice, RoutingSettings
+from subscription_server import render
 from subscription_server.formats import Format, write
 from subscription_server.render import balanced
-from subscription_server.xray_config import LAN, document
+from subscription_server.xray_config import KEYS_MAX, LAN, document
 
 HAPP, INCY, TUN, ANY = ({"User-Agent": agent} for agent in ("Happ/3.1.0", "INCY/2.4/ios", "v2raytun/ios", "curl/8"))
 AUTO = "⚡️ Авто"
@@ -97,6 +98,19 @@ async def test_with_nothing_to_choose_from_the_links_stay(world: World) -> None:
     links = await fetch(world, bundle, HAPP)
     assert links == await fetch(world, bundle, ANY) and len(links.lines) == 4
     assert list(_configs(await fetch(world, bundle, HAPP, "/xray"))) == keys_in(links), "every key, and no «Авто»"
+
+
+async def test_a_subscription_of_hundreds_of_keys_keeps_its_links(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """All of the rules stand in every config: an answer without an end would be megabytes."""
+    bundle = await _issued(world)
+    links, whole = [await fetch(world, bundle, app) for app in (ANY, HAPP)]
+    monkeypatch.setattr(render, "KEYS_MAX", 5)
+    assert await fetch(world, bundle, HAPP) == whole and len(links.lines) == 5
+    monkeypatch.setattr(render, "KEYS_MAX", 4)
+    assert await fetch(world, bundle, HAPP) == links, "and none of them is lost"
+
+    body, count = write(Format.XRAY, (replace(TCP, name=str(n)) for n in range(KEYS_MAX + 1)), auto="")
+    assert [config["remarks"] for config in json.loads(body)] == [str(n) for n in range(KEYS_MAX)] and count == KEYS_MAX
 
 
 async def test_no_servers_are_told_of_as_before(world: World) -> None:

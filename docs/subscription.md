@@ -228,7 +228,8 @@ the real `mihomo -t`, `sing-box check` and `xray run -test` read these documents
 A superadmin switches «⚡️ Авто» ("Auto" in English) on in the template of a subscription: the template's card → «⚡️ Авто»
 ([key-templates.md](key-templates.md#auto)). **After the deploy every template has it off.** While it is on, Happ and INCY
 get an array of ready configs of Xray instead of the links: «⚡️ Авто» first, then every key in a config of its own, with the
-same names and in the same order. At `/sub/<token>/xray` the array is always given.
+same names and in the same order. At `/sub/<token>/xray` the array is always given. It has 200 keys at most: when the
+subscription has more, Happ and INCY get the links, and `/xray` the first 200.
 
 **How «⚡️ Авто» works:**
 

@@ -19,11 +19,12 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from enum import StrEnum
+from itertools import islice
 from typing import Any
 from urllib.parse import quote
 
 from services.client_nodes import ClientNode, VlessNode
-from subscription_server.xray_config import LAN, document
+from subscription_server.xray_config import KEYS_MAX, LAN, document
 
 
 class Format(StrEnum):
@@ -97,7 +98,7 @@ def write(
         outbounds = [outbound for node in nodes if (outbound := node.singbox()) is not None]
         return (_singbox(made, outbounds, auto) if outbounds else ""), len(outbounds)
     if made is Format.XRAY:
-        servers = [(node.name, outbound) for node in nodes if (outbound := node.xray()) is not None]
+        servers = list(islice(((node.name, outbound) for node in nodes if (outbound := node.xray()) is not None), KEYS_MAX))
         return (document(servers, [node.xray() for node in balanced], auto=auto, rules=rules) if servers else ""), len(servers)
     proxies = [proxy for node in nodes if (proxy := node.mihomo(stash=made is Format.STASH)) is not None]
     return (_mihomo(proxies, auto) if proxies else ""), len(proxies)

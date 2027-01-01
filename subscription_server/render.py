@@ -45,6 +45,7 @@ from services.routing_profiles import (
 from subscription_server.formats import Format, write, write_reason
 from subscription_server.hosts import request_host
 from subscription_server.store import BundleView
+from subscription_server.xray_config import KEYS_MAX
 from utils.dns_names import covers
 
 logger = logging.getLogger(__name__)
@@ -304,7 +305,8 @@ def render_subscription(
             if not keys:
                 raise SubscriptionRenderError(f"bundle {view.bundle.id} has no active children")
             choice = balanced(keys)
-            if asked is None and len(choice) > 1 and view.auto and client_of(user_agent) in (HAPP, INCY):
+            fits = len(choice) > 1 and len(keys) <= KEYS_MAX
+            if asked is None and fits and view.auto and client_of(user_agent) in (HAPP, INCY):
                 made = Format.XRAY
             nodes = [node for _key, node in keys]
             if made is Format.XRAY:
